@@ -1,0 +1,16 @@
+{
+  "mcpServers": {
+    "supabase": {
+      "command": "npx",
+      "args": [
+        "-y", 
+        "@supabase/mcp-server-supabase@latest", 
+        "--read-only",
+        "--project-ref=jiwiclemrwjojoewmcnc"
+      ],
+      "env": {
+        "SUPABASE_ACCESS_TOKEN": "sbp_4b6ced3587a9783e87ac7c404cb7eb9aa887694c"
+      }
+    }
+  }
+}

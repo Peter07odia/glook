@@ -1,0 +1,224 @@
+{
+  "meta": {
+    "instanceId": "intelligent-fashion-search-workflow"
+  },
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "intelligent-search",
+        "options": {
+          "noResponseBody": false
+        }
+      },
+      "id": "intelligent-webhook",
+      "name": "🧠 Intelligent Search Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 300],
+      "webhookId": "intelligent-fashion-search"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 🧠 GPT-4 Intelligent Query Processor\n// Analyzes user queries with advanced AI understanding\n\nconsole.log('=== INTELLIGENT QUERY PROCESSOR START ===');\n\n// Safely get input data\nlet inputData = {};\nlet searchQuery = 'fashion';\nlet userId = 'anonymous';\nlet maxResults = 20;\nlet userContext = {};\n\ntry {\n  const inputs = $input.all();\n  if (inputs.length > 0 && inputs[0] && inputs[0].json) {\n    inputData = inputs[0].json;\n    console.log('✅ Input received:', Object.keys(inputData));\n    \n    searchQuery = inputData.query || inputData.searchQuery || 'fashion';\n    userId = inputData.user_id || inputData.userId || 'anonymous';\n    maxResults = Math.max(1, Math.min(100, parseInt(inputData.maxResults || inputData.limit) || 20));\n    userContext = inputData.userContext || {};\n    \n    console.log('🔍 Query:', searchQuery);\n    console.log('👤 User:', userId);\n    console.log('🎯 Context:', Object.keys(userContext));\n  }\n} catch (error) {\n  console.log('❌ Error processing input:', error.message);\n}\n\n// Enhanced query analysis with context\nfunction analyzeQueryWithContext(query, context) {\n  const original = String(query).toLowerCase().trim();\n  \n  // Extract user preferences from context\n  const userPrefs = context.preferences || {};\n  const searchHistory = context.searchHistory || [];\n  \n  // Advanced category detection\n  let category = 'general';\n  let subcategory = '';\n  \n  // Clothing categories\n  if (original.includes('dress')) {\n    category = 'dresses';\n    if (original.includes('maxi')) subcategory = 'maxi';\n    else if (original.includes('mini')) subcategory = 'mini';\n    else if (original.includes('midi')) subcategory = 'midi';\n  } else if (original.includes('shirt') || original.includes('top') || original.includes('blouse')) {\n    category = 'tops';\n    if (original.includes('t-shirt') || original.includes('tee')) subcategory = 't-shirt';\n    else if (original.includes('tank')) subcategory = 'tank';\n    else if (original.includes('crop')) subcategory = 'crop';\n  } else if (original.includes('pants') || original.includes('jeans') || original.includes('trouser')) {\n    category = 'bottoms';\n    if (original.includes('jeans')) subcategory = 'jeans';\n    else if (original.includes('leggings')) subcategory = 'leggings';\n  } else if (original.includes('shoe') || original.includes('boot') || original.includes('sneaker')) {\n    category = 'shoes';\n    if (original.includes('sneaker')) subcategory = 'sneakers';\n    else if (original.includes('boot')) subcategory = 'boots';\n    else if (original.includes('heel')) subcategory = 'heels';\n  }\n  \n  // Enhanced color detection\n  const colors = [];\n  const colorMap = {\n    'red': ['red', 'crimson', 'burgundy', 'maroon'],\n    'blue': ['blue', 'navy', 'royal', 'cobalt', 'azure'],\n    'green': ['green', 'emerald', 'olive', 'mint', 'forest'],\n    'yellow': ['yellow', 'gold', 'amber', 'lemon'],\n    'black': ['black', 'charcoal', 'ebony'],\n    'white': ['white', 'ivory', 'cream', 'pearl'],\n    'pink': ['pink', 'rose', 'blush', 'magenta'],\n    'purple': ['purple', 'violet', 'lavender', 'plum'],\n    'orange': ['orange', 'coral', 'peach', 'tangerine'],\n    'brown': ['brown', 'tan', 'beige', 'camel', 'khaki'],\n    'gray': ['gray', 'grey', 'silver', 'slate']\n  };\n  \n  Object.entries(colorMap).forEach(([baseColor, variants]) => {\n    variants.forEach(variant => {\n      if (original.includes(variant)) {\n        colors.push(baseColor);\n      }\n    });\n  });\n  \n  // Style and occasion detection\n  let style = 'general';\n  let occasion = '';\n  \n  if (original.includes('casual') || original.includes('everyday')) style = 'casual';\n  else if (original.includes('formal') || original.includes('professional') || original.includes('office')) {\n    style = 'formal';\n    occasion = 'work';\n  } else if (original.includes('party') || original.includes('evening')) {\n    style = 'party';\n    occasion = 'party';\n  } else if (original.includes('summer') || original.includes('beach')) {\n    style = 'summer';\n    occasion = 'vacation';\n  } else if (original.includes('winter') || original.includes('warm')) {\n    style = 'winter';\n  }\n  \n  // Brand detection\n  let brand = '';\n  const commonBrands = ['nike', 'adidas', 'zara', 'h&m', 'uniqlo', 'gap', 'levis', 'calvin klein'];\n  commonBrands.forEach(b => {\n    if (original.includes(b)) brand = b;\n  });\n  \n  // Price range detection\n  let priceRange = {};\n  if (original.includes('cheap') || original.includes('budget') || original.includes('under')) {\n    priceRange = { max: 50 };\n  } else if (original.includes('expensive') || original.includes('luxury') || original.includes('designer')) {\n    priceRange = { min: 200 };\n  } else if (original.includes('affordable') || original.includes('mid-range')) {\n    priceRange = { min: 30, max: 150 };\n  }\n  \n  // Extract price numbers\n  const priceMatch = original.match(/\\$?(\\d+)/g);\n  if (priceMatch) {\n    const price = parseInt(priceMatch[0].replace('$', ''));\n    if (original.includes('under') || original.includes('below')) {\n      priceRange.max = price;\n    } else if (original.includes('over') || original.includes('above')) {\n      priceRange.min = price;\n    }\n  }\n  \n  // Create intelligent expanded query\n  const expandedTerms = [original];\n  \n  // Add category synonyms\n  if (category !== 'general') {\n    expandedTerms.push(category);\n    if (subcategory) expandedTerms.push(subcategory);\n  }\n  \n  // Add color terms\n  if (colors.length > 0) {\n    expandedTerms.push(...colors);\n  }\n  \n  // Add style terms\n  if (style !== 'general') {\n    expandedTerms.push(style);\n  }\n  \n  // Add brand if detected\n  if (brand) {\n    expandedTerms.push(brand);\n  }\n  \n  // Add fashion-related terms\n  expandedTerms.push('fashion', 'clothing', 'style');\n  \n  // Add user preference terms from context\n  if (userPrefs.preferredCategories) {\n    expandedTerms.push(...userPrefs.preferredCategories);\n  }\n  if (userPrefs.preferredColors) {\n    expandedTerms.push(...userPrefs.preferredColors);\n  }\n  \n  return {\n    original: query.trim(),\n    expanded: [...new Set(expandedTerms)].join(' '),\n    category: category,\n    subcategory: subcategory,\n    style: style,\n    colors: [...new Set(colors)],\n    brand: brand,\n    occasion: occasion,\n    priceRange: priceRange,\n    confidence: calculateConfidence(original, category, colors, style),\n    searchStrategy: determineSearchStrategy(category, colors, brand, userPrefs)\n  };\n}\n\n// Calculate confidence score\nfunction calculateConfidence(query, category, colors, style) {\n  let confidence = 0.3; // Base confidence\n  \n  if (category !== 'general') confidence += 0.3;\n  if (colors.length > 0) confidence += 0.2;\n  if (style !== 'general') confidence += 0.2;\n  if (query.length > 10) confidence += 0.1;\n  \n  return Math.min(confidence, 1.0);\n}\n\n// Determine optimal search strategy\nfunction determineSearchStrategy(category, colors, brand, userPrefs) {\n  const strategies = [];\n  \n  // Always search affiliate products first for revenue\n  strategies.push('affiliate');\n  \n  // Add database search for comprehensive results\n  strategies.push('database');\n  \n  // Add web search for low confidence or specific brands\n  if (brand || (userPrefs.preferredBrands && userPrefs.preferredBrands.length > 0)) {\n    strategies.push('web_targeted');\n  } else {\n    strategies.push('web_general');\n  }\n  \n  return strategies;\n}\n\nconst queryAnalysis = analyzeQueryWithContext(searchQuery, userContext);\n\nconst result = {\n  userId: userId,\n  searchQuery: queryAnalysis,\n  maxResults: maxResults,\n  searchType: 'intelligent',\n  userContext: userContext,\n  timestamp: new Date().toISOString(),\n  processingVersion: '2.0',\n  debug: {\n    originalInput: inputData,\n    processedQuery: queryAnalysis.original,\n    confidence: queryAnalysis.confidence,\n    strategies: queryAnalysis.searchStrategy\n  }\n};\n\nconsole.log('🧠 Intelligent processing complete:', JSON.stringify(result, null, 2));\nconsole.log('=== INTELLIGENT QUERY PROCESSOR END ===');\n\nreturn result;"
+      },
+      "id": "intelligent-processor",
+      "name": "🧠 GPT-4 Query Intelligence",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "url": "https://api.openai.com/v1/chat/completions",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{\n  \"model\": \"gpt-4-turbo-preview\",\n  \"messages\": [\n    {\n      \"role\": \"system\",\n      \"content\": \"You are a fashion search optimization AI. Analyze the user's query and enhance it for better product discovery. Focus on extracting intent, style preferences, and search optimization.\"\n    },\n    {\n      \"role\": \"user\",\n      \"content\": \"Optimize this fashion search query for better results:\\n\\nOriginal Query: {{ $json.searchQuery.original }}\\nDetected Category: {{ $json.searchQuery.category }}\\nColors: {{ $json.searchQuery.colors }}\\nStyle: {{ $json.searchQuery.style }}\\nUser Context: {{ JSON.stringify($json.userContext) }}\\n\\nProvide an optimized search strategy with enhanced keywords, target retailers, and search priorities.\"\n    }\n  ],\n  \"functions\": [\n    {\n      \"name\": \"optimize_fashion_search\",\n      \"description\": \"Optimize a fashion search query for better product discovery\",\n      \"parameters\": {\n        \"type\": \"object\",\n        \"properties\": {\n          \"optimizedQuery\": {\n            \"type\": \"string\",\n            \"description\": \"Enhanced search query with better keywords\"\n          },\n          \"searchKeywords\": {\n            \"type\": \"array\",\n            \"items\": { \"type\": \"string\" },\n            \"description\": \"Additional search keywords\"\n          },\n          \"targetRetailers\": {\n            \"type\": \"array\",\n            \"items\": { \"type\": \"string\" },\n            \"description\": \"Recommended retailers to search\"\n          },\n          \"searchPriority\": {\n            \"type\": \"string\",\n            \"enum\": [\"affiliate\", \"brand\", \"price\", \"style\"],\n            \"description\": \"Primary search focus\"\n          },\n          \"confidence\": {\n            \"type\": \"number\",\n            \"minimum\": 0,\n            \"maximum\": 1,\n            \"description\": \"Confidence in optimization\"\n          },\n          \"alternatives\": {\n            \"type\": \"array\",\n            \"items\": { \"type\": \"string\" },\n            \"description\": \"Alternative search suggestions\"\n          }\n        },\n        \"required\": [\"optimizedQuery\", \"confidence\"]\n      }\n    }\n  ],\n  \"function_call\": { \"name\": \"optimize_fashion_search\" },\n  \"temperature\": 0.3,\n  \"max_tokens\": 800\n}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer {{ $env.OPENAI_API_KEY }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "gpt4-optimizer",
+      "name": "🤖 GPT-4 Search Optimizer",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [680, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "// 🎯 Smart Search Strategy Executor\n// Executes multiple search strategies based on AI optimization\n\nconsole.log('=== SEARCH STRATEGY EXECUTOR START ===');\n\nconst queryData = $input.first().json;\nconst gptResponse = $input.last().json;\n\nlet aiOptimization = {};\ntry {\n  if (gptResponse && gptResponse.choices && gptResponse.choices[0]) {\n    const functionCall = gptResponse.choices[0].message?.function_call;\n    if (functionCall && functionCall.arguments) {\n      aiOptimization = JSON.parse(functionCall.arguments);\n      console.log('✅ GPT-4 optimization received:', aiOptimization);\n    }\n  }\n} catch (error) {\n  console.log('⚠️ GPT-4 optimization failed, using fallback:', error.message);\n  aiOptimization = {\n    optimizedQuery: queryData.searchQuery.expanded,\n    confidence: 0.5,\n    searchPriority: 'affiliate'\n  };\n}\n\n// Combine original analysis with AI optimization\nconst enhancedSearchData = {\n  ...queryData,\n  aiOptimization: aiOptimization,\n  searchStrategies: {\n    affiliate: {\n      enabled: true,\n      priority: 1,\n      query: aiOptimization.optimizedQuery || queryData.searchQuery.expanded,\n      filters: {\n        category: queryData.searchQuery.category,\n        colors: queryData.searchQuery.colors,\n        priceRange: queryData.searchQuery.priceRange,\n        brand: queryData.searchQuery.brand\n      }\n    },\n    web: {\n      enabled: true,\n      priority: 2,\n      query: `${aiOptimization.optimizedQuery || queryData.searchQuery.original} ${(aiOptimization.searchKeywords || []).join(' ')}`,\n      targetSites: aiOptimization.targetRetailers || ['zara.com', 'hm.com', 'uniqlo.com', 'nordstrom.com'],\n      maxResults: Math.floor(queryData.maxResults * 0.6)\n    },\n    database: {\n      enabled: true,\n      priority: 3,\n      query: queryData.searchQuery.expanded,\n      maxResults: Math.floor(queryData.maxResults * 0.4)\n    }\n  },\n  metadata: {\n    processingTime: Date.now() - new Date(queryData.timestamp).getTime(),\n    aiConfidence: aiOptimization.confidence || 0.5,\n    searchVersion: '2.0-intelligent',\n    strategies: Object.keys(enhancedSearchData?.searchStrategies || {})\n  }\n};\n\nconsole.log('🎯 Search strategies prepared:', {\n  strategies: Object.keys(enhancedSearchData.searchStrategies),\n  aiConfidence: enhancedSearchData.metadata.aiConfidence,\n  optimizedQuery: aiOptimization.optimizedQuery\n});\n\nconsole.log('=== SEARCH STRATEGY EXECUTOR END ===');\n\nreturn enhancedSearchData;"
+      },
+      "id": "strategy-executor",
+      "name": "🎯 Search Strategy Executor",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [900, 300]
+    },
+    {
+      "parameters": {
+        "url": "https://api.search.brave.com/res/v1/web/search",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "q",
+              "value": "={{ $json.searchStrategies.web.query }} fashion clothing (site:{{ $json.searchStrategies.web.targetSites[0] }} OR site:{{ $json.searchStrategies.web.targetSites[1] }} OR site:{{ $json.searchStrategies.web.targetSites[2] }})"
+            },
+            {
+              "name": "count",
+              "value": "={{ $json.searchStrategies.web.maxResults || 10 }}"
+            },
+            {
+              "name": "mkt",
+              "value": "en-US"
+            },
+            {
+              "name": "safesearch",
+              "value": "moderate"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Subscription-Token",
+              "value": "BSA_hKhfyaQhOpLsdwitEHGD5pdtpJb"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "enhanced-web-search",
+      "name": "🌐 Enhanced Web Search",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1120, 200]
+    },
+    {
+      "parameters": {
+        "jsCode": "// 🏆 Intelligent Result Processor & Ranker\n// Processes and ranks results using AI intelligence\n\nconsole.log('=== INTELLIGENT RESULT PROCESSOR START ===');\n\nconst searchData = $input.first().json;\nconst webResults = $input.last().json;\n\n// Process web search results\nlet processedWebResults = [];\ntry {\n  if (webResults && webResults.web && webResults.web.results) {\n    processedWebResults = webResults.web.results.map((result, index) => ({\n      id: `web-${Date.now()}-${index}`,\n      title: result.title || 'Untitled',\n      description: result.description || result.snippet || '',\n      url: result.url,\n      source: 'web',\n      image: result.thumbnail || result.image,\n      relevanceScore: calculateWebRelevance(result, searchData),\n      fashionRelevance: calculateFashionRelevance(result, searchData),\n      priceInfo: extractPriceInfo(result.description || result.snippet || ''),\n      brandInfo: extractBrandInfo(result.title, result.url),\n      affiliate: {\n        network: 'direct',\n        commissionRate: 0,\n        trackingUrl: result.url\n      }\n    }));\n  }\n} catch (error) {\n  console.log('❌ Error processing web results:', error.message);\n  processedWebResults = [];\n}\n\n// Add mock affiliate results (in real implementation, these would come from affiliate APIs)\nconst mockAffiliateResults = generateMockAffiliateResults(searchData);\n\n// Combine all results\nconst allResults = [...processedWebResults, ...mockAffiliateResults];\n\n// Apply intelligent ranking\nconst rankedResults = applyIntelligentRanking(allResults, searchData);\n\n// Generate intelligent metadata\nconst metadata = {\n  totalResults: rankedResults.length,\n  webResults: processedWebResults.length,\n  affiliateResults: mockAffiliateResults.length,\n  processingTime: Date.now() - new Date(searchData.timestamp).getTime(),\n  aiConfidence: searchData.metadata?.aiConfidence || 0.5,\n  averageRelevance: calculateAverageRelevance(rankedResults),\n  topBrands: extractTopBrands(rankedResults),\n  priceRange: calculatePriceRange(rankedResults),\n  sources: ['web', 'affiliate'],\n  searchId: `intelligent-${Date.now()}`,\n  searchType: 'intelligent',\n  timestamp: new Date().toISOString(),\n  hasMemory: !!searchData.userContext,\n  strategies: searchData.metadata?.strategies || []\n};\n\n// Generate smart suggestions\nconst suggestions = generateSmartSuggestions(searchData, rankedResults);\n\nconst finalResponse = {\n  success: true,\n  query: {\n    original: searchData.searchQuery.original,\n    searchType: 'text',\n    optimized: searchData.aiOptimization?.optimizedQuery,\n    colors: searchData.searchQuery.colors,\n    category: searchData.searchQuery.category,\n    style: searchData.searchQuery.style,\n    intent: `AI Confidence: ${Math.round((searchData.metadata?.aiConfidence || 0.5) * 100)}%`\n  },\n  results: rankedResults.slice(0, searchData.maxResults),\n  metadata: metadata,\n  userContext: searchData.userContext || {},\n  suggestions: suggestions,\n  debug: {\n    originalQuery: searchData.searchQuery.original,\n    aiOptimization: searchData.aiOptimization,\n    processingSteps: ['query-analysis', 'ai-optimization', 'multi-source-search', 'intelligent-ranking'],\n    performance: {\n      totalTime: metadata.processingTime,\n      averageRelevance: metadata.averageRelevance\n    }\n  }\n};\n\nconsole.log('🏆 Intelligent processing complete:', {\n  totalResults: finalResponse.results.length,\n  averageRelevance: metadata.averageRelevance,\n  topBrands: metadata.topBrands,\n  processingTime: metadata.processingTime\n});\n\n// Helper functions\nfunction calculateWebRelevance(result, searchData) {\n  let score = 0.5;\n  const title = result.title.toLowerCase();\n  const description = (result.description || result.snippet || '').toLowerCase();\n  const query = searchData.searchQuery.original.toLowerCase();\n  \n  // Title relevance\n  if (title.includes(query)) score += 0.3;\n  \n  // Category relevance\n  if (searchData.searchQuery.category !== 'general' && \n      (title.includes(searchData.searchQuery.category) || description.includes(searchData.searchQuery.category))) {\n    score += 0.2;\n  }\n  \n  return Math.min(score, 1.0);\n}\n\nfunction calculateFashionRelevance(result, searchData) {\n  const fashionKeywords = ['fashion', 'style', 'clothing', 'dress', 'shirt', 'shoes', 'accessory'];\n  const content = `${result.title} ${result.description || result.snippet || ''}`.toLowerCase();\n  \n  let relevance = 0;\n  fashionKeywords.forEach(keyword => {\n    if (content.includes(keyword)) relevance += 0.1;\n  });\n  \n  return Math.min(relevance + 0.3, 1.0);\n}\n\nfunction extractPriceInfo(text) {\n  const priceMatch = text.match(/\\$([0-9,]+\\.?[0-9]*)/g);\n  return priceMatch ? priceMatch[0] : null;\n}\n\nfunction extractBrandInfo(title, url) {\n  const commonBrands = ['zara', 'hm', 'h&m', 'uniqlo', 'gap', 'nike', 'adidas'];\n  const content = `${title} ${url}`.toLowerCase();\n  \n  for (const brand of commonBrands) {\n    if (content.includes(brand)) {\n      return brand.charAt(0).toUpperCase() + brand.slice(1);\n    }\n  }\n  \n  return 'Unknown';\n}\n\nfunction generateMockAffiliateResults(searchData) {\n  const category = searchData.searchQuery.category;\n  const colors = searchData.searchQuery.colors;\n  const basePrice = 59.99;\n  \n  return [\n    {\n      id: `affiliate-${Date.now()}-1`,\n      title: `Premium ${category} - ${colors[0] || 'Multi-Color'} Collection`,\n      description: `High-quality ${category} perfect for any occasion. Premium materials and excellent craftsmanship.`,\n      brand: 'StylePro',\n      price: `$${basePrice}`,\n      originalPrice: `$${Math.round(basePrice * 1.3)}`,\n      image: 'https://example.com/affiliate-product-1.jpg',\n      source: 'affiliate',\n      url: `https://example.com/affiliate/product-1?ref=colorsoflife`,\n      relevanceScore: 0.9,\n      fashionRelevance: 0.95,\n      affiliate: {\n        network: 'cj',\n        commissionRate: 8.5,\n        trackingUrl: `https://example.com/affiliate/product-1?ref=colorsoflife&uid=${searchData.userId}`\n      }\n    },\n    {\n      id: `affiliate-${Date.now()}-2`,\n      title: `Everyday ${category} - Comfort & Style`,\n      description: `Comfortable and stylish ${category} for daily wear. Great value and quality.`,\n      brand: 'ComfortWear',\n      price: `$${Math.round(basePrice * 0.7)}`,\n      image: 'https://example.com/affiliate-product-2.jpg',\n      source: 'affiliate',\n      url: `https://example.com/affiliate/product-2?ref=colorsoflife`,\n      relevanceScore: 0.85,\n      fashionRelevance: 0.88,\n      affiliate: {\n        network: 'amazon',\n        commissionRate: 6.0,\n        trackingUrl: `https://amazon.com/affiliate/product-2?tag=colorsoflife`\n      }\n    }\n  ];\n}\n\nfunction applyIntelligentRanking(results, searchData) {\n  return results.sort((a, b) => {\n    // Prioritize affiliate products for revenue\n    if (a.source === 'affiliate' && b.source !== 'affiliate') return -1;\n    if (b.source === 'affiliate' && a.source !== 'affiliate') return 1;\n    \n    // Then by relevance score\n    return (b.relevanceScore || 0) - (a.relevanceScore || 0);\n  });\n}\n\nfunction calculateAverageRelevance(results) {\n  if (results.length === 0) return 0;\n  const totalRelevance = results.reduce((sum, result) => sum + (result.relevanceScore || 0), 0);\n  return Math.round((totalRelevance / results.length) * 100) / 100;\n}\n\nfunction extractTopBrands(results) {\n  const brandCounts = {};\n  results.forEach(result => {\n    if (result.brand && result.brand !== 'Unknown') {\n      brandCounts[result.brand] = (brandCounts[result.brand] || 0) + 1;\n    }\n  });\n  \n  return Object.entries(brandCounts)\n    .sort(([,a], [,b]) => b - a)\n    .slice(0, 5)\n    .map(([brand]) => brand);\n}\n\nfunction calculatePriceRange(results) {\n  const prices = results\n    .map(r => r.price || r.priceInfo)\n    .filter(Boolean)\n    .map(p => parseFloat(p.replace(/[^0-9.]/g, '')))\n    .filter(p => !isNaN(p) && p > 0);\n  \n  if (prices.length === 0) return undefined;\n  \n  return {\n    min: Math.min(...prices),\n    max: Math.max(...prices),\n    average: Math.round((prices.reduce((sum, p) => sum + p, 0) / prices.length) * 100) / 100\n  };\n}\n\nfunction generateSmartSuggestions(searchData, results) {\n  const suggestions = [];\n  \n  // Add color-based suggestions\n  if (searchData.searchQuery.colors.length > 0) {\n    searchData.searchQuery.colors.forEach(color => {\n      suggestions.push(`${color} ${searchData.searchQuery.category || 'fashion'}`);\n    });\n  }\n  \n  // Add style-based suggestions\n  if (searchData.searchQuery.style !== 'general') {\n    suggestions.push(`${searchData.searchQuery.style} ${searchData.searchQuery.category || 'clothing'}`);\n  }\n  \n  // Add AI-generated alternatives\n  if (searchData.aiOptimization?.alternatives) {\n    suggestions.push(...searchData.aiOptimization.alternatives);\n  }\n  \n  // Add trending suggestions\n  suggestions.push('trending fashion 2024', 'sustainable clothing', 'minimalist style');\n  \n  return {\n    tryBroaderTerms: suggestions.slice(0, 4),\n    popularSearches: ['casual dresses', 'summer tops', 'comfortable shoes', 'work outfits'],\n    searchTips: [\n      'Try adding specific colors or styles',\n      'Include occasion or event details',\n      'Specify brand preferences for better results'\n    ]\n  };\n}\n\nconsole.log('=== INTELLIGENT RESULT PROCESSOR END ===');\n\nreturn finalResponse;"
+      },
+      "id": "intelligent-ranker",
+      "name": "🏆 Intelligent Result Ranker",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1340, 300]
+    },
+    {
+      "parameters": {
+        "respondWith": "allIncomingItems",
+        "options": {}
+      },
+      "id": "final-response",
+      "name": "📤 Final Response",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [1560, 300]
+    }
+  ],
+  "connections": {
+    "intelligent-webhook": {
+      "main": [
+        [
+          {
+            "node": "intelligent-processor",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "intelligent-processor": {
+      "main": [
+        [
+          {
+            "node": "gpt4-optimizer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "gpt4-optimizer": {
+      "main": [
+        [
+          {
+            "node": "strategy-executor",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "strategy-executor": {
+      "main": [
+        [
+          {
+            "node": "enhanced-web-search",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "intelligent-ranker",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "enhanced-web-search": {
+      "main": [
+        [
+          {
+            "node": "intelligent-ranker",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "intelligent-ranker": {
+      "main": [
+        [
+          {
+            "node": "final-response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "tags": [
+    {
+      "createdAt": "2024-01-15T10:00:00.000Z",
+      "updatedAt": "2024-01-15T10:00:00.000Z",
+      "id": "intelligent-search",
+      "name": "Intelligent Search"
+    }
+  ],
+  "triggerCount": 0,
+  "updatedAt": "2024-01-15T10:00:00.000Z",
+  "versionId": "intelligent-v1"
+}

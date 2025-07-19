@@ -21,17 +21,7 @@ export function RootNavigator() {
         name="SearchScreen" 
         component={SearchScreen}
         options={{
-          headerShown: true,
-          headerTitle: 'Fashion Search',
-          headerStyle: {
-            backgroundColor: '#FFFFFF',
-          },
-          headerTitleStyle: {
-            color: '#1C1C1E',
-            fontSize: 18,
-            fontWeight: '600',
-          },
-          headerTintColor: '#7928CA',
+          headerShown: false,
         }}
       />
     </Stack.Navigator>

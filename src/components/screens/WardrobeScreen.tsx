@@ -19,6 +19,8 @@ import {
 import { colors } from '../../constants/colors';
 import { fashionItemService, FashionItem, Category } from '../../services/fashionItemService';
 import { supabase } from '../../lib/supabase';
+import { ProductPreviewModal } from '../ui/ProductPreviewModal';
+import { LoadingOverlay } from '../ui/FashionLoader';
 
 const { width } = Dimensions.get('window');
 
@@ -104,6 +106,9 @@ export default function WardrobeScreen() {
   const [favorites, setFavorites] = useState<FashionItem[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [loading, setLoading] = useState(true);
+  const [selectedProduct, setSelectedProduct] = useState<any>(null);
+  const [showProductModal, setShowProductModal] = useState(false);
+  const [loadingModal, setLoadingModal] = useState(false);
 
   useEffect(() => {
     loadItems();
@@ -189,39 +194,56 @@ export default function WardrobeScreen() {
   const handleItemPress = async (item: any) => {
     console.log('Selected wardrobe item:', item.id);
     
-    // Get category name for logging
-    let categoryName = 'unknown';
-    if (item.is_demo) {
-      categoryName = item.category;
-    } else if (item.category_id && categories.length > 0) {
-      const category = categories.find(cat => cat.id === item.category_id);
-      categoryName = category?.name || 'unknown';
-    } else if (item.category) {
-      categoryName = item.category;
-    }
+    setLoadingModal(true);
     
-    // Log the selection details
-    console.log('Wardrobe item details:', {
+    // Convert wardrobe item to the format expected by ProductPreviewModal
+    const modalProduct = {
       id: item.id,
-      name: item.name,
-      category: categoryName,
-      brand: item.brand || 'Unknown Brand',
-      price: item.price || 'N/A',
-      isDemoItem: !!item.is_demo,
-      isDatabaseItem: !!item.category_id
-    });
+      title: item.name,
+      brand: (item as any).brand || 'Unknown Brand',
+      price: item.price ? `$${item.price}` : 'Price N/A',
+      originalPrice: undefined,
+      image: (item as any).image || (item.images && item.images[0]) || 'https://via.placeholder.com/300x400',
+      description: item.description || `${item.name} from your wardrobe`,
+      url: undefined,
+      source: 'wardrobe' as const,
+      discount: undefined,
+    };
+    
+    setSelectedProduct(modalProduct);
+    
+    // Add a small delay for better UX - simulating data preparation
+    await new Promise(resolve => setTimeout(resolve, 600));
+    
+    setLoadingModal(false);
+    setShowProductModal(true);
+  };
 
-    // Add to wardrobe collection for easy access during try-on
-    if (item.id) {
-      const success = await fashionItemService.addToWardrobe(item.id, `Selected for try-on - ${categoryName}`);
-      if (success) {
-        console.log('✅ Item added to wardrobe successfully');
-        if (!item.is_demo) {
-          await loadItems(); // Refresh the list for database items
-        }
-      } else {
-        console.log('❌ Failed to add item to wardrobe');
-      }
+  const handleItemSave = async (item: any) => {
+    try {
+      // Toggle favorite status
+      console.log('Toggling favorite for:', item.id);
+      // You can implement favorite toggle logic here
+    } catch (error) {
+      console.error('Failed to toggle favorite:', error);
+    }
+  };
+
+  const handleItemTryOn = async (item: any) => {
+    try {
+      console.log('Starting try-on for:', item.id);
+      // Implement try-on logic similar to SearchScreen
+    } catch (error) {
+      console.error('Failed to start try-on:', error);
+    }
+  };
+
+  const handleAddToWardrobe = async (item: any) => {
+    try {
+      console.log('Item already in wardrobe:', item.id);
+      // This item is already in wardrobe, maybe show a message
+    } catch (error) {
+      console.error('Error:', error);
     }
   };
 
@@ -352,6 +374,30 @@ export default function WardrobeScreen() {
         {/* Bottom safe area padding to prevent content from being blocked by tab navigation */}
         <View style={{ height: Math.max(insets.bottom, 16) + 80 }} />
       </ScrollView>
+
+      {/* Product Preview Modal */}
+      {selectedProduct && (
+        <ProductPreviewModal
+          visible={showProductModal}
+          onClose={() => {
+            setShowProductModal(false);
+            setSelectedProduct(null);
+          }}
+          product={selectedProduct}
+          isSaved={favorites.some(fav => fav.id === selectedProduct.id)}
+          onSave={() => handleItemSave(selectedProduct)}
+          onTryOn={() => handleItemTryOn(selectedProduct)}
+          onAddToWardrobe={() => handleAddToWardrobe(selectedProduct)}
+          onShare={() => console.log('Share:', selectedProduct.id)}
+        />
+      )}
+
+      {/* Fashion Loading Overlay */}
+      <LoadingOverlay 
+        visible={loadingModal} 
+        message="Loading from wardrobe..." 
+        size={44}
+      />
     </SafeAreaView>
   );
 }

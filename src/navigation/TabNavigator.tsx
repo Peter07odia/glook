@@ -25,7 +25,6 @@ const Tab = createBottomTabNavigator<RootTabParamList>();
 
 // Animated Try On Icon Component
 const AnimatedTryOnIcon = ({ color, size, focused }: { color: string; size: number; focused: boolean }) => {
-  const scaleAnim = useRef(new Animated.Value(1)).current;
   const pulseAnim = useRef(new Animated.Value(1)).current;
 
   useEffect(() => {
@@ -54,43 +53,17 @@ const AnimatedTryOnIcon = ({ color, size, focused }: { color: string; size: numb
     }
   }, [focused, pulseAnim]);
 
-  const handleTryOnPress = () => {
-    // Animate press feedback
-    Animated.sequence([
-      Animated.timing(scaleAnim, {
-        toValue: 0.9,
-        duration: 100,
-        useNativeDriver: true,
-      }),
-      Animated.timing(scaleAnim, {
-        toValue: 1.1,
-        duration: 200,
-        useNativeDriver: true,
-      }),
-      Animated.timing(scaleAnim, {
-        toValue: 1,
-        duration: 100,
-        useNativeDriver: true,
-      }),
-    ]).start();
-
-    // TODO: Implement try-on processing logic here
-    console.log('Try On activated from tab!');
-  };
-
   return (
-    <TouchableOpacity onPress={handleTryOnPress} activeOpacity={0.8}>
-      <Animated.View style={{ 
-        transform: [
-          { scale: focused ? pulseAnim : scaleAnim }
-        ] 
-      }}>
-        <Shirt 
-          color={focused ? '#7928CA' : color} 
-          size={focused ? 28 : size}
-        />
-      </Animated.View>
-    </TouchableOpacity>
+    <Animated.View style={{ 
+      transform: [
+        { scale: focused ? pulseAnim : 1 }
+      ] 
+    }}>
+      <Shirt 
+        color={focused ? '#7928CA' : color} 
+        size={focused ? 28 : size}
+      />
+    </Animated.View>
   );
 };
 
@@ -164,8 +137,8 @@ export function TabNavigator() {
               size={focused ? 26 : 24}
             />
           ),
-          headerTitle: 'AI Chat Stylist',
-          tabBarLabel: 'AI Chat',
+          headerShown: false,
+          tabBarLabel: 'Chat',
         }}
       />
       <Tab.Screen

@@ -159,13 +159,15 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
   // State management
   const [wardrobeItems, setWardrobeItems] = useState([]);
   const [isLeftSidebarCollapsed, setIsLeftSidebarCollapsed] = useState(true);
-  const [isRightSidebarCollapsed, setIsRightSidebarCollapsed] = useState(false); // Open by default to show default models
+  const [isRightSidebarCollapsed, setIsRightSidebarCollapsed] = useState(true); // Closed by default to show try-on screen
   const [selectedCategory, setSelectedCategory] = useState('all');
   const [currentOutfit, setCurrentOutfit] = useState(initialOutfitState);
   const [avatarSettings, setAvatarSettings] = useState({
     selectedId: 'default-average', // ID of selected model or avatar - default to average model
     selectedType: 'default' // 'default' for model options, 'user' for user avatars
   });
+  const [defaultModelId, setDefaultModelId] = useState('default-average'); // Store user's preferred default model
+  const [defaultAvatarType, setDefaultAvatarType] = useState<'default' | 'user'>('default'); // Track whether default is a model or user avatar
   const [hoveredItem, setHoveredItem] = useState<string | null>(null);
   const [showAvatarPrompt, setShowAvatarPrompt] = useState(false);
   const [showPhotoUpload, setShowPhotoUpload] = useState(false);
@@ -191,6 +193,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
   const [capturedImage, setCapturedImage] = useState<string | null>(null);
   const [avatarProcessingProgress, setAvatarProcessingProgress] = useState(0);
   const [userAvatars, setUserAvatars] = useState<any[]>([]); // Store user's created avatars
+  const [imageLoadingStates, setImageLoadingStates] = useState<{[key: string]: boolean}>({}); // Track image loading states
 
   // Categories for filtering
   const categories = [
@@ -259,7 +262,9 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
     
     setCurrentOutfit(prev => ({
       ...prev,
-      [item.category]: item
+      [item.category]: item.category === 'accessories' 
+        ? [...(prev.accessories || []), item]
+        : item
     }));
     setShowOutfitFloatingCard(true);
     
@@ -270,14 +275,14 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
   const handleRemoveItem = (category: string) => {
     setCurrentOutfit(prev => ({
       ...prev,
-      [category]: null
+      [category]: category === 'accessories' ? [] : null
     }));
     
     // Hide floating card if no items left
     const remainingItems = Object.values({
       ...currentOutfit,
-      [category]: null
-    }).filter(Boolean);
+      [category]: category === 'accessories' ? [] : null
+    }).filter(item => Array.isArray(item) ? item.length > 0 : item !== null);
     if (remainingItems.length === 0) {
       setShowOutfitFloatingCard(false);
     }
@@ -764,13 +769,21 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
                     onPress={() => handleTryOnItem(item)}
                   >
                     <View style={styles.wardrobeItemImageContainer}>
+                      {imageLoadingStates[`wardrobe-${item.id}`] && (
+                        <View style={styles.imageLoadingOverlay}>
+                          <ActivityIndicator size="small" color={colors.primary} />
+                        </View>
+                      )}
                       <Image 
                         source={
                           typeof item.image === 'string' 
                             ? { uri: item.image }
                             : item.image
                         } 
-                        style={styles.wardrobeItemImage} 
+                        style={styles.wardrobeItemImage}
+                        onLoadStart={() => setImageLoadingStates(prev => ({ ...prev, [`wardrobe-${item.id}`]: true }))}
+                        onLoad={() => setImageLoadingStates(prev => ({ ...prev, [`wardrobe-${item.id}`]: false }))}
+                        onError={() => setImageLoadingStates(prev => ({ ...prev, [`wardrobe-${item.id}`]: false }))}
                       />
                       {item.isFavorite && (
                         <Heart style={styles.favoriteIcon} size={16} color="#FF3040" fill="#FF3040" />
@@ -852,7 +865,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
           {isRightSidebarCollapsed && (
             <View style={styles.selectedItemsContainer}>
               {Object.entries(currentOutfit).map(([category, item], index) => (
-                item && (
+                (Array.isArray(item) ? item.length > 0 : item !== null) && (
                   <View 
                     key={category} 
                     style={[
@@ -867,9 +880,9 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
                   >
                     <Image 
                       source={
-                        typeof item.image === 'string' 
-                          ? { uri: item.image }
-                          : item.image
+                        Array.isArray(item) 
+                          ? (typeof item[0]?.image === 'string' ? { uri: item[0].image } : item[0]?.image)
+                          : (typeof item.image === 'string' ? { uri: item.image } : item.image)
                       } 
                       style={styles.squareItemImage} 
                     />
@@ -920,7 +933,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
               
               {/* Avatar Selection */}
               <View style={styles.controlSection}>
-                <Text style={styles.controlSectionTitle}>Avatar</Text>
+                <Text style={styles.controlSectionTitle}>Personal Avatar</Text>
                 <ScrollView 
                   horizontal 
                   showsHorizontalScrollIndicator={false}
@@ -974,12 +987,34 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
                       <Image 
                         source={{ uri: avatar.avatar_url || avatar.original_image_url }}
                         style={styles.avatarOptionImage}
-                        resizeMode="cover"
+                        resizeMode="contain"
                       />
                       {avatarSettings.selectedType === 'user' && avatarSettings.selectedId === avatar.id && (
                         <View style={styles.primaryAvatarBadge}>
                           <Text style={styles.primaryAvatarBadgeText}>Selected</Text>
                         </View>
+                      )}
+                      {defaultAvatarType === 'user' && defaultModelId === avatar.id && (
+                        <TouchableOpacity 
+                          style={styles.defaultStarBadge}
+                          onPress={() => {
+                            console.log('Default personal avatar:', avatar.id);
+                          }}
+                        >
+                          <Star size={12} color="#FFD700" fill="#FFD700" />
+                        </TouchableOpacity>
+                      )}
+                      {!(defaultAvatarType === 'user' && defaultModelId === avatar.id) && (
+                        <TouchableOpacity 
+                          style={styles.setDefaultButton}
+                          onPress={() => {
+                            setDefaultModelId(avatar.id);
+                            setDefaultAvatarType('user');
+                            console.log('Set as default personal avatar:', avatar.id);
+                          }}
+                        >
+                          <Star size={12} color="#ccc" />
+                        </TouchableOpacity>
                       )}
                     </TouchableOpacity>
                   ))}
@@ -1007,7 +1042,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
 
               {/* Models Controls */}
               <View style={styles.controlSection}>
-                <Text style={styles.controlSectionTitle}>Default Models ({modelOptions.length})</Text>
+                <Text style={styles.controlSectionTitle}>Models</Text>
                 <ScrollView 
                   horizontal 
                   showsHorizontalScrollIndicator={false}
@@ -1027,11 +1062,47 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
                         styles.modelImageContainer,
                         avatarSettings.selectedType === 'default' && avatarSettings.selectedId === model.id && styles.selectedModelImageContainer
                       ]}>
+                        {imageLoadingStates[`model-${model.id}`] && (
+                          <View style={styles.imageLoadingOverlay}>
+                            <ActivityIndicator size="small" color={colors.primary} />
+                          </View>
+                        )}
                         <Image 
                           source={model.image} 
                           style={styles.modelImage}
-                          resizeMode="cover"
+                          resizeMode="contain"
+                          onLoadStart={() => setImageLoadingStates(prev => ({ ...prev, [`model-${model.id}`]: true }))}
+                          onLoad={() => setImageLoadingStates(prev => ({ ...prev, [`model-${model.id}`]: false }))}
+                          onError={() => setImageLoadingStates(prev => ({ ...prev, [`model-${model.id}`]: false }))}
                         />
+                        {avatarSettings.selectedType === 'default' && avatarSettings.selectedId === model.id && (
+                          <View style={styles.modelSelectionBadge}>
+                            <Text style={styles.modelSelectionBadgeText}>Selected</Text>
+                          </View>
+                        )}
+                        {defaultAvatarType === 'default' && defaultModelId === model.id && (
+                          <TouchableOpacity 
+                            style={styles.defaultStarBadge}
+                            onPress={() => {
+                              // Toggle default - if already default, don't remove (always have a default)
+                              console.log('Default model:', model.name);
+                            }}
+                          >
+                            <Star size={12} color="#FFD700" fill="#FFD700" />
+                          </TouchableOpacity>
+                        )}
+                        {!(defaultAvatarType === 'default' && defaultModelId === model.id) && (
+                          <TouchableOpacity 
+                            style={styles.setDefaultButton}
+                            onPress={() => {
+                              setDefaultModelId(model.id);
+                              setDefaultAvatarType('default');
+                              console.log('Set as default:', model.name);
+                            }}
+                          >
+                            <Star size={12} color="#ccc" />
+                          </TouchableOpacity>
+                        )}
                       </View>
                     </TouchableOpacity>
                   ))}
@@ -2325,8 +2396,8 @@ const styles = StyleSheet.create({
 
   // Avatar Option Styles
   avatarOptionContainer: {
-    width: 80,
-    height: 80,
+    width: 120,
+    height: 140,
     borderRadius: 12,
     borderWidth: 2,
     borderColor: colors.border.light,
@@ -2341,6 +2412,7 @@ const styles = StyleSheet.create({
   avatarOptionImage: {
     width: '100%',
     height: '100%',
+    resizeMode: 'contain',
   },
   
   addAvatarBox: {
@@ -2384,8 +2456,8 @@ const styles = StyleSheet.create({
 
   // Pose Option Styles
   poseOptionContainer: {
-    width: 80,
-    height: 80,
+    width: 120,
+    height: 140,
     borderRadius: 12,
     borderWidth: 2,
     borderColor: colors.border.light,
@@ -2424,8 +2496,8 @@ const styles = StyleSheet.create({
 
   // Background Option Styles
   backgroundOptionContainer: {
-    width: 80,
-    height: 80,
+    width: 120,
+    height: 140,
     borderRadius: 12,
     borderWidth: 2,
     borderColor: colors.border.light,
@@ -2465,8 +2537,8 @@ const styles = StyleSheet.create({
 
   // Model Option Styles
   modelOptionContainer: {
-    width: 80,
-    height: 80,
+    width: 120,
+    height: 140,
     borderRadius: 12,
     borderWidth: 2,
     borderColor: colors.border.light,
@@ -2481,7 +2553,7 @@ const styles = StyleSheet.create({
   
   modelImageContainer: {
     width: '100%',
-    height: 60,
+    height: '100%',
     overflow: 'hidden',
   },
   
@@ -2492,15 +2564,15 @@ const styles = StyleSheet.create({
   modelImage: {
     width: '100%',
     height: '100%',
+    resizeMode: 'contain',
   },
   
   modelOptionText: {
-    fontSize: 10,
+    fontSize: 11,
     fontWeight: '500',
     color: colors.text.secondary,
     textAlign: 'center',
-    paddingVertical: 4,
-    backgroundColor: '#fff',
+    paddingVertical: 6,
     width: '100%',
   },
   
@@ -2567,5 +2639,55 @@ const styles = StyleSheet.create({
     fontSize: 10,
     fontWeight: '600',
     color: colors.primary,
+  },
+
+  // Model Selection Badge
+  modelSelectionBadge: {
+    position: 'absolute',
+    top: 4,
+    right: 4,
+    backgroundColor: colors.primary,
+    borderRadius: 6,
+    paddingVertical: 2,
+    paddingHorizontal: 6,
+  },
+
+  modelSelectionBadgeText: {
+    fontSize: 8,
+    color: '#fff',
+    fontWeight: '600',
+    textAlign: 'center',
+  },
+
+  // Default Model Star Badges
+  defaultStarBadge: {
+    position: 'absolute',
+    top: 4,
+    left: 4,
+    backgroundColor: 'rgba(255, 255, 255, 0.9)',
+    borderRadius: 10,
+    padding: 3,
+  },
+
+  setDefaultButton: {
+    position: 'absolute',
+    top: 4,
+    left: 4,
+    backgroundColor: 'rgba(255, 255, 255, 0.7)',
+    borderRadius: 10,
+    padding: 3,
+  },
+
+  // Image Loading Overlay
+  imageLoadingOverlay: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: 'rgba(255, 255, 255, 0.8)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    zIndex: 1,
   },
 });

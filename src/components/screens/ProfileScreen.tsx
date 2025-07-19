@@ -34,6 +34,7 @@ import { colors } from '../../constants/colors';
 import { ImagePlaceholder } from '../ui/ImagePlaceholder';
 import { useAuth } from '../../contexts/AuthContext';
 import { virtualTryOnService, TryOnResult } from '../../services/virtualTryOnService';
+import { TryOnResultModal } from '../ui/TryOnResultModal';
 
 const { width: screenWidth } = Dimensions.get('window');
 const itemWidth = (screenWidth - 48) / 3; // 3 columns with padding
@@ -51,6 +52,8 @@ export default function ProfileScreen() {
   const [profileDescription, setProfileDescription] = useState('Fashion enthusiast & style explorer');
   const [tryOnResults, setTryOnResults] = useState<TryOnResult[]>([]);
   const [loadingTryOns, setLoadingTryOns] = useState(false);
+  const [selectedTryOnResult, setSelectedTryOnResult] = useState<TryOnResult | null>(null);
+  const [showTryOnModal, setShowTryOnModal] = useState(false);
   
   // Get authentication state
   const { user: authUser, isAuthenticated, signIn, signOut } = useAuth();
@@ -105,7 +108,7 @@ export default function ProfileScreen() {
       'Edit Profile',
       'Choose what to edit:',
       [
-        { text: 'Cancel', style: 'cancel' },
+        { text: 'Cancel', style: 'cancel' as const },
         { 
           text: 'Profile Picture', 
           onPress: () => handleEditProfilePicture()
@@ -127,10 +130,10 @@ export default function ProfileScreen() {
       'Profile Picture',
       'Choose an option:',
       [
-        { text: 'Cancel', style: 'cancel' },
+        { text: 'Cancel', style: 'cancel' as const },
         { text: 'Take Photo', onPress: () => console.log('Take Photo') },
         { text: 'Choose from Library', onPress: () => console.log('Choose from Library') },
-        { text: 'Remove Photo', style: 'destructive', onPress: () => console.log('Remove Photo') }
+        { text: 'Remove Photo', style: 'destructive' as const, onPress: () => console.log('Remove Photo') }
       ]
     );
   };
@@ -140,7 +143,7 @@ export default function ProfileScreen() {
       'Edit Name',
       'Enter your display name:',
       [
-        { text: 'Cancel', style: 'cancel' },
+        { text: 'Cancel', style: 'cancel' as const },
         { 
           text: 'Save', 
           onPress: (name) => {
@@ -149,7 +152,7 @@ export default function ProfileScreen() {
                 'Edit Handle',
                 'Enter your handle (without @):',
                 [
-                  { text: 'Cancel', style: 'cancel' },
+                  { text: 'Cancel', style: 'cancel' as const },
                   { 
                     text: 'Save', 
                     onPress: (handle) => {
@@ -175,7 +178,7 @@ export default function ProfileScreen() {
       'Edit Description',
       'Enter your bio:',
       [
-        { text: 'Cancel', style: 'cancel' },
+        { text: 'Cancel', style: 'cancel' as const },
         { 
           text: 'Save', 
           onPress: (description) => {
@@ -193,23 +196,15 @@ export default function ProfileScreen() {
   };
 
   const handleSettings = () => {
-    const options = [
-      'Cancel',
-      ...(isAuthenticated ? ['Sign Out'] : ['Sign In']),
-      'Privacy Policy',
-      'Terms of Service',
-      'Help & Support'
-    ];
-
     Alert.alert(
       'Settings',
       'Choose an option:',
       [
-        { text: 'Cancel', style: 'cancel' },
+        { text: 'Cancel', style: 'cancel' as const },
         ...(isAuthenticated ? [
           { 
             text: 'Sign Out', 
-            style: 'destructive',
+            style: 'destructive' as const,
             onPress: handleSignOut
           }
         ] : [
@@ -242,7 +237,7 @@ export default function ProfileScreen() {
         'Sign In',
         'Enter your email:',
         [
-          { text: 'Cancel', style: 'cancel' },
+          { text: 'Cancel', style: 'cancel' as const },
           { 
             text: 'Sign In', 
             onPress: async (email) => {
@@ -251,7 +246,7 @@ export default function ProfileScreen() {
                   'Password',
                   'Enter your password:',
                   [
-                    { text: 'Cancel', style: 'cancel' },
+                    { text: 'Cancel', style: 'cancel' as const },
                     { 
                       text: 'Sign In', 
                       onPress: async (password) => {
@@ -281,10 +276,10 @@ export default function ProfileScreen() {
       'Sign Out',
       'Are you sure you want to sign out?',
       [
-        { text: 'Cancel', style: 'cancel' },
+        { text: 'Cancel', style: 'cancel' as const },
         { 
           text: 'Sign Out', 
-          style: 'destructive',
+          style: 'destructive' as const,
           onPress: async () => {
             const result = await signOut();
             if (result.error) {
@@ -341,7 +336,7 @@ export default function ProfileScreen() {
           styles.statusIndicator, 
           { backgroundColor: item.processing_status === 'completed' ? '#4CAF50' : '#FF9800' }
         ]}>
-          <AppText variant="tiny" style={styles.statusText}>
+          <AppText variant="small" style={styles.statusText}>
             {item.processing_status === 'completed' ? '✓' : '•'}
           </AppText>
         </View>
@@ -354,26 +349,43 @@ export default function ProfileScreen() {
         )}
       </View>
       
-      <AppText variant="tiny" style={styles.tryOnDate} numberOfLines={1}>
+      <AppText variant="small" style={styles.tryOnDate} numberOfLines={1}>
         {new Date(item.created_at).toLocaleDateString()}
       </AppText>
     </TouchableOpacity>
   );
 
   const handleTryOnItemPress = (item: TryOnResult) => {
-    Alert.alert(
-      'Try-On Result',
-      'What would you like to do?',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'View Full Size', onPress: () => console.log('View:', item.id) },
-        { text: 'Share', onPress: () => console.log('Share:', item.id) },
-        { text: 'Save to Device', onPress: () => console.log('Save:', item.id) },
-        ...(item.result_video_url ? [
-          { text: 'View Video', onPress: () => console.log('Video:', item.id) }
-        ] : [])
-      ]
-    );
+    setSelectedTryOnResult(item);
+    setShowTryOnModal(true);
+  };
+
+  const handleCloseTryOnModal = () => {
+    setShowTryOnModal(false);
+    setSelectedTryOnResult(null);
+  };
+
+
+  const handleSaveTryOnResult = async () => {
+    if (!selectedTryOnResult) return;
+    
+    try {
+      // Here you would call a service to save the try-on result to favorites
+      console.log('Saving try-on result to favorites:', selectedTryOnResult.id);
+      // await virtualTryOnService.saveTryOnResultToFavorites(selectedTryOnResult.id);
+      Alert.alert('Success', 'Try-on result saved to favorites!');
+    } catch (error) {
+      console.error('Error saving result:', error);
+      Alert.alert('Error', 'Failed to save result. Please try again.');
+    }
+  };
+
+  const handleShopTheLook = () => {
+    if (!selectedTryOnResult) return;
+    
+    // Here you would navigate to the shop screen with the items from this try-on
+    console.log('Shopping the look for try-on result:', selectedTryOnResult.id);
+    Alert.alert('Shop the Look', 'This would open the shop with similar items!');
   };
 
   const renderTabButton = (tab: TabType, label: string, icon: React.ReactNode) => (
@@ -390,7 +402,7 @@ export default function ProfileScreen() {
           variant="small" 
           style={[
             styles.tabLabel,
-            activeTab === tab && styles.activeTabLabel
+            activeTab === tab ? styles.activeTabLabel : undefined
           ]}
         >
           {label}
@@ -403,7 +415,7 @@ export default function ProfileScreen() {
     <SafeAreaView style={styles.container}>
       {/* Top Header with Name and Icons - Fixed at top */}
       <View style={styles.topHeader}>
-        <AppText variant="heading" style={styles.accountName}>
+        <AppText variant="large" style={styles.accountName}>
           {user.name}
         </AppText>
         <View style={styles.topIcons}>
@@ -526,17 +538,17 @@ export default function ProfileScreen() {
               <AppText style={styles.loadingText}>Loading your try-ons...</AppText>
             </View>
           ) : (
-            <FlatList
-              data={activeTab === 'tryOn' ? tryOnResults : contentData[activeTab]}
-              renderItem={activeTab === 'tryOn' ? renderTryOnItem : renderContentItem}
-              numColumns={3}
-              scrollEnabled={false}
-              contentContainerStyle={styles.gridContainer}
-              columnWrapperStyle={styles.gridRow}
-              ItemSeparatorComponent={() => <View style={styles.gridSeparator} />}
-              showsVerticalScrollIndicator={false}
-              ListEmptyComponent={
-                activeTab === 'tryOn' ? (
+            activeTab === 'tryOn' ? (
+              <FlatList
+                data={tryOnResults}
+                renderItem={renderTryOnItem}
+                numColumns={3}
+                scrollEnabled={false}
+                contentContainerStyle={styles.gridContainer}
+                columnWrapperStyle={styles.gridRow}
+                ItemSeparatorComponent={() => <View style={styles.gridSeparator} />}
+                showsVerticalScrollIndicator={false}
+                ListEmptyComponent={
                   <View style={styles.emptyContainer}>
                     <Shirt size={48} color={colors.text.secondary} />
                     <AppText style={styles.emptyText}>No try-on results yet</AppText>
@@ -544,15 +556,36 @@ export default function ProfileScreen() {
                       Start trying on clothes to see your results here!
                     </AppText>
                   </View>
-                ) : null
-              }
-            />
+                }
+              />
+            ) : (
+              <FlatList
+                data={contentData[activeTab]}
+                renderItem={renderContentItem}
+                numColumns={3}
+                scrollEnabled={false}
+                contentContainerStyle={styles.gridContainer}
+                columnWrapperStyle={styles.gridRow}
+                ItemSeparatorComponent={() => <View style={styles.gridSeparator} />}
+                showsVerticalScrollIndicator={false}
+                ListEmptyComponent={null}
+              />
+            )
           )}
         </View>
 
         {/* Bottom padding */}
         <View style={styles.bottomPadding} />
       </ScrollView>
+
+      {/* Try-On Result Modal */}
+      <TryOnResultModal
+        visible={showTryOnModal}
+        onClose={handleCloseTryOnModal}
+        tryOnResult={selectedTryOnResult}
+        onSave={handleSaveTryOnResult}
+        onShopLook={handleShopTheLook}
+      />
     </SafeAreaView>
   );
 }

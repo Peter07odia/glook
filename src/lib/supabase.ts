@@ -110,22 +110,39 @@ export const supabase = createClient<Database>(supabaseUrl, supabaseAnonKey, {
             console.log(`🔗 Making request to: ${url.replace(supabaseAnonKey, '***')} (attempt ${retryCount + 1})`);
           }
 
+          // Determine request type for proper header handling
+          const isStorageRequest = url.includes('/storage/v1/');
+          const isDatabaseRequest = url.includes('/rest/v1/');
+          
+          // Build headers with proper precedence
+          const finalHeaders = {
+            // CRITICAL: Always include the API key first
+            'apikey': supabaseAnonKey,
+            // Add our custom headers BEFORE options.headers so they can be overridden
+            'Cache-Control': 'no-cache',
+            'Accept': 'application/json',
+            ...(isIOSSimulator && {
+              'X-Client-Info': 'supabase-js/ios-simulator',
+              'Connection': 'keep-alive',
+            }),
+            // IMPORTANT: Preserve Supabase.js headers (includes Content-Type, Authorization)
+            ...options.headers,
+          };
+
+          // Debug logging for development
+          if (__DEV__) {
+            console.log(`📋 Request headers for ${isStorageRequest ? 'STORAGE' : isDatabaseRequest ? 'DATABASE' : 'OTHER'}:`, {
+              'Content-Type': finalHeaders['Content-Type'],
+              'Authorization': finalHeaders['Authorization'] ? 'Bearer ***' : 'MISSING',
+              'apikey': finalHeaders['apikey'] ? '***' : 'MISSING',
+              url: url.replace(supabaseAnonKey, '***')
+            });
+          }
+
           const response = await fetch(url, {
             ...options,
             signal: controller.signal,
-            headers: {
-              // CRITICAL: Always include the API key first
-              'apikey': supabaseAnonKey,
-              // Then preserve any existing headers (includes Authorization)
-              ...options.headers,
-              // Then add our custom headers (but don't override apikey or authorization)
-              'Cache-Control': 'no-cache',
-              'Accept': 'application/json',
-              ...(isIOSSimulator && {
-                'X-Client-Info': 'supabase-js/ios-simulator',
-                'Connection': 'keep-alive',
-              }),
-            },
+            headers: finalHeaders,
           });
           
           clearTimeout(timeoutId);

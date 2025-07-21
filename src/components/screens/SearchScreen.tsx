@@ -15,7 +15,7 @@ import { Heading, AppText } from '../ui/Typography';
 import { ImageSearchModal } from '../ui/ImageSearchModal';
 import { VisualResultCard } from '../ui/VisualResultCard';
 import { SearchFilters } from '../ui/SearchFilters';
-import { ProductPreviewModal } from '../ui/ProductPreviewModal';
+import ProductPreviewModal from '../ui/ProductPreviewModal';
 import { SkeletonGrid, SkeletonSearchSuggestions } from '../ui/SkeletonLoader';
 import { SearchEmptyState, NoResultsEmptyState } from '../ui/EmptyStates';
 import { GroupedSearchResults } from '../ui/SearchResultGroup';
@@ -24,11 +24,19 @@ import ProgressiveSkeletonGrid from '../ui/ProgressiveSkeletonGrid';
 import { LoadingMessages } from '../ui/LoadingMessages';
 import { LoadingOverlay, FashionLoader } from '../ui/FashionLoader';
 import { colors } from '../../constants/colors';
-import { basicFashionSearch, FashionSearchResult } from '../../services/basicFashionSearch';
+import { basicFashionSearch, fashionSearch, FashionSearchResult } from '../../services/basicFashionSearch';
+import { SearchProviderType } from '../../services/searchProviders';
 import { savedItemsService } from '../../services/savedItemsService';
 import { virtualTryOnService } from '../../services/virtualTryOnService';
+import { fashionItemService } from '../../services/fashionItemService';
+import { wardrobeService } from '../../services/wardrobeService';
+import { searchItemToWardrobeService } from '../../services/searchItemToWardrobeService';
+import { productEnrichmentService } from '../../services/productEnrichmentService';
 import { useUserStore } from '../../lib/store/userStore';
+import { useAuth } from '../../contexts/AuthContext';
 import { useNavigation } from '@react-navigation/native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useFocusEffect } from '@react-navigation/native';
 
 
 // Use the FashionSearchResult interface from the service
@@ -43,7 +51,7 @@ export default function SearchScreen() {
   const [searchMetadata, setSearchMetadata] = useState<any>(null);
   const [showImageModal, setShowImageModal] = useState(false);
   const [searchMode, setSearchMode] = useState<'text' | 'image'>('text');
-  const [braveSearchType] = useState<'image'>('image');
+  const [braveSearchType] = useState<'web'>('web');
   const [searchSuggestions, setSearchSuggestions] = useState<string[]>([]);
   const [showSuggestions, setShowSuggestions] = useState(false);
   const [savedItemIds, setSavedItemIds] = useState<Set<string>>(new Set());
@@ -59,9 +67,15 @@ export default function SearchScreen() {
   const [groupBy, setGroupBy] = useState<'brand' | 'price' | 'category' | 'none'>('none');
   const [searchType] = useState<'intelligent'>('intelligent');
   const [lastSearchType, setLastSearchType] = useState<'smart' | 'internet'>('smart');
+  const [selectedProvider, setSelectedProvider] = useState<SearchProviderType>('brave');
+  const [showProviderSelector, setShowProviderSelector] = useState(false);
   const [selectedProduct, setSelectedProduct] = useState<SearchResult | null>(null);
   const [showProductModal, setShowProductModal] = useState(false);
   const [loadingModal, setLoadingModal] = useState(false);
+  const [wardrobeItemIds, setWardrobeItemIds] = useState<Set<string>>(new Set());
+  const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
+  const [autoEnrichmentQueue, setAutoEnrichmentQueue] = useState<Set<string>>(new Set());
+  const [isAutoEnriching, setIsAutoEnriching] = useState(false);
   
   // Enhanced loading states
   const [showLoadingScreen, setShowLoadingScreen] = useState(false);
@@ -71,26 +85,136 @@ export default function SearchScreen() {
   // Debouncing for input
   const searchTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   
-  // Get user from store
-  const { user } = useUserStore();
+  // Get user from store and auth context
+  const { user: userStoreUser } = useUserStore();
+  const { user: authUser, isAuthenticated } = useAuth();
 
-  // Initialize saved items service
+  // Search session persistence
+  const SEARCH_SESSION_KEY = 'search_session_state';
+  
+  const saveSearchSession = async () => {
+    // Don't save if we're currently restoring to prevent loops
+    if (isRestoringRef.current) {
+      console.log('⏭️ Skipping save during restoration');
+      return;
+    }
+    
+    try {
+      const sessionData = {
+        searchQuery,
+        searchResults,
+        searchMetadata,
+        hasSearched,
+        searchMode,
+        selectedProvider,
+        timestamp: Date.now()
+      };
+      await AsyncStorage.setItem(SEARCH_SESSION_KEY, JSON.stringify(sessionData));
+      console.log('💾 Search session saved');
+    } catch (error) {
+      console.error('❌ Failed to save search session:', error);
+    }
+  };
+
+  const restoreSearchSession = async () => {
+    // Prevent multiple restoration attempts
+    if (isRestoringRef.current) {
+      console.log('⏭️ Already restoring, skipping...');
+      return;
+    }
+    
+    try {
+      const sessionData = await AsyncStorage.getItem(SEARCH_SESSION_KEY);
+      if (sessionData) {
+        const parsed = JSON.parse(sessionData);
+        
+        // Only restore if session is less than 1 hour old
+        const oneHour = 60 * 60 * 1000;
+        if (Date.now() - parsed.timestamp < oneHour) {
+          console.log('🔄 Restoring search session');
+          setSearchQuery(parsed.searchQuery || '');
+          setSearchResults(parsed.searchResults || []);
+          setSearchMetadata(parsed.searchMetadata || null);
+          setHasSearched(parsed.hasSearched || false);
+          setSearchMode(parsed.searchMode || 'text');
+          setSelectedProvider(parsed.selectedProvider || 'brave');
+          
+          console.log('✅ Search session restored:', {
+            query: parsed.searchQuery,
+            resultsCount: parsed.searchResults?.length || 0,
+            provider: parsed.selectedProvider
+          });
+        } else {
+          console.log('⏰ Search session expired, clearing...');
+          await AsyncStorage.removeItem(SEARCH_SESSION_KEY);
+        }
+      }
+    } catch (error) {
+      console.error('❌ Failed to restore search session:', error);
+    }
+  };
+
+  const clearSearchSession = async () => {
+    try {
+      await AsyncStorage.removeItem(SEARCH_SESSION_KEY);
+      console.log('🗑️ Search session cleared');
+    } catch (error) {
+      console.error('❌ Failed to clear search session:', error);
+    }
+  };
+
+  // Initialize saved items and wardrobe services
   React.useEffect(() => {
-    const initializeSavedItems = async () => {
+    const initializeServices = async () => {
       try {
+        // Initialize saved items service
         await savedItemsService.initialize();
         const savedItems = await savedItemsService.getSavedItems();
         setSavedItemIds(new Set(savedItems.map(item => item.id)));
         console.log('✅ Saved items initialized successfully');
+
+        // Initialize wardrobe service
+        await wardrobeService.initialize();
+        const wardrobeItems = await wardrobeService.getWardrobeItems();
+        setWardrobeItemIds(new Set(wardrobeItems.map(item => item.id)));
+        console.log('✅ Wardrobe items initialized successfully');
       } catch (error) {
-        console.error('⚠️ Failed to initialize saved items:', error);
+        console.error('⚠️ Failed to initialize services:', error);
         // Don't show error to user for non-critical functionality
         setSavedItemIds(new Set()); // Initialize empty set
+        setWardrobeItemIds(new Set());
       }
     };
     
-    initializeSavedItems();
+    initializeServices();
   }, []);
+
+  // Add refs to prevent infinite loops
+  const isRestoringRef = useRef(false);
+  const hasRestoredRef = useRef(false);
+
+  // Handle search session persistence
+  useFocusEffect(
+    React.useCallback(() => {
+      // Only restore once per focus and prevent loops
+      if (!hasRestoredRef.current && !isRestoringRef.current) {
+        hasRestoredRef.current = true;
+        isRestoringRef.current = true;
+        restoreSearchSession().finally(() => {
+          isRestoringRef.current = false;
+        });
+      }
+      
+      // When screen loses focus, save session
+      return () => {
+        hasRestoredRef.current = false; // Reset for next focus
+        // Only save if we have meaningful data and not currently restoring
+        if (!isRestoringRef.current && hasSearched && searchResults.length > 0) {
+          saveSearchSession();
+        }
+      };
+    }, []) // Empty dependency array to prevent re-triggering
+  );
 
   // Ensure minimum loading time for better UX
   const ensureMinimumLoadingTime = async () => {
@@ -121,18 +245,39 @@ export default function SearchScreen() {
     setHasSearched(true); // Mark that a search has been performed
     
     try {
-      console.log('🔍 Starting Brave search for:', query, '- Type:', braveSearchType, '- Manual:', isManualSearch);
+      console.log('🔍 Starting search for:', query, '- Type:', braveSearchType, '- Manual:', isManualSearch);
+      
+      // Add strategic delay for better UX (2-3 seconds)
+      console.log('⏳ Adding search delay for better user experience...');
+      await new Promise(resolve => setTimeout(resolve, 2500));
       
       let response;
       
-      // Always use image search
-      response = await basicFashionSearch.searchFashionImages(query);
+      // Use appropriate search method based on search type  
+      if (braveSearchType === 'image') {
+        response = await fashionSearch.searchFashionImages(query, selectedProvider);
+      } else {
+        response = await fashionSearch.searchFashion(query, selectedProvider);
+      }
+      
+      console.log('🔍 Search method used:', braveSearchType === 'image' ? 'searchFashionImages' : 'searchFashion');
       
       console.log('📊 Search response received:', {
         success: response.success,
         resultsCount: response.results.length,
-        message: response.message
+        message: response.message,
+        provider: selectedProvider,
+        searchType: braveSearchType
       });
+      
+      console.log('🔍 First few results preview:', response.results.slice(0, 2).map(item => ({
+        id: item.id,
+        title: item.title,
+        brand: item.brand,
+        price: item.price,
+        image: item.image,
+        hasEnriched: item.enriched
+      })));
       
       if (response.success && response.results.length > 0) {
         // Apply sorting if needed
@@ -166,6 +311,11 @@ export default function SearchScreen() {
           message: response.message,
           searchType: response.searchType 
         });
+
+        // Trigger automatic enrichment after a short delay
+        setTimeout(() => {
+          triggerAutoEnrichment(sortedResults);
+        }, 1000);
       } else {
         setSearchResults([]);
         setSearchMetadata({ 
@@ -198,7 +348,7 @@ export default function SearchScreen() {
       
       // For now, trigger a fashion image search as a placeholder
       // In the future, you could analyze the uploaded image and extract keywords
-      const response = await basicFashionSearch.searchFashionImages('fashion style clothing');
+      const response = await fashionSearch.searchFashionImages('fashion style clothing', selectedProvider);
       
       if (response.success && response.results.length > 0) {
         setSearchResults(response.results);
@@ -226,6 +376,90 @@ export default function SearchScreen() {
       setSearchMetadata(null);
     } finally {
       setIsSearching(false);
+    }
+  };
+
+  // Auto-enrichment function
+  const triggerAutoEnrichment = async (results: SearchResult[]) => {
+    if (isAutoEnriching) return;
+    
+    console.log('🔧 Starting auto-enrichment for', results.length, 'products');
+    setIsAutoEnriching(true);
+    
+    try {
+      // Filter out already enriched products and those without URLs
+      const productsToEnrich = results.filter(product => 
+        !product.enriched && 
+        product.url && 
+        product.source === 'web' &&
+        !autoEnrichmentQueue.has(product.id)
+      );
+
+      if (productsToEnrich.length === 0) {
+        console.log('ℹ️ No products need enrichment');
+        return;
+      }
+
+      console.log(`🚀 Auto-enriching ${productsToEnrich.length} products...`);
+      
+      // Add to queue to prevent duplicate processing
+      const newQueue = new Set(autoEnrichmentQueue);
+      productsToEnrich.forEach(product => newQueue.add(product.id));
+      setAutoEnrichmentQueue(newQueue);
+
+      // Process enrichment in batches to avoid overwhelming the service
+      const batchSize = 3;
+      for (let i = 0; i < productsToEnrich.length; i += batchSize) {
+        const batch = productsToEnrich.slice(i, i + batchSize);
+        
+        await Promise.all(batch.map(async (product) => {
+          try {
+            console.log(`🔧 Auto-enriching: ${product.title}`);
+            
+            const enrichedResult = await productEnrichmentService.enrichSingleProduct({
+              id: product.id,
+              title: product.title,
+              brand: product.brand,
+              price: product.price,
+              originalPrice: product.originalPrice,
+              image: product.image,
+              url: product.url,
+              description: product.description,
+              source: product.source || 'web',
+              discount: product.discount,
+              isVideo: false,
+              relevanceScore: product.relevanceScore || 0.8
+            });
+
+            if (enrichedResult.enriched) {
+              console.log(`✅ Auto-enriched: ${product.title}`);
+              
+              // Update the search results with enriched data
+              setSearchResults(prevResults => 
+                prevResults.map(item => 
+                  item.id === product.id 
+                    ? { ...item, ...enrichedResult }
+                    : item
+                )
+              );
+            }
+          } catch (error) {
+            console.error(`❌ Auto-enrichment failed for ${product.title}:`, error);
+          }
+        }));
+
+        // Small delay between batches
+        if (i + batchSize < productsToEnrich.length) {
+          await new Promise(resolve => setTimeout(resolve, 500));
+        }
+      }
+
+      console.log(`🎉 Auto-enrichment completed for ${productsToEnrich.length} products`);
+      
+    } catch (error) {
+      console.error('❌ Auto-enrichment process failed:', error);
+    } finally {
+      setIsAutoEnriching(false);
     }
   };
 
@@ -326,8 +560,8 @@ export default function SearchScreen() {
 
   const handleItemTryOn = async (item: SearchResult) => {
     try {
-      const userId = user?.id;
-      if (!userId) {
+      const userId = authUser?.id;
+      if (!userId || !isAuthenticated) {
         console.log('User not authenticated for try-on');
         // Could show login modal here
         return;
@@ -386,11 +620,64 @@ export default function SearchScreen() {
 
   const handleAddToWardrobe = async (item: SearchResult) => {
     try {
-      console.log('🛍️ Try-on button pressed for item:', item.id, item.title);
-      // TODO: Implement wardrobe functionality
-      // This could call a wardrobe service similar to saved items
+      console.log('🛍️ SearchScreen: handleAddToWardrobe called for item:', item.id, item.title);
+      
+      const userId = authUser?.id;
+      console.log('🔐 User authentication check:', { 
+        authUser: !!authUser, 
+        isAuthenticated, 
+        userId: userId,
+        userStoreUser: !!userStoreUser 
+      });
+      if (!userId || !isAuthenticated) {
+        console.log('❌ User not authenticated for wardrobe');
+        setFeedbackMessage('Please sign in to add items to wardrobe');
+        setTimeout(() => setFeedbackMessage(null), 3000);
+        return;
+      }
+
+      // Check if item is already in wardrobe using Supabase
+      const alreadyInWardrobe = await searchItemToWardrobeService.isItemInWardrobe(userId, item.id);
+      if (alreadyInWardrobe) {
+        console.log('Item already in wardrobe');
+        setFeedbackMessage('Item already in your wardrobe!');
+        setTimeout(() => setFeedbackMessage(null), 3000);
+        return;
+      }
+
+      // Show loading message with more detail
+      setFeedbackMessage('📸 Uploading image to wardrobe...');
+
+      // Save to Supabase with image upload
+      const result = await searchItemToWardrobeService.saveToWardrobe({
+        id: item.id,
+        title: item.title,
+        brand: item.brand,
+        price: item.price,
+        originalPrice: item.originalPrice,
+        image: item.image, // Single image as requested
+        source: item.source === 'scraped' ? 'web' : (item.source === 'image' ? 'web' : item.source) as 'web' | 'database',
+        url: item.url,
+        savedAt: new Date().toISOString(),
+      });
+      
+      if (result.success) {
+        // Update local state to show item is in wardrobe
+        setWardrobeItemIds(prev => new Set([...prev, item.id]));
+        console.log('✅ Item added to wardrobe successfully with Supabase storage');
+        
+        setFeedbackMessage('✅ Added to your wardrobe!');
+        setTimeout(() => setFeedbackMessage(null), 3000);
+      } else {
+        console.log('❌ Failed to add item to wardrobe:', result.message);
+        setFeedbackMessage(result.message || 'Failed to add item to wardrobe');
+        setTimeout(() => setFeedbackMessage(null), 3000);
+      }
+      
     } catch (error) {
       console.error('Failed to add to wardrobe:', error);
+      setFeedbackMessage('Failed to add item to wardrobe');
+      setTimeout(() => setFeedbackMessage(null), 3000);
     }
   };
 
@@ -471,6 +758,18 @@ export default function SearchScreen() {
           <View style={styles.searchActions}>
             <TouchableOpacity
               style={styles.actionButton}
+              onPress={() => setShowProviderSelector(!showProviderSelector)}
+              activeOpacity={0.7}
+            >
+              <SearchIcon size={20} color="#7928CA" />
+              {selectedProvider === 'google_shopping' && (
+                <View style={styles.providerBadge}>
+                  <AppText variant="small" style={styles.providerBadgeText}>G</AppText>
+                </View>
+              )}
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.actionButton}
               onPress={() => setShowFilters(true)}
               activeOpacity={0.7}
             >
@@ -496,6 +795,47 @@ export default function SearchScreen() {
 
       <ScrollView style={styles.scrollView} showsVerticalScrollIndicator={false}>
 
+        {/* Provider Selector */}
+        {showProviderSelector && (
+          <View style={styles.providerSelectorContainer}>
+            <AppText variant="body" style={styles.providerSelectorTitle}>Search Provider</AppText>
+            <View style={styles.providerButtons}>
+              {fashionSearch.getAvailableProviders().map((provider) => {
+                const info = fashionSearch.getProviderInfo(provider);
+                return (
+                  <TouchableOpacity
+                    key={provider}
+                    style={[
+                      styles.providerButton,
+                      selectedProvider === provider && styles.providerButtonSelected,
+                    ]}
+                    onPress={() => {
+                      setSelectedProvider(provider);
+                      setShowProviderSelector(false);
+                      if (searchQuery) {
+                        handleSearch(searchQuery);
+                      }
+                    }}
+                    activeOpacity={0.7}
+                  >
+                    <AppText
+                      variant="body"
+                      style={[
+                        styles.providerButtonText,
+                        selectedProvider === provider && styles.providerButtonTextSelected,
+                      ]}
+                    >
+                      {info.name}
+                    </AppText>
+                    <AppText variant="small" style={styles.providerDescription}>
+                      {info.description}
+                    </AppText>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          </View>
+        )}
 
         {/* Search Suggestions */}
         {showSuggestions && (
@@ -670,6 +1010,17 @@ export default function SearchScreen() {
         message="Preparing details..." 
         size={48}
       />
+
+      {/* Feedback Message */}
+      {feedbackMessage && (
+        <View style={styles.feedbackContainer}>
+          <View style={styles.feedbackMessage}>
+            <AppText variant="body" style={styles.feedbackText}>
+              {feedbackMessage}
+            </AppText>
+          </View>
+        </View>
+      )}
     </SafeAreaView>
   );
 }
@@ -735,6 +1086,65 @@ const styles = StyleSheet.create({
     color: colors.background.main,
     fontSize: 8,
     fontWeight: 'bold',
+  },
+  providerBadge: {
+    position: 'absolute',
+    top: 0,
+    right: 4,
+    backgroundColor: '#4285F4',
+    borderRadius: 6,
+    width: 12,
+    height: 12,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  providerBadgeText: {
+    color: colors.background.main,
+    fontSize: 8,
+    fontWeight: 'bold',
+  },
+  providerSelectorContainer: {
+    backgroundColor: colors.background.main,
+    borderRadius: 12,
+    marginHorizontal: 16,
+    marginTop: 8,
+    marginBottom: 16,
+    padding: 16,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 4,
+    elevation: 3,
+  },
+  providerSelectorTitle: {
+    marginBottom: 12,
+    fontWeight: '600',
+    color: colors.text.primary,
+  },
+  providerButtons: {
+    gap: 8,
+  },
+  providerButton: {
+    padding: 12,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: colors.background.off,
+    backgroundColor: colors.background.off,
+  },
+  providerButtonSelected: {
+    borderColor: '#7928CA',
+    backgroundColor: '#F3F0FF',
+  },
+  providerButtonText: {
+    fontWeight: '600',
+    color: colors.text.primary,
+    marginBottom: 2,
+  },
+  providerButtonTextSelected: {
+    color: '#7928CA',
+  },
+  providerDescription: {
+    color: colors.text.secondary,
   },
   suggestionsContainer: {
     backgroundColor: colors.background.main,
@@ -917,5 +1327,31 @@ const styles = StyleSheet.create({
   suggestionsLoadingText: {
     marginLeft: 12,
     color: colors.text.secondary,
+  },
+  feedbackContainer: {
+    position: 'absolute',
+    top: 100,
+    left: 16,
+    right: 16,
+    zIndex: 1000,
+    alignItems: 'center',
+  },
+  feedbackMessage: {
+    backgroundColor: colors.background.main,
+    paddingHorizontal: 20,
+    paddingVertical: 12,
+    borderRadius: 8,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 4,
+    elevation: 5,
+    borderWidth: 1,
+    borderColor: colors.background.off,
+  },
+  feedbackText: {
+    color: colors.text.primary,
+    textAlign: 'center',
+    fontWeight: '500',
   },
 }); 

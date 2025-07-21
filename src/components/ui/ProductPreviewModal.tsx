@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Modal,
@@ -26,6 +26,9 @@ import {
 
 import { Heading, AppText } from './Typography';
 import { colors } from '../../constants/colors';
+import { smartUrlService } from '../../services/smartUrlService';
+import { productEnrichmentService, EnrichedFashionResult } from '../../services/productEnrichmentService';
+import { FashionLoader } from './FashionLoader';
 
 const { width, height } = Dimensions.get('window');
 
@@ -48,6 +51,25 @@ interface ProductPreviewModalProps {
     fashionRelevance?: number;
     qualityScore?: number;
     aiFiltered?: boolean;
+    // Enriched data fields
+    enriched?: boolean;
+    enrichedData?: {
+      images: string[];
+      variants?: Array<{
+        id?: string;
+        name: string;
+        price?: string;
+        image?: string;
+        attributes: Record<string, string>;
+        availability?: string;
+      }>;
+      features?: string[];
+      specifications?: Record<string, string>;
+      availability?: string;
+      sizes?: string[];
+      colors?: string[];
+    };
+    scrapingStatus?: 'pending' | 'success' | 'failed' | 'skipped';
   };
   isSaved?: boolean;
   onSave?: () => void;
@@ -67,6 +89,68 @@ export default function ProductPreviewModal({
   onShare,
 }: ProductPreviewModalProps) {
   const [imageError, setImageError] = useState(false);
+  const [loadingUrl, setLoadingUrl] = useState(false);
+  const [selectedImageIndex, setSelectedImageIndex] = useState(0);
+  const [selectedVariant, setSelectedVariant] = useState<string | null>(null);
+  const [variantSizes, setVariantSizes] = useState<{[variantId: string]: number}>({});
+  const [isEnriching, setIsEnriching] = useState(false);
+  const [enrichedProduct, setEnrichedProduct] = useState<EnrichedFashionResult | null>(null);
+  const [enrichmentError, setEnrichmentError] = useState<string | null>(null);
+
+  // Trigger on-demand enrichment when modal opens
+  useEffect(() => {
+    const enrichProduct = async () => {
+      if (!visible || !product.url || product.enriched || isEnriching) {
+        return;
+      }
+
+      console.log('🔧 Starting on-demand product enrichment for:', product.title);
+      setIsEnriching(true);
+      setEnrichmentError(null);
+
+      try {
+        const enrichedResult = await productEnrichmentService.enrichSingleProduct({
+          id: product.id,
+          title: product.title,
+          brand: product.brand,
+          price: product.price,
+          originalPrice: product.originalPrice,
+          image: product.image,
+          url: product.url,
+          description: product.description,
+          source: product.source || 'web',
+          discount: product.discount,
+          isVideo: false,
+          relevanceScore: 0.8
+        });
+
+        if (enrichedResult.enriched && enrichedResult.enrichedData) {
+          console.log('✅ Product enrichment completed successfully');
+          setEnrichedProduct(enrichedResult);
+        } else {
+          console.log('ℹ️ Product enrichment completed but no additional data found');
+        }
+      } catch (error) {
+        console.error('❌ Product enrichment failed:', error);
+        setEnrichmentError('Failed to load additional product details');
+      } finally {
+        setIsEnriching(false);
+      }
+    };
+
+    enrichProduct();
+  }, [visible, product.id, product.url, product.enriched]);
+
+  // Reset state when modal closes
+  useEffect(() => {
+    if (!visible) {
+      setEnrichedProduct(null);
+      setEnrichmentError(null);
+      setIsEnriching(false);
+      setSelectedImageIndex(0);
+      setImageError(false);
+    }
+  }, [visible]);
 
   const handleShare = async () => {
     try {
@@ -83,206 +167,391 @@ export default function ProductPreviewModal({
     }
   };
 
-  const handleOpenWebsite = () => {
-    if (product.url) {
-      Linking.openURL(product.url).catch(err => {
-        console.error('Error opening URL:', err);
-      });
+  const handleOpenWebsite = async () => {
+    if (!product.url) {
+      console.log('No URL available for product');
+      return;
+    }
+    
+    setLoadingUrl(true);
+    
+    try {
+      console.log('🔍 Resolving product URL for:', product.title);
+      
+      const resolution = await smartUrlService.resolveProductUrl(
+        product.url,
+        product.title,
+        product.description
+      );
+      
+      console.log('✅ URL resolution result:', resolution);
+      
+      if (resolution.success && resolution.url) {
+        await Linking.openURL(resolution.url);
+        console.log(`🛍️ Opened ${resolution.method} URL: ${resolution.url}`);
+      } else {
+        console.error('❌ Failed to resolve product URL:', resolution.error);
+        // Fallback to original URL if available
+        if (product.url) {
+          await Linking.openURL(product.url);
+        }
+      }
+    } catch (error) {
+      console.error('❌ Error opening product URL:', error);
+      // Last resort: try opening original URL
+      try {
+        if (product.url) {
+          await Linking.openURL(product.url);
+        }
+      } catch (fallbackError) {
+        console.error('❌ Even fallback URL failed:', fallbackError);
+      }
+    } finally {
+      setLoadingUrl(false);
     }
   };
 
-  const renderImageSection = () => (
-    <View style={styles.imageSection}>
-      {product.image && !imageError ? (
-        <Image
-          source={{ uri: product.image }}
-          style={styles.productImage}
-          onError={() => setImageError(true)}
-          resizeMode="cover"
-        />
-      ) : (
-        <View style={styles.imagePlaceholder}>
-          <Camera size={48} color={colors.text.secondary} />
-          <AppText variant="small" color="secondary" style={styles.placeholderText}>
-            No image available
-          </AppText>
-        </View>
-      )}
-      
-      {/* AI Quality Indicators */}
-      {product.aiFiltered && (
-        <View style={styles.aiIndicators}>
-          {product.fashionRelevance && product.fashionRelevance > 70 && (
-            <View style={styles.qualityBadge}>
-              <AppText variant="tiny" style={styles.qualityText}>
-                High Fashion Relevance
-              </AppText>
-            </View>
-          )}
-          {product.qualityScore && product.qualityScore > 80 && (
-            <View style={[styles.qualityBadge, styles.qualityBadgeGreen]}>
-              <AppText variant="tiny" style={styles.qualityText}>
-                High Quality
-              </AppText>
-            </View>
-          )}
-        </View>
-      )}
+  const renderImageSection = () => {
+    // Use enriched images if available, otherwise fall back to original
+    const images = enrichedProduct?.enrichedData?.images || (product.image ? [product.image] : []);
+    const currentImage = images[selectedImageIndex] || product.image;
 
-      {/* Source indicator */}
-      <View style={[styles.sourceIndicator, product.source === 'web' && styles.webSource]}>
-        <AppText variant="tiny" style={styles.sourceText}>
-          {product.source === 'web' ? 'WEB RESULT' : 'SHOP RESULT'}
-        </AppText>
-      </View>
+    return (
+      <View style={styles.imageSection}>
+        {/* Close button */}
+        <TouchableOpacity
+          style={styles.closeButtonOverlay}
+          onPress={onClose}
+          activeOpacity={0.7}
+        >
+          <X size={28} color="#666" />
+        </TouchableOpacity>
 
-      {/* Discount badge */}
-      {product.discount && product.discount > 0 && (
-        <View style={styles.discountBadge}>
-          <AppText variant="small" style={styles.discountText}>
-            -{product.discount}% OFF
-          </AppText>
-        </View>
-      )}
-    </View>
-  );
-
-  const renderProductInfo = () => (
-    <View style={styles.productInfo}>
-      {product.brand && (
-        <AppText variant="small" color="secondary" style={styles.brand}>
-          {product.brand}
-        </AppText>
-      )}
-      
-      <Heading level={3} style={styles.title}>
-        {product.title}
-      </Heading>
-
-      {product.description && (
-        <AppText variant="body" color="secondary" style={styles.description}>
-          {product.description}
-        </AppText>
-      )}
-
-      {/* Rating */}
-      {product.rating && product.rating > 0 && (
-        <View style={styles.ratingContainer}>
-          <View style={styles.starsContainer}>
-            {[1, 2, 3, 4, 5].map((star) => (
-              <Star
-                key={star}
-                size={16}
-                color={star <= (product.rating || 0) ? '#FFD700' : colors.text.secondary}
-                fill={star <= (product.rating || 0) ? '#FFD700' : 'none'}
-              />
-            ))}
+        {currentImage && !imageError ? (
+          <Image
+            source={{ uri: currentImage }}
+            style={styles.productImage}
+            onError={() => setImageError(true)}
+            resizeMode="contain"
+          />
+        ) : (
+          <View style={styles.imagePlaceholder}>
+            <Camera size={48} color={colors.text.secondary} />
+            <AppText variant="small" color="secondary" style={styles.placeholderText}>
+              No image available
+            </AppText>
           </View>
-          <AppText variant="small" style={styles.ratingText}>
-            {product.rating.toFixed(1)}
+        )}
+
+        {/* Navigation arrows for multiple images */}
+        {images.length > 1 && (
+          <>
+            <TouchableOpacity
+              style={styles.navArrowLeft}
+              onPress={() => setSelectedImageIndex(selectedImageIndex > 0 ? selectedImageIndex - 1 : images.length - 1)}
+              activeOpacity={0.7}
+            >
+              <View style={styles.navArrowCircle}>
+                <AppText style={styles.navArrowText}>‹</AppText>
+              </View>
+            </TouchableOpacity>
+            
+            <TouchableOpacity
+              style={styles.navArrowRight}
+              onPress={() => setSelectedImageIndex(selectedImageIndex < images.length - 1 ? selectedImageIndex + 1 : 0)}
+              activeOpacity={0.7}
+            >
+              <View style={styles.navArrowCircle}>
+                <AppText style={styles.navArrowText}>›</AppText>
+              </View>
+            </TouchableOpacity>
+          </>
+        )}
+
+        {/* Image gallery dots */}
+        {images.length > 1 && (
+          <View style={styles.imageDotsContainer}>
+            <View style={styles.imageDots}>
+              {images.map((_, index) => (
+                <TouchableOpacity
+                  key={index}
+                  style={[
+                    styles.imageDot,
+                    selectedImageIndex === index && styles.imageDotActive
+                  ]}
+                  onPress={() => setSelectedImageIndex(index)}
+                />
+              ))}
+            </View>
+          </View>
+        )}
+
+        {/* Enrichment loading indicator */}
+        {isEnriching && (
+          <View style={styles.enrichmentLoader}>
+            <FashionLoader size={20} />
+          </View>
+        )}
+      </View>
+    );
+  };
+
+  const extractActualBrand = (brand?: string, title?: string) => {
+    // List of known fashion brands to prioritize over colors/descriptors
+    const knownBrands = [
+      'Nike', 'Adidas', 'Zara', 'H&M', 'Forever 21', 'Calvin Klein', 'Tommy Hilfiger',
+      'Ralph Lauren', 'Levi\'s', 'Gap', 'Old Navy', 'Uniqlo', 'Mango', 'ASOS',
+      'Gucci', 'Louis Vuitton', 'Prada', 'Chanel', 'Dior', 'Versace', 'Armani',
+      'Michael Kors', 'Kate Spade', 'Coach', 'Tory Burch', 'Free People',
+      'Urban Outfitters', 'American Eagle', 'Hollister', 'Abercrombie', 'J.Crew',
+      'Banana Republic', 'Ann Taylor', 'Express', 'Victoria\'s Secret', 'Target',
+      'Walmart', 'Amazon', 'Shein', 'Fashion Nova', 'PrettyLittleThing', 'Boohoo'
+    ];
+    
+    // Colors and descriptors that shouldn't be brands
+    const colorDescriptors = [
+      'black', 'white', 'red', 'blue', 'green', 'yellow', 'pink', 'purple',
+      'orange', 'brown', 'gray', 'grey', 'navy', 'hunter', 'forest', 'royal',
+      'light', 'dark', 'bright', 'pastel', 'neon', 'vintage', 'classic'
+    ];
+    
+    // If we have a brand, check if it's a color/descriptor
+    if (brand) {
+      const brandLower = brand.toLowerCase();
+      
+      // If brand is a color/descriptor, try to extract real brand from title
+      if (colorDescriptors.some(color => brandLower.includes(color))) {
+        if (title) {
+          // Look for known brands in the title
+          for (const knownBrand of knownBrands) {
+            if (title.toLowerCase().includes(knownBrand.toLowerCase())) {
+              return knownBrand;
+            }
+          }
+        }
+        // If no known brand found in title, return generic brand
+        return 'Fashion Item';
+      }
+      
+      // Check if brand is a known brand
+      const matchedBrand = knownBrands.find(kb => 
+        brandLower.includes(kb.toLowerCase()) || kb.toLowerCase().includes(brandLower)
+      );
+      
+      if (matchedBrand) {
+        return matchedBrand;
+      }
+      
+      // Return original brand if it's not a color
+      return brand;
+    }
+    
+    // If no brand, try to extract from title
+    if (title) {
+      for (const knownBrand of knownBrands) {
+        if (title.toLowerCase().includes(knownBrand.toLowerCase())) {
+          return knownBrand;
+        }
+      }
+    }
+    
+    return 'Fashion Item';
+  };
+
+  const renderProductInfo = () => {
+    // Use enriched data when available
+    const rawBrand = enrichedProduct?.enrichedData?.brand || product.brand;
+    const actualBrand = extractActualBrand(rawBrand, product.title);
+    
+    const displayData = {
+      brand: actualBrand,
+      title: enrichedProduct?.enrichedData?.title || product.title,
+      description: enrichedProduct?.enrichedData?.description || product.description,
+      price: enrichedProduct?.enrichedData?.price || product.price,
+      originalPrice: enrichedProduct?.enrichedData?.originalPrice || product.originalPrice,
+      features: enrichedProduct?.enrichedData?.features || [],
+      variants: enrichedProduct?.enrichedData?.variants || [],
+      images: enrichedProduct?.enrichedData?.images || [],
+    };
+
+    return (
+      <View style={styles.productInfo}>
+        {/* Brand */}
+        {displayData.brand && (
+          <AppText style={styles.brandText}>
+            {displayData.brand.toUpperCase()}
           </AppText>
-          {product.reviewCount && product.reviewCount > 0 && (
-            <AppText variant="small" color="secondary">
-              ({product.reviewCount} reviews)
+        )}
+        
+        {/* Title */}
+        <Heading level={2} style={styles.productTitle}>
+          {displayData.title}
+        </Heading>
+
+        {/* Price */}
+        <View style={styles.priceSection}>
+          {displayData.price && (
+            <AppText style={styles.priceText}>
+              {displayData.price}
+            </AppText>
+          )}
+          {displayData.originalPrice && displayData.originalPrice !== displayData.price && (
+            <AppText style={styles.originalPriceText}>
+              {displayData.originalPrice}
             </AppText>
           )}
         </View>
-      )}
 
-      {/* Price */}
-      <View style={styles.priceContainer}>
-        {product.price && (
-          <Heading level={4} style={styles.price}>
-            {product.price}
-          </Heading>
-        )}
-        {product.originalPrice && product.originalPrice !== product.price && (
-          <AppText variant="body" style={styles.originalPrice}>
-            {product.originalPrice}
+        {/* Details Section */}
+        <View style={styles.detailsSection}>
+          <AppText style={styles.sectionHeader}>Details</AppText>
+          <AppText style={styles.detailsText}>
+            {displayData.description || `Stylish ${displayData.brand || 'fashion'} piece perfect for any occasion. Available in multiple sizes with quality materials and modern design.`}
           </AppText>
-        )}
-      </View>
-
-      {/* AI Insights */}
-      {product.aiFiltered && (
-        <View style={styles.aiInsights}>
-          <AppText variant="small" color="secondary" style={styles.aiTitle}>
-            AI Quality Insights
-          </AppText>
-          <View style={styles.scoreContainer}>
-            {product.fashionRelevance && (
-              <View style={styles.scoreItem}>
-                <AppText variant="tiny">Fashion Relevance</AppText>
-                <View style={styles.scoreBar}>
-                  <View 
-                    style={[
-                      styles.scoreFill, 
-                      { width: `${product.fashionRelevance}%` }
-                    ]} 
-                  />
-                </View>
-                <AppText variant="tiny">{product.fashionRelevance}/100</AppText>
-              </View>
-            )}
-            {product.qualityScore && (
-              <View style={styles.scoreItem}>
-                <AppText variant="tiny">Quality Score</AppText>
-                <View style={styles.scoreBar}>
-                  <View 
-                    style={[
-                      styles.scoreFill, 
-                      { width: `${product.qualityScore}%` }
-                    ]} 
-                  />
-                </View>
-                <AppText variant="tiny">{product.qualityScore}/100</AppText>
-              </View>
-            )}
-          </View>
         </View>
-      )}
-    </View>
-  );
+
+        {/* Variants Section - Show color/style variants, filter out size-only variants */}
+        {(() => {
+          const colorVariants = displayData.variants.filter(v => 
+            v.attributes && 
+            (v.attributes.color || v.attributes.style || v.attributes.pattern) &&
+            !v.attributes.size // Exclude size-only variants
+          );
+          
+          return colorVariants.length > 0 && (
+            <View style={styles.variantsSection}>
+              <AppText style={styles.sectionHeader}>Variants</AppText>
+              <View style={styles.variantGrid}>
+                {colorVariants.slice(0, 5).map((variant, index) => (
+                  <TouchableOpacity
+                    key={variant.id || index}
+                    style={[
+                      styles.variantItem,
+                      selectedVariant === (variant.id || index.toString()) && styles.variantItemSelected,
+                      variant.availability === 'out_of_stock' && styles.variantItemDisabled
+                    ]}
+                    onPress={() => {
+                      if (variant.availability === 'out_of_stock') return;
+                      
+                      const variantId = variant.id || index.toString();
+                      
+                      // If clicking the same variant, cycle through sizes
+                      if (selectedVariant === variantId) {
+                        const currentSizeIndex = variantSizes[variantId] || 0;
+                        const availableSizes = ['XS', 'S', 'M', 'L', 'XL'];
+                        const nextSizeIndex = (currentSizeIndex + 1) % availableSizes.length;
+                        
+                        setVariantSizes(prev => ({
+                          ...prev,
+                          [variantId]: nextSizeIndex
+                        }));
+                      } else {
+                        // If clicking a different variant, select it
+                        setSelectedVariant(variantId);
+                        if (!variantSizes[variantId]) {
+                          setVariantSizes(prev => ({
+                            ...prev,
+                            [variantId]: 0 // Start with first size (XS)
+                          }));
+                        }
+                      }
+                    }}
+                    activeOpacity={variant.availability === 'out_of_stock' ? 1 : 0.7}
+                    disabled={variant.availability === 'out_of_stock'}
+                  >
+                    {variant.image ? (
+                      <Image
+                        source={{ uri: variant.image }}
+                        style={styles.variantImage}
+                        resizeMode="cover"
+                      />
+                    ) : (
+                      <View style={[
+                        styles.variantPlaceholder,
+                        variant.attributes?.color && { backgroundColor: variant.attributes.color.toLowerCase() }
+                      ]}>
+                        <AppText style={styles.variantText}>
+                          {variant.attributes?.color || variant.attributes?.style || variant.attributes?.pattern || variant.name}
+                        </AppText>
+                      </View>
+                    )}
+                    
+                    {/* Size indicator for selected variant */}
+                    {selectedVariant === (variant.id || index.toString()) && (
+                      <View style={styles.sizeIndicator}>
+                        <AppText style={styles.sizeIndicatorText}>
+                          {['XS', 'S', 'M', 'L', 'XL'][variantSizes[variant.id || index.toString()] || 0]}
+                        </AppText>
+                      </View>
+                    )}
+                    
+                    {/* Availability indicator */}
+                    {variant.availability === 'out_of_stock' && (
+                      <View style={styles.outOfStockOverlay}>
+                        <AppText style={styles.outOfStockText}>Out</AppText>
+                      </View>
+                    )}
+                  </TouchableOpacity>
+                ))}
+              </View>
+            </View>
+          );
+        })()}
+
+        {/* Sizes Section */}
+        {displayData.sizes && displayData.sizes.length > 0 && (
+          <View style={styles.sizesSection}>
+            <AppText style={styles.sectionHeader}>Sizes</AppText>
+            <View style={styles.sizesGrid}>
+              {displayData.sizes.map((size, index) => (
+                <TouchableOpacity
+                  key={index}
+                  style={[
+                    styles.sizeItem,
+                    selectedVariant === `size_${index}` && styles.sizeItemSelected
+                  ]}
+                  onPress={() => setSelectedVariant(`size_${index}`)}
+                  activeOpacity={0.7}
+                >
+                  <AppText style={[
+                    styles.sizeText,
+                    selectedVariant === `size_${index}` && styles.sizeTextSelected
+                  ]}>
+                    {size}
+                  </AppText>
+                </TouchableOpacity>
+              ))}
+            </View>
+          </View>
+        )}
+
+      </View>
+    );
+  };
 
   const renderActionButtons = () => (
-    <View style={styles.actionButtons}>
+    <View style={styles.actionButtonsNew}>
+      {/* Buy Now Button */}
       <TouchableOpacity
-        style={[styles.actionButton, styles.saveButton, isSaved && styles.savedButton]}
-        onPress={onSave}
+        style={styles.buyNowButton}
+        onPress={handleOpenWebsite}
         activeOpacity={0.8}
       >
-        <Heart
-          size={20}
-          color={isSaved ? colors.background.main : '#7928CA'}
-          fill={isSaved ? colors.background.main : 'none'}
-        />
-        <AppText 
-          variant="small" 
-          style={[styles.actionText, isSaved && styles.savedText]}
-        >
-          {isSaved ? 'Saved' : 'Save'}
+        <AppText style={styles.buyNowText}>
+          Buy Now
         </AppText>
+        <ExternalLink size={18} color={colors.background.main} style={styles.buyNowIcon} />
       </TouchableOpacity>
 
+      {/* Add to Wardrobe Button */}
       <TouchableOpacity
-        style={[styles.actionButton, styles.wardrobeButton]}
+        style={styles.wardrobeButtonNew}
         onPress={onAddToWardrobe}
         activeOpacity={0.8}
       >
-        <Plus size={20} color={colors.background.main} />
-        <AppText variant="small" style={styles.actionTextWhite}>
-          Wardrobe
-        </AppText>
-      </TouchableOpacity>
-
-      <TouchableOpacity
-        style={[styles.actionButton, styles.tryOnButton]}
-        onPress={onTryOn}
-        activeOpacity={0.8}
-      >
-        <Eye size={20} color={colors.background.main} />
-        <AppText variant="small" style={styles.actionTextWhite}>
-          Try On
+        <Plus size={18} color={colors.text.primary} />
+        <AppText style={styles.wardrobeTextNew}>
+          Add to Wardrobe
         </AppText>
       </TouchableOpacity>
     </View>
@@ -295,44 +564,16 @@ export default function ProductPreviewModal({
       presentationStyle="pageSheet"
       onRequestClose={onClose}
     >
-      <SafeAreaView style={styles.container}>
-        {/* Header */}
-        <View style={styles.header}>
-          <TouchableOpacity
-            style={styles.closeButton}
-            onPress={onClose}
-            activeOpacity={0.7}
-          >
-            <X size={24} color={colors.text.primary} />
-          </TouchableOpacity>
-          
-          <AppText variant="body" style={styles.headerTitle}>
-            Product Details
-          </AppText>
-
-          <View style={styles.headerActions}>
-            <TouchableOpacity
-              style={styles.headerAction}
-              onPress={handleShare}
-              activeOpacity={0.7}
-            >
-              <Share2 size={20} color={colors.text.primary} />
-            </TouchableOpacity>
-
-            {product.url && (
-              <TouchableOpacity
-                style={styles.headerAction}
-                onPress={handleOpenWebsite}
-                activeOpacity={0.7}
-              >
-                <ExternalLink size={20} color={colors.text.primary} />
-              </TouchableOpacity>
-            )}
-          </View>
-        </View>
-
+      <SafeAreaView style={styles.containerNew}>
         {/* Content */}
-        <ScrollView style={styles.content} showsVerticalScrollIndicator={false}>
+        <ScrollView 
+          style={styles.contentNew} 
+          contentContainerStyle={styles.scrollContent}
+          showsVerticalScrollIndicator={false}
+          bounces={true}
+          alwaysBounceVertical={false}
+          contentInsetAdjustmentBehavior="automatic"
+        >
           {renderImageSection()}
           {renderProductInfo()}
         </ScrollView>
@@ -345,42 +586,330 @@ export default function ProductPreviewModal({
 }
 
 const styles = StyleSheet.create({
+  // New Zara-style design
+  containerNew: {
+    flex: 1,
+    backgroundColor: colors.background.main,
+  },
+  contentNew: {
+    flex: 1,
+    backgroundColor: colors.background.main,
+  },
+  scrollContent: {
+    paddingBottom: 160, // Extra padding to ensure content doesn't hide behind buttons
+  },
+  imageSection: {
+    position: 'relative',
+    backgroundColor: '#F8F8F8',
+    height: width * 1.2, // Taller aspect ratio like Zara
+  },
+  closeButtonOverlay: {
+    position: 'absolute',
+    top: 16,
+    right: 16,
+    zIndex: 10,
+    backgroundColor: 'rgba(255, 255, 255, 0.9)',
+    borderRadius: 20,
+    width: 40,
+    height: 40,
+    justifyContent: 'center',
+    alignItems: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 4,
+    elevation: 3,
+  },
+  productImage: {
+    width: width,
+    height: width * 1.2,
+  },
+  navArrowLeft: {
+    position: 'absolute',
+    left: 16,
+    top: '50%',
+    marginTop: -25,
+    zIndex: 5,
+  },
+  navArrowRight: {
+    position: 'absolute',
+    right: 16,
+    top: '50%',
+    marginTop: -25,
+    zIndex: 5,
+  },
+  navArrowCircle: {
+    backgroundColor: 'rgba(0, 0, 0, 0.6)',
+    borderRadius: 25,
+    width: 50,
+    height: 50,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  navArrowText: {
+    color: colors.background.main,
+    fontSize: 24,
+    fontWeight: 'bold',
+  },
+  imageDotsContainer: {
+    position: 'absolute',
+    bottom: 20,
+    left: 0,
+    right: 0,
+    alignItems: 'center',
+  },
+  imageDots: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  imageDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: 'rgba(255, 255, 255, 0.5)',
+  },
+  imageDotActive: {
+    backgroundColor: colors.background.main,
+  },
+  enrichmentLoader: {
+    position: 'absolute',
+    bottom: 60,
+    right: 16,
+    backgroundColor: 'rgba(0, 0, 0, 0.6)',
+    borderRadius: 12,
+    padding: 8,
+  },
+  productInfo: {
+    padding: 20,
+    paddingBottom: 180, // Much more space for fixed buttons
+  },
+  brandText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: colors.text.secondary,
+    marginBottom: 8,
+    letterSpacing: 1,
+  },
+  productTitle: {
+    fontSize: 24,
+    fontWeight: '600',
+    color: colors.text.primary,
+    marginBottom: 16,
+    lineHeight: 30,
+  },
+  priceSection: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 32,
+    gap: 12,
+  },
+  priceText: {
+    fontSize: 20,
+    fontWeight: '700',
+    color: colors.text.primary,
+  },
+  originalPriceText: {
+    fontSize: 16,
+    color: colors.text.secondary,
+    textDecorationLine: 'line-through',
+  },
+  detailsSection: {
+    marginBottom: 32,
+  },
+  sectionHeader: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: colors.text.primary,
+    marginBottom: 16,
+  },
+  detailsText: {
+    fontSize: 16,
+    lineHeight: 24,
+    color: colors.text.secondary,
+  },
+  variantsSection: {
+    marginBottom: 32,
+  },
+  variantGrid: {
+    flexDirection: 'row',
+    gap: 12,
+  },
+  variantItem: {
+    width: 60,
+    height: 80,
+    borderRadius: 8,
+    overflow: 'hidden',
+    backgroundColor: colors.background.off,
+  },
+  variantImage: {
+    width: '100%',
+    height: '100%',
+  },
+  variantPlaceholder: {
+    width: '100%',
+    height: '100%',
+    backgroundColor: colors.background.off,
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 4,
+  },
+  variantText: {
+    fontSize: 10,
+    fontWeight: '600',
+    color: colors.text.primary,
+    textAlign: 'center',
+  },
+  variantItemSelected: {
+    borderWidth: 2,
+    borderColor: '#7928CA',
+  },
+  variantItemDisabled: {
+    opacity: 0.5,
+  },
+  sizeIndicator: {
+    position: 'absolute',
+    top: 4,
+    right: 4,
+    backgroundColor: '#7928CA',
+    borderRadius: 8,
+    paddingHorizontal: 4,
+    paddingVertical: 2,
+    minWidth: 16,
+    alignItems: 'center',
+  },
+  sizeIndicatorText: {
+    color: colors.background.main,
+    fontSize: 8,
+    fontWeight: '700',
+  },
+  outOfStockOverlay: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: 'rgba(0, 0, 0, 0.7)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderRadius: 8,
+  },
+  outOfStockText: {
+    color: colors.background.main,
+    fontSize: 8,
+    fontWeight: '700',
+  },
+  sizesSection: {
+    marginBottom: 32,
+  },
+  sizesGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  sizeItem: {
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    borderWidth: 1,
+    borderColor: colors.text.secondary,
+    borderRadius: 8,
+    backgroundColor: colors.background.main,
+    minWidth: 44,
+    alignItems: 'center',
+  },
+  sizeItemSelected: {
+    borderColor: '#7928CA',
+    backgroundColor: '#F3F0FF',
+  },
+  sizeText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: colors.text.primary,
+  },
+  sizeTextSelected: {
+    color: '#7928CA',
+  },
+  enrichmentStatusNew: {
+    backgroundColor: '#F0F9FF',
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderRadius: 8,
+    marginBottom: 16,
+  },
+  enrichmentStatusTextNew: {
+    fontSize: 12,
+    color: '#0369A1',
+    textAlign: 'center',
+    fontWeight: '500',
+  },
+  actionButtonsNew: {
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
+    backgroundColor: colors.background.main,
+    paddingHorizontal: 20,
+    paddingTop: 20,
+    paddingBottom: 40,
+    borderTopWidth: 1,
+    borderTopColor: colors.background.off,
+    gap: 12,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: -2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 4,
+    elevation: 5,
+  },
+  buyNowButton: {
+    backgroundColor: '#7928CA',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 16,
+    borderRadius: 8,
+    gap: 8,
+  },
+  buyNowText: {
+    color: colors.background.main,
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  buyNowIcon: {
+    marginLeft: 4,
+  },
+  wardrobeButtonNew: {
+    backgroundColor: colors.background.main,
+    borderWidth: 1,
+    borderColor: colors.text.primary,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 14,
+    borderRadius: 8,
+    gap: 8,
+  },
+  wardrobeTextNew: {
+    color: colors.text.primary,
+    fontSize: 16,
+    fontWeight: '600',
+  },
+  
+  // Legacy styles (keeping for compatibility)
   container: {
     flex: 1,
     backgroundColor: colors.background.main,
   },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.background.off,
-  },
-  closeButton: {
-    padding: 4,
-  },
-  headerTitle: {
-    fontWeight: '600',
-  },
-  headerActions: {
-    flexDirection: 'row',
-    gap: 12,
-  },
-  headerAction: {
-    padding: 4,
-  },
   content: {
     flex: 1,
   },
-  imageSection: {
-    position: 'relative',
+  imagePlaceholder: {
+    width: width,
+    height: width * 1.2,
+    justifyContent: 'center',
+    alignItems: 'center',
     backgroundColor: colors.background.off,
   },
-  productImage: {
-    width: width,
-    height: width, // Square aspect ratio
+  placeholderText: {
+    marginTop: 8,
   },
   imagePlaceholder: {
     width: width,
@@ -553,6 +1082,119 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: colors.background.main,
   },
+  // New styles for enrichment features
+  imageNavigation: {
+    position: 'absolute',
+    bottom: 16,
+    left: 0,
+    right: 0,
+    alignItems: 'center',
+  },
+  imageDots: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  imageDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: 'rgba(255, 255, 255, 0.5)',
+  },
+  imageDotActive: {
+    backgroundColor: colors.background.main,
+  },
+  enrichmentLoader: {
+    position: 'absolute',
+    bottom: 60,
+    right: 16,
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: 'rgba(0, 0, 0, 0.7)',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 16,
+    gap: 6,
+  },
+  enrichmentText: {
+    color: colors.background.main,
+    fontSize: 10,
+  },
+  featuresSection: {
+    marginBottom: 16,
+  },
+  sectionTitle: {
+    fontWeight: '600',
+    marginBottom: 8,
+    color: colors.text.primary,
+  },
+  featureItem: {
+    marginBottom: 4,
+  },
+  featureText: {
+    color: colors.text.secondary,
+    lineHeight: 18,
+  },
+  optionsSection: {
+    marginBottom: 16,
+  },
+  optionGroup: {
+    marginBottom: 12,
+  },
+  optionLabel: {
+    fontWeight: '600',
+    marginBottom: 6,
+    color: colors.text.primary,
+  },
+  optionItems: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  colorOption: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    backgroundColor: colors.background.off,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: colors.background.off,
+  },
+  sizeOption: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    backgroundColor: colors.background.off,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: colors.background.off,
+  },
+  optionText: {
+    color: colors.text.primary,
+    fontSize: 10,
+    fontWeight: '500',
+  },
+  enrichmentStatus: {
+    backgroundColor: '#F0F9FF',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 8,
+    marginBottom: 12,
+  },
+  enrichmentStatusText: {
+    color: '#0369A1',
+    fontSize: 10,
+    fontWeight: '500',
+    textAlign: 'center',
+  },
+  enrichmentError: {
+    backgroundColor: '#FEF2F2',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 8,
+    marginBottom: 12,
+  },
+  enrichmentErrorText: {
+    color: '#DC2626',
+    fontSize: 10,
+    fontWeight: '500',
+    textAlign: 'center',
+  },
 });
-
-export { ProductPreviewModal };

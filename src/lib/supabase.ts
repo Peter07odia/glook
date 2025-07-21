@@ -58,7 +58,6 @@ export const supabase = createClient<Database>(supabaseUrl, supabaseAnonKey, {
   },
   global: {
     headers: {
-      'Content-Type': 'application/json',
       'User-Agent': 'ColorsOfLife-Mobile/1.0',
       ...(isIOSSimulator && {
         'Cache-Control': 'no-cache, no-store, must-revalidate',
@@ -119,7 +118,7 @@ export const supabase = createClient<Database>(supabaseUrl, supabaseAnonKey, {
               'apikey': supabaseAnonKey,
               // Then preserve any existing headers (includes Authorization)
               ...options.headers,
-              // Then add our custom headers (but don't override apikey)
+              // Then add our custom headers (but don't override apikey or authorization)
               'Cache-Control': 'no-cache',
               'Accept': 'application/json',
               ...(isIOSSimulator && {

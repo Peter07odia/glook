@@ -40,6 +40,10 @@ interface ChatMessage {
   hasSearchOffer?: boolean;
   searchTerms?: string[];
   originalText?: string;
+  showSearchFeedback?: boolean;
+  searchFeedbackGiven?: boolean;
+  hasMoreResults?: boolean;
+  currentSearchTerm?: string;
 }
 
 const STYLIST_NAME = "Emma";
@@ -297,23 +301,28 @@ export default function AIChatStylistScreen() {
 
       const productResults = searchResponse.results
         .filter((item): item is FashionSearchResult => item.source === 'web')
-        .slice(0, 6);
+        .slice(0, 4);
 
       if (productResults.length > 0) {
         // Add search results as a new message
         const searchMessage: ChatMessage = {
           id: Date.now().toString(),
-          text: `Here are some ${searchTerm} options I found for you:`,
+          text: `Here are ${productResults.length} ${searchTerm} options I found for you:`,
           isUser: false,
           timestamp: new Date(),
           isError: false,
           searchResults: productResults,
           isSearching: false,
           isExpanded: false,
+          showSearchFeedback: true,
+          searchFeedbackGiven: false,
+          hasMoreResults: searchResponse.results.length > 4,
+          currentSearchTerm: searchTerm,
           searchMetadata: {
             searchQuery: searchTerm,
             usedProvider: selectedProvider,
-            resultCount: productResults.length
+            resultCount: productResults.length,
+            totalAvailable: searchResponse.results.length
           }
         };
 
@@ -357,6 +366,118 @@ export default function AIChatStylistScreen() {
         ? { ...msg, hasSearchOffer: false }
         : msg
     ));
+  };
+
+  // Handle search feedback - user loves the results
+  const handleLoveResults = (messageId: string) => {
+    console.log('😍 User loves the search results');
+    setMessages(prev => prev.map(msg => 
+      msg.id === messageId 
+        ? { ...msg, showSearchFeedback: false, searchFeedbackGiven: true }
+        : msg
+    ));
+  };
+
+  // Handle show more results
+  const handleShowMoreResults = async (messageId: string, searchTerm: string) => {
+    console.log('🔍 User wants more results for:', searchTerm);
+    setIsTyping(true);
+
+    try {
+      // Hide feedback buttons for current message
+      setMessages(prev => prev.map(msg => 
+        msg.id === messageId 
+          ? { ...msg, showSearchFeedback: false, searchFeedbackGiven: true }
+          : msg
+      ));
+
+      // Perform search for more results
+      const searchResponse = await fashionSearch.searchFashion(
+        searchTerm,
+        selectedProvider
+      );
+
+      const additionalResults = searchResponse.results
+        .filter((item): item is FashionSearchResult => item.source === 'web')
+        .slice(4, 8); // Get next 4 results
+
+      if (additionalResults.length > 0) {
+        const moreResultsMessage: ChatMessage = {
+          id: Date.now().toString(),
+          text: `Here are ${additionalResults.length} more ${searchTerm} options:`,
+          isUser: false,
+          timestamp: new Date(),
+          isError: false,
+          searchResults: additionalResults,
+          isSearching: false,
+          isExpanded: false,
+          showSearchFeedback: true,
+          searchFeedbackGiven: false,
+          hasMoreResults: searchResponse.results.length > 8,
+          currentSearchTerm: searchTerm,
+          searchMetadata: {
+            searchQuery: searchTerm,
+            usedProvider: selectedProvider,
+            resultCount: additionalResults.length,
+            totalAvailable: searchResponse.results.length,
+            isAdditional: true
+          }
+        };
+
+        setMessages(prev => [...prev, moreResultsMessage]);
+        console.log('✅ Additional search completed:', additionalResults.length, 'products');
+      } else {
+        const noMoreResultsMessage: ChatMessage = {
+          id: Date.now().toString(),
+          text: `That's all the ${searchTerm} options I could find! Would you like to try searching for something else?`,
+          isUser: false,
+          timestamp: new Date(),
+          isError: false,
+          isSearching: false,
+          isExpanded: false,
+        };
+        setMessages(prev => [...prev, noMoreResultsMessage]);
+      }
+    } catch (error) {
+      console.error('❌ Additional search failed:', error);
+      const errorMessage: ChatMessage = {
+        id: Date.now().toString(),
+        text: `Sorry, I couldn't find more results right now. Please try again!`,
+        isUser: false,
+        timestamp: new Date(),
+        isError: true,
+        isSearching: false,
+        isExpanded: false,
+      };
+      setMessages(prev => [...prev, errorMessage]);
+    } finally {
+      setIsTyping(false);
+    }
+  };
+
+  // Handle try different items
+  const handleTryDifferentItems = (messageId: string) => {
+    console.log('❌ User wants different items');
+    
+    // Hide the search results and add Emma's follow-up
+    setMessages(prev => prev.map(msg => 
+      msg.id === messageId 
+        ? { ...msg, showSearchFeedback: false, searchResults: [] }
+        : msg
+    ));
+
+    // Add Emma's follow-up message
+    const followUpMessage: ChatMessage = {
+      id: Date.now().toString(),
+      text: `No problem! What specific type of items would you like to see instead? I can search for different styles, colors, or categories.`,
+      isUser: false,
+      timestamp: new Date(),
+      isError: false,
+      isSearching: false,
+      isExpanded: false,
+    };
+
+    setMessages(prev => [...prev, followUpMessage]);
   };
 
   const sendMessage = async () => {
@@ -628,6 +749,39 @@ export default function AIChatStylistScreen() {
               />
             ))}
           </View>
+
+          {/* Search feedback buttons */}
+          {item.showSearchFeedback && !item.searchFeedbackGiven && (
+            <View style={styles.searchFeedbackContainer}>
+              <Text style={styles.searchFeedbackQuestion}>
+                How do these options look?
+              </Text>
+              <View style={styles.searchFeedbackButtons}>
+                <TouchableOpacity
+                  style={styles.searchFeedbackButton}
+                  onPress={() => handleLoveResults(item.id)}
+                >
+                  <Text style={styles.searchFeedbackButtonText}>😍 Love these!</Text>
+                </TouchableOpacity>
+                
+                {item.hasMoreResults && (
+                  <TouchableOpacity
+                    style={styles.searchFeedbackButton}
+                    onPress={() => handleShowMoreResults(item.id, item.currentSearchTerm || '')}
+                  >
+                    <Text style={styles.searchFeedbackButtonText}>🔍 Show more</Text>
+                  </TouchableOpacity>
+                )}
+                
+                <TouchableOpacity
+                  style={styles.searchFeedbackDeclineButton}
+                  onPress={() => handleTryDifferentItems(item.id)}
+                >
+                  <Text style={styles.searchFeedbackDeclineText}>❌ Try different</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          )}
         </View>
       )}
       
@@ -945,12 +1099,13 @@ const styles = StyleSheet.create({
     borderColor: '#7928CA',
     backgroundColor: 'rgba(121, 40, 202, 0.1)',
   },
-  // Product grid layout
+  // Product grid layout - optimized for 2x2 display
   productGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     justifyContent: 'space-between',
-    gap: 8,
+    gap: 6,
+    paddingHorizontal: 2,
   },
   // Provider text styling
   providerText: {
@@ -999,6 +1154,53 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
   },
   searchOfferDeclineText: {
+    color: colors.text.secondary,
+    fontSize: 12,
+    fontWeight: '500',
+  },
+  // Search feedback styles
+  searchFeedbackContainer: {
+    marginTop: 12,
+    padding: 12,
+    backgroundColor: '#f8f9ff',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#e1e5f2',
+  },
+  searchFeedbackQuestion: {
+    fontSize: 14,
+    fontWeight: '500',
+    color: colors.text.primary,
+    marginBottom: 8,
+    textAlign: 'center',
+  },
+  searchFeedbackButtons: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    justifyContent: 'center',
+  },
+  searchFeedbackButton: {
+    backgroundColor: '#7928CA',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 20,
+    flexShrink: 1,
+  },
+  searchFeedbackButtonText: {
+    color: 'white',
+    fontSize: 12,
+    fontWeight: '500',
+  },
+  searchFeedbackDeclineButton: {
+    backgroundColor: colors.background.off,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: colors.text.secondary,
+  },
+  searchFeedbackDeclineText: {
     color: colors.text.secondary,
     fontSize: 12,
     fontWeight: '500',

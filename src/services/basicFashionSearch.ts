@@ -40,6 +40,11 @@ export interface FashionSearchResult {
     siteName?: string;
   };
   scrapingStatus?: 'pending' | 'success' | 'failed' | 'skipped';
+  metadata?: {
+    searchStage?: number;
+    provider?: string;
+    [key: string]: any;
+  };
 }
 
 export interface SearchResponse {

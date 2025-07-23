@@ -243,7 +243,7 @@ class SupabaseEdgeFunctionService {
       }
 
       // Call edge function
-      const response2 = await fetch('https://jiwiclemrwjojoewmcnc.supabase.co/functions/v1/avatar-creation', {
+      const response2 = await fetch(`${process.env.EXPO_PUBLIC_SUPABASE_URL}/functions/v1/avatar-creation`, {
         method: 'POST',
         headers,
         body: JSON.stringify(edgeFunctionPayload)
@@ -348,7 +348,7 @@ class SupabaseEdgeFunctionService {
       }
 
       // Call edge function directly (same pattern as avatar creation)
-      const response = await fetch('https://jiwiclemrwjojoewmcnc.supabase.co/functions/v1/virtual-tryon', {
+      const response = await fetch(`${process.env.EXPO_PUBLIC_SUPABASE_URL}/functions/v1/virtual-tryon`, {
         method: 'POST',
         headers,
         body: JSON.stringify(edgeFunctionPayload)

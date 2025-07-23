@@ -208,6 +208,51 @@ export class BraveSearchProvider implements SearchProvider {
     return undefined;
   }
 
+  private createTargetedQuery(originalQuery: string): string {
+    const lowerQuery = originalQuery.toLowerCase();
+    
+    // Fashion item mappings for more specific searches
+    const fashionMappings: Record<string, string[]> = {
+      'jeans': ['jeans', 'denim', 'blue jeans', 'black jeans'],
+      'baggy jeans': ['baggy jeans', 'loose fit jeans', 'relaxed jeans', 'oversized jeans', 'wide leg jeans'],
+      'skinny jeans': ['skinny jeans', 'slim fit jeans', 'tight jeans', 'fitted jeans'],
+      'straight jeans': ['straight jeans', 'straight leg jeans', 'regular fit jeans'],
+      'mom jeans': ['mom jeans', 'high waisted jeans', 'vintage jeans'],
+      'dress': ['dress', 'midi dress', 'maxi dress', 'mini dress', 'sundress'],
+      'shirt': ['shirt', 'blouse', 'top', 'button up', 'button down'],
+      'jacket': ['jacket', 'blazer', 'coat', 'outerwear'],
+      'sneakers': ['sneakers', 'athletic shoes', 'running shoes', 'trainers'],
+      'boots': ['boots', 'ankle boots', 'knee boots', 'combat boots'],
+      'bag': ['bag', 'handbag', 'purse', 'tote', 'backpack'],
+      'hoodie': ['hoodie', 'sweatshirt', 'pullover'],
+      'sweater': ['sweater', 'jumper', 'cardigan', 'knitwear'],
+    };
+    
+    // Find the most specific mapping
+    for (const [key, terms] of Object.entries(fashionMappings)) {
+      if (lowerQuery.includes(key)) {
+        // Use specific terms with better targeting
+        const specificTerms = terms.slice(0, 3).join(' OR '); // Limit to top 3 variations
+        return `(${specificTerms}) fashion clothing style -recipe -tutorial -pattern -diy`;
+      }
+    }
+    
+    // Color + item combinations
+    const colors = ['black', 'white', 'blue', 'red', 'green', 'yellow', 'pink', 'purple', 'brown', 'gray', 'grey'];
+    const items = ['jeans', 'dress', 'shirt', 'jacket', 'pants', 'skirt', 'top', 'shoes', 'boots'];
+    
+    for (const color of colors) {
+      for (const item of items) {
+        if (lowerQuery.includes(color) && lowerQuery.includes(item)) {
+          return `"${color} ${item}" fashion clothing style -recipe -tutorial -pattern -diy`;
+        }
+      }
+    }
+    
+    // Fallback: use original query with better exclusions
+    return `${originalQuery} fashion clothing style -recipe -tutorial -pattern -diy -blog -news`;
+  }
+
   private calculateFashionRelevance(title: string, description: string, url?: string): number {
     const combinedText = `${title} ${description}`.toLowerCase();
     let relevanceScore = 0;
@@ -337,8 +382,12 @@ export class BraveSearchProvider implements SearchProvider {
     try {
       console.log('🔍 Brave web search for:', query);
 
+      // Create targeted query for better results
+      const enhancedQuery = this.createTargetedQuery(query);
+      console.log(`🎯 Enhanced Brave query: "${query}" → "${enhancedQuery}"`);
+
       const params = new URLSearchParams({
-        q: `${query} fashion clothing style`,
+        q: enhancedQuery,
         count: '20',
         search_lang: 'en',
         country: 'us',
@@ -378,6 +427,11 @@ export class BraveSearchProvider implements SearchProvider {
         })
         .filter(item => item.relevanceScore >= 0.3)
         .sort((a, b) => (b.relevanceScore || 0) - (a.relevanceScore || 0));
+
+      console.log(`🎯 Brave relevance filtering: ${data.web.results.length} → ${results.length} relevant results`);
+      results.slice(0, 3).forEach((result, i) => {
+        console.log(`  ${i+1}. ${result.title} (score: ${(result.relevanceScore || 0).toFixed(2)})`);
+      });
 
       console.log('✅ Brave web search completed:', results.length, 'fashion results');
 

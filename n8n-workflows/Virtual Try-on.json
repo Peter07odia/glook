@@ -1,0 +1,638 @@
+{
+  "name": "Virtual Try-on",
+  "nodes": [
+    {
+      "parameters": {
+        "jsCode": "// Process all items and validate each\nreturn $input.all().map(item => {\n  const {\n    userId,\n    avatarId,\n    avatarUrl,\n    clothingItems,\n    clothingItemData,\n    tryonSettings = {},\n    qualityLevel = 'high',\n    outputFormat = 'both',\n    autoCreateAvatar = false\n  } = item.json;\n\n  if (!userId || !clothingItems || clothingItems.length === 0) {\n    return {\n      json: {\n        error: 'Missing required fields: userId, clothingItems',\n        ...item.json\n      }\n    };\n  }\n\n  const clothingItem = clothingItems[0];\n  return {\n    json: {\n      userId,\n      avatarId,\n      avatarUrl,\n      clothingItem,\n      clothingItemData,\n      tryonSettings,\n      qualityLevel,\n      outputFormat,\n      autoCreateAvatar,\n      executionId: `tryon_fal_${userId}_${Date.now()}`,\n      timestamp: new Date().toISOString(),\n      processingSteps: {\n        step1: 'avatar_validation',\n        step2: 'fal_tryon_processing',\n        step3: 'video_generation',\n        step4: 'database_save'\n      }\n    }\n  };\n});"
+      },
+      "id": "97594c4c-053c-413a-b9e5-2257d029c711",
+      "name": "Try-On Input Validator",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1536,
+        128
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "virtual-tryon-fal",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "f2b34f11-753c-489f-889d-5073945c6eb6",
+      "name": "Virtual Try-On Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -1760,
+        128
+      ],
+      "webhookId": "virtual-tryon-fal"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "condition-1",
+              "leftValue": "={{ $json.avatarId && $json.avatarUrl }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equal"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "eadf31d2-d1c0-415e-8926-a5f66dadb042",
+      "name": "Check Avatar Exists",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        -1328,
+        128
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "tableId": "user_avatars",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "id",
+              "keyValue": "={{ $('Virtual Try-On Webhook').first().json.body.avatarId }}"
+            }
+          ]
+        }
+      },
+      "id": "84a848a4-a759-40b1-bb15-8fc7e031e922",
+      "name": "Fetch User Avatar",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        -1104,
+        320
+      ],
+      "credentials": {
+        "supabaseApi": {
+          "id": "bFTjR5RpvpOw113j",
+          "name": "Supabase account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Access data from multiple sources\nreturn $input.all().map((item, index) => {\n  console.log('Current item (avatar data):', JSON.stringify(item.json, null, 2));\n  \n  // Get avatar data from current input (Fetch User Avatar)\n  const avatarData = item.json;\n  \n  // Get original webhook data (has clothing info)\n  const originalData = $('Virtual Try-On Webhook').first().json.body;\n  \n  console.log('Original webhook data:', JSON.stringify(originalData, null, 2));\n  \n  // Extract clothing data from original webhook\n  const clothingItems = originalData.clothingItems || [];\n  const clothingItem = clothingItems.length > 0 ? clothingItems[0] : null;\n  const clothingImageUrl = clothingItem ? clothingItem.imageUrl : null;\n  \n  console.log('Extracted clothing URL:', clothingImageUrl);\n  \n  return {\n    json: {\n      // Avatar data from database\n      userId: avatarData.user_id,\n      avatarId: avatarData.id,\n      avatarUrl: avatarData.avatar_url,\n      \n      // Clothing data from original webhook\n      clothingItems: clothingItems,\n      clothingItem: clothingItem,\n      clothingImageUrl: clothingImageUrl,\n      \n      // Other original data\n      tryonSettings: originalData.tryonSettings || {},\n      outputFormat: originalData.tryonSettings?.outputFormat || 'both',\n      qualityLevel: originalData.tryonSettings?.qualityLevel || 'high',\n      \n      timestamp: new Date().toISOString(),\n      processingStep: 'avatar_validation'\n    }\n  };\n});"
+      },
+      "id": "0e9b3a55-21f4-4a66-9768-f8a56a595fcb",
+      "name": "Process Avatar Validation",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -880,
+        112
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://fal.run/fal-ai/fashn/tryon/v1.5",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Key {{ $credentials.falAiApi.token }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "=model_image",
+              "value": "={{ $json.avatarUrl }}"
+            },
+            {
+              "name": "garment_image",
+              "value": "={{ $json.clothingItem.image || $json.clothingItems[1].imageUrl }}"
+            },
+            {
+              "name": "category",
+              "value": "auto"
+            },
+            {
+              "name": "mode",
+              "value": "balanced"
+            },
+            {
+              "name": "garment_photo_typ",
+              "value": "auto"
+            },
+            {
+              "name": "moderation_level",
+              "value": "permissive"
+            },
+            {
+              "name": "seed",
+              "value": "42"
+            },
+            {
+              "name": "num_samples",
+              "value": "1"
+            },
+            {
+              "name": "segmentation_free",
+              "value": "true"
+            },
+            {
+              "name": "output_format",
+              "value": "png"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "19423f17-69dd-44f7-ba96-cc65dd60068e",
+      "name": "fal.ai - Virtual Try-On",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -656,
+        112
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "BLpDWxKk0bPcI2eY",
+          "name": "falAiApi"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// 🧠 STICKY NOTE: Process fal.ai Try-On Response\n// Purpose: Handle fal.ai try-on response and prepare for video generation\n// Features: Error handling, result validation, quality assessment\n\nconst falResponse = $input.first().json;\nconst inputData = $('Process Avatar Validation').first().json;\n\nconsole.log('fal.ai Try-On Response:', JSON.stringify(falResponse, null, 2));\n\n// Extract image URL from fal.ai response (FASHN API format)\nlet tryonImageUrl = null;\n\nif (falResponse.images && falResponse.images.length > 0) {\n  tryonImageUrl = falResponse.images[0].url;\n} else {\n  throw new Error('No images found in FASHN API response: ' + JSON.stringify(falResponse));\n}\n\n// Calculate quality score\nlet qualityScore = 85; // Base score for development\n\nreturn {\n  ...inputData,\n  tryonImageUrl,\n  falTryOnResponse: falResponse,\n  step2Complete: true,\n  processingProgress: 60,\n  qualityScore\n};"
+      },
+      "id": "e3de5b70-157d-490d-afe6-d2ad691522e1",
+      "name": "Process Try-On Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -448,
+        112
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "condition-1",
+              "leftValue": "={{ $json.outputFormat === 'video' || $json.outputFormat === 'both' }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equal"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "88209777-5b76-4902-9ca4-37dfae588c5f",
+      "name": "Check if Video Needed",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        -224,
+        112
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://fal.run/fal-ai/kling-video/v1.6/pro/image-to-video",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Key {{ $credentials.falAiApi.token }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "image_url",
+              "value": "={{ $json.tryonImageUrl }}"
+            },
+            {
+              "name": "prompt",
+              "value": "Fashion model showing off the virtual try-on outfit, natural pose, professional fashion photography, smooth movement"
+            },
+            {
+              "name": "duration",
+              "value": 5
+            },
+            {
+              "name": "aspect_ratio",
+              "value": "9:16"
+            },
+            {
+              "name": "cfg_scale",
+              "value": 0.7
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "78c75f4a-91e1-459e-942a-c4a7516e6c3c",
+      "name": "fal.ai - Video Generation",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        0,
+        -144
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "BLpDWxKk0bPcI2eY",
+          "name": "falAiApi"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// 🧠 STICKY NOTE: Process fal.ai Try-On Response\n// Purpose: Handle fal.ai try-on response and prepare for video generation\n// Features: Error handling, result validation, quality assessment\n\nconst inputData = $input.first().json;\n\nconsole.log('Input data:', JSON.stringify(inputData, null, 2));\n\n// Check if this data already has a tryonImageUrl (already processed)\nif (inputData.tryonImageUrl) {\n  console.log('Data already processed, passing through:', inputData.tryonImageUrl);\n  return inputData;\n}\n\n// If this is raw FASHN API response, extract the image URL\nlet tryonImageUrl = null;\n\nif (inputData.images && inputData.images.length > 0) {\n  tryonImageUrl = inputData.images[0].url;\n} else {\n  throw new Error('No images found in FASHN API response: ' + JSON.stringify(inputData));\n}\n\n// Calculate quality score\nlet qualityScore = 85; // Base score for development\n\nreturn {\n  ...inputData,\n  tryonImageUrl,\n  falTryOnResponse: inputData,\n  step2Complete: true,\n  processingProgress: 60,\n  qualityScore\n};"
+      },
+      "id": "f0904b76-1021-40f9-8ab8-1b547ad214ed",
+      "name": "Finalize Try-On Results",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        128
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "tableId": "virtual_tryon_results",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "id",
+              "condition": "eq",
+              "keyValue": "={{ $('Virtual Try-On Webhook').first().json.body.tryOnRecordId }}"
+            }
+          ]
+        },
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "result_image_url",
+              "fieldValue": "={{ $json.tryonImageUrl }}"
+            },
+            {
+              "fieldId": "processing_status",
+              "fieldValue": "completed"
+            },
+            {
+              "fieldId": "processing_time_seconds",
+              "fieldValue": "={{ Math.round((new Date() - new Date($json.timestamp)) / 1000) }}"
+            },
+            {
+              "fieldId": "updated_at",
+              "fieldValue": "={{ new Date().toISOString() }}"
+            },
+            {
+              "fieldId": "result_video_url",
+              "fieldValue": "={{ $json.finalVideoUrl || null }}"
+            }
+          ]
+        }
+      },
+      "id": "b163cff7-762c-4d8d-aca7-bbfe3f3bec49",
+      "name": "Save Try-On Result",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        464,
+        128
+      ],
+      "credentials": {
+        "supabaseApi": {
+          "id": "bFTjR5RpvpOw113j",
+          "name": "Supabase account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ {\n  \"success\": true,\n  \"message\": \"Virtual try-on completed successfully with fal.ai\",\n  \"tryonResultId\": $('Save Try-On Result').first().json[0].id,\n  \"results\": {\n    \"imageUrl\": $('Finalize Try-On Results').first().json.finalImageUrl,\n    \"videoUrl\": $('Finalize Try-On Results').first().json.finalVideoUrl,\n    \"qualityScore\": $('Finalize Try-On Results').first().json.finalQualityScore\n  },\n  \"metadata\": {\n    \"processingTime\": Math.floor((new Date().getTime() - new Date($('Finalize Try-On Results').first().json.timestamp).getTime()) / 1000),\n    \"outputFormat\": $('Finalize Try-On Results').first().json.outputFormat,\n    \"avatarUsed\": $('Finalize Try-On Results').first().json.avatarData.id\n  },\n  \"executionId\": $workflow.executionId\n} }}",
+        "options": {
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "name": "Access-Control-Allow-Origin",
+                "value": "*"
+              }
+            ]
+          }
+        }
+      },
+      "id": "ffd4b251-539c-401c-be1b-c3031986bc91",
+      "name": "Success Response",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [
+        704,
+        128
+      ]
+    }
+  ],
+  "pinData": {
+    "Virtual Try-On Webhook": [
+      {
+        "json": {
+          "headers": {
+            "host": "jabaranks7.app.n8n.cloud",
+            "user-agent": "Deno/1.45.2 (variant; SupabaseEdgeRuntime/1.67.4)",
+            "content-length": "1503",
+            "accept": "*/*",
+            "accept-encoding": "gzip, br",
+            "accept-language": "*",
+            "authorization": "Basic cGV0ZXI4OW9kaWFAZ21haWwuY29tOkJlbGxhamF5NyE=",
+            "cdn-loop": "cloudflare; loops=1; subreqs=1",
+            "cf-connecting-ip": "2600:1f11:743:d07:b6e2:47db:8378:dafc",
+            "cf-ew-via": "15",
+            "cf-ipcountry": "CA",
+            "cf-ray": "962be75a61adaac7-YYZ",
+            "cf-visitor": "{\"scheme\":\"https\"}",
+            "cf-worker": "n8n.cloud",
+            "content-type": "application/json",
+            "x-forwarded-for": "2600:1f11:743:d07:b6e2:47db:8378:dafc, 172.70.80.204",
+            "x-forwarded-host": "jabaranks7.app.n8n.cloud",
+            "x-forwarded-port": "443",
+            "x-forwarded-proto": "https",
+            "x-forwarded-server": "traefik-prod-users-gwc-40-669b86c79-jfb7h",
+            "x-is-trusted": "yes",
+            "x-real-ip": "2600:1f11:743:d07:b6e2:47db:8378:dafc"
+          },
+          "params": {},
+          "query": {},
+          "body": {
+            "userId": "21a662de-6f86-4083-b596-9ee3e4b7268d",
+            "avatarId": "60a0b962-3e85-4ef6-977c-bbe101e9052e",
+            "avatarUrl": "https://v3.fal.media/files/monkey/aVfOfLC9fiocniJBvSAcf_ComfyUI_temp_xnxpy_00003_.png",
+            "clothingItems": [
+              {
+                "itemId": "item_1753113547447",
+                "category": "accessories",
+                "name": "Clothing Item"
+              },
+              {
+                "itemId": "3accce05-bea1-4259-a092-9b07ebdd71d5",
+                "category": "undefined",
+                "name": "Tinble | Strapless Aqua Blue Sheath Long Prom Dresses - KissProm",
+                "imageUrl": "https://jiwiclemrwjojoewmcnc.supabase.co/storage/v1/object/public/search-images/search-item-brave_image_1753113508733_2-1753113514112.jpg",
+                "price": "Price N/A"
+              }
+            ],
+            "clothingItemData": {
+              "items": [
+                {
+                  "itemId": "item_1753113547447",
+                  "category": "accessories",
+                  "name": "Clothing Item"
+                },
+                {
+                  "itemId": "3accce05-bea1-4259-a092-9b07ebdd71d5",
+                  "category": "undefined",
+                  "name": "Tinble | Strapless Aqua Blue Sheath Long Prom Dresses - KissProm",
+                  "imageUrl": "https://jiwiclemrwjojoewmcnc.supabase.co/storage/v1/object/public/search-images/search-item-brave_image_1753113508733_2-1753113514112.jpg",
+                  "price": "Price N/A"
+                }
+              ],
+              "totalItems": 2,
+              "categories": [
+                "accessories",
+                "undefined"
+              ],
+              "processingSettings": {
+                "qualityLevel": "high",
+                "outputFormat": "both",
+                "generateVideo": true,
+                "videoLength": 5,
+                "aspectRatio": "9:16"
+              }
+            },
+            "tryonSettings": {
+              "qualityLevel": "high",
+              "outputFormat": "both",
+              "autoCreateAvatar": false
+            },
+            "tryOnRecordId": "56288a84-5762-4128-a59d-9fd8a5ce0a90",
+            "executionId": "tryon_fal_21a662de-6f86-4083-b596-9ee3e4b7268d_1753113547798",
+            "timestamp": "2025-07-21T15:59:07.798Z",
+            "isAnonymous": false
+          },
+          "webhookUrl": "https://jabaranks7.app.n8n.cloud/webhook/virtual-tryon-fal",
+          "executionMode": "production"
+        }
+      }
+    ]
+  },
+  "connections": {
+    "Try-On Input Validator": {
+      "main": [
+        [
+          {
+            "node": "Check Avatar Exists",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Virtual Try-On Webhook": {
+      "main": [
+        [
+          {
+            "node": "Try-On Input Validator",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Avatar Exists": {
+      "main": [
+        [
+          {
+            "node": "Process Avatar Validation",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Fetch User Avatar",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch User Avatar": {
+      "main": [
+        [
+          {
+            "node": "Process Avatar Validation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Process Avatar Validation": {
+      "main": [
+        [
+          {
+            "node": "fal.ai - Virtual Try-On",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "fal.ai - Virtual Try-On": {
+      "main": [
+        [
+          {
+            "node": "Process Try-On Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Process Try-On Response": {
+      "main": [
+        [
+          {
+            "node": "Check if Video Needed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check if Video Needed": {
+      "main": [
+        [
+          {
+            "node": "fal.ai - Video Generation",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Finalize Try-On Results",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "fal.ai - Video Generation": {
+      "main": [
+        [
+          {
+            "node": "Finalize Try-On Results",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Finalize Try-On Results": {
+      "main": [
+        [
+          {
+            "node": "Save Try-On Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Try-On Result": {
+      "main": [
+        [
+          {
+            "node": "Success Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "45eae4bb-1ff0-4ee4-b815-0983755185d7",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "a99de4d7bd77d3e09a508240bc33ec3c3132b195216adccd70933e9d8db1159c"
+  },
+  "id": "CGqsVfL3h1YYxmaW",
+  "tags": [
+    {
+      "createdAt": "2025-06-22T14:56:27.560Z",
+      "updatedAt": "2025-06-22T14:56:27.560Z",
+      "id": "iwv4irGdme2XrgmK",
+      "name": "virtual-tryon-fal"
+    }
+  ]
+}

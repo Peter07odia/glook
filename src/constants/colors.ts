@@ -5,6 +5,7 @@ export const colors = {
   text: {
     primary: '#1C1C1E',
     secondary: '#8E8E93',
+    tertiary: '#C7C7CC',
   },
   textSecondary: '#8E8E93',
   background: {

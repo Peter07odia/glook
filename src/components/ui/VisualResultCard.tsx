@@ -12,7 +12,7 @@ import { AppText } from './Typography';
 import { colors } from '../../constants/colors';
 
 const { width } = Dimensions.get('window');
-const CARD_WIDTH = (width - 80) / 2; // Adjusted for chat container padding and margins
+const CARD_WIDTH = (width - 32) / 2; // Slightly smaller cards for better right margin
 
 interface VisualResultCardProps {
   id: string;
@@ -22,6 +22,7 @@ interface VisualResultCardProps {
   originalPrice?: string;
   image?: string;
   source?: 'web' | 'database';
+  compact?: boolean; // For chat 2x2 grid layout
   onPress?: () => void;
   onWardrobe?: () => void;
   onLike?: () => void;
@@ -34,7 +35,6 @@ interface VisualResultCardProps {
   url?: string;
   availability?: 'in_stock' | 'limited' | 'out_of_stock';
   trending?: boolean;
-  aiAdvice?: string;
 }
 
 export default function VisualResultCard({
@@ -45,6 +45,7 @@ export default function VisualResultCard({
   originalPrice,
   image,
   source = 'database',
+  compact = false,
   onPress,
   onWardrobe,
   onLike,
@@ -57,7 +58,6 @@ export default function VisualResultCard({
   url,
   availability = 'in_stock',
   trending = false,
-  aiAdvice,
 }: VisualResultCardProps) {
   const [isLoading, setIsLoading] = useState(true);
   const [hasError, setHasError] = useState(false);
@@ -72,7 +72,6 @@ export default function VisualResultCard({
   };
 
   const handleWardrobe = () => {
-    console.log('🛍️ VisualResultCard: Try-on button pressed for item:', id);
     onWardrobe?.();
   };
 
@@ -84,9 +83,9 @@ export default function VisualResultCard({
     onChat?.();
   };
 
-  // Fixed larger height since everything is overlaid on image
+  // Fixed height for all contexts
   const getCardHeight = () => {
-    return 320; // Bigger card height
+    return 320; // Same height everywhere
   };
 
   return (
@@ -143,18 +142,6 @@ export default function VisualResultCard({
               {price}
             </AppText>
           )}
-          
-          {/* Emma's AI Advice */}
-          {aiAdvice && (
-            <View style={styles.aiAdviceContainer}>
-              <AppText variant="tiny" style={styles.emmaLabel}>
-                Emma's Tip:
-              </AppText>
-              <AppText variant="tiny" style={styles.aiAdviceText} numberOfLines={3}>
-                {aiAdvice}
-              </AppText>
-            </View>
-          )}
         </View>
 
         {/* Try On button - top left */}
@@ -196,10 +183,10 @@ const styles = StyleSheet.create({
   card: {
     width: CARD_WIDTH,
     backgroundColor: colors.background.main,
-    borderRadius: 16,
+    borderRadius: 20,
     overflow: 'hidden',
-    marginBottom: 8,
-    marginHorizontal: 2,
+    marginBottom: 20,
+    marginHorizontal: 4,
     shadowColor: '#000',
     shadowOffset: {
       width: 0,
@@ -211,7 +198,7 @@ const styles = StyleSheet.create({
   },
   imageContainer: {
     position: 'relative',
-    height: 160,
+    height: 320,
     flex: 1,
   },
   image: {
@@ -300,8 +287,8 @@ const styles = StyleSheet.create({
     top: 0,
     backgroundColor: 'rgba(0, 0, 0, 0.15)',
     justifyContent: 'flex-end',
-    padding: 8,
-    paddingBottom: 10,
+    padding: 12,
+    paddingBottom: 16,
     pointerEvents: 'none',
   },
   overlayBrand: {
@@ -323,31 +310,6 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 14,
     fontWeight: '500',
-  },
-  // Emma's AI advice styles
-  aiAdviceContainer: {
-    marginTop: 6,
-    backgroundColor: 'rgba(121, 40, 202, 0.9)', // Purple background for Emma's advice
-    paddingHorizontal: 6,
-    paddingVertical: 4,
-    borderRadius: 6,
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.3)',
-  },
-  emmaLabel: {
-    color: '#FFFFFF',
-    fontSize: 8,
-    fontWeight: '600',
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
-    marginBottom: 2,
-  },
-  aiAdviceText: {
-    color: '#FFFFFF',
-    fontSize: 9,
-    fontWeight: '400',
-    lineHeight: 12,
-    fontStyle: 'italic',
   },
   discountBadge: {
     position: 'absolute',

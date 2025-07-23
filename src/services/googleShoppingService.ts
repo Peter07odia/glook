@@ -440,6 +440,16 @@ export class GoogleShoppingService {
       // Athletic Brands
       'nike.com': 'Nike',
       'adidas.com': 'Adidas',
+      'puma.com': 'Puma',
+      'underarmour.com': 'Under Armour',
+      'reebok.com': 'Reebok',
+      'vans.com': 'Vans',
+      'converse.com': 'Converse',
+      'newbalance.com': 'New Balance',
+      'asics.com': 'ASICS',
+      'fila.com': 'Fila',
+      'champion.com': 'Champion',
+      'ellesse.com': 'Ellesse',
       
       // Fast Fashion
       'zara.com': 'Zara',
@@ -452,10 +462,19 @@ export class GoogleShoppingService {
       'prettylittlething.com': 'PrettyLittleThing',
       'nastygal.com': 'Nasty Gal',
       'fashionnova.com': 'Fashion Nova',
-      // International variants for Fashion Nova
       'www.fashionnova.com/en-pe': 'Fashion Nova',
       'www.fashionnova.com/en-uk': 'Fashion Nova',
       'www.fashionnova.com/en-ca': 'Fashion Nova',
+      'mango.com': 'Mango',
+      'pullbear.com': 'Pull & Bear',
+      'bershka.com': 'Bershka',
+      'stradivarius.com': 'Stradivarius',
+      'massimodutti.com': 'Massimo Dutti',
+      'cosstores.com': 'COS',
+      'weekday.com': 'Weekday',
+      'stories.com': '& Other Stories',
+      'arket.com': 'ARKET',
+      'monki.com': 'Monki',
       
       // American Brands
       'gap.com': 'Gap',
@@ -468,22 +487,10 @@ export class GoogleShoppingService {
       'hollister.com': 'Hollister',
       'abercrombie.com': 'Abercrombie & Fitch',
       'urbanoutfitters.com': 'Urban Outfitters',
+      'freepeople.com': 'Free People',
+      'anthropologie.com': 'Anthropologie',
       
-      // Department Stores
-      'nordstrom.com': 'Nordstrom',
-      'macys.com': "Macy's",
-      'kohls.com': "Kohl's",
-      'tjmaxx.com': 'TJ Maxx',
-      'marshalls.com': 'Marshalls',
-      
-      // Major Marketplaces
-      'amazon.com': 'Amazon',
-      'target.com': 'Target',
-      'walmart.com': 'Walmart',
-      'ebay.com': 'eBay',
-      'etsy.com': 'Etsy',
-      
-      // Luxury (if they appear)
+      // Luxury & Designer
       'gucci.com': 'Gucci',
       'prada.com': 'Prada',
       'louisvuitton.com': 'Louis Vuitton',
@@ -493,6 +500,72 @@ export class GoogleShoppingService {
       'armani.com': 'Armani',
       'calvinklein.com': 'Calvin Klein',
       'tommy.com': 'Tommy Hilfiger',
+      'ysl.com': 'Saint Laurent',
+      'balenciaga.com': 'Balenciaga',
+      'givenchy.com': 'Givenchy',
+      'fendi.com': 'Fendi',
+      'celine.com': 'Celine',
+      'valentino.com': 'Valentino',
+      'bottegaveneta.com': 'Bottega Veneta',
+      'alexandermcqueen.com': 'Alexander McQueen',
+      'stellamccartney.com': 'Stella McCartney',
+      'marcjacobs.com': 'Marc Jacobs',
+      'michaelkors.com': 'Michael Kors',
+      'katespade.com': 'Kate Spade',
+      'coach.com': 'Coach',
+      'toryburch.com': 'Tory Burch',
+      
+      // Streetwear & Contemporary
+      'offwhite.com': 'Off-White',
+      'supremenewyork.com': 'Supreme',
+      'stussy.com': 'Stussy',
+      'acnestudios.com': 'Acne Studios',
+      'ganni.com': 'GANNI',
+      'jacquemus.com': 'Jacquemus',
+      'isabelmarant.com': 'Isabel Marant',
+      'mm6maison.com': 'MM6 Maison Margiela',
+      
+      // Department Stores
+      'nordstrom.com': 'Nordstrom',
+      'macys.com': "Macy's",
+      'kohls.com': "Kohl's",
+      'tjmaxx.com': 'TJ Maxx',
+      'marshalls.com': 'Marshalls',
+      'bloomingdales.com': "Bloomingdale's",
+      'saksfifthavenue.com': 'Saks Fifth Avenue',
+      'neimanmarcus.com': 'Neiman Marcus',
+      'bergdorfgoodman.com': 'Bergdorf Goodman',
+      
+      // Online Luxury Retailers
+      'net-a-porter.com': 'NET-A-PORTER',
+      'mrporter.com': 'MR PORTER',
+      'farfetch.com': 'Farfetch',
+      'ssense.com': 'SSENSE',
+      'matchesfashion.com': 'MATCHES',
+      'mytheresa.com': 'Mytheresa',
+      '24s.com': '24S',
+      'luisaviaroma.com': 'Luisa Via Roma',
+      
+      // Major Marketplaces
+      'amazon.com': 'Amazon',
+      'target.com': 'Target',
+      'walmart.com': 'Walmart',
+      'ebay.com': 'eBay',
+      'etsy.com': 'Etsy',
+      
+      // Activewear & Athleisure
+      'lululemon.com': 'Lululemon',
+      'alo.com': 'ALO Yoga',
+      'beyond-yoga.com': 'Beyond Yoga',
+      'outdoor-voices.com': 'Outdoor Voices',
+      'sweaty-betty.com': 'Sweaty Betty',
+      
+      // Specialty & Lifestyle
+      'patagonia.com': 'Patagonia',
+      'thenorthface.com': 'The North Face',
+      'columbia.com': 'Columbia',
+      'victoriassecret.com': "Victoria's Secret",
+      'bathandbodyworks.com': 'Bath & Body Works',
     };
 
     for (const [domainKey, brand] of Object.entries(brandMap)) {
@@ -516,27 +589,50 @@ export class GoogleShoppingService {
     const text = `${result.title} ${result.snippet}`.toLowerCase();
     const fashionBrands = [
       // Athletic
-      'nike', 'adidas', 'puma', 'under armour', 'reebok',
+      'nike', 'adidas', 'puma', 'under armour', 'reebok', 'vans', 'converse',
+      'new balance', 'asics', 'fila', 'champion', 'ellesse',
       
       // Fast Fashion
       'zara', 'h&m', 'uniqlo', 'forever 21', 'shein', 'asos',
       'boohoo', 'prettylittlething', 'nasty gal', 'fashion nova',
+      'mango', 'pull & bear', 'bershka', 'stradivarius', 'massimo dutti',
+      'cos', 'weekday', '& other stories', 'arket', 'monki',
       
       // American Brands
       'gap', 'old navy', 'levi\'s', 'levis', 'ralph lauren', 'polo',
       'j.crew', 'jcrew', 'banana republic', 'american eagle',
-      'hollister', 'abercrombie', 'urban outfitters',
+      'hollister', 'abercrombie', 'urban outfitters', 'free people', 'anthropologie',
+      
+      // Luxury & Designer
+      'gucci', 'prada', 'louis vuitton', 'chanel', 'dior',
+      'versace', 'armani', 'calvin klein', 'tommy hilfiger',
+      'saint laurent', 'ysl', 'balenciaga', 'givenchy', 'fendi',
+      'celine', 'valentino', 'bottega veneta', 'alexander mcqueen',
+      'stella mccartney', 'marc jacobs', 'michael kors', 'kate spade',
+      'coach', 'tory burch',
+      
+      // Streetwear & Contemporary
+      'off-white', 'off white', 'supreme', 'stussy', 'acne studios',
+      'ganni', 'jacquemus', 'isabel marant', 'mm6 maison margiela',
       
       // Department Stores
       'nordstrom', 'macy\'s', 'macys', 'kohl\'s', 'kohls',
-      'tj maxx', 'tjmaxx', 'marshalls',
+      'tj maxx', 'tjmaxx', 'marshalls', 'bloomingdale\'s', 'bloomingdales',
+      'saks fifth avenue', 'neiman marcus', 'bergdorf goodman',
       
-      // Luxury
-      'gucci', 'prada', 'louis vuitton', 'chanel', 'dior',
-      'versace', 'armani', 'calvin klein', 'tommy hilfiger',
+      // Online Luxury Retailers
+      'net-a-porter', 'mr porter', 'farfetch', 'ssense', 'matches',
+      'mytheresa', '24s', 'luisa via roma',
       
-      // Other
-      'wrangler', 'lee', 'free people', 'anthropologie'
+      // Activewear & Athleisure
+      'lululemon', 'alo yoga', 'beyond yoga', 'outdoor voices', 'sweaty betty',
+      
+      // Specialty & Lifestyle
+      'patagonia', 'the north face', 'north face', 'columbia',
+      'victoria\'s secret', 'bath & body works',
+      
+      // Other Heritage Brands
+      'wrangler', 'lee', 'dockers', 'timberland', 'dr. martens'
     ];
     
     for (const brand of fashionBrands) {

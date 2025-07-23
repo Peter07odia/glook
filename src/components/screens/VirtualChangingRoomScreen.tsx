@@ -46,7 +46,11 @@ import * as ImagePicker from 'expo-image-picker';
 import { Camera as ExpoCamera, useCameraPermissions } from 'expo-camera';
 import * as MediaLibrary from 'expo-media-library';
 import { Video } from 'expo-av';
+import { useFocusEffect } from '@react-navigation/native';
 import { fashionItemService } from '../../services/fashionItemService';
+import { wardrobeService } from '../../services/wardrobeService';
+import { searchItemToWardrobeService } from '../../services/searchItemToWardrobeService';
+import { useAuth } from '../../contexts/AuthContext';
 
 import { Button } from '../ui/Button';
 import { Heading, AppText } from '../ui/Typography';
@@ -155,6 +159,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
   
   // Try-on context
   const { setHasClothesForTryOn, setSelectedClothesCount } = useTryOnContext();
+  const { user: authUser, isAuthenticated } = useAuth();
   
   // State management
   const [wardrobeItems, setWardrobeItems] = useState([]);
@@ -174,19 +179,52 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
   const [showOutfitFloatingCard, setShowOutfitFloatingCard] = useState(false);
   const [avatarCreationStep, setAvatarCreationStep] = useState<'prompt' | 'capture' | 'processing' | 'complete'>('prompt');
 
-  // Load real fashion items from database
-  useEffect(() => {
-    const loadFashionItems = async () => {
-      try {
-        const items = await fashionItemService.getFashionItems(20);
-        console.log('✅ Loaded fashion items from database:', items.length);
-        setWardrobeItems(items);
-      } catch (error) {
-        console.error('Failed to load fashion items:', error);
+  // Load wardrobe items for try-on from Supabase
+  const loadWardrobeItems = async () => {
+    try {
+      if (!authUser?.id) {
+        console.log('No authenticated user, loading empty wardrobe');
+        setWardrobeItems([]);
+        return;
       }
-    };
-    loadFashionItems();
+
+      const items = await searchItemToWardrobeService.getWardrobeItems(authUser.id);
+      console.log('✅ Loaded wardrobe items from Supabase for try-on:', items.length);
+      console.log('📦 Wardrobe items details:', items.map(item => ({
+        id: item.id,
+        name: item.name,
+        image_url: item.image_url,
+        price: item.price
+      })));
+      
+      // Convert to format expected by the UI
+      const formattedItems = items.map(item => ({
+        id: item.id,
+        title: item.name,
+        name: item.name,
+        image: item.image_url,
+        price: item.price ? `$${item.price}` : 'Price N/A',
+        brand: item.brand
+      }));
+      
+      setWardrobeItems(formattedItems);
+    } catch (error) {
+      console.error('Failed to load wardrobe items from Supabase:', error);
+      setWardrobeItems([]); // Fallback to empty array
+    }
+  };
+
+  // Load on component mount
+  useEffect(() => {
+    loadWardrobeItems();
   }, []);
+
+  // Reload when screen comes into focus (in case items were added from search)
+  useFocusEffect(
+    React.useCallback(() => {
+      loadWardrobeItems();
+    }, [])
+  );
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
   const [mediaPermission, requestMediaPermission] = MediaLibrary.usePermissions();
   const [isProcessingAvatar, setIsProcessingAvatar] = useState(false);
@@ -205,10 +243,13 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
     { id: 'accessories', label: 'Accessories', icon: Sparkles }
   ];
 
-  // Filter items by category
+  // Filter items by category (wardrobe items might not have categories, so show all for now)
   const filteredItems = selectedCategory === 'all' 
     ? wardrobeItems 
-    : wardrobeItems.filter(item => item.category === selectedCategory);
+    : wardrobeItems.filter(item => {
+        // If wardrobe item has no category, show it in all categories for now
+        return item.category === selectedCategory || !item.category;
+      });
 
   // Calculate total outfit price
   const totalOutfitPrice = Object.values(currentOutfit)
@@ -762,7 +803,16 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
             {/* Wardrobe Items */}
             <ScrollView style={styles.wardrobeItemsContainer} showsVerticalScrollIndicator={false}>
               <View style={styles.wardrobeGrid}>
-                {filteredItems.map((item) => (
+                {filteredItems.length === 0 ? (
+                  <View style={styles.emptyWardrobeContainer}>
+                    <ShoppingBag size={48} color={colors.text.secondary} />
+                    <Text style={styles.emptyWardrobeTitle}>No items in wardrobe</Text>
+                    <Text style={styles.emptyWardrobeText}>
+                      Add items from search to get started with virtual try-on!
+                    </Text>
+                  </View>
+                ) : (
+                  filteredItems.map((item) => (
                   <TouchableOpacity
                     key={item.id}
                     style={styles.wardrobeItem}
@@ -776,14 +826,19 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
                       )}
                       <Image 
                         source={
-                          typeof item.image === 'string' 
-                            ? { uri: item.image }
-                            : item.image
+                          item.image 
+                            ? (typeof item.image === 'string' 
+                                ? { uri: item.image }
+                                : item.image)
+                            : { uri: 'https://via.placeholder.com/150x200/f0f0f0/999999?text=No+Image' }
                         } 
                         style={styles.wardrobeItemImage}
                         onLoadStart={() => setImageLoadingStates(prev => ({ ...prev, [`wardrobe-${item.id}`]: true }))}
                         onLoad={() => setImageLoadingStates(prev => ({ ...prev, [`wardrobe-${item.id}`]: false }))}
-                        onError={() => setImageLoadingStates(prev => ({ ...prev, [`wardrobe-${item.id}`]: false }))}
+                        onError={(error) => {
+                          console.log('❌ Failed to load wardrobe item image:', item.id, error.nativeEvent.error);
+                          setImageLoadingStates(prev => ({ ...prev, [`wardrobe-${item.id}`]: false }));
+                        }}
                       />
                       {item.isFavorite && (
                         <Heart style={styles.favoriteIcon} size={16} color="#FF3040" fill="#FF3040" />
@@ -796,12 +851,15 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
                     </View>
                     <View style={styles.wardrobeItemInfo}>
                       <Text style={styles.wardrobeItemName} numberOfLines={1}>
-                        {item.name}
+                        {item.title || item.name}
                       </Text>
-                      <Text style={styles.wardrobeItemPrice}>${item.price}</Text>
+                      <Text style={styles.wardrobeItemPrice}>
+                        {item.price || 'Price N/A'}
+                      </Text>
                     </View>
                   </TouchableOpacity>
-                ))}
+                  ))
+                )}
               </View>
             </ScrollView>
           </View>
@@ -2689,5 +2747,31 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     zIndex: 1,
+  },
+
+  // Empty Wardrobe State
+  emptyWardrobeContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingVertical: 40,
+    paddingHorizontal: 20,
+    minHeight: 200,
+  },
+
+  emptyWardrobeTitle: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: colors.text.primary,
+    marginTop: 12,
+    marginBottom: 8,
+    textAlign: 'center',
+  },
+
+  emptyWardrobeText: {
+    fontSize: 14,
+    color: colors.text.secondary,
+    textAlign: 'center',
+    lineHeight: 20,
   },
 });

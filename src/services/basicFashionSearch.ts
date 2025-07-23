@@ -11,6 +11,35 @@ export interface FashionSearchResult {
   discount?: number;
   isVideo?: boolean;
   relevanceScore?: number;
+  // Emma's AI advice for this specific product
+  aiAdvice?: string;
+  // Enrichment fields
+  enriched?: boolean;
+  enrichedData?: {
+    images: string[];
+    variants?: Array<{
+      id?: string;
+      name: string;
+      price?: string;
+      image?: string;
+      attributes: Record<string, string>;
+      availability?: string;
+    }>;
+    features?: string[];
+    specifications?: Record<string, string>;
+    rating?: number;
+    reviewCount?: number;
+    availability?: string;
+    sizes?: string[];
+    colors?: string[];
+    scrapedAt?: string;
+  };
+  urlAnalysis?: {
+    isProduct: boolean;
+    confidence: number;
+    siteName?: string;
+  };
+  scrapingStatus?: 'pending' | 'success' | 'failed' | 'skipped';
 }
 
 export interface SearchResponse {
@@ -23,481 +52,228 @@ export interface SearchResponse {
     searchTime?: number;
     sources?: string[];
     totalResults?: number;
+    provider?: string;
   };
 }
 
-interface BraveWebResult {
-  title: string;
-  url: string;
-  description: string;
-  page_age?: string;
-  page_fetched?: string;
-  family_friendly?: boolean;
-}
+import { 
+  SearchProvider, 
+  SearchProviderType, 
+  SEARCH_PROVIDERS,
+  BraveSearchProvider,
+  GoogleShoppingProvider 
+} from './searchProviders';
 
-interface BraveImageResult {
-  title: string;
-  url: string;
-  source: string;
-  thumbnail: {
-    src: string;
-    width?: number;
-    height?: number;
-  };
-  properties?: {
-    url: string;
-    width?: number;
-    height?: number;
-  };
-}
+class FashionSearchService {
+  private providers: Map<SearchProviderType, SearchProvider>;
+  private defaultProvider: SearchProviderType = 'brave';
 
-interface BraveSearchResponse {
-  web?: {
-    results: BraveWebResult[];
-  };
-  images?: {
-    results: BraveImageResult[];
-  };
-  // For image search, results come directly in the response
-  type?: string;
-  results?: BraveImageResult[];
-}
-
-class BraveFashionSearchService {
-  private readonly BRAVE_API_KEY = process.env.EXPO_PUBLIC_BRAVE_API_KEY || '';
-  private readonly BRAVE_WEB_ENDPOINT = 'https://api.search.brave.com/res/v1/web/search';
-  private readonly BRAVE_IMAGE_ENDPOINT = 'https://api.search.brave.com/res/v1/images/search';
-
-  private async makeRequest(endpoint: string, params: URLSearchParams): Promise<any> {
-    if (!this.BRAVE_API_KEY || this.BRAVE_API_KEY === 'your-brave-api-key-here') {
-      console.log('⚠️ No Brave API key found, using mock data');
-      throw new Error('No API key');
-    }
-
-    const url = `${endpoint}?${params.toString()}`;
-    console.log('🌐 Making request to:', url.replace(this.BRAVE_API_KEY, 'API_KEY_HIDDEN'));
-    
-    const response = await fetch(url, {
-      method: 'GET',
-      headers: {
-        'X-Subscription-Token': this.BRAVE_API_KEY,
-        'Accept': 'application/json',
-      },
-    });
-
-    if (!response.ok) {
-      const errorText = await response.text();
-      console.error('❌ Brave API Error Response:', {
-        status: response.status,
-        statusText: response.statusText,
-        body: errorText
-      });
-      throw new Error(`Brave API error: ${response.status} ${response.statusText}`);
-    }
-
-    return await response.json();
+  constructor() {
+    this.providers = new Map();
+    this.initializeProviders();
   }
 
-  private extractPriceFromText(text: string): { price?: string; originalPrice?: string; discount?: number } {
-    // Common price patterns
-    const pricePatterns = [
-      /\$(\d+(?:\.\d{2})?)/g,
-      /USD\s*(\d+(?:\.\d{2})?)/gi,
-      /(\d+(?:\.\d{2})?)\s*dollars?/gi,
-      /£(\d+(?:\.\d{2})?)/g,
-      /€(\d+(?:\.\d{2})?)/g,
-    ];
-
-    const prices: string[] = [];
+  private initializeProviders(): void {
+    // Initialize Brave Search provider
+    this.providers.set('brave', new BraveSearchProvider());
     
-    for (const pattern of pricePatterns) {
-      const matches = text.match(pattern);
-      if (matches) {
-        prices.push(...matches.slice(0, 2)); // Max 2 prices
-      }
-    }
-
-    if (prices.length === 0) return {};
+    // Initialize Google Shopping provider
+    this.providers.set('google_shopping', new GoogleShoppingProvider());
     
-    if (prices.length === 1) {
-      return { price: prices[0] };
-    }
-
-    // If multiple prices, assume first is current, second is original
-    const currentPrice = parseFloat(prices[0].replace(/[^\d.]/g, ''));
-    const originalPrice = parseFloat(prices[1].replace(/[^\d.]/g, ''));
-    
-    const discount = originalPrice > currentPrice ? 
-      Math.round((1 - currentPrice / originalPrice) * 100) : undefined;
-
-    return {
-      price: prices[0],
-      originalPrice: prices[1],
-      discount,
-    };
+    console.log('🔧 Fashion Search Service initialized with providers:', Array.from(this.providers.keys()));
   }
 
-  private extractBrandFromText(text: string): string | undefined {
-    // Common fashion brands
-    const fashionBrands = [
-      'Nike', 'Adidas', 'Zara', 'H&M', 'Uniqlo', 'Forever 21', 'ASOS', 'Shein',
-      'Gucci', 'Prada', 'Louis Vuitton', 'Chanel', 'Dior', 'Versace', 'Armani',
-      'Calvin Klein', 'Tommy Hilfiger', 'Ralph Lauren', 'Levi\'s', 'Gap',
-      'Old Navy', 'Banana Republic', 'American Eagle', 'Hollister', 'Abercrombie',
-      'Urban Outfitters', 'Free People', 'Anthropologie', 'Nordstrom', 'Macy\'s'
-    ];
+  getAvailableProviders(): SearchProviderType[] {
+    const available = Array.from(this.providers.keys()).filter(type => SEARCH_PROVIDERS[type].isEnabled);
+    console.log('🔍 Available Providers Check:');
+    console.log('All providers:', Array.from(this.providers.keys()));
+    console.log('Provider statuses:', Array.from(this.providers.keys()).map(type => ({
+      type,
+      enabled: SEARCH_PROVIDERS[type].isEnabled
+    })));
+    console.log('Available providers:', available);
+    return available;
+  }
 
-    const lowerText = text.toLowerCase();
-    
-    for (const brand of fashionBrands) {
-      if (lowerText.includes(brand.toLowerCase())) {
-        return brand;
-      }
+  getProviderInfo(type: SearchProviderType) {
+    return SEARCH_PROVIDERS[type];
+  }
+
+  setDefaultProvider(provider: SearchProviderType): void {
+    if (this.providers.has(provider) && SEARCH_PROVIDERS[provider].isEnabled) {
+      this.defaultProvider = provider;
+      console.log('✅ Default search provider set to:', SEARCH_PROVIDERS[provider].name);
+    } else {
+      console.warn('⚠️ Provider not available:', provider);
     }
-
-    return undefined;
   }
 
-  private isFashionRelevant(title: string, description: string): boolean {
-    const fashionKeywords = [
-      'dress', 'shirt', 'pants', 'skirt', 'jacket', 'coat', 'sweater', 'hoodie',
-      'jeans', 'shoes', 'boots', 'sneakers', 'heels', 'sandals', 'bag', 'purse',
-      'jewelry', 'necklace', 'bracelet', 'earrings', 'watch', 'sunglasses',
-      'fashion', 'style', 'clothing', 'apparel', 'outfit', 'wear', 'trendy'
-    ];
-
-    const combinedText = `${title} ${description}`.toLowerCase();
+  private getProvider(type?: SearchProviderType): SearchProvider {
+    const providerType = type || this.defaultProvider;
+    const provider = this.providers.get(providerType);
     
-    return fashionKeywords.some(keyword => combinedText.includes(keyword));
+    if (!provider) {
+      console.warn(`⚠️ Provider ${providerType} not found, falling back to ${this.defaultProvider}`);
+      return this.providers.get(this.defaultProvider)!;
+    }
+    
+    return provider;
   }
 
-  async searchFashionWeb(query: string): Promise<SearchResponse> {
-    const startTime = Date.now();
+  // Search methods with provider selection
+  async searchFashion(query: string, provider?: SearchProviderType): Promise<SearchResponse> {
+    const searchProvider = this.getProvider(provider);
+    console.log(`🔍 Searching fashion with ${searchProvider.name} (type: ${searchProvider.type}):`, query);
+    console.log(`🎯 Provider requested: ${provider || 'default'}, Selected: ${searchProvider.type}`);
     
     try {
-      console.log('🔍 Brave web search for:', query);
-
-      const params = new URLSearchParams({
-        q: `${query} fashion clothing style`,
-        count: '20',
-        search_lang: 'en',
-        country: 'us',
-        safesearch: 'strict',
-        spellcheck: '1',
-      });
-
-      const data: BraveSearchResponse = await this.makeRequest(this.BRAVE_WEB_ENDPOINT, params);
-
-      if (!data.web?.results || data.web.results.length === 0) {
-        return {
-          success: false,
-          results: [],
-          total: 0,
-          message: 'No web results found',
-          searchType: 'web',
-        };
-      }
-
-      const results: FashionSearchResult[] = data.web.results
-        .filter(item => this.isFashionRelevant(item.title, item.description))
-        .map((item, index) => {
-          const priceInfo = this.extractPriceFromText(`${item.title} ${item.description}`);
-          const brand = this.extractBrandFromText(`${item.title} ${item.description}`);
-          
-          return {
-            id: `brave_web_${Date.now()}_${index}`,
-            title: item.title,
-            brand,
-            ...priceInfo,
-            url: item.url,
-            description: item.description,
-            source: 'web' as const,
-            isVideo: false,
-            relevanceScore: Math.max(0.5, 1 - (index * 0.05)), // Decreasing relevance
-          };
-        });
-
-      console.log('✅ Brave web search completed:', results.length, 'fashion results');
-
+      const response = await searchProvider.searchFashion(query);
+      
+      // Add provider metadata
       return {
-        success: true,
-        results,
-        total: results.length,
-        searchType: 'web',
+        ...response,
         metadata: {
-          searchTime: Date.now() - startTime,
-          sources: ['brave_web'],
-          totalResults: results.length,
+          ...response.metadata,
+          provider: searchProvider.name,
         },
       };
-
     } catch (error) {
-      console.error('❌ Brave web search error:', error);
-      return this.getFallbackResults(query, 'web');
+      console.error(`❌ Search failed with ${searchProvider.name}:`, error);
+      
+      // If the current provider fails, try fallback with Brave if available
+      if (provider !== 'brave' && this.providers.has('brave') && SEARCH_PROVIDERS.brave.isEnabled) {
+        console.log('🔄 Falling back to Brave Search');
+        return this.searchFashion(query, 'brave');
+      }
+      
+      // Return error response
+      return {
+        success: false,
+        results: [],
+        total: 0,
+        message: `Search failed: ${error instanceof Error ? error.message : 'Unknown error'}`,
+        metadata: {
+          provider: searchProvider.name,
+          searchTime: 0,
+          sources: [],
+          totalResults: 0,
+        },
+      };
     }
   }
 
-  async searchFashionImages(query: string): Promise<SearchResponse> {
-    const startTime = Date.now();
+  async searchFashionWeb(query: string, provider?: SearchProviderType): Promise<SearchResponse> {
+    const searchProvider = this.getProvider(provider);
     
-    try {
-      console.log('📸 Brave image search for:', query);
-
-      const params = new URLSearchParams({
-        q: query,
-        count: '10',
-        safesearch: 'off',
-      });
-
-      const data: BraveSearchResponse = await this.makeRequest(this.BRAVE_IMAGE_ENDPOINT, params);
-
-      console.log('📊 Brave API Response Summary:', {
-        hasResults: !!data.results,
-        resultCount: data.results?.length || 0,
-        responseKeys: Object.keys(data),
-        sampleResult: data.results?.[0] ? {
-          title: data.results[0].title,
-          hasImage: !!data.results[0].thumbnail?.src,
-          source: data.results[0].source
-        } : null
-      });
-
-      if (!data.results || data.results.length === 0) {
-        // Try with a simpler, more general query
-        const simpleQuery = query.split(' ')[0]; // Just use the first word
-        console.log(`🔄 No results for "${query}", trying simpler query: "${simpleQuery}"`);
-        
-        if (simpleQuery !== query && simpleQuery.length > 2) {
-          const simpleParams = new URLSearchParams({
-            q: simpleQuery,
-            count: '10',
-            safesearch: 'off',
-          });
-          
-          const simpleData = await this.makeRequest(this.BRAVE_IMAGE_ENDPOINT, simpleParams);
-          console.log('📊 Simple Query Response:', {
-            hasResults: !!simpleData.results,
-            resultCount: simpleData.results?.length || 0,
-          });
-          
-          if (simpleData.results && simpleData.results.length > 0) {
-            // Process simple query results
-            const results: FashionSearchResult[] = simpleData.results
-              .filter(item => {
-                const width = item.properties?.width || item.thumbnail.width || 0;
-                const height = item.properties?.height || item.thumbnail.height || 0;
-                return width > 200 && height > 200;
-              })
-              .map((item, index) => ({
-                id: `brave_image_simple_${Date.now()}_${index}`,
-                title: item.title || `${simpleQuery} Fashion Item`,
-                image: item.properties?.url || item.thumbnail.src,
-                url: item.source,
-                description: `Fashion image from ${item.source.includes('://') ? new URL(item.source).hostname : item.source}`,
-                source: 'image' as const,
-                isVideo: false,
-                relevanceScore: Math.max(0.5, 1 - (index * 0.05)),
-              }));
-
-            console.log('✅ Simple query found', results.length, 'fashion images');
-            
-            return {
-              success: true,
-              results,
-              total: results.length,
-              searchType: 'image',
-              metadata: {
-                searchTime: Date.now() - startTime,
-                sources: ['brave_images'],
-                totalResults: results.length,
-              },
-            };
-          }
-        }
-        
-        return {
-          success: false,
-          results: [],
-          total: 0,
-          message: 'No image results found',
-          searchType: 'image',
-        };
-      }
-
-      const results: FashionSearchResult[] = data.results
-        .filter(item => {
-          // Filter by image dimensions if available
-          const width = item.properties?.width || item.thumbnail.width || 0;
-          const height = item.properties?.height || item.thumbnail.height || 0;
-          return width > 200 && height > 200; // Minimum size for fashion images
-        })
-        .map((item, index) => {
-          const priceInfo = this.extractPriceFromText(item.title);
-          const brand = this.extractBrandFromText(item.title);
-          
-          return {
-            id: `brave_image_${Date.now()}_${index}`,
-            title: item.title || 'Fashion Item',
-            brand: brand || 'Designer',
-            price: priceInfo.price || '$99.99',
-            ...priceInfo,
-            image: item.properties?.url || item.thumbnail.src,
-            url: item.source,
-            description: `Fashion image from ${item.source.includes('://') ? new URL(item.source).hostname : item.source}`,
-            source: 'image' as const,
-            isVideo: false,
-            relevanceScore: Math.max(0.5, 1 - (index * 0.05)),
-          };
-        });
-
-      console.log('✅ Brave image search completed:', results.length, 'fashion images');
-
+    if (searchProvider.searchFashionWeb) {
+      console.log(`🌐 Web search with ${searchProvider.name}:`, query);
+      const response = await searchProvider.searchFashionWeb(query);
+      
       return {
-        success: true,
-        results,
-        total: results.length,
+        ...response,
+        metadata: {
+          ...response.metadata,
+          provider: searchProvider.name,
+        },
+      };
+    } else {
+      // Fallback to main search method
+      const response = await this.searchFashion(query, provider);
+      return {
+        ...response,
+        searchType: 'web',
+      };
+    }
+  }
+
+  async searchFashionImages(query: string, provider?: SearchProviderType): Promise<SearchResponse> {
+    const searchProvider = this.getProvider(provider);
+    
+    if (searchProvider.searchFashionImages) {
+      console.log(`📸 Image search with ${searchProvider.name}:`, query);
+      const response = await searchProvider.searchFashionImages(query);
+      
+      return {
+        ...response,
+        metadata: {
+          ...response.metadata,
+          provider: searchProvider.name,
+        },
+      };
+    } else {
+      // Fallback to main search method and filter for images
+      const response = await this.searchFashion(query, provider);
+      const imageResults = response.results.filter(item => item.image);
+      
+      return {
+        ...response,
+        results: imageResults,
+        total: imageResults.length,
         searchType: 'image',
         metadata: {
-          searchTime: Date.now() - startTime,
-          sources: ['brave_images'],
-          totalResults: results.length,
+          ...response.metadata,
+          totalResults: imageResults.length,
         },
       };
-
-    } catch (error) {
-      console.error('❌ Brave image search error:', error);
-      
-      // Check if it's an API key issue
-      if (error instanceof Error && error.message.includes('No API key')) {
-        console.log('🔄 Using fallback results due to missing API key');
-        return this.getFallbackResults(query, 'image');
-      }
-      
-      // For other errors, still return fallback but log the issue
-      console.log('🔄 API request failed, using fallback results');
-      return this.getFallbackResults(query, 'image');
     }
   }
 
-  async searchFashionCombined(query: string): Promise<SearchResponse> {
-    const startTime = Date.now();
+  async searchFashionCombined(query: string, provider?: SearchProviderType): Promise<SearchResponse> {
+    const searchProvider = this.getProvider(provider);
     
-    try {
-      console.log('🔍📸 Brave combined search for:', query);
-
-      const [webResults, imageResults] = await Promise.all([
-        this.searchFashionWeb(query),
-        this.searchFashionImages(query),
-      ]);
-
-      // Combine results, prioritizing web results but mixing in images
-      const combinedResults: FashionSearchResult[] = [];
-      const webItems = webResults.results.slice(0, 12); // Max 12 web results
-      const imageItems = imageResults.results.slice(0, 8); // Max 8 image results
-
-      // Interleave results: 2 web, 1 image, repeat
-      let webIndex = 0;
-      let imageIndex = 0;
-
-      while (webIndex < webItems.length || imageIndex < imageItems.length) {
-        // Add 2 web results
-        for (let i = 0; i < 2 && webIndex < webItems.length; i++) {
-          combinedResults.push(webItems[webIndex++]);
-        }
-        
-        // Add 1 image result
-        if (imageIndex < imageItems.length) {
-          combinedResults.push(imageItems[imageIndex++]);
-        }
-      }
-
-      const totalSuccess = webResults.success || imageResults.success;
-
-      console.log('✅ Brave combined search completed:', combinedResults.length, 'total results');
-
+    if (searchProvider.searchFashionCombined) {
+      console.log(`🔍📸 Combined search with ${searchProvider.name}:`, query);
+      const response = await searchProvider.searchFashionCombined(query);
+      
       return {
-        success: totalSuccess,
-        results: combinedResults,
-        total: combinedResults.length,
-        searchType: 'combined',
+        ...response,
         metadata: {
-          searchTime: Date.now() - startTime,
-          sources: ['brave_web', 'brave_images'],
-          totalResults: combinedResults.length,
+          ...response.metadata,
+          provider: searchProvider.name,
         },
       };
-
-    } catch (error) {
-      console.error('❌ Brave combined search error:', error);
-      return this.getFallbackResults(query, 'combined');
+    } else {
+      // Fallback to main search method
+      const response = await this.searchFashion(query, provider);
+      return {
+        ...response,
+        searchType: 'combined',
+      };
     }
   }
 
-  // Main search method - uses only Brave image search
-  async searchFashion(query: string): Promise<SearchResponse> {
-    return this.searchFashionImages(query);
-  }
-
-  private getFallbackResults(query: string, searchType: 'web' | 'image' | 'combined'): SearchResponse {
-    const timestamp = Date.now();
-    const mockItems: FashionSearchResult[] = [
-      {
-        id: `fallback_${searchType}_1_${timestamp}`,
-        title: `Stylish ${query} - Premium Collection`,
-        brand: 'Fashion Brand',
-        price: '$49.99',
-        originalPrice: '$79.99',
-        image: 'https://images.unsplash.com/photo-1441986300917-64674bd600d8?w=400',
-        url: 'https://example.com/item1',
-        description: `High-quality ${query} perfect for modern fashion`,
-        source: searchType === 'image' ? 'image' : 'web',
-        discount: 38,
-        isVideo: false,
-        relevanceScore: 0.9,
-      },
-      {
-        id: `fallback_${searchType}_2_${timestamp}`,
-        title: `${query} Essentials - Trending Now`,
-        brand: 'Style Co',
-        price: '$34.99',
-        image: 'https://images.unsplash.com/photo-1445205170230-053b83016050?w=400',
-        url: 'https://example.com/item2',
-        description: `Latest ${query} trends at affordable prices`,
-        source: searchType === 'image' ? 'image' : 'web',
-        isVideo: false,
-        relevanceScore: 0.8,
-      },
-      {
-        id: `fallback_${searchType}_3_${timestamp}`,
-        title: `Designer ${query} - Limited Edition`,
-        brand: 'Luxury Brand',
-        price: '$129.99',
-        originalPrice: '$199.99',
-        image: 'https://images.unsplash.com/photo-1434389677669-e08b4cac3105?w=400',
-        url: 'https://example.com/item3',
-        description: `Exclusive designer ${query} with premium materials`,
-        source: searchType === 'image' ? 'image' : 'web',
-        discount: 35,
-        isVideo: false,
-        relevanceScore: 0.7,
-      },
-    ];
-
-    console.log('📋 Using fallback data for:', query, '- Search type:', searchType);
+  // Compare results from multiple providers
+  async compareProviders(query: string): Promise<{
+    providers: Array<{
+      name: string;
+      type: SearchProviderType;
+      response: SearchResponse;
+    }>;
+  }> {
+    const availableProviders = this.getAvailableProviders();
+    const results = await Promise.allSettled(
+      availableProviders.map(async (providerType) => {
+        const provider = this.getProvider(providerType);
+        const response = await this.searchFashion(query, providerType);
+        return {
+          name: provider.name,
+          type: providerType,
+          response,
+        };
+      })
+    );
 
     return {
-      success: true,
-      results: mockItems,
-      total: mockItems.length,
-      searchType,
-      message: `Demo results for "${query}" (add your Brave API key for real search)`,
-      metadata: {
-        searchTime: 150,
-        sources: [searchType === 'combined' ? 'fallback_combined' : `fallback_${searchType}`],
-        totalResults: mockItems.length,
-      },
+      providers: results
+        .filter((result): result is PromiseFulfilledResult<any> => result.status === 'fulfilled')
+        .map(result => result.value),
     };
   }
+
 }
 
-export const basicFashionSearch = new BraveFashionSearchService();
+// Create and export the service instance
+export const fashionSearch = new FashionSearchService();
+
+// Keep the old export name for backward compatibility
+export const basicFashionSearch = fashionSearch;

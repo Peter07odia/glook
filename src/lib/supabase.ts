@@ -66,6 +66,11 @@ export const supabase = createClient<Database>(supabaseUrl, supabaseAnonKey, {
       }),
     },
     fetch: async (url, options = {}) => {
+      // TEMPORARY FIX: For storage and database requests, use native fetch to avoid header issues
+      if (url.includes('/storage/v1/') || url.includes('/rest/v1/')) {
+        console.log('🚀 Using native fetch to bypass header issues');
+        return fetch(url, options);
+      }
       // Enhanced network check for iOS simulator
       const now = Date.now();
       if (now - lastNetworkCheck > NETWORK_CHECK_INTERVAL) {
@@ -114,20 +119,42 @@ export const supabase = createClient<Database>(supabaseUrl, supabaseAnonKey, {
           const isStorageRequest = url.includes('/storage/v1/');
           const isDatabaseRequest = url.includes('/rest/v1/');
           
-          // Build headers with proper precedence
-          const finalHeaders = {
-            // CRITICAL: Always include the API key first
+          // Build headers with proper precedence - CRITICAL FIX for storage/database operations
+          let finalHeaders: Record<string, string> = {
+            // Always include the API key first
             'apikey': supabaseAnonKey,
-            // Add our custom headers BEFORE options.headers so they can be overridden
-            'Cache-Control': 'no-cache',
-            'Accept': 'application/json',
-            ...(isIOSSimulator && {
-              'X-Client-Info': 'supabase-js/ios-simulator',
-              'Connection': 'keep-alive',
-            }),
-            // IMPORTANT: Preserve Supabase.js headers (includes Content-Type, Authorization)
-            ...options.headers,
           };
+
+          // CRITICAL FIX: Always start with original headers and only add what's needed
+          finalHeaders = {
+            // Start with ALL original headers from Supabase.js
+            ...options.headers,
+            // Only override essential headers
+            'apikey': supabaseAnonKey,
+          };
+
+          // Add iOS simulator specific headers only if needed
+          if (isIOSSimulator) {
+            finalHeaders = {
+              ...finalHeaders,
+              'X-Client-Info': 'supabase-js/ios-simulator',
+              // Only add Cache-Control for non-storage requests
+              ...((!isStorageRequest) && {
+                'Cache-Control': 'no-cache',
+                'Connection': 'keep-alive',
+              }),
+            };
+          }
+
+          // Ensure database requests have proper Content-Type only if not already set
+          if (isDatabaseRequest && !finalHeaders['Content-Type']) {
+            finalHeaders['Content-Type'] = 'application/json';
+          }
+
+          // Ensure we have Accept header for non-storage requests
+          if (!isStorageRequest && !finalHeaders['Accept']) {
+            finalHeaders['Accept'] = 'application/json';
+          }
 
           // Debug logging for development
           if (__DEV__) {

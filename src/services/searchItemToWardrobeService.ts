@@ -208,7 +208,8 @@ class SearchItemToWardrobeService {
       logger.info('Creating fashion item in database', { 
         name: fashionItemData.name,
         userId: session.user.id,
-        imageUrl 
+        imageUrl,
+        hasImages: Array.isArray(fashionItemData.images) && fashionItemData.images.length > 0
       }, 'wardrobe');
       
       const { data, error } = await supabase
@@ -224,6 +225,34 @@ class SearchItemToWardrobeService {
           details: error,
           data: fashionItemData
         }, 'wardrobe');
+        return null;
+      }
+      
+      // Handle case where insert succeeded but data is null (RLS or permissions issue)
+      if (!data) {
+        logger.error('Fashion item created but no data returned - possible RLS issue', { 
+          fashionItemData,
+          userId: session.user.id
+        }, 'wardrobe');
+        
+        // Try to find the item we just created by style_attributes search_id
+        try {
+          const { data: foundItem } = await supabase
+            .from('fashion_items')
+            .select('id')
+            .eq('style_attributes->search_id', fashionItemData.style_attributes.search_id)
+            .order('created_at', { ascending: false })
+            .limit(1)
+            .single();
+          
+          if (foundItem) {
+            logger.info('Found created fashion item by search_id', { itemId: foundItem.id }, 'wardrobe');
+            return foundItem.id;
+          }
+        } catch (findError) {
+          logger.error('Failed to find created fashion item', findError, 'wardrobe');
+        }
+        
         return null;
       }
       

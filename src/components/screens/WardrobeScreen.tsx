@@ -9,6 +9,7 @@ import {
   Image,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useFocusEffect } from '@react-navigation/native';
 import {
   Heart,
   Shirt,
@@ -18,8 +19,11 @@ import {
 
 import { colors } from '../../constants/colors';
 import { fashionItemService, FashionItem, Category } from '../../services/fashionItemService';
+import { wardrobeService, WardrobeItem } from '../../services/wardrobeService';
+import { searchItemToWardrobeService } from '../../services/searchItemToWardrobeService';
+import { useAuth } from '../../contexts/AuthContext';
 import { supabase } from '../../lib/supabase';
-import { ProductPreviewModal } from '../ui/ProductPreviewModal';
+import ProductPreviewModal from '../ui/ProductPreviewModal';
 import { LoadingOverlay } from '../ui/FashionLoader';
 
 const { width } = Dimensions.get('window');
@@ -101,8 +105,10 @@ const sampleWardrobeItems = [
 
 export default function WardrobeScreen() {
   const insets = useSafeAreaInsets();
+  const { user: authUser, isAuthenticated } = useAuth();
   const [selectedCategory, setSelectedCategory] = useState('all');
   const [fashionItems, setFashionItems] = useState<FashionItem[]>([]);
+  const [wardrobeItems, setWardrobeItems] = useState<WardrobeItem[]>([]);
   const [favorites, setFavorites] = useState<FashionItem[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [loading, setLoading] = useState(true);
@@ -114,49 +120,58 @@ export default function WardrobeScreen() {
     loadItems();
   }, []);
 
+  // Reload when screen comes into focus (in case items were added from search)
+  useFocusEffect(
+    React.useCallback(() => {
+      loadItems();
+    }, [authUser?.id])
+  );
+
 
   const loadItems = async () => {
     try {
       setLoading(true);
-      console.log('🔄 Loading wardrobe items, favorites, and categories...');
+      console.log('🔄 Loading wardrobe items from Supabase...');
       
-      // Load items, favorites, and categories
-      const [items, favs, cats] = await Promise.all([
-        fashionItemService.getFashionItems(20),
-        fashionItemService.getUserFavorites('wardrobe'),
-        fashionItemService.getCategories()
-      ]);
+      if (!authUser?.id) {
+        console.log('No authenticated user, loading empty wardrobe');
+        setWardrobeItems([]);
+        setLoading(false);
+        return;
+      }
+
+      // Load wardrobe items from Supabase
+      const items = await searchItemToWardrobeService.getWardrobeItems(authUser.id);
       
-      console.log('📦 Loaded data:', {
-        items: items.length,
-        favorites: favs.length,
-        categories: cats.length
+      console.log('📦 Loaded wardrobe data from Supabase:', {
+        wardrobeItems: items.length
       });
       
-      // Log demo items if found
-      const demoItems = items.filter(item => 
-        item.name?.includes('Classic White T-Shirt') ||
-        item.name?.includes('Black Tailored Pants') ||
-        item.name?.includes('Blue Denim Jacket') ||
-        item.name?.includes('Graphic Denim Shorts')
-      );
+      // Convert to format expected by the UI
+      const formattedItems = items.map(item => ({
+        id: item.id,
+        title: item.name,
+        name: item.name,
+        image: item.image_url,
+        price: item.price,
+        brand: item.brand
+      }));
       
-      if (demoItems.length > 0) {
-        console.log('🎯 Found demo items:', demoItems.map(item => ({
-          name: item.name,
-          category_id: item.category_id,
-          price: item.price
-        })));
+      setWardrobeItems(formattedItems as any);
+      
+      // Also load categories for filtering
+      try {
+        const cats = await fashionItemService.getCategories();
+        setCategories(cats);
+      } catch (error) {
+        console.log('Categories not available, using defaults');
+        setCategories([]);
       }
       
-      setFashionItems(items);
-      setFavorites(favs);
-      setCategories(cats);
     } catch (error) {
-      console.error('Failed to load items:', error);
-      // Fallback to sample data
-      setFashionItems([]);
-      setFavorites([]);
+      console.error('Failed to load wardrobe items from Supabase:', error);
+      // Fallback to empty data
+      setWardrobeItems([]);
       setCategories([]);
     } finally {
       setLoading(false);
@@ -171,22 +186,13 @@ export default function WardrobeScreen() {
       ]
     : defaultCategories;
 
-  // Use real fashion items if available, otherwise fallback to sample
-  const displayItems = fashionItems.length > 0 ? fashionItems : sampleWardrobeItems;
+  // Use wardrobe items if available, otherwise fallback to sample
+  const displayItems = wardrobeItems.length > 0 ? wardrobeItems : sampleWardrobeItems;
   
-  // Filter items based on selected category
+  // Filter items based on selected category (for now, show all items since wardrobe items don't have categories yet)
   const filteredItems = selectedCategory === 'all' 
-    ? [...favorites, ...displayItems] // Show favorites first, then all items
+    ? displayItems
     : displayItems.filter(item => {
-        // For demo items, use the category field directly
-        if ((item as any).is_demo) {
-          return (item as any).category === selectedCategory;
-        }
-        // For database items, use category lookup
-        if (item.category_id && categories.length > 0) {
-          const category = categories.find(cat => cat.id === item.category_id);
-          return category?.name === selectedCategory;
-        }
         // For sample items, use the category field
         return (item as any).category === selectedCategory;
       });
@@ -199,13 +205,13 @@ export default function WardrobeScreen() {
     // Convert wardrobe item to the format expected by ProductPreviewModal
     const modalProduct = {
       id: item.id,
-      title: item.name,
-      brand: (item as any).brand || 'Unknown Brand',
-      price: item.price ? `$${item.price}` : 'Price N/A',
-      originalPrice: undefined,
-      image: (item as any).image || (item.images && item.images[0]) || 'https://via.placeholder.com/300x400',
-      description: item.description || `${item.name} from your wardrobe`,
-      url: undefined,
+      title: item.title || item.name,
+      brand: item.brand || 'Unknown Brand',
+      price: item.price || 'Price N/A',
+      originalPrice: item.originalPrice,
+      image: item.image || (item.images && item.images[0]) || 'https://via.placeholder.com/300x400',
+      description: item.description || `${item.title || item.name} from your wardrobe`,
+      url: item.url,
       source: 'wardrobe' as const,
       discount: undefined,
     };
@@ -302,13 +308,13 @@ export default function WardrobeScreen() {
           <View style={styles.emptyContainer}>
             <Text style={styles.emptyTitle}>No items found</Text>
             <Text style={styles.emptyText}>
-              {fashionItems.length === 0 
-                ? 'No fashion items available. Check your database connection or add some items.'
+              {wardrobeItems.length === 0 
+                ? 'No items in your wardrobe yet. Add some items from search to get started!'
                 : 'No items match the selected category.'
               }
             </Text>
             <Text style={styles.debugText}>
-              Debug: {fashionItems.length} fashion items, {favorites.length} favorites, {categories.length} categories
+              Debug: {wardrobeItems.length} wardrobe items, {categories.length} categories
             </Text>
             <Text style={styles.debugText}>
               Selected category: {selectedCategory}
@@ -330,7 +336,7 @@ export default function WardrobeScreen() {
             
             console.log('Rendering item:', {
               id: item.id,
-              name: item.name,
+              title: item.title || item.name,
               imageUri,
               is_demo: (item as any).is_demo,
               category: (item as any).category
@@ -358,13 +364,13 @@ export default function WardrobeScreen() {
               </View>
               <View style={styles.itemInfo}>
                 <Text style={styles.itemName} numberOfLines={1}>
-                  {item.name}
+                  {item.title || item.name}
                 </Text>
                 <Text style={styles.itemBrand} numberOfLines={1}>
-                  {(item as any).brand || 'Unknown Brand'}
+                  {item.brand || 'Unknown Brand'}
                 </Text>
                 <Text style={styles.itemPrice}>
-                  {item.price ? `$${item.price}` : 'Price N/A'}
+                  {item.price || 'Price N/A'}
                 </Text>
               </View>
             </TouchableOpacity>

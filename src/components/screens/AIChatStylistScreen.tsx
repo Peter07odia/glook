@@ -1103,9 +1103,10 @@ const styles = StyleSheet.create({
   productGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    justifyContent: 'space-between',
-    gap: 6,
-    paddingHorizontal: 2,
+    justifyContent: 'space-around',
+    gap: 4,
+    paddingHorizontal: 4,
+    paddingVertical: 4,
   },
   // Provider text styling
   providerText: {

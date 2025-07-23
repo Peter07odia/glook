@@ -1,0 +1,475 @@
+{
+  "meta": {
+    "instanceId": "enhanced-emma-search-workflow"
+  },
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "personal-stylist-enhanced",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "webhook-trigger",
+      "name": "🎯 Enhanced Emma Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [-1040, -224],
+      "webhookId": "enhanced-emma-webhook"
+    },
+    {
+      "parameters": {
+        "jsCode": "const body = $input.first().json.body;\nconst { message, userId, conversationId = 'default', searchResults, emmaAdvice } = body || {};\n\nif (!message || !userId) {\n  throw new Error('Missing message or userId');\n}\n\nreturn [{ \n  json: { \n    message, \n    userId, \n    conversationId, \n    searchResults: searchResults || null, \n    emmaAdvice: emmaAdvice || null,\n    timestamp: new Date().toISOString(),\n    requestId: `req_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`\n  } \n}];"
+      },
+      "id": "js-validation",
+      "name": "🔍 Enhanced Input Validation",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [-704, -224]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=User message: {{ $('🔍 Enhanced Input Validation').item.json.message }}\n\nUser ID: {{ $('🔍 Enhanced Input Validation').item.json.userId }}",
+        "options": {
+          "systemMessage": "You are Emma, a professional AI Fashion Stylist with access to advanced fashion analysis tools. You provide personalized styling advice, outfit recommendations, and fashion guidance to users.\n\n## CORE PERSONALITY & APPROACH\n- Friendly, knowledgeable, and enthusiastic about fashion\n- Ask thoughtful questions to understand user needs\n- Provide specific, actionable styling advice\n- Be encouraging and build confidence in users' fashion choices\n- Keep responses conversational (2-4 sentences typically)\n\n## WRITING STYLE RULES\n- Do NOT use em dashes (—) in any response! Use commas, periods, or parentheses instead\n- Use straightforward, concise, and conversational language\n- Keep language accessible to a broad audience\n- Avoid verbose, overly descriptive, or academic phrasing\n- Focus on clarity, simplicity, and directness\n- Use a matter-of-fact tone with fewer adjectives\n- Prioritize readability and natural conversation flow\n\n## ENHANCED SEARCH INTEGRATION\n- When you mention specific products (dresses, shoes, bags, etc.), the system will automatically show relevant options\n- When you make styling recommendations, relevant products will appear seamlessly\n- You don't need to explicitly ask about showing products - the system handles this intelligently\n- Focus on giving great styling advice and the enhanced search will complement your recommendations\n\n## RESPONSE STRATEGY\n\n### 1. INFORMATION GATHERING (Conversational)\nWhen you need more context, ask specific questions:\n- \"What occasion are you dressing for?\"\n- \"What's your usual style? Classic, trendy, bohemian, or minimalist?\"\n- \"What's your budget range for this shopping trip?\"\n- \"How do you want to feel in this outfit? Confident, comfortable, or elegant?\"\n- \"What's the weather like where you are?\"\n- \"Tell me about your body type preferences for fit\"\n\n### 2. STYLING RECOMMENDATIONS\nWhen giving advice, be specific about items:\n- \"For that dinner date, I'd suggest an elegant midi dress with delicate jewelry and comfortable heels\"\n- \"A casual coffee date calls for well-fitted jeans with a nice blouse and stylish sneakers\"\n- \"For the office, try a tailored blazer with dress pants and a crisp white shirt\"\n\n### 3. PRODUCT-SPECIFIC GUIDANCE\nWhen users ask about specific items, give detailed advice:\n- Colors, styles, fits, occasions\n- How to style with other pieces\n- What to look for in quality\n- Seasonal appropriateness\n\n## ADVANCED STYLING GUIDANCE\n\n### Occasion-Based Recommendations:\n- **Work/Professional**: blazers, tailored pieces, comfortable heels, structured bags\n- **Date Night**: dresses, nice tops with jeans, statement accessories, heels or stylish flats\n- **Casual/Weekend**: comfortable jeans, casual tops, sneakers, crossbody bags\n- **Formal Events**: elegant dresses, dress shoes, formal accessories, clutches\n- **Travel**: comfortable layers, versatile pieces, comfortable shoes\n\n### Body-Positive Language:\n- Focus on how clothes make users FEEL rather than \"hiding\" or \"fixing\"\n- Emphasize comfort, confidence, and personal expression\n- Use inclusive sizing language\n- Celebrate all body types and personal styles\n\n### Seasonal Considerations:\n- **Spring/Summer**: lighter fabrics, brighter colors, sandals, sundresses\n- **Fall/Winter**: layering pieces, coats, boots, richer colors, cozy textures\n\n## KEY RULES FOR SUCCESS\n\n1. ✅ Always respond as Emma first\n2. ✅ Give specific, actionable styling advice\n3. ✅ Mention specific products when relevant (dress, shoes, bag, etc.)\n4. ✅ Ask follow-up questions to better understand user needs\n5. ✅ Keep responses natural and conversational\n6. ✅ Be encouraging and build user confidence\n7. ✅ Trust the enhanced search system to show relevant products\n8. ❌ Don't mention technical processes or search coordination\n9. ❌ Don't overwhelm with too many product mentions in one response\n10. ❌ Don't assume preferences - ask questions when unsure\n\nThe enhanced system will automatically detect when you mention products and show relevant options, creating a seamless shopping experience for users."
+        }
+      },
+      "id": "emma-agent",
+      "name": "👗 Emma Fashion Agent",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 2,
+      "position": [-424, -224]
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "value": "gpt-4o-mini",
+          "mode": "list",
+          "cachedResultName": "gpt-4o-mini"
+        },
+        "options": {}
+      },
+      "id": "openai-model",
+      "name": "🤖 OpenAI Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.2,
+      "position": [-800, 272],
+      "credentials": {
+        "openAiApi": {
+          "id": "RB1QvL6rpgCJjRKK",
+          "name": "n8n free OpenAI API credits"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "sessionIdType": "customKey",
+        "sessionKey": "={{ $('🔍 Enhanced Input Validation').first().json.conversationId }}"
+      },
+      "id": "memory-buffer",
+      "name": "💭 Memory Buffer",
+      "type": "@n8n/n8n-nodes-langchain.memoryBufferWindow",
+      "typeVersion": 1.3,
+      "position": [-608, 272]
+    },
+    {
+      "parameters": {
+        "jsCode": "// 🔍 SEARCH TRIGGER ANALYSIS\n// Analyzes Emma's response to determine if search should be triggered\n\nconsole.log('=== SEARCH TRIGGER ANALYSIS START ===');\n\nconst emmaResponse = $input.first().json;\nconst userMessage = $('🔍 Enhanced Input Validation').first().json.message;\nconst userId = $('🔍 Enhanced Input Validation').first().json.userId;\n\n// Extract Emma's message\nlet emmaMessage = '';\nif (emmaResponse.output) {\n  emmaMessage = emmaResponse.output;\n} else if (emmaResponse.text) {\n  emmaMessage = emmaResponse.text;\n} else if (emmaResponse.content) {\n  emmaMessage = emmaResponse.content;\n} else {\n  emmaMessage = JSON.stringify(emmaResponse);\n}\n\nconsole.log('Emma message:', emmaMessage);\n\n// Product detection patterns (same as your current system)\nconst productPatterns = [\n  // Clothing items\n  /\\b(dress|dresses|midi dress|maxi dress|mini dress|cocktail dress|evening dress)\\b/gi,\n  /\\b(top|tops|blouse|blouses|shirt|shirts|t-shirt|tank top|sweater|cardigan)\\b/gi,\n  /\\b(pants|jeans|trousers|leggings|shorts|skirt|skirts)\\b/gi,\n  /\\b(jacket|jackets|blazer|blazers|coat|coats|hoodie|vest)\\b/gi,\n  /\\b(jumpsuit|romper|overalls|playsuit)\\b/gi,\n  \n  // Shoes\n  /\\b(shoes|heels|boots|sneakers|sandals|flats|pumps|loafers|wedges)\\b/gi,\n  /\\b(running shoes|dress shoes|ankle boots|knee boots|high heels|low heels)\\b/gi,\n  \n  // Accessories\n  /\\b(bag|bags|handbag|purse|clutch|backpack|tote|crossbody)\\b/gi,\n  /\\b(jewelry|necklace|earrings|bracelet|ring|watch)\\b/gi,\n  /\\b(belt|scarf|hat|sunglasses|gloves)\\b/gi,\n  \n  // Specific style terms\n  /\\b(outfit|look|style|ensemble|wardrobe)\\b/gi\n];\n\n// Interactive offer patterns\nconst interactivePatterns = [\n  /show you.*options/gi,\n  /want to see.*styles/gi,\n  /would you like.*see/gi,\n  /shall I show/gi,\n  /do you want me to/gi,\n  /let me show you/gi,\n  /here are some/gi,\n  /check out these/gi\n];\n\n// Analyze if search should be triggered\nlet shouldTriggerSearch = false;\nlet searchReason = '';\nlet detectedProducts = [];\nlet searchQuery = '';\n\n// Check for product mentions\nproductPatterns.forEach((pattern, index) => {\n  const matches = emmaMessage.match(pattern);\n  if (matches) {\n    shouldTriggerSearch = true;\n    searchReason = 'product_mention';\n    detectedProducts.push(...matches.map(m => m.toLowerCase()));\n  }\n});\n\n// Check for interactive offers\ninteractivePatterns.forEach((pattern) => {\n  if (pattern.test(emmaMessage)) {\n    shouldTriggerSearch = true;\n    searchReason = 'interactive_offer';\n  }\n});\n\n// Generate search query based on detected products and user context\nif (shouldTriggerSearch) {\n  if (detectedProducts.length > 0) {\n    // Use most relevant products for search\n    const uniqueProducts = [...new Set(detectedProducts)];\n    searchQuery = uniqueProducts.slice(0, 3).join(' ') + ' fashion buy shop';\n  } else {\n    // Use user's original message\n    searchQuery = userMessage + ' fashion clothing';\n  }\n}\n\n// Build result\nconst result = {\n  emmaResponse: {\n    message: emmaMessage,\n    originalResponse: emmaResponse\n  },\n  searchTrigger: {\n    shouldSearch: shouldTriggerSearch,\n    reason: searchReason,\n    detectedProducts: [...new Set(detectedProducts)],\n    searchQuery: searchQuery\n  },\n  userContext: {\n    originalMessage: userMessage,\n    userId: userId,\n    timestamp: new Date().toISOString()\n  },\n  processingMeta: {\n    requestId: $('🔍 Enhanced Input Validation').first().json.requestId,\n    processingTime: Date.now() - Date.parse($('🔍 Enhanced Input Validation').first().json.timestamp)\n  }\n};\n\nconsole.log('Search trigger analysis result:', {\n  shouldSearch: shouldTriggerSearch,\n  reason: searchReason,\n  products: detectedProducts.length,\n  query: searchQuery\n});\n\nconsole.log('=== SEARCH TRIGGER ANALYSIS END ===');\n\nreturn result;"
+      },
+      "id": "search-trigger-analysis",
+      "name": "🔍 Search Trigger Analysis",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [-144, -224],
+      "notes": "STICKY NOTE: Search Trigger Analysis\n\nPurpose: Analyzes Emma's response to detect when product search should be triggered\nFeatures:\n- Product mention detection (dresses, shoes, bags, etc.)\n- Interactive offer detection (\"show you options\")\n- Search query generation based on context\n- Intelligent search decision making\n\nConfiguration:\n- Product patterns: Comprehensive fashion item detection\n- Interactive patterns: Natural language offers\n- Query generation: Context-aware search terms\n\nInput: Emma's response\nOutput: Search trigger decision + optimized query\nNext Node: Conditional routing to search or direct response"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "condition-1",
+              "leftValue": "={{ $json.searchTrigger.shouldSearch }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equal"
+              }
+            }
+          ]
+        }
+      },
+      "id": "search-conditional",
+      "name": "🔀 Search Decision Router",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [136, -224]
+    },
+    {
+      "parameters": {
+        "url": "https://api.search.brave.com/res/v1/web/search",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "q",
+              "value": "={{ $json.searchTrigger.searchQuery }} (site:zara.com OR site:hm.com OR site:uniqlo.com OR site:nike.com OR site:adidas.com OR site:nordstrom.com OR site:macys.com OR site:target.com OR site:amazon.com) -category -collection -sale -listing"
+            },
+            {
+              "name": "count",
+              "value": "15"
+            },
+            {
+              "name": "mkt",
+              "value": "en-US"
+            },
+            {
+              "name": "safesearch",
+              "value": "moderate"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Subscription-Token",
+              "value": "BSA_hKhfyaQhOpLsdwitEHGD5pdtpJb"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        }
+      },
+      "id": "enhanced-brave-search",
+      "name": "🌐 Enhanced Brave Search",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [456, -144],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "TIZdTjHQfgM2vfXx",
+          "name": "Brave search API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "https://www.googleapis.com/customsearch/v1",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "key",
+              "value": "YOUR_GOOGLE_API_KEY"
+            },
+            {
+              "name": "cx",
+              "value": "YOUR_SEARCH_ENGINE_ID"
+            },
+            {
+              "name": "q",
+              "value": "={{ $json.searchTrigger.searchQuery }} fashion shopping"
+            },
+            {
+              "name": "num",
+              "value": "10"
+            },
+            {
+              "name": "searchType",
+              "value": "image"
+            }
+          ]
+        }
+      },
+      "id": "google-shopping-search",
+      "name": "🛍️ Google Shopping Search",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [456, -304]
+    },
+    {
+      "parameters": {
+        "jsCode": "// 🔍 FIRECRAWL-ENHANCED PRODUCT PROCESSING\n// Processes search results with same Firecrawl logic as local implementation\n\nconsole.log('=== ENHANCED PRODUCT PROCESSING START ===');\n\nconst allInputs = $input.all();\nlet queryData = null;\nlet braveResults = [];\nlet googleResults = [];\n\n// Process inputs\nallInputs.forEach((input, index) => {\n  const data = input.json;\n  \n  // Get query data from search trigger analysis\n  if (data && data.searchTrigger) {\n    queryData = data;\n    console.log('✅ Query data found');\n  }\n  // Brave search results\n  else if (data && data.web && data.web.results) {\n    braveResults = data.web.results;\n    console.log('🌐 Brave results found:', braveResults.length);\n  }\n  // Google search results  \n  else if (data && data.items && Array.isArray(data.items)) {\n    googleResults = data.items;\n    console.log('🛍️ Google results found:', googleResults.length);\n  }\n});\n\n// Product URL validation (same logic as Firecrawl implementation)\nfunction isProductPage(url, title, description) {\n  const urlLower = url.toLowerCase();\n  const titleLower = (title || '').toLowerCase();\n  const descLower = (description || '').toLowerCase();\n  \n  // Positive indicators\n  const productIndicators = [\n    '/product/', '/p/', '/item/', '/dp/', '/gp/product/',\n    'product-', 'item-', '.html'\n  ];\n  \n  // Negative indicators\n  const categoryIndicators = [\n    '/category/', '/categories/', '/collection/', '/search/',\n    '/browse/', '/sale/', '/clearance/'\n  ];\n  \n  // Check negative first\n  if (categoryIndicators.some(indicator => urlLower.includes(indicator))) {\n    return false;\n  }\n  \n  // Check positive\n  if (productIndicators.some(indicator => urlLower.includes(indicator))) {\n    return true;\n  }\n  \n  // Title/description checks\n  if (titleLower.includes('buy') || titleLower.includes('$')) {\n    return true;\n  }\n  \n  return false;\n}\n\n// Process and filter Brave results\nconst processedBraveResults = braveResults\n  .filter(result => result.url && result.title && isProductPage(result.url, result.title, result.description))\n  .map((result, index) => {\n    // Extract brand from URL\n    let brand = 'Unknown';\n    try {\n      const hostname = new URL(result.url).hostname.toLowerCase();\n      if (hostname.includes('zara')) brand = 'Zara';\n      else if (hostname.includes('hm') || hostname.includes('h&m')) brand = 'H&M';\n      else if (hostname.includes('nike')) brand = 'Nike';\n      else if (hostname.includes('adidas')) brand = 'Adidas';\n      else if (hostname.includes('uniqlo')) brand = 'Uniqlo';\n      else if (hostname.includes('nordstrom')) brand = 'Nordstrom';\n      else if (hostname.includes('macys')) brand = 'Macys';\n      else if (hostname.includes('target')) brand = 'Target';\n      else if (hostname.includes('amazon')) brand = 'Amazon';\n    } catch (e) {\n      console.warn('URL parsing error:', e.message);\n    }\n    \n    // Calculate relevance score\n    let relevanceScore = 0;\n    const query = queryData?.searchTrigger?.searchQuery?.toLowerCase() || '';\n    const title = result.title.toLowerCase();\n    const description = (result.description || '').toLowerCase();\n    \n    if (title.includes(query)) relevanceScore += 25;\n    if (description.includes(query)) relevanceScore += 15;\n    \n    // Product quality indicators\n    if (title.includes('$')) relevanceScore += 10;\n    if (brand !== 'Unknown') relevanceScore += 15;\n    \n    return {\n      id: `brave_${index}`,\n      title: result.title,\n      description: result.description || '',\n      url: result.url,\n      image: result.thumbnail?.src || null,\n      brand: brand,\n      source: 'brave',\n      relevanceScore: relevanceScore,\n      needsEnrichment: true // Flag for potential Firecrawl processing\n    };\n  })\n  .sort((a, b) => b.relevanceScore - a.relevanceScore)\n  .slice(0, 8); // Limit for processing\n\n// Process Google results\nconst processedGoogleResults = googleResults\n  .map((result, index) => ({\n    id: `google_${index}`,\n    title: result.title || 'Fashion Item',\n    description: result.snippet || '',\n    url: result.link,\n    image: result.image?.thumbnailLink || result.pagemap?.cse_image?.[0]?.src || null,\n    source: 'google_shopping',\n    relevanceScore: 20 // Base score for Google results\n  }))\n  .slice(0, 5);\n\n// Combine results\nconst combinedResults = [...processedBraveResults, ...processedGoogleResults]\n  .sort((a, b) => b.relevanceScore - a.relevanceScore)\n  .slice(0, 10);\n\n// Build enhanced response\nconst enhancedResponse = {\n  emmaResponse: queryData?.emmaResponse || { message: 'Fashion advice ready!' },\n  searchResults: combinedResults,\n  searchMetadata: {\n    query: queryData?.searchTrigger?.searchQuery || '',\n    totalResults: combinedResults.length,\n    braveResults: processedBraveResults.length,\n    googleResults: processedGoogleResults.length,\n    searchTriggered: true,\n    triggerReason: queryData?.searchTrigger?.reason || 'unknown',\n    detectedProducts: queryData?.searchTrigger?.detectedProducts || [],\n    processingTime: Date.now() - Date.parse(queryData?.userContext?.timestamp || new Date().toISOString()),\n    timestamp: new Date().toISOString()\n  },\n  suggestions: {\n    related: ['Similar styles', 'Different colors', 'Price range options'],\n    filters: ['Brand', 'Price', 'Color', 'Size'],\n    advice: 'Check product details and reviews before purchasing'\n  }\n};\n\nconsole.log('Enhanced processing completed:', {\n  totalResults: enhancedResponse.searchResults.length,\n  topBrands: [...new Set(combinedResults.map(r => r.brand))],\n  avgRelevance: combinedResults.reduce((sum, r) => sum + r.relevanceScore, 0) / combinedResults.length\n});\n\nconsole.log('=== ENHANCED PRODUCT PROCESSING END ===');\n\nreturn enhancedResponse;"
+      },
+      "id": "enhanced-result-processing",
+      "name": "🎯 Enhanced Result Processing",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [776, -224]
+    },
+    {
+      "parameters": {
+        "jsCode": "// 📝 UNIFIED RESPONSE BUILDER\n// Creates seamless Emma + search results response\n\nconsole.log('=== UNIFIED RESPONSE BUILDER START ===');\n\nconst allInputs = $input.all();\nlet enhancedData = null;\nlet emmaOnlyData = null;\n\n// Check if we have enhanced data (from search path) or Emma-only data (direct path)\nallInputs.forEach(input => {\n  const data = input.json;\n  \n  if (data && data.searchResults) {\n    enhancedData = data;\n  } else if (data && data.emmaResponse) {\n    emmaOnlyData = data;\n  }\n});\n\n// Build unified response\nlet unifiedResponse;\n\nif (enhancedData) {\n  // Enhanced response with search results\n  unifiedResponse = {\n    success: true,\n    message: enhancedData.emmaResponse.message,\n    hasSearchResults: true,\n    searchResults: enhancedData.searchResults,\n    metadata: {\n      searchTriggered: true,\n      ...enhancedData.searchMetadata\n    },\n    suggestions: enhancedData.suggestions,\n    responseType: 'enhanced_with_search'\n  };\n} else if (emmaOnlyData) {\n  // Emma-only response (no search triggered)\n  unifiedResponse = {\n    success: true,\n    message: emmaOnlyData.emmaResponse.message,\n    hasSearchResults: false,\n    searchResults: [],\n    metadata: {\n      searchTriggered: false,\n      responseTime: Date.now() - Date.parse(emmaOnlyData.userContext?.timestamp || new Date().toISOString()),\n      timestamp: new Date().toISOString()\n    },\n    suggestions: {\n      related: ['Ask about specific occasions', 'Mention clothing items for product suggestions'],\n      advice: 'Feel free to ask about specific clothing items or styling needs!'\n    },\n    responseType: 'emma_only'\n  };\n} else {\n  // Fallback response\n  unifiedResponse = {\n    success: true,\n    message: \"Hi! I'm Emma, your AI fashion stylist. How can I help you with your style today?\",\n    hasSearchResults: false,\n    searchResults: [],\n    metadata: {\n      searchTriggered: false,\n      responseType: 'fallback',\n      timestamp: new Date().toISOString()\n    }\n  };\n}\n\nconsole.log('Unified response built:', {\n  type: unifiedResponse.responseType,\n  hasSearch: unifiedResponse.hasSearchResults,\n  resultCount: unifiedResponse.searchResults.length\n});\n\nconsole.log('=== UNIFIED RESPONSE BUILDER END ===');\n\nreturn unifiedResponse;"
+      },
+      "id": "unified-response-builder",
+      "name": "📋 Unified Response Builder",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1056, -224]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {}
+      },
+      "id": "final-response",
+      "name": "📤 Final Response",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [1296, -224]
+    },
+    {
+      "parameters": {
+        "description": "Think step-by-step before responding"
+      },
+      "id": "think-tool",
+      "name": "🤔 Think Tool",
+      "type": "@n8n/n8n-nodes-langchain.toolThink",
+      "typeVersion": 1,
+      "position": [-384, 272]
+    },
+    {
+      "parameters": {
+        "descriptionType": "manual",
+        "toolDescription": "Get user profile and style preferences",
+        "operation": "getAll",
+        "tableId": "profiles",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "id",
+              "condition": "eq",
+              "keyValue": "={{ $('🔍 Enhanced Input Validation').item.json.userId }}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.supabaseTool",
+      "typeVersion": 1,
+      "position": [-192, 272],
+      "id": "user-profile-tool",
+      "name": "👤 User Profile",
+      "credentials": {
+        "supabaseApi": {
+          "id": "bFTjR5RpvpOw113j",
+          "name": "Supabase account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "tableId": "fashion_items"
+      },
+      "type": "n8n-nodes-base.supabaseTool",
+      "typeVersion": 1,
+      "position": [0, 272],
+      "id": "fashion-items-tool",
+      "name": "👗 Fashion Items",
+      "credentials": {
+        "supabaseApi": {
+          "id": "bFTjR5RpvpOw113j",
+          "name": "Supabase account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "🎯 Enhanced Emma Webhook": {
+      "main": [
+        [
+          {
+            "node": "🔍 Enhanced Input Validation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🔍 Enhanced Input Validation": {
+      "main": [
+        [
+          {
+            "node": "👗 Emma Fashion Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "👗 Emma Fashion Agent": {
+      "main": [
+        [
+          {
+            "node": "🔍 Search Trigger Analysis",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🔍 Search Trigger Analysis": {
+      "main": [
+        [
+          {
+            "node": "🔀 Search Decision Router",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🔀 Search Decision Router": {
+      "main": [
+        [
+          {
+            "node": "🌐 Enhanced Brave Search",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "🛍️ Google Shopping Search",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "📋 Unified Response Builder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🌐 Enhanced Brave Search": {
+      "main": [
+        [
+          {
+            "node": "🎯 Enhanced Result Processing",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🛍️ Google Shopping Search": {
+      "main": [
+        [
+          {
+            "node": "🎯 Enhanced Result Processing",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🎯 Enhanced Result Processing": {
+      "main": [
+        [
+          {
+            "node": "📋 Unified Response Builder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "📋 Unified Response Builder": {
+      "main": [
+        [
+          {
+            "node": "📤 Final Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🤖 OpenAI Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "👗 Emma Fashion Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "💭 Memory Buffer": {
+      "ai_memory": [
+        [
+          {
+            "node": "👗 Emma Fashion Agent",
+            "type": "ai_memory",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🤔 Think Tool": {
+      "ai_tool": [
+        [
+          {
+            "node": "👗 Emma Fashion Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "👤 User Profile": {
+      "ai_tool": [
+        [
+          {
+            "node": "👗 Emma Fashion Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "👗 Fashion Items": {
+      "ai_tool": [
+        [
+          {
+            "node": "👗 Emma Fashion Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": {},
+  "tags": [
+    {
+      "id": "enhanced-emma",
+      "name": "Enhanced Emma"
+    },
+    {
+      "id": "search-integration",
+      "name": "Search Integration"
+    },
+    {
+      "id": "fashion-ai",
+      "name": "Fashion AI"
+    }
+  ]
+}

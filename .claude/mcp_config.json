@@ -5,7 +5,7 @@
       "args": ["n8n-mcp"],
       "env": {
         "N8N_API_URL": "http://localhost:5678",
-        "N8N_API_KEY": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiI5MTJiZDM3Mi0wMzE3LTQzZjEtOTMxZS1mYTkxZjNmMzk2ZTYiLCJpc3MiOiJuOG4iLCJhdWQiOiJwdWJsaWMtYXBpIiwiaWF0IjoxNzU0MDI5MjI2LCJleHAiOjE3NjE3OTY4MDB9.MjeTRhX7CBnIDGDv3mR_YJ-bDC2KkO_qRMhO39o0WFQ"
+        "N8N_API_KEY": "your_N8N_api_key_here"
       },
       "description": "n8n Documentation MCP Server - provides comprehensive access to n8n node documentation and tools"
     },

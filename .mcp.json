@@ -9,7 +9,7 @@
         "--project-ref=jiwiclemrwjojoewmcnc"
       ],
       "env": {
-        "SUPABASE_ACCESS_TOKEN": "sbp_4b6ced3587a9783e87ac7c404cb7eb9aa887694c"
+        "SUPABASE_ACCESS_TOKEN": "your_SUPABASE_api_key_here"
       }
     }
   }

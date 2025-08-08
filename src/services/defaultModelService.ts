@@ -100,13 +100,13 @@ class DefaultModelService {
         .eq('user_id', userId)
         .eq('avatar_type', 'generic');
 
-      // Filter out models that already exist
-      const existingModelIds = existingModels?.map(m => 
-        m.metadata?.isDefaultModel ? m.id : null
+      // Filter out models that already exist (check by defaultModelId in metadata)
+      const existingDefaultModelIds = existingModels?.map(m => 
+        m.metadata?.isDefaultModel ? m.metadata?.defaultModelId : null
       ).filter(Boolean) || [];
 
       const modelsToCreate = DEFAULT_MODELS.filter(model => 
-        !existingModelIds.includes(model.id)
+        !existingDefaultModelIds.includes(model.id)
       );
 
       if (modelsToCreate.length === 0) {
@@ -122,22 +122,22 @@ class DefaultModelService {
           // Upload to storage
           const avatarUrl = await this.uploadDefaultModelToStorage(model);
 
-          // Create database record
+          // Create database record (let database generate UUID, store model constant ID in metadata)
           const { data: avatarRecord, error } = await supabase
             .from('user_avatars')
             .insert({
-              id: model.id,
               user_id: userId,
               avatar_url: avatarUrl,
               avatar_type: 'generic',
               is_primary: false, // Default models are not primary by default
               processing_status: 'completed',
               original_image_url: avatarUrl,
-              metadata: {
+              enhancement_metadata: {
                 bodyType: model.bodyType,
                 name: model.name,
                 description: model.description,
-                isDefaultModel: true
+                isDefaultModel: true,
+                defaultModelId: model.id // Store the constant ID for lookup
               }
             })
             .select()
@@ -273,6 +273,70 @@ class DefaultModelService {
 
     } catch (error) {
       console.error('❌ Failed to get recommended default model:', error);
+      return null;
+    }
+  }
+
+  /**
+   * Get a specific default model by its constant ID (e.g., 'default-medium-large')
+   * Creates the model if it doesn't exist for the user
+   */
+  async getDefaultModelById(userId: string, modelConstantId: string): Promise<DefaultModelAvatar | null> {
+    try {
+      // First check if this model already exists for the user
+      const { data: existingModel, error } = await supabase
+        .from('user_avatars')
+        .select('*')
+        .eq('user_id', userId)
+        .eq('avatar_type', 'generic')
+        .eq('metadata->>defaultModelId', modelConstantId)
+        .single();
+
+      if (!error && existingModel) {
+        return existingModel as DefaultModelAvatar;
+      }
+
+      // Model doesn't exist, find it in constants and create it
+      const modelTemplate = DEFAULT_MODELS.find(m => m.id === modelConstantId);
+      if (!modelTemplate) {
+        throw new Error(`Default model '${modelConstantId}' not found in constants`);
+      }
+
+      console.log(`🎯 Creating default model '${modelConstantId}' for user: ${userId}`);
+
+      // Upload to storage
+      const avatarUrl = await this.uploadDefaultModelToStorage(modelTemplate);
+
+      // Create database record
+      const { data: avatarRecord, error: insertError } = await supabase
+        .from('user_avatars')
+        .insert({
+          user_id: userId,
+          avatar_url: avatarUrl,
+          avatar_type: 'generic',
+          is_primary: false,
+          processing_status: 'completed',
+          original_image_url: avatarUrl,
+          metadata: {
+            bodyType: modelTemplate.bodyType,
+            name: modelTemplate.name,
+            description: modelTemplate.description,
+            isDefaultModel: true,
+            defaultModelId: modelTemplate.id
+          }
+        })
+        .select()
+        .single();
+
+      if (insertError) {
+        throw new Error(`Failed to create default model: ${insertError.message}`);
+      }
+
+      console.log(`✅ Created default model '${modelConstantId}' with UUID: ${avatarRecord.id}`);
+      return avatarRecord as DefaultModelAvatar;
+
+    } catch (error) {
+      console.error(`❌ Failed to get default model '${modelConstantId}':`, error);
       return null;
     }
   }

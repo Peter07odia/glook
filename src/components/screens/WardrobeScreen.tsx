@@ -12,31 +12,25 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useFocusEffect } from '@react-navigation/native';
 import {
   Heart,
-  Shirt,
-  Package,
-  Sparkles,
 } from 'lucide-react-native';
 
 import { colors } from '../../constants/colors';
-import { fashionItemService, FashionItem, Category } from '../../services/fashionItemService';
-import { wardrobeService, WardrobeItem } from '../../services/wardrobeService';
 import { searchItemToWardrobeService } from '../../services/searchItemToWardrobeService';
 import { useAuth } from '../../contexts/AuthContext';
-import { supabase } from '../../lib/supabase';
 import ProductPreviewModal from '../ui/ProductPreviewModal';
 import { LoadingOverlay } from '../ui/FashionLoader';
 
 const { width } = Dimensions.get('window');
 
-// Default categories for fallback
+// Try-on focused categories
 const defaultCategories = [
-  { id: 'all', label: 'All items' },
+  { id: 'all', label: 'All Items' },
   { id: 'tops', label: 'Tops' },
   { id: 'bottoms', label: 'Bottoms' },
   { id: 'dresses', label: 'Dresses' },
   { id: 'outerwear', label: 'Outerwear' },
-  { id: 'footwear', label: 'Footwear' },
-  { id: 'accessory', label: 'Accessory' },
+  { id: 'shoes', label: 'Shoes' },
+  { id: 'accessories', label: 'Accessories' }
 ];
 
 // Sample wardrobe items - will connect to real data later
@@ -45,8 +39,8 @@ const sampleWardrobeItems = [
     id: 'item-1',
     name: 'Classic White T-Shirt',
     category: 'tops',
-    price: 29.99,
-    brand: 'Fashion Co.',
+    price: '$29.99',
+    brand: 'Nike',
     image: 'https://images.unsplash.com/photo-1521572163474-6864f9cf17ab?w=300&h=400&fit=crop',
     isFavorite: true,
     dateAdded: '2024-01-15',
@@ -55,8 +49,8 @@ const sampleWardrobeItems = [
     id: 'item-2',
     name: 'Blue Denim Jeans',
     category: 'bottoms',
-    price: 79.99,
-    brand: 'Denim Brand',
+    price: '$79.99',
+    brand: "Levi's",
     image: 'https://images.unsplash.com/photo-1542272604-787c3835535d?w=300&h=400&fit=crop',
     isFavorite: false,
     dateAdded: '2024-01-14',
@@ -65,8 +59,8 @@ const sampleWardrobeItems = [
     id: 'item-3',
     name: 'Black Leather Jacket',
     category: 'outerwear',
-    price: 199.99,
-    brand: 'Premium Leather',
+    price: '$199.99',
+    brand: 'Zara',
     image: 'https://images.unsplash.com/photo-1551028719-00167b16eac5?w=300&h=400&fit=crop',
     isFavorite: true,
     dateAdded: '2024-01-13',
@@ -75,8 +69,8 @@ const sampleWardrobeItems = [
     id: 'item-4',
     name: 'White Sneakers',
     category: 'footwear',
-    price: 89.99,
-    brand: 'Sport Brand',
+    price: '$89.99',
+    brand: 'Adidas',
     image: 'https://images.unsplash.com/photo-1549298916-b41d501d3772?w=300&h=400&fit=crop',
     isFavorite: false,
     dateAdded: '2024-01-12',
@@ -85,8 +79,8 @@ const sampleWardrobeItems = [
     id: 'item-5',
     name: 'Red Summer Dress',
     category: 'dresses',
-    price: 49.99,
-    brand: 'Summer Co.',
+    price: '$49.99',
+    brand: 'H&M',
     image: 'https://images.unsplash.com/photo-1539008835657-9e8e9680c956?w=300&h=400&fit=crop',
     isFavorite: true,
     dateAdded: '2024-01-11',
@@ -95,22 +89,40 @@ const sampleWardrobeItems = [
     id: 'item-6',
     name: 'Gold Necklace',
     category: 'accessory',
-    price: 79.99,
-    brand: 'Jewelry Co.',
+    price: '$79.99',
+    brand: 'Zara',
     image: 'https://images.unsplash.com/photo-1515562141207-7a88fb7ce338?w=300&h=400&fit=crop',
     isFavorite: false,
     dateAdded: '2024-01-10',
+  },
+  {
+    id: 'item-7',
+    name: 'Cotton Hoodie',
+    category: 'tops',
+    price: '$65.00',
+    brand: 'Nike',
+    image: 'https://images.unsplash.com/photo-1556821840-3a9fbc14c1bf?w=300&h=400&fit=crop',
+    isFavorite: true,
+    dateAdded: '2024-01-09',
+  },
+  {
+    id: 'item-8',
+    name: 'Running Shoes',
+    category: 'footwear',
+    price: '$120.00',
+    brand: 'Adidas',
+    image: 'https://images.unsplash.com/photo-1542291026-7eec264c27ff?w=300&h=400&fit=crop',
+    isFavorite: false,
+    dateAdded: '2024-01-08',
   },
 ];
 
 export default function WardrobeScreen() {
   const insets = useSafeAreaInsets();
-  const { user: authUser, isAuthenticated } = useAuth();
+  const { user: authUser } = useAuth();
   const [selectedCategory, setSelectedCategory] = useState('all');
-  const [fashionItems, setFashionItems] = useState<FashionItem[]>([]);
-  const [wardrobeItems, setWardrobeItems] = useState<WardrobeItem[]>([]);
-  const [favorites, setFavorites] = useState<FashionItem[]>([]);
-  const [categories, setCategories] = useState<Category[]>([]);
+  const [wardrobeItems, setWardrobeItems] = useState<any[]>([]);
+  const [favorites, setFavorites] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedProduct, setSelectedProduct] = useState<any>(null);
   const [showProductModal, setShowProductModal] = useState(false);
@@ -153,48 +165,83 @@ export default function WardrobeScreen() {
         title: item.name,
         name: item.name,
         image: item.image_url,
-        price: item.price,
-        brand: item.brand
+        price: item.price ? `$${item.price.toFixed(2)}` : 'Price N/A',
+        brand: item.brand || 'Unknown Brand'
       }));
       
       setWardrobeItems(formattedItems as any);
-      
-      // Also load categories for filtering
-      try {
-        const cats = await fashionItemService.getCategories();
-        setCategories(cats);
-      } catch (error) {
-        console.log('Categories not available, using defaults');
-        setCategories([]);
-      }
       
     } catch (error) {
       console.error('Failed to load wardrobe items from Supabase:', error);
       // Fallback to empty data
       setWardrobeItems([]);
-      setCategories([]);
     } finally {
       setLoading(false);
     }
   };
 
-  // Create category options from database categories
-  const categoryOptions = categories.length > 0 
-    ? [
-        { id: 'all', label: 'All items' },
-        ...categories.map(cat => ({ id: cat.name, label: cat.name.charAt(0).toUpperCase() + cat.name.slice(1) }))
-      ]
-    : defaultCategories;
+  // Use simplified categories focused on try-on
+  const categoryOptions = defaultCategories;
 
   // Use wardrobe items if available, otherwise fallback to sample
   const displayItems = wardrobeItems.length > 0 ? wardrobeItems : sampleWardrobeItems;
   
-  // Filter items based on selected category (for now, show all items since wardrobe items don't have categories yet)
+  // Helper function to get item name
+  const getItemName = (item: any): string => {
+    return item.title || item.name || '';
+  };
+
+  // Helper function to get item brand
+  const getItemBrand = (item: any): string => {
+    return item.brand || 'Unknown Brand';
+  };
+
+  // Helper function to infer category from item name (try-on focused)
+  const inferCategory = (itemName: string): string => {
+    const name = itemName.toLowerCase();
+    
+    if (name.includes('shirt') || name.includes('t-shirt') || name.includes('blouse') || 
+        name.includes('top') || name.includes('sweater') || name.includes('hoodie') ||
+        name.includes('tank') || name.includes('polo')) {
+      return 'tops';
+    }
+    if (name.includes('jeans') || name.includes('pants') || name.includes('trousers') || 
+        name.includes('shorts') || name.includes('skirt') || name.includes('leggings')) {
+      return 'bottoms';
+    }
+    if (name.includes('dress') || name.includes('gown')) {
+      return 'dresses';
+    }
+    if (name.includes('jacket') || name.includes('coat') || name.includes('blazer') || 
+        name.includes('cardigan') || name.includes('vest') || name.includes('hoodie')) {
+      return 'outerwear';
+    }
+    if (name.includes('shoes') || name.includes('sneakers') || name.includes('boots') || 
+        name.includes('sandals') || name.includes('heels') || name.includes('flats') ||
+        name.includes('loafers') || name.includes('oxfords')) {
+      return 'shoes';
+    }
+    if (name.includes('bag') || name.includes('purse') || name.includes('backpack') ||
+        name.includes('necklace') || name.includes('earring') || name.includes('bracelet') ||
+        name.includes('ring') || name.includes('watch') || name.includes('sunglasses') ||
+        name.includes('glasses') || name.includes('hat') || name.includes('cap') ||
+        name.includes('scarf') || name.includes('belt') || name.includes('glove')) {
+      return 'accessories';
+    }
+    
+    // Default to tops for try-on compatibility
+    return 'tops';
+  };
+
+  // Filter items based on selected category
   const filteredItems = selectedCategory === 'all' 
     ? displayItems
     : displayItems.filter(item => {
-        // For sample items, use the category field
-        return (item as any).category === selectedCategory;
+        const itemName = getItemName(item);
+        const inferredCategory = inferCategory(itemName);
+        
+        // Check both the inferred category and explicit category (for sample data)
+        return inferredCategory === selectedCategory || (item as any).category === selectedCategory;
       });
 
   const handleItemPress = async (item: any) => {
@@ -314,7 +361,7 @@ export default function WardrobeScreen() {
               }
             </Text>
             <Text style={styles.debugText}>
-              Debug: {wardrobeItems.length} wardrobe items, {categories.length} categories
+              Debug: {wardrobeItems.length} wardrobe items loaded
             </Text>
             <Text style={styles.debugText}>
               Selected category: {selectedCategory}
@@ -328,55 +375,56 @@ export default function WardrobeScreen() {
           </View>
         )}
         
+        {/* Items Grid */}
         <View style={styles.itemsGrid}>
-          {filteredItems.map((item) => {
-            const imageUri = (item as any).image || 
-                           (item.images && item.images[0]) || 
-                           'https://via.placeholder.com/300x400';
-            
-            console.log('Rendering item:', {
-              id: item.id,
-              title: item.title || item.name,
-              imageUri,
-              is_demo: (item as any).is_demo,
-              category: (item as any).category
-            });
-            
-            return (
-              <TouchableOpacity
-                key={item.id}
-                style={styles.itemCard}
-                onPress={() => handleItemPress(item)}
-                activeOpacity={0.8}
-              >
-                <View style={styles.itemImageContainer}>
-                  <Image 
-                    source={{ uri: imageUri }} 
-                    style={styles.itemImage}
-                    onLoad={() => console.log('✅ Image loaded successfully:', item.name)}
-                    onError={(error) => console.log('❌ Image failed to load:', item.name, error.nativeEvent.error)}
-                  />
-                {((item as any).isFavorite || favorites.some(fav => fav.id === item.id)) && (
-                  <View style={styles.favoriteIndicator}>
-                    <Heart color="#FF3B30" size={12} fill="#FF3B30" />
+            {filteredItems.map((item) => {
+              const imageUri = (item as any).image || 
+                             'https://via.placeholder.com/300x400';
+              
+              console.log('Rendering item:', {
+                id: item.id,
+                title: getItemName(item),
+                imageUri,
+                is_demo: (item as any).is_demo,
+                category: (item as any).category
+              });
+              
+              return (
+                <TouchableOpacity
+                  key={item.id}
+                  style={styles.itemCard}
+                  onPress={() => handleItemPress(item)}
+                  activeOpacity={0.8}
+                >
+                  <View style={styles.itemImageContainer}>
+                    <Image 
+                      source={{ uri: imageUri }} 
+                      style={styles.itemImage}
+                      onLoad={() => console.log('✅ Image loaded successfully:', getItemName(item))}
+                      onError={(error) => console.log('❌ Image failed to load:', getItemName(item), error.nativeEvent.error)}
+                    />
+                    {((item as any).isFavorite || favorites.some(fav => fav.id === item.id)) && (
+                      <View style={styles.favoriteIndicator}>
+                        <Heart color="#FF3B30" size={12} fill="#FF3B30" />
+                      </View>
+                    )}
                   </View>
-                )}
-              </View>
-              <View style={styles.itemInfo}>
-                <Text style={styles.itemName} numberOfLines={1}>
-                  {item.title || item.name}
-                </Text>
-                <Text style={styles.itemBrand} numberOfLines={1}>
-                  {item.brand || 'Unknown Brand'}
-                </Text>
-                <Text style={styles.itemPrice}>
-                  {item.price || 'Price N/A'}
-                </Text>
-              </View>
-            </TouchableOpacity>
-            );
-          })}
-        </View>
+                  <View style={styles.itemInfo}>
+                    <Text style={styles.itemName} numberOfLines={1}>
+                      {getItemName(item)}
+                    </Text>
+                    <Text style={styles.itemBrand} numberOfLines={1}>
+                      {getItemBrand(item)}
+                    </Text>
+                    <Text style={styles.itemPrice}>
+                      {item.price || 'Price N/A'}
+                    </Text>
+                  </View>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        
         {/* Bottom safe area padding to prevent content from being blocked by tab navigation */}
         <View style={{ height: Math.max(insets.bottom, 16) + 80 }} />
       </ScrollView>
@@ -564,5 +612,20 @@ const styles = StyleSheet.create({
     color: colors.text.secondary,
     textAlign: 'center',
     fontFamily: 'monospace',
+  },
+
+  // Grouping styles (for brands and categories)
+  groupsContainer: {
+    gap: 24,
+  },
+  groupSection: {
+    marginBottom: 16,
+  },
+  groupSectionTitle: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: colors.text.primary,
+    marginBottom: 12,
+    paddingHorizontal: 4,
   },
 }); 

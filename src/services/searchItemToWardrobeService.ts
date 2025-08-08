@@ -459,12 +459,17 @@ class SearchItemToWardrobeService {
         ?.filter(item => item.fashion_items)
         .map(item => {
           const fashionItem = item.fashion_items as any;
+          // Extract brand from tags or style_attributes
+          const brand = fashionItem.tags?.find((tag: string) => 
+            tag && !['search', 'web', 'database'].includes(tag)
+          ) || fashionItem.style_attributes?.brand || null;
+          
           return {
             id: fashionItem.id,
             name: fashionItem.name,
             image_url: fashionItem.images?.[0] || '',
             price: fashionItem.price,
-            brand: fashionItem.style_attributes?.brand,
+            brand: brand,
             original_url: fashionItem.style_attributes?.original_url,
             source_type: 'search' as const
           };

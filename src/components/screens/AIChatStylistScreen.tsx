@@ -11,20 +11,22 @@ import {
   Image,
   Alert,
   ScrollView,
+  Animated,
+  Modal,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Send, Bot, User, AlertCircle, ThumbsUp, ThumbsDown, Heart } from 'lucide-react-native';
+import { Send, ThumbsUp, ThumbsDown, ChevronDown, Camera, ImageIcon, Plus, Search as SearchIcon, X, Edit3, Menu } from 'lucide-react-native';
 import { colors } from '../../constants/colors';
 import { aiStylistService } from '../../services/aiStylistService';
 import { useAuth } from '../../contexts/AuthContext';
-import { basicFashionSearch, fashionSearch, FashionSearchResult } from '../../services/basicFashionSearch';
-import { SearchProviderType } from '../../services/searchProviders';
+import { googleCustomSearchService, SearchResult } from '../../services/googleCustomSearchService';
 import { savedItemsService } from '../../services/savedItemsService';
+import { searchItemToWardrobeService } from '../../services/searchItemToWardrobeService';
 import { aiChatFeedbackService } from '../../services/aiChatFeedbackService';
-import { productAdviceExtractor } from '../../services/productAdviceExtractor';
 import { chatSessionService } from '../../services/chatSessionService';
 import ProductPreviewModal from '../ui/ProductPreviewModal';
 import { VisualResultCard } from '../ui/VisualResultCard';
+import Toast from '../ui/Toast';
 
 interface ChatMessage {
   id: string;
@@ -34,7 +36,7 @@ interface ChatMessage {
   isError?: boolean;
   recommendations?: any[];
   stylingTips?: string[];
-  searchResults?: FashionSearchResult[];
+  searchResults?: SearchResult[];
   isSearching?: boolean;
   isExpanded?: boolean;
   userFeedback?: 'thumbs_up' | 'thumbs_down' | null;
@@ -102,6 +104,34 @@ const FASHION_CHAT_SUGGESTIONS = [
   "Scarf styling ideas"
 ];
 
+// Stylist options
+const STYLIST_OPTIONS = [
+  {
+    id: 'emma',
+    name: 'Emma',
+    title: 'AI Fashion Stylist',
+    personality: 'Friendly & Trendy',
+    expertise: 'Everyday fashion & styling tips',
+    image: STYLIST_IMAGE_URL,
+  },
+  {
+    id: 'sophia',
+    name: 'Sophia',
+    title: 'Luxury Fashion Expert',
+    personality: 'Sophisticated & Elegant',
+    expertise: 'High-end fashion & formal wear',
+    image: 'https://images.unsplash.com/photo-1494790108755-2616c09b2d6a?w=150&h=150&fit=crop&crop=face&auto=format&q=80',
+  },
+  {
+    id: 'alex',
+    name: 'Alex',
+    title: 'Streetwear Specialist',
+    personality: 'Bold & Creative',
+    expertise: 'Streetwear, sneakers & urban style',
+    image: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150&h=150&fit=crop&crop=face&auto=format&q=80',
+  },
+];
+
 export default function AIChatStylistScreen() {
   const insets = useSafeAreaInsets();
   const { user } = useAuth();
@@ -114,6 +144,16 @@ export default function AIChatStylistScreen() {
   );
   const flatListRef = useRef<FlatList>(null);
   const textInputRef = useRef<TextInput>(null);
+  
+  // New state for header functionality
+  const [showStylistDropdown, setShowStylistDropdown] = useState(false);
+  const [selectedStylist, setSelectedStylist] = useState(STYLIST_OPTIONS[0]);
+  const [showPhotoOptions, setShowPhotoOptions] = useState(false);
+  const [showQuickSearch, setShowQuickSearch] = useState(false);
+  const [quickSearchQuery, setQuickSearchQuery] = useState('');
+  const [showChatHistory, setShowChatHistory] = useState(false);
+  const [chatHistory, setChatHistory] = useState<any[]>([]);
+  const [isLoadingHistory, setIsLoadingHistory] = useState(false);
   
   // Product modal states - using a type compatible with ProductPreviewModal
   const [selectedProduct, setSelectedProduct] = useState<{
@@ -134,7 +174,18 @@ export default function AIChatStylistScreen() {
   
   // Search and feedback states
   const [savedItemIds, setSavedItemIds] = useState<Set<string>>(new Set());
-  const [selectedProvider, setSelectedProvider] = useState<SearchProviderType>('google_shopping');
+  
+  // Toast state
+  const [toastVisible, setToastVisible] = useState(false);
+  const [toastMessage, setToastMessage] = useState('');
+  const [toastType, setToastType] = useState<'success' | 'error' | 'warning' | 'info'>('success');
+
+  const showToast = (message: string, type: 'success' | 'error' | 'warning' | 'info' = 'success') => {
+    setToastMessage(message);
+    setToastType(type);
+    setToastVisible(true);
+  };
+
   
 
   useEffect(() => {
@@ -166,39 +217,33 @@ export default function AIChatStylistScreen() {
   useEffect(() => {
     const initializeServices = async () => {
       try {
-        // Initialize all services in parallel
+        // Initialize core services first
         await Promise.all([
           savedItemsService.initialize(),
-          aiChatFeedbackService.initialize(),
-          chatSessionService.initialize()
+          aiChatFeedbackService.initialize()
         ]);
         
         const savedItems = await savedItemsService.getSavedItems();
         setSavedItemIds(new Set(savedItems.map(item => item.id)));
         
-        console.log('✅ All services initialized successfully');
+        // Initialize chat session service separately to avoid blocking
+        try {
+          await chatSessionService.initialize();
+          console.log('✅ Chat session service initialized');
+        } catch (chatError) {
+          console.error('⚠️ Chat session service failed to initialize:', chatError);
+          // Don't block the app if chat session fails
+        }
+        
+        console.log('✅ Core services initialized successfully');
       } catch (error) {
-        console.error('Failed to initialize services:', error);
+        console.error('❌ Failed to initialize services:', error);
       }
     };
     
     initializeServices();
   }, []);
 
-  // Legacy search function - now replaced by Emma-first + OpenAI coordination
-  // Kept for potential fallback scenarios
-  const legacyDirectSearch = async (searchQuery: string): Promise<FashionSearchResult[]> => {
-    try {
-      const searchResponse = await fashionSearch.searchFashion(searchQuery, selectedProvider);
-      if (searchResponse.success) {
-        return searchResponse.results.slice(0, 4);
-      }
-      return [];
-    } catch (error) {
-      console.error('Legacy search failed:', error);
-      return [];
-    }
-  };
 
   // Simple text formatting
   const formatAIText = (text: string): string => {
@@ -208,44 +253,54 @@ export default function AIChatStylistScreen() {
       .trim();
   };
 
-  // Generate engaging loading messages
-  const getEngagingLoadingMessage = (): string => {
-    const messages = [
-      "Emma is curating the perfect look for you... ✨",
-      "Styling something amazing just for you... 👗",
-      "Emma's picking out beautiful pieces... 💫",
-      "Creating your personalized style recommendations... 🎨",
-      "Emma's working on something gorgeous... ✨",
-      "Crafting the perfect outfit ideas for you... 👠",
-      "Emma's browsing through stunning options... 💎",
-      "Putting together your dream wardrobe... 🌟",
-      "Emma's selecting pieces that'll make you shine... ✨",
-      "Designing the perfect look just for you... 🎯"
-    ];
-    
-    return messages[Math.floor(Math.random() * messages.length)];
-  };
 
   // Parse Emma's response for search offers
   const parseSearchOffer = (text: string): { hasOffer: boolean; searchTerms: string[]; textWithoutOffer: string } => {
-    const searchPattern = /Would you like me to search for (.+?) to show you some options\?/i;
-    const match = text.match(searchPattern);
+    // Multiple patterns to catch different variations
+    const searchPatterns = [
+      /Would you like me to search for (.+?) (?:to|so I can) show you some options\?/i,
+      /Would you like me to search for (.+?) and show you some options\?/i,
+      /Let me search for (.+?) to show you some options/i,
+      /I can search for (.+?) (?:to|and) show you (?:some )?options/i,
+      /Would you like me to find (.+?) for you\?/i,
+      /Let me find some (.+?) for you/i,
+    ];
     
-    if (match) {
-      const searchTermsText = match[1];
-      // Split by 'and' or commas, clean up terms
-      const searchTerms = searchTermsText
-        .split(/\s+and\s+|,\s*/)
-        .map(term => term.trim())
-        .filter(term => term.length > 0);
-      
-      const textWithoutOffer = text.replace(searchPattern, '').trim();
-      
-      return {
-        hasOffer: true,
-        searchTerms,
-        textWithoutOffer
-      };
+    for (const pattern of searchPatterns) {
+      const match = text.match(pattern);
+      if (match) {
+        const searchTermsText = match[1];
+        // Split by 'and' or commas, clean up terms, and limit to 5 items
+        let searchTerms = searchTermsText
+          .split(/\s+and\s+|,\s*/)
+          .map(term => term.trim())
+          .filter(term => term.length > 0)
+          .slice(0, 5); // Limit to maximum 5 suggestions
+        // If only one term, enrich with simple variations so the user sees more than one option
+        if (searchTerms.length === 1) {
+          const base = searchTerms[0];
+          const variations = [
+            `best ${base}`,
+            `${base} under $100`,
+            `trendy ${base}`,
+          ];
+          searchTerms = Array.from(new Set([base, ...variations])).slice(0, 4);
+        }
+        
+        const textWithoutOffer = text.replace(pattern, '').trim();
+        
+        console.log('🔍 Search offer detected:', {
+          pattern: pattern.toString(),
+          searchTerms,
+          originalText: text.substring(0, 100) + '...'
+        });
+        
+        return {
+          hasOffer: true,
+          searchTerms,
+          textWithoutOffer
+        };
+      }
     }
     
     return {
@@ -341,16 +396,16 @@ export default function AIChatStylistScreen() {
   };
 
   // Handle saving items (like button)
-  const handleSaveItem = async (item: FashionSearchResult) => {
+  const handleSaveItem = async (item: SearchResult) => {
     try {
       const savedItem = {
         id: item.id,
         title: item.title,
         brand: item.brand,
         price: item.price,
-        originalPrice: item.originalPrice,
+        originalPrice: undefined,
         image: item.image,
-        source: item.source === 'image' ? 'web' : item.source as 'web' | 'database',
+        source: 'web' as 'web' | 'database',
         url: item.url,
         savedAt: new Date().toISOString(),
       };
@@ -361,10 +416,10 @@ export default function AIChatStylistScreen() {
         // Update saved items state
         setSavedItemIds(prev => {
           const newSet = new Set(prev);
-          if (newSet.has(item.id)) {
-            newSet.delete(item.id);
+          if (newSet.has(item.url)) {
+            newSet.delete(item.url);
           } else {
-            newSet.add(item.id);
+            newSet.add(item.url);
           }
           return newSet;
         });
@@ -377,321 +432,176 @@ export default function AIChatStylistScreen() {
   };
 
   // Handle adding items to wardrobe (try-on button)
-  const handleAddToWardrobe = async (item: FashionSearchResult) => {
+  const handleAddToWardrobe = async (item: SearchResult) => {
+    if (!user?.id) {
+      showToast('Please sign in to add items to your wardrobe', 'warning');
+      return;
+    }
+
     try {
-      console.log('👗 Item added to wardrobe for try-on:', item.title);
+      console.log('👗 Adding item to wardrobe:', item.title);
       
-      // TODO: Add specific wardrobe/try-on functionality here
-      // This should be different from the save/like functionality
-      // For now, we'll just log it but you can add:
-      // - Navigate to try-on screen
-      // - Add to a separate wardrobe collection
-      // - Trigger virtual try-on flow
+      // Convert SearchResult to SearchResultItem format expected by the service
+      const searchResultItem = {
+        id: item.id,
+        title: item.title,
+        brand: item.brand,
+        price: item.price,
+        image: item.image,
+        source: 'web' as 'web' | 'database',
+        url: item.url,
+      };
+
+      const result = await searchItemToWardrobeService.saveToWardrobe(searchResultItem);
       
-      // Example navigation (uncomment when ready):
-      // navigation.navigate('TryOn', { selectedItem: item });
-      
+      if (result.success) {
+        console.log('✅ Item added to wardrobe successfully:', result.message);
+        showToast(`✨ "${item.title}" added to wardrobe!`, 'success');
+      } else {
+        console.error('❌ Failed to add item to wardrobe:', result.message);
+        if (result.message.includes('already in wardrobe')) {
+          showToast(`"${item.title}" is already in your wardrobe`, 'info');
+        } else {
+          showToast('Failed to add item to wardrobe', 'error');
+        }
+      }
     } catch (error) {
       console.error('❌ Failed to add item to wardrobe:', error);
+      showToast('Something went wrong. Please try again.', 'error');
     }
   };
 
-  // Handle search offer button press with progressive loading
+  // Handle search offer button press with the new optimized service
   const handleSearchOffer = async (searchTerm: string) => {
-    console.log('🔍 User accepted progressive search for:', searchTerm);
+    console.log('✅ User accepted search for:', searchTerm);
     setIsTyping(true);
 
-    // Create initial search message that will be updated progressively
     const searchMessageId = Date.now().toString();
     const initialSearchMessage: ChatMessage = {
       id: searchMessageId,
-      text: `Searching for ${searchTerm}... 🔍`,
+      text: '',
       isUser: false,
       timestamp: new Date(),
-      isError: false,
-      searchResults: [],
       isSearching: true,
-      isExpanded: false,
-      showSearchFeedback: false,
-      searchFeedbackGiven: false,
-      hasMoreResults: false,
+      searchResults: [],
       currentSearchTerm: searchTerm,
       searchMetadata: {
         searchQuery: searchTerm,
-        usedProvider: 'progressive',
-        resultCount: 0,
-        totalAvailable: 0,
-        isProgressive: true,
-        stagesComplete: 0,
-        totalStages: 3
-      }
+      },
     };
 
-    // Add initial message
     setMessages(prev => [...prev, initialSearchMessage]);
 
     try {
-      // Import the orchestrator
-      const { asyncSearchOrchestrator } = await import('../../services/asyncSearchOrchestrator');
-      
-      let allResults: FashionSearchResult[] = [];
-      let stagesCompleted = 0;
+      // Use the clean fashion search service
+      const response = await googleCustomSearchService.search(searchTerm, 1, 8);
 
-      // Start progressive search
-      const finalResults = await asyncSearchOrchestrator.searchProgressive(
-        searchTerm,
-        (stageResult) => {
-          // Progressive update callback
-          stagesCompleted++;
-          allResults = [...allResults, ...stageResult.results];
-          
-          // Remove duplicates and limit to 4 results for UI
-          const uniqueResults = allResults
-            .filter((item, index, self) => 
-              index === self.findIndex(t => t.url === item.url || t.title === item.title)
-            )
-            .slice(0, 4);
-
-          // Update the search message progressively
-          setMessages(prevMessages => 
-            prevMessages.map(msg => {
-              if (msg.id === searchMessageId) {
-                const stageEmoji = stageResult.stage === 'brave' ? '🔍' : 
-                                 stageResult.stage === 'google' ? '🛍️' : '🕷️';
-                const stageText = stageResult.stage === 'brave' ? 'Found trending styles' :
-                                 stageResult.stage === 'google' ? 'Found products' : 'Enriching details';
-
-                return {
-                  ...msg,
-                  text: stagesCompleted === 3 
-                    ? `Here are ${uniqueResults.length} ${searchTerm} options I found for you:`
-                    : `Searching for ${searchTerm}... ${stageEmoji} ${stageText} (${stagesCompleted}/3)`,
-                  searchResults: uniqueResults,
-                  isSearching: stagesCompleted < 3,
-                  showSearchFeedback: stagesCompleted === 3,
-                  hasMoreResults: uniqueResults.length === 4,
-                  searchMetadata: {
-                    ...msg.searchMetadata!,
-                    resultCount: uniqueResults.length,
-                    totalAvailable: allResults.length,
-                    stagesComplete: stagesCompleted,
-                    [`${stageResult.stage}Timing`]: stageResult.stageTiming,
-                    [`${stageResult.stage}Count`]: stageResult.results.length
-                  }
-                };
+      if (response.results.length > 0) {
+        setMessages(prev => prev.map(msg => 
+          msg.id === searchMessageId 
+            ? { 
+                ...msg, 
+                isSearching: false,
+                searchResults: response.results.slice(0, 4), // Show first 4 results
+                showSearchFeedback: true,
+                // More results if we have leftovers from this page or the provider says more pages exist
+                hasMoreResults: (response.results.length > 4) || !!response.hasMore,
+                searchMetadata: {
+                  ...msg.searchMetadata,
+                  resultCount: response.results.length,
+                  usedProvider: 'unified_google_firecrawl',
+                  totalTime: response.stats?.totalTime,
+                  aiInterventionRequired: response.aiInterventionRequired,
+                  hasMoreResults: response.hasMore,
+                  nextStartIndex: response.nextStartIndex,
+                  remainingResults: response.results.slice(4) // keep undisplayed items for Show more
+                }
               }
-              return msg;
-            })
-          );
-
-          console.log(`✅ Stage ${stagesCompleted} complete: ${stageResult.stage} (${stageResult.stageTiming}ms) - ${stageResult.results.length} results`);
-        }
-      );
-
-      // Final update with complete results
-      const finalUniqueResults = finalResults
-        .filter((item, index, self) => 
-          index === self.findIndex(t => t.url === item.url || t.title === item.title)
-        )
-        .slice(0, 4);
-
-      setMessages(prevMessages => 
-        prevMessages.map(msg => {
-          if (msg.id === searchMessageId) {
-            return {
-              ...msg,
-              text: finalUniqueResults.length > 0 
-                ? `Here are ${finalUniqueResults.length} ${searchTerm} options I found for you:`
-                : `I couldn't find specific products for "${searchTerm}" right now. Try being more specific or ask about different items!`,
-              searchResults: finalUniqueResults,
-              isSearching: false,
-              showSearchFeedback: finalUniqueResults.length > 0,
-              hasMoreResults: finalResults.length > 4,
-              searchMetadata: {
-                ...msg.searchMetadata!,
-                resultCount: finalUniqueResults.length,
-                totalAvailable: finalResults.length,
-                stagesComplete: 3,
-                isComplete: true,
-                totalTime: asyncSearchOrchestrator.getCurrentState()?.totalTiming || 0
-              }
-            };
-          }
-          return msg;
-        })
-      );
-
-      // Clean up orchestrator
-      asyncSearchOrchestrator.cleanup();
-
-      // Track successful search
-      console.log('✅ Progressive search completed:', {
-        query: searchTerm,
-        resultCount: finalUniqueResults.length,
-        totalTime: asyncSearchOrchestrator.getCurrentState()?.totalTiming
-      });
-
-      // Save search results to chat session
-      try {
-        await chatSessionService.addMessageToCurrentSession({
-          id: searchMessageId,
-          role: 'assistant',
-          content: finalUniqueResults.length > 0 
-            ? `Here are ${finalUniqueResults.length} ${searchTerm} options I found for you:`
-            : `I couldn't find specific products for "${searchTerm}" right now. Try being more specific or ask about different items!`,
-          timestamp: new Date().toISOString(),
-          metadata: {
-            searchTriggered: true,
-            searchResults: finalUniqueResults,
-            searchMetadata: {
-              searchQuery: searchTerm,
-              usedProvider: 'progressive',
-              resultCount: finalUniqueResults.length,
-              totalAvailable: finalResults.length,
-              isProgressive: true,
-              stagesComplete: 3,
-              isComplete: true,
-              totalTime: asyncSearchOrchestrator.getCurrentState()?.totalTiming || 0
-            }
-          }
-        });
-
-        // Update session with recommended items
-        if (finalUniqueResults.length > 0 && chatSessionService.getCurrentSessionId()) {
-          await chatSessionService.updateSession({
-            sessionId: chatSessionService.getCurrentSessionId()!,
-            recommendedItems: finalUniqueResults
-          });
-        }
-
-        console.log('💾 Search results saved to chat session');
-      } catch (saveError) {
-        console.error('❌ Failed to save search results to chat session:', saveError);
+            : msg
+        ));
+        console.log(`✅ Unified search successful: ${response.results.length} results found (${response.stats?.productsDetected || 0} products detected, ${response.stats?.scraped || 0} scraped).`);
+      } else {
+        throw new Error('No products found.');
       }
-
     } catch (error) {
-      console.error('❌ Progressive search failed:', error);
-      
-      // Update with error message
-      setMessages(prevMessages => 
-        prevMessages.map(msg => {
-          if (msg.id === searchMessageId) {
-            return {
-              ...msg,
-              text: `Sorry, I couldn't perform the search right now. Please try again!`,
-              searchResults: [],
-              isSearching: false,
-              isError: true,
-              showSearchFeedback: false,
-              hasMoreResults: false,
-              searchMetadata: {
-                ...msg.searchMetadata!,
-                isComplete: true,
-                error: true
-              }
-            };
-          }
-          return msg;
-        })
-      );
+      console.error('❌ Unified search in chat failed:', error);
+      setMessages(prev => prev.map(msg => 
+        msg.id === searchMessageId 
+          ? { 
+              ...msg, 
+              isSearching: false, 
+              isError: true, 
+              text: "Sorry, I couldn't find any items for that search. Please try a different query!"
+            }
+          : msg
+      ));
     } finally {
       setIsTyping(false);
     }
   };
 
-  // Handle declining search offer
-  const handleDeclineSearch = (messageId: string) => {
-    console.log('❌ User declined search offer');
-    // Hide the search offer buttons
-    setMessages(prev => prev.map(msg => 
-      msg.id === messageId 
-        ? { ...msg, hasSearchOffer: false }
-        : msg
-    ));
-  };
-
-  // Handle search feedback - user loves the results
-  const handleLoveResults = (messageId: string) => {
-    console.log('😍 User loves the search results');
-    setMessages(prev => prev.map(msg => 
-      msg.id === messageId 
-        ? { ...msg, showSearchFeedback: false, searchFeedbackGiven: true }
-        : msg
-    ));
-  };
-
-  // Handle show more results
+  // Handle show more results using the same optimized service with pagination and in-memory leftovers
   const handleShowMoreResults = async (messageId: string, searchTerm: string) => {
     console.log('🔍 User wants more results for:', searchTerm);
-    setIsTyping(true);
 
-    try {
-      // Hide feedback buttons for current message
-      setMessages(prev => prev.map(msg => 
-        msg.id === messageId 
-          ? { ...msg, showSearchFeedback: false, searchFeedbackGiven: true }
-          : msg
-      ));
-
-      // Perform search for more results
-      const searchResponse = await fashionSearch.searchFashion(
-        searchTerm,
-        selectedProvider
-      );
-
-      const additionalResults = searchResponse.results
-        .filter((item): item is FashionSearchResult => item.source === 'web')
-        .slice(4, 8); // Get next 4 results
-
-      if (additionalResults.length > 0) {
-        const moreResultsMessage: ChatMessage = {
-          id: Date.now().toString(),
-          text: `Here are ${additionalResults.length} more ${searchTerm} options:`,
-          isUser: false,
-          timestamp: new Date(),
-          isError: false,
-          searchResults: additionalResults,
-          isSearching: false,
-          isExpanded: false,
+    // First, try to append any remaining results from the current fetch (kept in metadata)
+    let appended = false;
+    setMessages(prev => prev.map(msg => {
+      if (msg.id !== messageId) return msg;
+      const remaining: SearchResult[] | undefined = msg.searchMetadata?.remainingResults;
+      if (remaining && remaining.length > 0) {
+        appended = true;
+        const newResults = [...(msg.searchResults || []), ...remaining.slice(0, 8)];
+        const stillRemaining = remaining.slice(8);
+        return {
+          ...msg,
+          searchResults: newResults,
           showSearchFeedback: true,
-          searchFeedbackGiven: false,
-          hasMoreResults: searchResponse.results.length > 8,
-          currentSearchTerm: searchTerm,
+          hasMoreResults: stillRemaining.length > 0 || !!msg.searchMetadata?.hasMoreResults,
           searchMetadata: {
-            searchQuery: searchTerm,
-            usedProvider: selectedProvider,
-            resultCount: additionalResults.length,
-            totalAvailable: searchResponse.results.length,
-            isAdditional: true
-          }
+            ...msg.searchMetadata,
+            remainingResults: stillRemaining,
+          },
         };
+      }
+      return msg;
+    }));
 
-        setMessages(prev => [...prev, moreResultsMessage]);
-        console.log('✅ Additional search completed:', additionalResults.length, 'products');
+    if (appended) return; // We appended local leftovers; stop here.
+
+    // If no leftovers, fetch next page using service pagination
+    const currentMessage = messages.find(m => m.id === messageId);
+    const nextStartIndex = currentMessage?.searchMetadata?.nextStartIndex || 1;
+    try {
+      setIsTyping(true);
+      const response = await googleCustomSearchService.search(searchTerm, nextStartIndex, 10);
+      if (response.results.length > 0) {
+        setMessages(prev => prev.map(msg => {
+          if (msg.id !== messageId) return msg;
+          const newPage = response.results;
+          const merged = [ ...(msg.searchResults || []), ...newPage ];
+          return {
+            ...msg,
+            searchResults: merged,
+            showSearchFeedback: true,
+            hasMoreResults: !!response.hasMore,
+            searchMetadata: {
+              ...msg.searchMetadata,
+              resultCount: (msg.searchMetadata?.resultCount || 0) + newPage.length,
+              usedProvider: 'unified_google_firecrawl',
+              totalTime: (msg.searchMetadata?.totalTime || 0) + (response.stats?.totalTime || 0),
+              hasMoreResults: response.hasMore,
+              nextStartIndex: response.nextStartIndex,
+              remainingResults: [],
+            },
+          };
+        }));
       } else {
-        const noMoreResultsMessage: ChatMessage = {
-          id: Date.now().toString(),
-          text: `That's all the ${searchTerm} options I could find! Would you like to try searching for something else?`,
-          isUser: false,
-          timestamp: new Date(),
-          isError: false,
-          isSearching: false,
-          isExpanded: false,
-        };
-        setMessages(prev => [...prev, noMoreResultsMessage]);
+        setMessages(prev => prev.map(msg => msg.id === messageId ? { ...msg, hasMoreResults: false, showSearchFeedback: false } : msg));
       }
     } catch (error) {
-      console.error('❌ Additional search failed:', error);
-      const errorMessage: ChatMessage = {
-        id: Date.now().toString(),
-        text: `Sorry, I couldn't find more results right now. Please try again!`,
-        isUser: false,
-        timestamp: new Date(),
-        isError: true,
-        isSearching: false,
-        isExpanded: false,
-      };
-      setMessages(prev => [...prev, errorMessage]);
+      console.error('❌ Failed to load more results:', error);
+      setMessages(prev => prev.map(msg => msg.id === messageId ? { ...msg, hasMoreResults: false } : msg));
     } finally {
       setIsTyping(false);
     }
@@ -717,6 +627,37 @@ export default function AIChatStylistScreen() {
       isError: false,
       isSearching: false,
       isExpanded: false,
+    };
+
+    setMessages(prev => [...prev, followUpMessage]);
+  };
+
+  // Handle decline search offer
+  const handleDeclineSearch = (messageId: string) => {
+    console.log('❌ User declined search offer');
+    
+    setMessages(prev => prev.map(msg => 
+      msg.id === messageId 
+        ? { ...msg, hasSearchOffer: false, searchTerms: [] }
+        : msg
+    ));
+  };
+
+  // Handle love results
+  const handleLoveResults = (messageId: string) => {
+    console.log('😍 User loves the results');
+    
+    setMessages(prev => prev.map(msg => 
+      msg.id === messageId 
+        ? { ...msg, showSearchFeedback: false, searchFeedbackGiven: true }
+        : msg
+    ));
+
+    const followUpMessage: ChatMessage = {
+      id: Date.now().toString(),
+      text: `Great! I'm so glad you love these options! Feel free to save any items you like or ask me for more styling tips.`,
+      isUser: false,
+      timestamp: new Date(),
     };
 
     setMessages(prev => [...prev, followUpMessage]);
@@ -755,9 +696,7 @@ export default function AIChatStylistScreen() {
       }
 
       // STEP 2: Display Emma's natural response immediately
-      const responseText = isFirstMessage 
-        ? `Hi there! Great to meet you! 👋✨ ${formatAIText(response.message)}`
-        : formatAIText(response.message);
+      const responseText = formatAIText(response.message);
         
       const aiMessage: ChatMessage = {
         id: (Date.now() + 1).toString(),
@@ -889,45 +828,39 @@ export default function AIChatStylistScreen() {
     const lines = item.text.split('\n');
     const shouldTruncate = lines.length > 3 && !item.isExpanded;
     const displayText = shouldTruncate ? lines.slice(0, 3).join('\n') : item.text;
+    const contentText = item.hasSearchOffer ? (item.originalText || '') : displayText;
+    const hasContent = (contentText || '').trim().length > 0;
     
     return (
       <View style={[styles.messageContainer, item.isUser ? styles.userMessage : styles.aiMessage]}>
-        <View style={styles.messageHeader}>
-          {item.isUser ? (
-            <User size={16} color={colors.text.secondary} />
-          ) : (
-            <View style={styles.aiHeader}>
-              {item.isError ? (
-                <AlertCircle size={16} color="#FF6B6B" />
-              ) : (
-                <Image 
-                  source={{ uri: STYLIST_IMAGE_URL }}
-                  style={styles.stylistImage}
-                />
-              )}
-            </View>
-          )}
-          <Text style={styles.messageSender}>
-            {item.isUser ? 'You' : STYLIST_NAME}
-            {item.isError && ' (Connection Issue)'}
+        {hasContent && (
+          <Text
+            style={[
+              styles.messageText,
+              item.isUser ? styles.userMessageText : styles.aiMessageText,
+              item.isError && styles.errorMessageText,
+            ]}
+          >
+            {contentText}
           </Text>
-        </View>
-
-        <Text style={[
-          styles.messageText, 
-          item.isUser ? styles.userMessageText : styles.aiMessageText,
-          item.isError && styles.errorMessageText
-        ]}>
-          {item.hasSearchOffer ? item.originalText : displayText}
-        </Text>
+        )}
 
         {/* Search offer buttons */}
         {item.hasSearchOffer && item.searchTerms && (
           <View style={styles.searchOfferContainer}>
-            <Text style={styles.searchOfferQuestion}>
-              Would you like me to search for these items?
-            </Text>
-            <View style={styles.searchOfferButtons}>
+            {/* Close (decline) button */}
+            <TouchableOpacity
+              style={{ position: 'absolute', right: 8, top: 8, padding: 6 }}
+              onPress={() => handleDeclineSearch(item.id)}
+            >
+              <X size={16} color={colors.text.secondary} />
+            </TouchableOpacity>
+            <ScrollView 
+              horizontal 
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.searchOfferScrollContent}
+              style={styles.searchOfferScroll}
+            >
               {item.searchTerms.map((term, index) => (
                 <TouchableOpacity
                   key={index}
@@ -937,13 +870,7 @@ export default function AIChatStylistScreen() {
                   <Text style={styles.searchOfferButtonText}>{term}</Text>
                 </TouchableOpacity>
               ))}
-            </View>
-            <TouchableOpacity
-              style={styles.searchOfferDeclineButton}
-              onPress={() => handleDeclineSearch(item.id)}
-            >
-              <Text style={styles.searchOfferDeclineText}>No thanks</Text>
-            </TouchableOpacity>
+            </ScrollView>
           </View>
         )}
 
@@ -956,8 +883,8 @@ export default function AIChatStylistScreen() {
           </TouchableOpacity>
         )}
 
-        {/* Feedback buttons for AI messages */}
-        {!item.isUser && !item.isError && (
+        {/* Feedback buttons for AI messages (only when there is actual text content and no search offer/results) */}
+        {!item.isUser && !item.isError && hasContent && !item.hasSearchOffer && !(item.searchResults && item.searchResults.length > 0) && (
           <View style={styles.feedbackContainer}>
             <TouchableOpacity 
               style={[
@@ -1005,10 +932,7 @@ export default function AIChatStylistScreen() {
       {item.searchResults && item.searchResults.length > 0 && (
         <View style={styles.productResultsSection}>
           <Text style={styles.productResultsTitle}>
-            ✨ {item.searchResults.length === 4 ? 'Top 4' : item.searchResults.length} picks for you
-            {item.searchMetadata?.usedProvider && (
-              <Text style={styles.providerText}> via {item.searchMetadata.usedProvider}</Text>
-            )}
+            ✨ {item.searchResults.length} picks for you
           </Text>
           
           <View style={styles.productGrid}>
@@ -1025,16 +949,23 @@ export default function AIChatStylistScreen() {
                   title={product.title}
                   brand={product.brand}
                   price={product.price}
-                  originalPrice={product.originalPrice}
+                  originalPrice={undefined}
                   image={product.image}
-                  source={product.source === 'image' ? 'web' : product.source}
-                  discount={product.discount}
+                  source="web"
+                  discount={undefined}
                   isLiked={savedItemIds.has(product.id)}
                 onPress={() => {
                   // Convert FashionSearchResult to ProductPreviewModal format
                   const modalProduct = {
-                    ...product,
-                    source: product.source === 'image' ? 'web' : product.source as 'web' | 'database',
+                    id: product.id,
+                    title: product.title,
+                    brand: product.brand,
+                    price: product.price,
+                    image: product.image,
+                    url: product.url,
+                    description: product.description,
+                    source: 'web' as 'web' | 'database',
+                    rating: undefined,
                   };
                   setSelectedProduct(modalProduct);
                   setShowProductModal(true);
@@ -1081,58 +1012,82 @@ export default function AIChatStylistScreen() {
         </View>
       )}
       
-      {/* Enhanced progressive search loading indicator */}
+      {/* Simple animated dots loading indicator */}
       {item.isSearching && (
-        <View style={styles.searchingContainer}>
-          <Text style={styles.searchingText}>
-            {item.searchMetadata?.isProgressive 
-              ? item.text.includes('🔍') ? '🔍 Discovering trending styles...' :
-                item.text.includes('🛍️') ? '🛍️ Finding products for you...' :
-                item.text.includes('🕷️') ? '🕷️ Enriching product details...' :
-                '🔍 Finding products for you...'
-              : '🔍 Finding products for you...'
-            }
-          </Text>
-          
-          {/* Progressive stage indicator */}
-          {item.searchMetadata?.isProgressive && (
-            <View style={styles.progressContainer}>
-              <View style={styles.progressBar}>
-                <View 
-                  style={[
-                    styles.progressFill,
-                    { 
-                      width: `${((item.searchMetadata.stagesComplete || 0) / (item.searchMetadata.totalStages || 3)) * 100}%` 
-                    }
-                  ]} 
-                />
-              </View>
-              <Text style={styles.progressText}>
-                Stage {item.searchMetadata.stagesComplete || 0} of {item.searchMetadata.totalStages || 3}
-              </Text>
-            </View>
-          )}
+        <View style={[styles.messageText, styles.aiMessageText, styles.typingIndicator]}>
+          <AnimatedDots />
         </View>
       )}
     </View>
   );
 };
 
+  // Animated dots component
+  const AnimatedDots = () => {
+    const [dotOpacity1] = useState(new Animated.Value(0.3));
+    const [dotOpacity2] = useState(new Animated.Value(0.3));
+    const [dotOpacity3] = useState(new Animated.Value(0.3));
+
+    useEffect(() => {
+      const animateDots = () => {
+        const duration = 600;
+
+        Animated.sequence([
+          Animated.timing(dotOpacity1, {
+            toValue: 1,
+            duration,
+            useNativeDriver: true,
+          }),
+          Animated.timing(dotOpacity2, {
+            toValue: 1,
+            duration,
+            useNativeDriver: true,
+          }),
+          Animated.timing(dotOpacity3, {
+            toValue: 1,
+            duration,
+            useNativeDriver: true,
+          }),
+          Animated.parallel([
+            Animated.timing(dotOpacity1, {
+              toValue: 0.3,
+              duration,
+              useNativeDriver: true,
+            }),
+            Animated.timing(dotOpacity2, {
+              toValue: 0.3,
+              duration,
+              useNativeDriver: true,
+            }),
+            Animated.timing(dotOpacity3, {
+              toValue: 0.3,
+              duration,
+              useNativeDriver: true,
+            }),
+          ]),
+        ]).start(() => animateDots());
+      };
+
+      animateDots();
+    }, []);
+
+    return (
+      <View style={styles.dotsContainer}>
+        <Animated.View style={[styles.dot, { opacity: dotOpacity1 }]} />
+        <Animated.View style={[styles.dot, { opacity: dotOpacity2 }]} />
+        <Animated.View style={[styles.dot, { opacity: dotOpacity3 }]} />
+      </View>
+    );
+  };
+
   const renderTypingIndicator = () => {
     if (!isTyping) return null;
     
     return (
       <View style={[styles.messageContainer, styles.aiMessage]}>
-        <View style={styles.messageHeader}>
-          <Image 
-            source={{ uri: STYLIST_IMAGE_URL }}
-            style={styles.stylistImage}
-          />
-          <Text style={styles.messageSender}>{STYLIST_NAME}</Text>
+        <View style={[styles.messageText, styles.aiMessageText, styles.typingIndicator]}>
+          <AnimatedDots />
         </View>
-        <Text style={[styles.messageText, styles.aiMessageText, styles.typingText]}>
-          {getEngagingLoadingMessage()}
-        </Text>
       </View>
     );
   };
@@ -1175,95 +1130,375 @@ export default function AIChatStylistScreen() {
   const renderWelcomeScreen = () => {
     return (
       <View style={styles.welcomeContainer}>
-        <View style={styles.welcomeContent}>
-          {/* Emma's Profile */}
-          <View style={styles.emmaProfile}>
-            <Image 
-              source={{ uri: STYLIST_IMAGE_URL }}
-              style={styles.emmaProfileImage}
-            />
-            <View style={styles.emmaInfo}>
-              <Text style={styles.emmaName}>{STYLIST_NAME}</Text>
-              <Text style={styles.emmaTitle}>Your AI Fashion Stylist</Text>
-            </View>
-          </View>
+        {/* Empty welcome screen - just shows the header */}
+      </View>
+    );
+  };
 
-          {/* Welcome Message */}
-          <View style={styles.welcomeMessageContainer}>
-            <Text style={styles.welcomeTitle}>Welcome to your personal styling session!</Text>
-            <Text style={styles.welcomeDescription}>
-              I'm Emma, your AI fashion expert. I can help you with outfit coordination, style advice, color matching, and finding the perfect pieces for any occasion.
-            </Text>
-            
-            {/* Quick Start Options */}
-            <View style={styles.quickStartContainer}>
-              <Text style={styles.quickStartTitle}>Popular topics:</Text>
-              <View style={styles.quickStartOptions}>
-                <TouchableOpacity 
-                  style={styles.quickStartOption}
-                  onPress={() => handleSuggestionSelect("What should I wear for a first date?")}
-                >
-                  <Text style={styles.quickStartText}>💕 Date night outfit</Text>
-                </TouchableOpacity>
-                <TouchableOpacity 
-                  style={styles.quickStartOption}
-                  onPress={() => handleSuggestionSelect("Help me find the perfect jeans")}
-                >
-                  <Text style={styles.quickStartText}>👖 Perfect jeans</Text>
-                </TouchableOpacity>
-                <TouchableOpacity 
-                  style={styles.quickStartOption}
-                  onPress={() => handleSuggestionSelect("What colors look good with brown?")}
-                >
-                  <Text style={styles.quickStartText}>🎨 Color coordination</Text>
-                </TouchableOpacity>
-                <TouchableOpacity 
-                  style={styles.quickStartOption}
-                  onPress={() => handleSuggestionSelect("Summer wardrobe must-haves")}
-                >
-                  <Text style={styles.quickStartText}>☀️ Summer essentials</Text>
-                </TouchableOpacity>
-              </View>
+  // Render fashion chat suggestions - REMOVED
+  const renderSuggestions = () => {
+    return null;
+  };
+
+  // Handle stylist selection
+  const handleStylistSelect = (stylist: any) => {
+    setSelectedStylist(stylist);
+    setShowStylistDropdown(false);
+  };
+
+  // Handle photo options
+  const handlePhotoAction = (action: 'camera' | 'photos') => {
+    setShowPhotoOptions(false);
+    console.log(`📸 ${action} selected`);
+    // TODO: Implement camera/photo functionality
+  };
+
+  // Handle quick search
+  const handleQuickSearch = () => {
+    if (!quickSearchQuery.trim()) return;
+    
+    setShowQuickSearch(false);
+    // Use existing search functionality
+    setInputText(`Search for ${quickSearchQuery}`);
+    setTimeout(() => {
+      textInputRef.current?.focus();
+    }, 100);
+  };
+
+  // Handle new chat
+  const handleNewChat = () => {
+    setMessages([]);
+    setInputText('');
+    // Clear current session to start fresh
+    chatSessionService.clearCurrentSession();
+    console.log('🆕 Starting new chat');
+  };
+
+  // Handle chat history
+  const handleChatHistory = async () => {
+    console.log('🔍 Chat history button clicked');
+    console.log('👤 User ID:', user?.id);
+    
+    if (!user?.id) {
+      console.log('⚠️ User not authenticated, cannot load chat history');
+      alert('Please sign in to view your chat history');
+      return;
+    }
+
+    setIsLoadingHistory(true);
+    setShowChatHistory(true);
+
+    try {
+      console.log('📡 Fetching user sessions...');
+      const result = await chatSessionService.getUserSessions(user.id, 20);
+      console.log('📡 Chat history result:', result);
+      
+      if (result.success && result.sessions) {
+        setChatHistory(result.sessions);
+        console.log(`📜 Loaded ${result.sessions.length} chat sessions:`, result.sessions);
+      } else {
+        console.error('❌ Failed to load chat history:', result.error);
+        setChatHistory([]);
+      }
+    } catch (error) {
+      console.error('❌ Error loading chat history:', error);
+      setChatHistory([]);
+    } finally {
+      setIsLoadingHistory(false);
+    }
+  };
+
+  // Load a specific chat session
+  const handleLoadChatSession = async (session: any) => {
+    try {
+      console.log('📂 Loading chat session:', session.id);
+      
+      // Convert session messages back to our ChatMessage format
+      const convertedMessages = session.messages?.map((msg: any, index: number) => ({
+        id: msg.id || `${session.id}-${index}`,
+        text: msg.content,
+        isUser: msg.role === 'user',
+        timestamp: new Date(msg.timestamp),
+        isError: false,
+        recommendations: msg.metadata?.recommendations,
+        stylingTips: msg.metadata?.stylingTips,
+        searchResults: msg.metadata?.searchResults,
+        userFeedback: msg.metadata?.feedback,
+        searchMetadata: msg.metadata?.searchMetadata,
+        hasSearchOffer: msg.metadata?.hasSearchOffer,
+        searchTerms: msg.metadata?.searchTerms,
+      })) || [];
+
+      setMessages(convertedMessages);
+      setShowChatHistory(false);
+      
+      // Set this as the current session
+      await chatSessionService.initialize();
+      // Note: We'd need to set the current session ID, but the service manages this internally
+      
+      console.log(`✅ Loaded chat session with ${convertedMessages.length} messages`);
+    } catch (error) {
+      console.error('❌ Error loading chat session:', error);
+    }
+  };
+
+  // Format date for chat history display
+  const formatChatDate = (dateString: string) => {
+    const date = new Date(dateString);
+    const now = new Date();
+    const diffInMinutes = Math.floor((now.getTime() - date.getTime()) / (1000 * 60));
+    
+    if (diffInMinutes < 60) {
+      return `${diffInMinutes}m ago`;
+    } else if (diffInMinutes < 1440) {
+      return `${Math.floor(diffInMinutes / 60)}h ago`;
+    } else {
+      return `${Math.floor(diffInMinutes / 1440)}d ago`;
+    }
+  };
+
+  // Render new header with all functionality
+  const renderNewHeader = () => {
+    return (
+      <View style={styles.newHeader}>
+        {/* Top Row: Chat History, Stylist Selection, Quick Search */}
+        <View style={styles.headerTopRow}>
+          {/* Chat History Button */}
+          <TouchableOpacity 
+            style={styles.headerButton}
+            onPress={handleChatHistory}
+          >
+            <Menu size={20} color={colors.text.secondary} />
+          </TouchableOpacity>
+          
+          {/* Stylist Selection */}
+          <TouchableOpacity 
+            style={styles.stylistSelector}
+            onPress={() => setShowStylistDropdown(true)}
+          >
+            <Image 
+              source={{ uri: selectedStylist.image }}
+              style={styles.selectedStylistImage}
+            />
+            <View style={styles.selectedStylistInfo}>
+              <Text style={styles.selectedStylistName}>{selectedStylist.name}</Text>
+              <Text style={styles.selectedStylistTitle}>{selectedStylist.title}</Text>
             </View>
-          </View>
+            <ChevronDown size={20} color={colors.text.secondary} />
+          </TouchableOpacity>
+          
+          {/* Quick Search / New Chat Button */}
+          <TouchableOpacity 
+            style={styles.headerButton}
+            onPress={messages.length > 0 ? handleNewChat : () => setShowQuickSearch(true)}
+          >
+            {messages.length > 0 ? (
+              <Edit3 size={20} color={colors.text.secondary} />
+            ) : (
+              <SearchIcon size={20} color={colors.text.secondary} />
+            )}
+          </TouchableOpacity>
         </View>
       </View>
     );
   };
 
-  // Render fashion chat suggestions
-  const renderSuggestions = () => {
-    if (!showSuggestions || messages.length === 0) return null;
-
+  // Render stylist dropdown as a drawer (no modal)
+  const renderStylistDropdown = () => {
+    if (!showStylistDropdown) return null;
+    
     return (
-      <View style={styles.suggestionsContainer}>
-        <Text style={styles.suggestionsTitle}>Try asking Emma about:</Text>
-        <ScrollView 
-          horizontal 
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.suggestionsScrollContent}
-          style={styles.suggestionsScroll}
-        >
-          {FASHION_CHAT_SUGGESTIONS.map((suggestion, index) => (
-            <TouchableOpacity
-              key={index}
-              style={styles.suggestionPill}
-              onPress={() => handleSuggestionSelect(suggestion)}
-              activeOpacity={0.7}
-            >
-              <Text style={styles.suggestionText}>{suggestion}</Text>
-            </TouchableOpacity>
-          ))}
-        </ScrollView>
+      <View style={styles.stylistDrawer}>
+        {STYLIST_OPTIONS.map((stylist) => (
+          <TouchableOpacity
+            key={stylist.id}
+            style={[
+              styles.stylistOption,
+              selectedStylist.id === stylist.id && styles.selectedStylistOption
+            ]}
+            onPress={() => handleStylistSelect(stylist)}
+          >
+            <Image source={{ uri: stylist.image }} style={styles.stylistOptionImage} />
+            <View style={styles.stylistOptionInfo}>
+              <Text style={styles.stylistOptionName}>{stylist.name}</Text>
+              <Text style={styles.stylistOptionPersonality}>{stylist.personality}</Text>
+              <Text style={styles.stylistOptionExpertise}>{stylist.expertise}</Text>
+            </View>
+          </TouchableOpacity>
+        ))}
       </View>
     );
   };
 
+  // Render photo options modal
+  const renderPhotoOptions = () => (
+    <Modal
+      visible={showPhotoOptions}
+      transparent
+      animationType="slide"
+      onRequestClose={() => setShowPhotoOptions(false)}
+    >
+      <View style={styles.photoOptionsContainer}>
+        <TouchableOpacity 
+          style={styles.photoOptionsBackdrop}
+          activeOpacity={1}
+          onPress={() => setShowPhotoOptions(false)}
+        />
+        <View style={styles.photoOptionsContent}>
+          <Text style={styles.photoOptionsTitle}>Add Photo</Text>
+          
+          <TouchableOpacity 
+            style={styles.photoOption}
+            onPress={() => handlePhotoAction('camera')}
+          >
+            <Camera size={24} color={colors.primary} />
+            <Text style={styles.photoOptionText}>Take Photo</Text>
+          </TouchableOpacity>
+          
+          <TouchableOpacity 
+            style={styles.photoOption}
+            onPress={() => handlePhotoAction('photos')}
+          >
+            <ImageIcon size={24} color={colors.primary} />
+            <Text style={styles.photoOptionText}>Choose from Photos</Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+    </Modal>
+  );
+
+  // Render quick search modal
+  const renderQuickSearch = () => (
+    <Modal
+      visible={showQuickSearch}
+      transparent
+      animationType="slide"
+      onRequestClose={() => setShowQuickSearch(false)}
+    >
+      <View style={styles.quickSearchOverlay}>
+        <View style={styles.quickSearchContainer}>
+          <View style={styles.quickSearchHeader}>
+            <Text style={styles.quickSearchTitle}>Quick Search</Text>
+            <TouchableOpacity onPress={() => setShowQuickSearch(false)}>
+              <X size={24} color={colors.text.primary} />
+            </TouchableOpacity>
+          </View>
+          
+          <View style={styles.quickSearchInputContainer}>
+            <SearchIcon size={20} color={colors.text.secondary} />
+            <TextInput
+              style={styles.quickSearchInput}
+              placeholder="Search for fashion items..."
+              value={quickSearchQuery}
+              onChangeText={setQuickSearchQuery}
+              onSubmitEditing={handleQuickSearch}
+              autoFocus
+              returnKeyType="search"
+            />
+          </View>
+          
+          <TouchableOpacity 
+            style={styles.quickSearchButton}
+            onPress={handleQuickSearch}
+            disabled={!quickSearchQuery.trim()}
+          >
+            <Text style={[
+              styles.quickSearchButtonText,
+              !quickSearchQuery.trim() && styles.quickSearchButtonTextDisabled
+            ]}>Search</Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+    </Modal>
+  );
+
+  // Render chat history modal
+  const renderChatHistory = () => (
+    <Modal
+      visible={showChatHistory}
+      transparent
+      animationType="fade"
+      onRequestClose={() => setShowChatHistory(false)}
+    >
+      <View style={styles.chatHistoryOverlay}>
+        <View style={styles.chatHistoryContainer}>
+          <View style={styles.chatHistoryHeader}>
+            <Text style={styles.chatHistoryTitle}>Chat History</Text>
+            <TouchableOpacity onPress={() => setShowChatHistory(false)}>
+              <X size={24} color={colors.text.primary} />
+            </TouchableOpacity>
+          </View>
+          
+          {isLoadingHistory ? (
+            <View style={styles.chatHistoryLoading}>
+              <Text style={styles.chatHistoryLoadingText}>Loading chat history...</Text>
+            </View>
+          ) : chatHistory.length === 0 ? (
+            <View style={styles.chatHistoryEmpty}>
+              <Text style={styles.chatHistoryEmptyText}>No chat history yet</Text>
+              <Text style={styles.chatHistoryEmptySubtext}>Start a conversation to see your chat sessions here</Text>
+              <TouchableOpacity 
+                style={styles.debugButton} 
+                onPress={() => console.log('Debug - User ID:', user?.id, 'Is authenticated:', !!user)}
+              >
+                <Text style={styles.debugButtonText}>Debug Info</Text>
+              </TouchableOpacity>
+            </View>
+          ) : (
+            <FlatList
+              data={chatHistory}
+              keyExtractor={(item) => item.id}
+              renderItem={({ item }) => (
+                <TouchableOpacity
+                  style={styles.chatHistoryItem}
+                  onPress={() => handleLoadChatSession(item)}
+                >
+                  <View style={styles.chatHistoryItemContent}>
+                    <Text style={styles.chatHistoryItemTitle}>
+                      {item.session_topic || 'Fashion Chat'}
+                    </Text>
+                    <Text style={styles.chatHistoryItemPreview}>
+                      {item.messages?.[0]?.content?.substring(0, 60) || 'No messages'}...
+                    </Text>
+                    <View style={styles.chatHistoryItemMeta}>
+                      <Text style={styles.chatHistoryItemDate}>
+                        {formatChatDate(item.updated_at)}
+                      </Text>
+                      <Text style={styles.chatHistoryItemCount}>
+                        {item.messages?.length || 0} messages
+                      </Text>
+                    </View>
+                  </View>
+                </TouchableOpacity>
+              )}
+              style={styles.chatHistoryList}
+            />
+          )}
+        </View>
+        <TouchableOpacity 
+          style={styles.chatHistoryBackdrop}
+          activeOpacity={1}
+          onPress={() => setShowChatHistory(false)}
+        />
+      </View>
+    </Modal>
+  );
+
   return (
     <SafeAreaView style={styles.container}>
       <View style={styles.container}>
+        {/* New Header - always visible */}
+        {renderNewHeader()}
+        
+        {/* Stylist Dropdown Drawer - appears below header */}
+        {renderStylistDropdown()}
+        
         {/* Main Content Area */}
-        <View style={styles.contentContainer}>
+        <TouchableOpacity 
+          style={styles.contentContainer}
+          activeOpacity={1}
+          onPress={() => showStylistDropdown && setShowStylistDropdown(false)}
+        >
           {/* Welcome Screen - shows when no messages */}
           {messages.length === 0 ? (
             <ScrollView 
@@ -1286,17 +1521,60 @@ export default function AIChatStylistScreen() {
               showsVerticalScrollIndicator={false}
             />
           )}
-        </View>
+        </TouchableOpacity>
         
         {/* Fashion Chat Suggestions */}
         {renderSuggestions()}
+        
+        {/* Quick Search Suggestions above input */}
+        {/* Quick actions (chips) show only at the beginning of a chat session */}
+        {messages.length === 0 && (
+        <View style={styles.quickActionsContainer}>
+          <FlatList
+            horizontal
+            data={[
+              'Summer dresses',
+              'Casual sneakers',
+              'Office wear',
+              'Date night outfit',
+              'Weekend style',
+              'Party dresses',
+              'Comfortable jeans'
+            ]}
+            keyExtractor={(item, index) => index.toString()}
+            renderItem={({ item }) => (
+              <TouchableOpacity 
+                style={styles.quickActionChip}
+                onPress={() => {
+                  setInputText(`Search for ${item}`);
+                  setTimeout(() => {
+                    textInputRef.current?.focus();
+                  }, 100);
+                }}
+              >
+                <Text style={styles.quickActionText}>{item}</Text>
+              </TouchableOpacity>
+            )}
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.quickActionsList}
+          />
+        </View>
+        )}
         
         {/* Input Container with Keyboard Avoiding */}
         <KeyboardAvoidingView 
           behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
           keyboardVerticalOffset={0}
         >
-          <View style={[styles.inputContainer, { paddingBottom: insets.bottom + 16 }]}>
+          <View style={[styles.inputContainer, { paddingBottom: Math.max(insets.bottom, 16) + 24 }]}>
+            {/* Add Photo Button - Bottom Left */}
+            <TouchableOpacity 
+              style={styles.addPhotoButtonInput}
+              onPress={() => setShowPhotoOptions(true)}
+            >
+              <Plus size={20} color={colors.text.secondary} />
+            </TouchableOpacity>
+            
             <TextInput
               ref={textInputRef}
               style={styles.textInput}
@@ -1304,7 +1582,7 @@ export default function AIChatStylistScreen() {
               onChangeText={handleTextInputChange}
               onFocus={handleTextInputFocus}
               onBlur={handleTextInputBlur}
-              placeholder="Ask Emma about fashion, styling tips, outfit ideas..."
+              placeholder="Ask anything"
               placeholderTextColor={colors.text.secondary}
               multiline
               maxLength={500}
@@ -1332,15 +1610,79 @@ export default function AIChatStylistScreen() {
             setSelectedProduct(null);
           }}
           onSave={() => {
-            console.log('Saving product to wardrobe:', selectedProduct?.title);
-            // You can add wardrobe save logic here
+            if (selectedProduct) {
+              // Convert to SearchResult format and save using saved items service
+              const searchResultItem = {
+                id: selectedProduct.id,
+                title: selectedProduct.title,
+                brand: selectedProduct.brand,
+                price: selectedProduct.price,
+                image: selectedProduct.image,
+                source: selectedProduct.source || 'web' as 'web' | 'database',
+                url: selectedProduct.url,
+                savedAt: new Date().toISOString(),
+              };
+              savedItemsService.toggleItemSaved(searchResultItem);
+              console.log('Saving product to favorites:', selectedProduct.title);
+            }
           }}
           onTryOn={() => {
             console.log('Try on product:', selectedProduct?.title);
             // You can add try-on logic here
           }}
+          onAddToWardrobe={async () => {
+            if (selectedProduct) {
+              if (!user?.id) {
+                showToast('Please sign in to add items to your wardrobe', 'warning');
+                return;
+              }
+
+              try {
+                // Convert to SearchResult format and add to wardrobe
+                const searchResultItem = {
+                  id: selectedProduct.id,
+                  title: selectedProduct.title,
+                  brand: selectedProduct.brand,
+                  price: selectedProduct.price,
+                  image: selectedProduct.image,
+                  source: selectedProduct.source || 'web' as 'web' | 'database',
+                  url: selectedProduct.url,
+                };
+
+                const result = await searchItemToWardrobeService.saveToWardrobe(searchResultItem);
+                
+                if (result.success) {
+                  console.log('✅ Item added to wardrobe from modal:', result.message);
+                  showToast(`✨ "${selectedProduct.title}" added to wardrobe!`, 'success');
+                } else {
+                  console.error('❌ Failed to add item to wardrobe from modal:', result.message);
+                  if (result.message.includes('already in wardrobe')) {
+                    showToast(`"${selectedProduct.title}" is already in your wardrobe`, 'info');
+                  } else {
+                    showToast('Failed to add item to wardrobe', 'error');
+                  }
+                }
+              } catch (error) {
+                console.error('❌ Error adding to wardrobe from modal:', error);
+                showToast('Something went wrong. Please try again.', 'error');
+              }
+            }
+          }}
         />
       )}
+      
+      {/* Modals */}
+      {renderPhotoOptions()}
+      {renderQuickSearch()}
+      {renderChatHistory()}
+
+      {/* Toast Notification */}
+      <Toast
+        visible={toastVisible}
+        message={toastMessage}
+        type={toastType}
+        onHide={() => setToastVisible(false)}
+      />
 
     </SafeAreaView>
   );
@@ -1404,148 +1746,30 @@ const styles = StyleSheet.create({
     backgroundColor: colors.background.off,
     color: colors.text.primary,
   },
-  typingText: {
-    fontStyle: 'italic',
-    opacity: 0.7,
-  },
-  
-  // Fashion Chat Suggestions Styles
-  suggestionsContainer: {
-    backgroundColor: colors.background.main,
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    borderTopWidth: 1,
-    borderTopColor: colors.background.off,
-  },
-  suggestionsTitle: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: colors.text.primary,
-    marginBottom: 8,
-  },
-  suggestionsScroll: {
-    flexGrow: 0,
-  },
-  suggestionsScrollContent: {
-    paddingRight: 16,
-  },
-  suggestionPill: {
+  typingIndicator: {
     backgroundColor: colors.background.off,
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    borderRadius: 20,
-    marginRight: 8,
-    borderWidth: 1,
-    borderColor: 'rgba(121, 40, 202, 0.2)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    minHeight: 40,
   },
-  suggestionText: {
-    fontSize: 14,
-    color: colors.text.primary,
-    fontWeight: '500',
+  dotsContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  dot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: '#7928CA',
   },
   
-  // Welcome Screen Styles
+  
+  // Welcome Screen Styles - Simplified
   welcomeContainer: {
-    justifyContent: 'center',
-    alignItems: 'center',
-    paddingHorizontal: 24,
-    paddingVertical: 40,
-    minHeight: '90%', // Use minHeight instead of flex for scroll view
-  },
-  welcomeContent: {
-    width: '100%',
-    maxWidth: 400,
-    alignItems: 'center',
-  },
-  emmaProfile: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 32,
-    backgroundColor: colors.background.off,
-    paddingHorizontal: 20,
-    paddingVertical: 16,
-    borderRadius: 24,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
-    shadowRadius: 8,
-    elevation: 4,
-  },
-  emmaProfileImage: {
-    width: 60,
-    height: 60,
-    borderRadius: 30,
-    borderWidth: 3,
-    borderColor: '#7928CA',
-    marginRight: 16,
-  },
-  emmaInfo: {
     flex: 1,
-  },
-  emmaName: {
-    fontSize: 24,
-    fontWeight: 'bold',
-    color: colors.text.primary,
-    marginBottom: 4,
-  },
-  emmaTitle: {
-    fontSize: 16,
-    color: '#7928CA',
-    fontWeight: '600',
-  },
-  welcomeMessageContainer: {
-    alignItems: 'center',
-    marginBottom: 32,
-  },
-  welcomeTitle: {
-    fontSize: 24,
-    fontWeight: 'bold',
-    color: colors.text.primary,
-    textAlign: 'center',
-    marginBottom: 16,
-    lineHeight: 30,
-  },
-  welcomeDescription: {
-    fontSize: 16,
-    color: colors.text.secondary,
-    textAlign: 'center',
-    lineHeight: 24,
-    marginBottom: 24,
-  },
-  quickStartContainer: {
-    width: '100%',
-  },
-  quickStartTitle: {
-    fontSize: 18,
-    fontWeight: '600',
-    color: colors.text.primary,
-    marginBottom: 16,
-    textAlign: 'center',
-  },
-  quickStartOptions: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'center',
-    gap: 8,
-  },
-  quickStartOption: {
-    backgroundColor: colors.background.off,
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    borderRadius: 20,
-    borderWidth: 1,
-    borderColor: 'rgba(121, 40, 202, 0.2)',
-    marginBottom: 8,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.05,
-    shadowRadius: 2,
-    elevation: 1,
-  },
-  quickStartText: {
-    fontSize: 14,
-    color: colors.text.primary,
-    fontWeight: '500',
+    backgroundColor: colors.background.main,
   },
   
   inputContainer: {
@@ -1664,39 +1888,43 @@ const styles = StyleSheet.create({
     fontSize: 10,
     color: colors.text.secondary,
   },
-  searchingContainer: {
-    marginTop: 8,
-    padding: 12,
-    backgroundColor: colors.background.off,
-    borderRadius: 8,
-    alignSelf: 'flex-start',
-    minWidth: 200,
+  // Pinned header styles
+  pinnedHeader: {
+    backgroundColor: colors.background.main,
+    paddingHorizontal: 20,
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(121, 40, 202, 0.1)',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.05,
+    shadowRadius: 4,
+    elevation: 2,
   },
-  searchingText: {
+  pinnedEmmaProfile: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  pinnedEmmaImage: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    borderWidth: 2,
+    borderColor: '#7928CA',
+    marginRight: 12,
+  },
+  pinnedEmmaInfo: {
+    flex: 1,
+  },
+  pinnedEmmaName: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: colors.text.primary,
+  },
+  pinnedEmmaTitle: {
     fontSize: 12,
-    color: colors.text.secondary,
-    fontStyle: 'italic',
-    marginBottom: 6,
-  },
-  progressContainer: {
-    marginTop: 4,
-  },
-  progressBar: {
-    height: 4,
-    backgroundColor: colors.border.light,
-    borderRadius: 2,
-    overflow: 'hidden',
-    marginBottom: 4,
-  },
-  progressFill: {
-    height: '100%',
-    backgroundColor: '#7928CA',
-    borderRadius: 2,
-  },
-  progressText: {
-    fontSize: 10,
-    color: colors.text.tertiary,
-    textAlign: 'center',
+    color: '#7928CA',
+    fontWeight: '500',
   },
   // Simple More text
   moreText: {
@@ -1774,25 +2002,21 @@ const styles = StyleSheet.create({
     borderColor: '#7928CA',
     opacity: 0.95,
   },
-  searchOfferQuestion: {
-    fontSize: 14,
-    fontWeight: '500',
-    color: colors.text.primary,
-    marginBottom: 8,
-    textAlign: 'center',
+  // Removed label above search chips
+  searchOfferScroll: {
+    flexGrow: 0,
+    marginBottom: 0,
   },
-  searchOfferButtons: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-    marginBottom: 8,
+  searchOfferScrollContent: {
+    paddingHorizontal: 4,
+    paddingRight: 16,
   },
   searchOfferButton: {
     backgroundColor: '#7928CA',
     paddingHorizontal: 12,
     paddingVertical: 8,
     borderRadius: 8,
-    flexShrink: 1,
+    marginRight: 8,
   },
   searchOfferButtonText: {
     color: 'white',
@@ -1854,6 +2078,369 @@ const styles = StyleSheet.create({
   searchFeedbackDeclineText: {
     color: colors.text.secondary,
     fontSize: 12,
+    fontWeight: '500',
+  },
+  
+  // New Header Styles
+  newHeader: {
+    backgroundColor: colors.background.main,
+    paddingHorizontal: 16,
+    paddingTop: 8,
+    paddingBottom: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border.light,
+  },
+  headerTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  headerButton: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: colors.background.off,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  stylistSelector: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: colors.background.off,
+    marginHorizontal: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(121, 40, 202, 0.1)',
+  },
+  selectedStylistImage: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    marginRight: 10,
+  },
+  selectedStylistInfo: {
+    flex: 1,
+  },
+  selectedStylistName: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: colors.text.primary,
+  },
+  selectedStylistTitle: {
+    fontSize: 11,
+    color: colors.text.secondary,
+    marginTop: 1,
+  },
+  
+  // Modal Overlay
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.5)',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  
+  // Stylist Drawer Styles (no modal overlay)
+  stylistDrawer: {
+    backgroundColor: colors.background.main,
+    borderBottomLeftRadius: 16,
+    borderBottomRightRadius: 16,
+    paddingVertical: 12,
+    borderWidth: 1,
+    borderTopWidth: 0,
+    borderColor: colors.border.light,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.1,
+    shadowRadius: 8,
+    elevation: 4,
+  },
+  stylistOption: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+  },
+  selectedStylistOption: {
+    backgroundColor: 'rgba(121, 40, 202, 0.08)',
+  },
+  stylistOptionImage: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    marginRight: 12,
+  },
+  stylistOptionInfo: {
+    flex: 1,
+  },
+  stylistOptionName: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: colors.text.primary,
+    marginBottom: 2,
+  },
+  stylistOptionPersonality: {
+    fontSize: 12,
+    color: colors.primary,
+    fontWeight: '500',
+    marginBottom: 2,
+  },
+  stylistOptionExpertise: {
+    fontSize: 11,
+    color: colors.text.secondary,
+  },
+  
+  // Photo Options Styles
+  photoOptionsContainer: {
+    flex: 1,
+    justifyContent: 'flex-end',
+  },
+  photoOptionsBackdrop: {
+    flex: 1,
+  },
+  photoOptionsContent: {
+    backgroundColor: colors.background.main,
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    paddingHorizontal: 24,
+    paddingTop: 24,
+    paddingBottom: 40,
+    marginHorizontal: 0, // Make it full width
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: -2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 8,
+    elevation: 8,
+  },
+  photoOptionsTitle: {
+    fontSize: 18,
+    fontWeight: '600',
+    color: colors.text.primary,
+    textAlign: 'center',
+    marginBottom: 20,
+  },
+  photoOption: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: colors.background.off,
+    paddingHorizontal: 20,
+    paddingVertical: 16,
+    borderRadius: 12,
+    marginBottom: 12,
+  },
+  photoOptionText: {
+    marginLeft: 12,
+    fontSize: 16,
+    color: colors.text.primary,
+    fontWeight: '500',
+  },
+  
+  // Quick Search Styles
+  quickSearchOverlay: {
+    flex: 1,
+    backgroundColor: colors.background.main,
+  },
+  quickSearchContainer: {
+    flex: 1,
+    paddingHorizontal: 20,
+    paddingTop: 60,
+  },
+  quickSearchHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 30,
+  },
+  quickSearchTitle: {
+    fontSize: 24,
+    fontWeight: '600',
+    color: colors.text.primary,
+  },
+  quickSearchInputContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: colors.background.off,
+    borderRadius: 12,
+    paddingHorizontal: 16,
+    marginBottom: 20,
+    height: 50,
+  },
+  quickSearchInput: {
+    flex: 1,
+    fontSize: 16,
+    color: colors.text.primary,
+    marginLeft: 12,
+  },
+  quickSearchButton: {
+    backgroundColor: colors.primary,
+    paddingVertical: 14,
+    borderRadius: 12,
+    alignItems: 'center',
+  },
+  quickSearchButtonText: {
+    color: 'white',
+    fontSize: 16,
+    fontWeight: '600',
+  },
+  quickSearchButtonTextDisabled: {
+    opacity: 0.5,
+  },
+  
+  // Chat Container Styles
+  chatContainer: {
+    flex: 1,
+  },
+  quickActionsContainer: {
+    paddingVertical: 8,
+    paddingHorizontal: 16,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border.light,
+  },
+  quickActionsList: {
+    paddingRight: 16,
+  },
+  quickActionChip: {
+    backgroundColor: colors.background.off,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 20,
+    marginRight: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(121, 40, 202, 0.15)',
+    shadowColor: '#7928CA',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.05,
+    shadowRadius: 2,
+    elevation: 1,
+  },
+  quickActionText: {
+    fontSize: 14,
+    color: colors.text.primary,
+    fontWeight: '500',
+  },
+  
+  // Add Photo Button in Input
+  addPhotoButtonInput: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: colors.background.off,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 12,
+  },
+  
+  // Chat History Styles
+  chatHistoryOverlay: {
+    flex: 1,
+    flexDirection: 'row',
+    backgroundColor: 'rgba(0, 0, 0, 0.3)',
+  },
+  chatHistoryContainer: {
+    width: '75%',
+    backgroundColor: colors.background.main,
+    paddingHorizontal: 20,
+    paddingTop: 60,
+    shadowColor: '#000',
+    shadowOffset: { width: 2, height: 0 },
+    shadowOpacity: 0.25,
+    shadowRadius: 10,
+    elevation: 10,
+  },
+  chatHistoryBackdrop: {
+    flex: 1,
+  },
+  chatHistoryHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 20,
+  },
+  chatHistoryTitle: {
+    fontSize: 24,
+    fontWeight: '600',
+    color: colors.text.primary,
+  },
+  chatHistoryLoading: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  chatHistoryLoadingText: {
+    fontSize: 16,
+    color: colors.text.secondary,
+  },
+  chatHistoryEmpty: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 40,
+  },
+  chatHistoryEmptyText: {
+    fontSize: 18,
+    fontWeight: '600',
+    color: colors.text.primary,
+    textAlign: 'center',
+    marginBottom: 8,
+  },
+  chatHistoryEmptySubtext: {
+    fontSize: 14,
+    color: colors.text.secondary,
+    textAlign: 'center',
+    lineHeight: 20,
+  },
+  chatHistoryList: {
+    flex: 1,
+  },
+  chatHistoryItem: {
+    backgroundColor: colors.background.off,
+    borderRadius: 12,
+    marginBottom: 12,
+    borderWidth: 1,
+    borderColor: colors.border.light,
+  },
+  chatHistoryItemContent: {
+    padding: 16,
+  },
+  chatHistoryItemTitle: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: colors.text.primary,
+    marginBottom: 6,
+  },
+  chatHistoryItemPreview: {
+    fontSize: 14,
+    color: colors.text.secondary,
+    marginBottom: 8,
+    lineHeight: 18,
+  },
+  chatHistoryItemMeta: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  chatHistoryItemDate: {
+    fontSize: 12,
+    color: colors.text.secondary,
+  },
+  chatHistoryItemCount: {
+    fontSize: 12,
+    color: colors.primary,
+    fontWeight: '500',
+  },
+  debugButton: {
+    backgroundColor: colors.primary,
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderRadius: 8,
+    marginTop: 16,
+  },
+  debugButtonText: {
+    color: 'white',
+    fontSize: 14,
     fontWeight: '500',
   },
 }); 

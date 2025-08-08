@@ -24,7 +24,9 @@ import {
   MoreVertical,
   Share,
   Download,
-  Video
+  Video,
+  Play,
+  Clock
 } from 'lucide-react-native';
 
 import { Card, CardContent } from '../ui/Card';
@@ -35,11 +37,14 @@ import { ImagePlaceholder } from '../ui/ImagePlaceholder';
 import { useAuth } from '../../contexts/AuthContext';
 import { virtualTryOnService, TryOnResult } from '../../services/virtualTryOnService';
 import { TryOnResultModal } from '../ui/TryOnResultModal';
+import { useNavigation } from '@react-navigation/native';
+import { StackNavigationProp } from '@react-navigation/stack';
+import { RootStackParamList } from '../../types/navigation';
 
 const { width: screenWidth } = Dimensions.get('window');
 const itemWidth = (screenWidth - 48) / 3; // 3 columns with padding
 
-type TabType = 'tryOn' | 'saved' | 'orders' | 'liked';
+type TabType = 'tryOn' | 'videos' | 'orders' | 'liked';
 
 interface ContentItem {
   id: string;
@@ -47,7 +52,10 @@ interface ContentItem {
   title: string;
 }
 
+type ProfileScreenNavigationProp = StackNavigationProp<RootStackParamList>;
+
 export default function ProfileScreen() {
+  const navigation = useNavigation<ProfileScreenNavigationProp>();
   const [activeTab, setActiveTab] = useState<TabType>('tryOn');
   const [profileDescription, setProfileDescription] = useState('Fashion enthusiast & style explorer');
   const [tryOnResults, setTryOnResults] = useState<TryOnResult[]>([]);
@@ -93,10 +101,15 @@ export default function ProfileScreen() {
     }
   };
 
+  // Filter try-on results for videos tab (only results with videos or being processed)
+  const videoResults = tryOnResults.filter(result => 
+    result.result_video_url || result.processing_status === 'processing'
+  );
+
   // Mock data for different tabs (empty for now)
   const contentData: Record<TabType, ContentItem[]> = {
     tryOn: [], // Will use real try-on results
-    saved: [],
+    videos: [], // Will use filtered video results
     orders: [],
     liked: [],
   };
@@ -312,6 +325,46 @@ export default function ProfileScreen() {
     </TouchableOpacity>
   );
 
+  const handleVideoGeneration = async (item: TryOnResult, event: any) => {
+    event.stopPropagation(); // Prevent opening the modal
+    
+    if (item.result_video_url) {
+      // Video already exists, just open modal
+      handleTryOnItemPress(item);
+      return;
+    }
+
+    if (item.processing_status === 'processing') {
+      Alert.alert('Video Generation in Progress', 'Your video is already being generated. Please wait...');
+      return;
+    }
+
+    Alert.alert(
+      'Bring to Life',
+      'Generate a 5-second reveal video for this try-on result?',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { 
+          text: 'Generate Video', 
+          onPress: async () => {
+            try {
+              const result = await virtualTryOnService.generateVideoForResult(item.id);
+              if (result.success) {
+                Alert.alert('Success', 'Video generation started! Check back in a few minutes.');
+                // Reload try-on results to show updated status
+                loadTryOnResults();
+              } else {
+                Alert.alert('Error', result.message);
+              }
+            } catch (error) {
+              Alert.alert('Error', 'Failed to start video generation. Please try again.');
+            }
+          }
+        }
+      ]
+    );
+  };
+
   const renderTryOnItem = ({ item }: { item: TryOnResult }) => (
     <TouchableOpacity 
       style={styles.tryOnItem}
@@ -341,12 +394,19 @@ export default function ProfileScreen() {
           </AppText>
         </View>
 
-        {/* Video indicator if video exists */}
-        {item.result_video_url && (
-          <View style={styles.videoIndicator}>
+        {/* Video indicator only if video exists or being processed */}
+        {item.result_video_url ? (
+          <TouchableOpacity 
+            style={styles.videoIndicator}
+            onPress={(e) => handleVideoGeneration(item, e)}
+          >
             <Video size={12} color="white" />
+          </TouchableOpacity>
+        ) : item.processing_status === 'processing' ? (
+          <View style={styles.videoProcessingIndicator}>
+            <Clock size={12} color="white" />
           </View>
-        )}
+        ) : null}
       </View>
       
       <AppText variant="small" style={styles.tryOnDate} numberOfLines={1}>
@@ -500,6 +560,7 @@ export default function ProfileScreen() {
               style={styles.getProButton}
             />
           </View>
+
         </View>
 
         {/* Tabs */}
@@ -510,9 +571,9 @@ export default function ProfileScreen() {
               size={16} 
             />
           )}
-          {renderTabButton('saved', 'Saved', 
-            <Bookmark 
-                                color={activeTab === 'saved' ? colors.primary : colors.text.secondary} 
+          {renderTabButton('videos', 'Videos', 
+            <Video 
+                                color={activeTab === 'videos' ? colors.primary : colors.text.secondary} 
               size={16} 
             />
           )}
@@ -558,6 +619,26 @@ export default function ProfileScreen() {
                   </View>
                 }
               />
+            ) : activeTab === 'videos' ? (
+              <FlatList
+                data={videoResults}
+                renderItem={renderTryOnItem}
+                numColumns={3}
+                scrollEnabled={false}
+                contentContainerStyle={styles.gridContainer}
+                columnWrapperStyle={styles.gridRow}
+                ItemSeparatorComponent={() => <View style={styles.gridSeparator} />}
+                showsVerticalScrollIndicator={false}
+                ListEmptyComponent={
+                  <View style={styles.emptyContainer}>
+                    <Video size={48} color={colors.text.secondary} />
+                    <AppText style={styles.emptyText}>No videos yet</AppText>
+                    <AppText variant="small" style={styles.emptySubtext}>
+                      Use "Bring to Life" on your try-on results to create videos!
+                    </AppText>
+                  </View>
+                }
+              />
             ) : (
               <FlatList
                 data={contentData[activeTab]}
@@ -585,6 +666,7 @@ export default function ProfileScreen() {
         tryOnResult={selectedTryOnResult}
         onSave={handleSaveTryOnResult}
         onShopLook={handleShopTheLook}
+        onVideoGenerated={loadTryOnResults} // Refresh data when video is generated
       />
     </SafeAreaView>
   );
@@ -801,6 +883,24 @@ const styles = StyleSheet.create({
     bottom: 6,
     right: 6,
     backgroundColor: 'rgba(0,0,0,0.7)',
+    borderRadius: 12,
+    padding: 4,
+  },
+
+  videoProcessingIndicator: {
+    position: 'absolute',
+    bottom: 6,
+    right: 6,
+    backgroundColor: 'rgba(255,152,0,0.8)',
+    borderRadius: 12,
+    padding: 4,
+  },
+
+  bringToLifeIndicator: {
+    position: 'absolute',
+    bottom: 6,
+    right: 6,
+    backgroundColor: 'rgba(121,40,202,0.8)', // Purple to match primary color
     borderRadius: 12,
     padding: 4,
   },

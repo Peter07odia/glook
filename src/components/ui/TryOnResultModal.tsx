@@ -9,24 +9,25 @@ import {
   Dimensions,
   Share,
   Platform,
-  ScrollView,
+  StatusBar,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { 
   X, 
   Download, 
   Share2, 
-  ShoppingBag, 
   Heart, 
   Play,
-  MoreVertical
+  RefreshCw,
+  Save,
+  Video
 } from 'lucide-react-native';
 import * as MediaLibrary from 'expo-media-library';
 import * as FileSystem from 'expo-file-system';
-import { AppText } from './Typography';
-import { Button } from './Button';
+import { LoadingOverlay } from './FashionLoader';
 import { colors } from '../../constants/colors';
-import { TryOnResult } from '../../services/virtualTryOnService';
+import { TryOnResult, virtualTryOnService } from '../../services/virtualTryOnService';
+import ModalSwipeBackHandler from '../shared/ModalSwipeBackHandler';
 
 const { width, height } = Dimensions.get('window');
 
@@ -36,6 +37,7 @@ interface TryOnResultModalProps {
   tryOnResult: TryOnResult | null;
   onSave?: () => void;
   onShopLook?: () => void;
+  onVideoGenerated?: () => void; // Callback to refresh data when video is generated
 }
 
 export default function TryOnResultModal({ 
@@ -43,10 +45,13 @@ export default function TryOnResultModal({
   onClose, 
   tryOnResult,
   onSave,
-  onShopLook
+  onShopLook,
+  onVideoGenerated
 }: TryOnResultModalProps) {
   const [isDownloading, setIsDownloading] = useState(false);
   const [showVideo, setShowVideo] = useState(false);
+  const [isGeneratingVideo, setIsGeneratingVideo] = useState(false);
+  const [videoGenerationProgress, setVideoGenerationProgress] = useState('');
 
   const requestMediaLibraryPermission = async () => {
     const { status } = await MediaLibrary.requestPermissionsAsync();
@@ -110,6 +115,53 @@ export default function TryOnResultModal({
     onClose();
   };
 
+  const handleBringToLife = async () => {
+    if (!tryOnResult?.id) return;
+
+    setIsGeneratingVideo(true);
+    setVideoGenerationProgress('Starting video generation...');
+
+    try {
+      const result = await virtualTryOnService.generateVideoForResult(tryOnResult.id);
+      
+      if (!result.success) {
+        if (result.error === 'VIDEO_ALREADY_EXISTS') {
+          Alert.alert('Video Already Exists', 'This try-on result already has a video!');
+          return;
+        }
+        throw new Error(result.message);
+      }
+
+      setVideoGenerationProgress('Bringing your try-on to life...');
+      
+      // Poll for completion
+      const completedResult = await virtualTryOnService.pollVideoGeneration(tryOnResult.id);
+      
+      if (completedResult?.result_video_url) {
+        setVideoGenerationProgress('Video ready!');
+        // Notify parent component to refresh data
+        onVideoGenerated?.();
+        Alert.alert(
+          'Success!', 
+          'Your try-on has been brought to life! You can now view the video.',
+          [{ text: 'Great!', onPress: () => onClose() }]
+        );
+      } else {
+        throw new Error('Video generation timed out or failed');
+      }
+    } catch (error) {
+      console.error('Video generation error:', error);
+      Alert.alert(
+        'Video Generation Failed',
+        'Sorry, we couldn\'t create a video for your try-on result. Please try again later.',
+        [{ text: 'OK' }]
+      );
+    } finally {
+      setIsGeneratingVideo(false);
+      setVideoGenerationProgress('');
+    }
+  };
+
   const handleMore = () => {
     Alert.alert(
       'More Options',
@@ -129,86 +181,68 @@ export default function TryOnResultModal({
     <Modal
       visible={visible}
       animationType="slide"
-      presentationStyle="pageSheet"
+      presentationStyle="fullScreen"
     >
-      <SafeAreaView style={styles.container}>
-        <View style={styles.header}>
-          <TouchableOpacity onPress={onClose} style={styles.headerButton}>
-            <X size={24} color={colors.text.primary} />
+      <StatusBar hidden />
+      <ModalSwipeBackHandler enabled={true} threshold={80} onClose={onClose}>
+        <View style={styles.container}>
+        {/* Full Screen Image */}
+        <Image 
+          source={{ uri: tryOnResult.result_image_url }} 
+          style={styles.fullScreenImage}
+          resizeMode="contain"
+        />
+
+        {/* Close Button */}
+        <TouchableOpacity onPress={onClose} style={styles.closeButton}>
+          <X size={28} color="white" />
+        </TouchableOpacity>
+
+        {/* Sidebar Action Icons */}
+        <View style={styles.sidebarActions}>
+          {/* Save Icon */}
+          <TouchableOpacity 
+            onPress={saveToDevice} 
+            style={styles.sidebarButton}
+            disabled={isDownloading}
+          >
+            <Save size={24} color="white" />
           </TouchableOpacity>
-          <AppText variant="h3" style={styles.title}>
-            Try-On Result
-          </AppText>
-          <TouchableOpacity onPress={handleMore} style={styles.headerButton}>
-            <MoreVertical size={24} color={colors.text.primary} />
+
+          {/* Share Icon */}
+          <TouchableOpacity 
+            onPress={shareImage} 
+            style={styles.sidebarButton}
+          >
+            <Share2 size={24} color="white" />
+          </TouchableOpacity>
+
+          {/* Try Another Outfit Icon */}
+          <TouchableOpacity 
+            onPress={onClose} 
+            style={styles.sidebarButton}
+          >
+            <RefreshCw size={24} color="white" />
+          </TouchableOpacity>
+
+          {/* Video/Bring to Life Icon */}
+          <TouchableOpacity 
+            onPress={tryOnResult.result_video_url ? () => setShowVideo(true) : handleBringToLife} 
+            style={styles.sidebarButton}
+            disabled={isGeneratingVideo}
+          >
+            <Video size={24} color="white" />
           </TouchableOpacity>
         </View>
 
-        <ScrollView style={styles.content} showsVerticalScrollIndicator={false}>
-          <View style={styles.imageContainer}>
-            <Image 
-              source={{ uri: tryOnResult.result_image_url }} 
-              style={styles.resultImage}
-              resizeMode="contain"
-            />
-
-            {/* Video play button if video exists */}
-            {tryOnResult.result_video_url && (
-              <TouchableOpacity 
-                style={styles.videoPlayButton}
-                onPress={() => setShowVideo(true)}
-              >
-                <Play size={24} color="white" fill="white" />
-              </TouchableOpacity>
-            )}
-          </View>
-
-          {/* Action Buttons */}
-          <View style={styles.actionButtons}>
-            <Button
-              title={isDownloading ? 'Saving...' : 'Save to Device'}
-              variant="outline"
-              onPress={saveToDevice}
-              disabled={isDownloading}
-              style={styles.actionButton}
-              leftIcon={<Download size={18} color={colors.primary} />}
-            />
-            
-            <Button
-              title="Share"
-              variant="outline"
-              onPress={shareImage}
-              style={styles.actionButton}
-              leftIcon={<Share2 size={18} color={colors.primary} />}
-            />
-          </View>
-
-          <View style={styles.primaryActions}>
-            <Button
-              title="Shop the Look"
-              variant="primary"
-              onPress={handleShopLook}
-              style={styles.shopButton}
-              leftIcon={<ShoppingBag size={18} color="white" />}
-            />
-            
-            <Button
-              title="Save to Favorites"
-              variant="secondary"
-              onPress={onSave}
-              style={styles.saveButton}
-              leftIcon={<Heart size={18} color={colors.primary} />}
-            />
-          </View>
-
-        </ScrollView>
-        
-        <View style={styles.footer}>
-          <AppText variant="small" color="secondary" style={styles.footerText}>
-            Share your virtual try-on results with friends and find similar items to shop!
-          </AppText>
-        </View>
-      </SafeAreaView>
+        {/* Video Generation Loading Overlay */}
+        <LoadingOverlay 
+          visible={isGeneratingVideo}
+          message={videoGenerationProgress || 'Bringing your try-on to life...'}
+          size={48}
+        />
+      </View>
+      </ModalSwipeBackHandler>
     </Modal>
   );
 }
@@ -218,72 +252,42 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: colors.background.main,
   },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    padding: 16,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.background.off,
+  fullScreenImage: {
+    width: width,
+    height: height,
+    backgroundColor: colors.background.main,
   },
-  headerButton: {
-    padding: 4,
-  },
-  title: {
-    fontSize: 18,
-    fontWeight: '600',
-  },
-  content: {
-    flex: 1,
-    padding: 16,
-  },
-  imageContainer: {
-    position: 'relative',
-    alignSelf: 'center',
-    marginBottom: 24,
-    backgroundColor: colors.background.off,
-    borderRadius: 12,
-    overflow: 'hidden',
-  },
-  resultImage: {
-    width: width * 0.9,
-    height: width * 1.1,
-    backgroundColor: colors.background.off,
-  },
-  videoPlayButton: {
+  closeButton: {
     position: 'absolute',
-    bottom: 12,
-    right: 12,
-    backgroundColor: 'rgba(0, 0, 0, 0.7)',
-    borderRadius: 24,
-    padding: 12,
+    top: Platform.OS === 'ios' ? 60 : 40,
+    left: 20,
+    backgroundColor: 'rgba(0, 0, 0, 0.8)',
+    borderRadius: 20,
+    padding: 10,
+    zIndex: 100,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.3,
+    shadowRadius: 4,
+    elevation: 5,
   },
-  actionButtons: {
-    flexDirection: 'row',
-    gap: 12,
-    marginBottom: 16,
-  },
-  actionButton: {
-    flex: 1,
-  },
-  primaryActions: {
-    flexDirection: 'row',
-    gap: 12,
-    marginBottom: 16,
-  },
-  shopButton: {
-    flex: 1,
-  },
-  saveButton: {
-    flex: 1,
-  },
-  footer: {
-    padding: 16,
+  sidebarActions: {
+    position: 'absolute',
+    right: 20,
+    top: '50%',
+    transform: [{ translateY: -120 }],
     alignItems: 'center',
+    gap: 32,
+    zIndex: 10,
   },
-  footerText: {
-    textAlign: 'center',
-    fontSize: 12,
+  sidebarButton: {
+    backgroundColor: 'rgba(0, 0, 0, 0.6)',
+    borderRadius: 25,
+    padding: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    width: 50,
+    height: 50,
   },
 });
 

@@ -104,6 +104,12 @@ export default function ProductPreviewModal({
         return;
       }
 
+      // Skip MCP enrichment - use Google data directly
+      console.log('✅ Using Google search data directly (skipping additional enrichment):', product.title);
+      return;
+      
+      // The code below is disabled to prevent MCP calls
+      /*
       console.log('🔧 Starting on-demand product enrichment for:', product.title);
       setIsEnriching(true);
       setEnrichmentError(null);
@@ -136,6 +142,7 @@ export default function ProductPreviewModal({
       } finally {
         setIsEnriching(false);
       }
+      */
     };
 
     enrichProduct();

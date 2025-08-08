@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Colors of Life - AI-Powered Virtual Fashion</title>
+    <meta name="description" content="Try on any look and explore your style with Colors of Life. AI-powered virtual fashion try-on app with personalized styling assistant Emma.">
+    
+    <!-- Open Graph Meta Tags -->
+    <meta property="og:title" content="Colors of Life - AI Virtual Fashion">
+    <meta property="og:description" content="Experience the future of fashion with AI-powered virtual try-on">
+    <meta property="og:image" content="./assets/screenshots/hero-demo.png">
+    <meta property="og:url" content="https://colorsoflife.app">
+    
+    <!-- Favicon -->
+    <link rel="icon" href="../assets/icon.png" type="image/png">
+    
+    <!-- Google Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+    
+    <!-- Anime.js CDN -->
+    <script src="https://cdn.jsdelivr.net/npm/animejs@3.2.2/lib/anime.min.js"></script>
+    
+    <!-- Custom CSS -->
+    <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+    <!-- Navigation -->
+    <nav class="nav">
+        <div class="nav-container">
+            <div class="nav-logo">
+                <img src="../assets/icon.png" alt="Colors of Life" class="logo-icon">
+                <span class="logo-text">Colors of Life</span>
+            </div>
+            <div class="nav-links">
+                <a href="#features" class="nav-link">Features</a>
+                <a href="#download" class="nav-link">Download</a>
+            </div>
+        </div>
+    </nav>
+
+    <!-- Hero Section -->
+    <section class="hero" id="hero">
+        <video class="hero-background-video" autoplay muted loop playsinline>
+            <source src="./assets/screenshots/202508051325.mp4" type="video/mp4">
+        </video>
+        <div class="hero-container">
+            <div class="hero-content">
+                <div class="hero-intro">
+                    <span class="intro-label">Introducing</span>
+                    <h1 class="brand-name">Colors of Life</h1>
+                </div>
+                
+                <h2 class="hero-title">
+                    Your personal <span class="gradient-text">AI stylist</span><br>
+                    that helps you discover and try on<br>
+                    <span class="gradient-text">perfect fashion</span>
+                </h2>
+                
+                <p class="hero-subtitle">
+                    Meet Emma, your AI fashion companion who understands your style,<br>
+                    finds clothes you'll love, and lets you try them on virtually<br>
+                    before you buy. Fashion discovery has never been this personal.
+                </p>
+
+                <div class="hero-cta">
+                    <a href="#download" class="cta-primary">
+                        <span>Get Started</span>
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+                            <path d="M5 12H19M19 12L12 5M19 12L12 19" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                        </svg>
+                    </a>
+                    <a href="#features" class="cta-secondary">See How It Works</a>
+                </div>
+            </div>
+
+            <div class="hero-visual">
+                <div class="hero-content-visual">
+                    <div class="floating-elements">
+                        <div class="floating-card card-1">
+                            <img src="../assets/style folder/Casual attire female.png" alt="Casual Style">
+                        </div>
+                        <div class="floating-card card-2">
+                            <img src="../assets/style folder/Professional Portrait female.png" alt="Professional Style">
+                        </div>
+                        <div class="floating-card card-3">
+                            <img src="../assets/style folder/Bohemian Style female.png" alt="Bohemian Style">
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- Clean Feature Preview Section -->
+    <section class="feature-preview">
+        <div class="container">
+            <div class="preview-content">
+                <div class="preview-visual">
+                    <div class="document-icon">
+                        <div class="document-body">
+                            <div class="document-image">
+                                <div class="image-placeholder"></div>
+                            </div>
+                            <div class="document-label">
+                                <span>AI Fashion Preview</span>
+                            </div>
+                        </div>
+                        <div class="app-icon">
+                            <svg width="32" height="32" viewBox="0 0 24 24" fill="none">
+                                <circle cx="12" cy="12" r="10" stroke="var(--primary)" stroke-width="2"/>
+                                <path d="M8 14s1.5 2 4 2 4-2 4-2" stroke="var(--primary)" stroke-width="2"/>
+                                <circle cx="9" cy="9" r="1" fill="var(--primary)"/>
+                                <circle cx="15" cy="9" r="1" fill="var(--primary)"/>
+                            </svg>
+                        </div>
+                    </div>
+                </div>
+                
+                <div class="preview-text">
+                    <h2 class="preview-title">Experience Fashion Like Never Before</h2>
+                    <p class="preview-description">
+                        Colors of Life combines cutting-edge AI technology with intuitive design 
+                        to create the most advanced virtual fashion experience available.
+                    </p>
+                    
+                    <div class="preview-features">
+                        <div class="feature-point">
+                            <div class="feature-dot"></div>
+                            <span>Instant virtual try-on with realistic results</span>
+                        </div>
+                        <div class="feature-point">
+                            <div class="feature-dot"></div>
+                            <span>AI-powered personalized style recommendations</span>
+                        </div>
+                        <div class="feature-point">
+                            <div class="feature-dot"></div>
+                            <span>Seamless shopping experience across all devices</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- Features Section -->
+    <section class="features" id="features">
+        <div class="container">
+            <div class="section-header">
+                <h2 class="section-title">Revolutionizing Fashion with AI</h2>
+                <p class="section-subtitle">Three powerful features that transform how you discover and try on fashion</p>
+            </div>
+
+            <div class="features-grid">
+                <!-- Feature 1: Avatar Creation -->
+                <div class="feature-card" data-feature="avatar">
+                    <div class="feature-visual">
+                        <div class="feature-image">
+                            <img src="./assets/screenshots/avatar-creation.png" alt="AI Avatar Creation" class="feature-screenshot">
+                        </div>
+                        <div class="feature-icon">
+                            <svg width="32" height="32" viewBox="0 0 24 24" fill="none">
+                                <circle cx="12" cy="8" r="5" stroke="currentColor" stroke-width="2"/>
+                                <path d="M20 21a8 8 0 1 0-16 0" stroke="currentColor" stroke-width="2"/>
+                            </svg>
+                        </div>
+                    </div>
+                    <div class="feature-content">
+                        <h3 class="feature-title">Create Your Avatar</h3>
+                        <p class="feature-description">
+                            Upload a photo and let our advanced AI create your personalized fashion avatar. 
+                            See yourself in any style with realistic visualization.
+                        </p>
+                        <ul class="feature-list">
+                            <li>✨ AI-powered avatar generation</li>
+                            <li>🎯 Body-accurate representation</li>
+                            <li>⚡ Lightning-fast processing</li>
+                        </ul>
+                    </div>
+                </div>
+
+                <!-- Feature 2: Virtual Try-On -->
+                <div class="feature-card" data-feature="tryon">
+                    <div class="feature-visual">
+                        <div class="feature-image">
+                            <img src="./assets/screenshots/virtual-tryon.png" alt="Virtual Try-On Technology" class="feature-screenshot">
+                        </div>
+                        <div class="feature-icon">
+                            <svg width="32" height="32" viewBox="0 0 24 24" fill="none">
+                                <path d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" stroke="currentColor" stroke-width="2"/>
+                            </svg>
+                        </div>
+                    </div>
+                    <div class="feature-content">
+                        <h3 class="feature-title">Virtual Try-On Magic</h3>
+                        <p class="feature-description">
+                            See how clothes look on you before you buy. Our virtual changing room 
+                            uses cutting-edge AI for the most realistic fashion experience.
+                        </p>
+                        <ul class="feature-list">
+                            <li>👗 Realistic clothing visualization</li>
+                            <li>🔄 Multiple angles and poses</li>
+                            <li>💰 Reduce returns, shop with confidence</li>
+                        </ul>
+                    </div>
+                </div>
+
+                <!-- Feature 3: AI Stylist Emma -->
+                <div class="feature-card" data-feature="emma">
+                    <div class="feature-visual">
+                        <div class="feature-image">
+                            <img src="./assets/screenshots/emma-chat.png" alt="AI Stylist Emma" class="feature-screenshot">
+                        </div>
+                        <div class="feature-icon">
+                            <svg width="32" height="32" viewBox="0 0 24 24" fill="none">
+                                <path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z" stroke="currentColor" stroke-width="2"/>
+                                <circle cx="9" cy="9" r="1" fill="currentColor"/>
+                                <circle cx="15" cy="9" r="1" fill="currentColor"/>
+                                <path d="M8 13s1.5 2 4 2 4-2 4-2" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                            </svg>
+                        </div>
+                    </div>
+                    <div class="feature-content">
+                        <h3 class="feature-title">Meet Emma, Your AI Stylist</h3>
+                        <p class="feature-description">
+                            Chat with Emma, your personal AI fashion stylist. Get personalized 
+                            recommendations, style advice, and fashion inspiration tailored just for you.
+                        </p>
+                        <ul class="feature-list">
+                            <li>🤖 AI-powered fashion expertise</li>
+                            <li>💬 Natural conversation interface</li>
+                            <li>🎨 Personalized style recommendations</li>
+                        </ul>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- App Screenshots Showcase -->
+    <section class="showcase">
+        <div class="container">
+            <div class="section-header">
+                <h2 class="section-title">Experience Colors of Life</h2>
+                <p class="section-subtitle">A glimpse into the future of fashion discovery</p>
+            </div>
+
+            <div class="screenshot-carousel">
+                <div class="carousel-container">
+                    <div class="screenshot-slide active" data-slide="0">
+                        <img src="./assets/screenshots/style-categories.png" alt="Style Categories" class="carousel-image">
+                        <div class="slide-content">
+                            <h3>Discover Your Style</h3>
+                            <p>Choose from 8 curated style categories to match your personal aesthetic</p>
+                        </div>
+                    </div>
+                    <div class="screenshot-slide" data-slide="1">
+                        <img src="./assets/screenshots/fashion-feed.png" alt="Fashion Feed" class="carousel-image">
+                        <div class="slide-content">
+                            <h3>Fashion Discovery</h3>
+                            <p>Explore trending fashion items with AI-powered recommendations</p>
+                        </div>
+                    </div>
+                    <div class="screenshot-slide" data-slide="2">
+                        <img src="./assets/screenshots/wardrobe-view.png" alt="Wardrobe" class="carousel-image">
+                        <div class="slide-content">
+                            <h3>Your Digital Wardrobe</h3>
+                            <p>Save and organize your favorite fashion finds in one place</p>
+                        </div>
+                    </div>
+                </div>
+                
+                <div class="carousel-nav">
+                    <button class="nav-dot active" data-slide="0"></button>
+                    <button class="nav-dot" data-slide="1"></button>
+                    <button class="nav-dot" data-slide="2"></button>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- Download Section -->
+    <section class="download" id="download">
+        <div class="container">
+            <div class="download-content">
+                <div class="download-text">
+                    <h2 class="download-title">Ready to transform your fashion experience?</h2>
+                    <p class="download-subtitle">
+                        Join thousands of fashion enthusiasts who are already using Colors of Life 
+                        to discover their perfect style with AI.
+                    </p>
+                    
+                    <div class="download-stats">
+                        <div class="stat">
+                            <span class="stat-number">10K+</span>
+                            <span class="stat-label">Downloads</span>
+                        </div>
+                        <div class="stat">
+                            <span class="stat-number">4.8★</span>
+                            <span class="stat-label">App Store Rating</span>
+                        </div>
+                        <div class="stat">
+                            <span class="stat-number">95%</span>
+                            <span class="stat-label">User Satisfaction</span>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="download-actions">
+                    <div class="store-buttons">
+                        <a href="#" class="store-button app-store">
+                            <img src="./assets/app-store-badge.png" alt="Download on the App Store">
+                        </a>
+                        <a href="#" class="store-button google-play">
+                            <img src="./assets/google-play-badge.png" alt="Get it on Google Play">
+                        </a>
+                    </div>
+                    
+                    <p class="download-note">
+                        Free to download • Available on iOS and Android
+                    </p>
+                </div>
+            </div>
+
+            <div class="download-visual">
+                <div class="phone-stack">
+                    <div class="phone phone-1">
+                        <img src="./assets/screenshots/welcome-screen.png.svg" alt="Welcome Screen">
+                    </div>
+                    <div class="phone phone-2">
+                        <img src="./assets/screenshots/virtual-tryon.png.svg" alt="Virtual Try-On">
+                    </div>
+                    <div class="phone phone-3">
+                        <img src="./assets/screenshots/emma-chat.png.svg" alt="Emma Chat">
+                    </div>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- Footer -->
+    <footer class="footer">
+        <div class="container">
+            <div class="footer-content">
+                <div class="footer-brand">
+                    <div class="footer-logo">
+                        <img src="../assets/icon.png" alt="Colors of Life">
+                        <span>Colors of Life</span>
+                    </div>
+                    <p class="footer-description">
+                        Revolutionizing fashion discovery with AI-powered virtual try-on technology.
+                    </p>
+                </div>
+                
+                <div class="footer-links">
+                    <div class="link-group">
+                        <h4>Product</h4>
+                        <a href="#features">Features</a>
+                        <a href="#download">Download</a>
+                        <a href="#">Privacy</a>
+                        <a href="#">Terms</a>
+                    </div>
+                    <div class="link-group">
+                        <h4>Company</h4>
+                        <a href="#">About</a>
+                        <a href="#">Contact</a>
+                        <a href="#">Support</a>
+                        <a href="#">Blog</a>
+                    </div>
+                </div>
+            </div>
+            
+            <div class="footer-bottom">
+                <p>&copy; 2025 Colors of Life. All rights reserved.</p>
+            </div>
+        </div>
+    </footer>
+
+    <!-- JavaScript -->
+    <script src="./animations.js"></script>
+</body>
+</html>

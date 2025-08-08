@@ -1,0 +1,40 @@
+{
+  "name": "colors-of-life-landing-page",
+  "version": "1.0.0",
+  "description": "Beautiful landing page for Colors of Life - AI-Powered Virtual Fashion App",
+  "main": "index.html",
+  "scripts": {
+    "capture-screenshots": "echo 'Install puppeteer separately: npm install puppeteer --save-dev' && node capture-screenshots.js",
+    "dev": "live-server . --port=3000 --open=/landing-page/",
+    "build": "npm run capture-screenshots && echo 'Landing page ready!'",
+    "serve": "http-server . -p 3000 -o /landing-page/",
+    "lint": "echo 'No linting configured'",
+    "test": "echo 'No tests configured'"
+  },
+  "keywords": [
+    "fashion",
+    "ai",
+    "virtual-try-on",
+    "landing-page",
+    "anime.js",
+    "puppeteer"
+  ],
+  "author": "Colors of Life Team",
+  "license": "MIT",
+  "dependencies": {},
+  "devDependencies": {
+    "live-server": "^1.2.2",
+    "http-server": "^14.1.1"
+  },
+  "engines": {
+    "node": ">=16.0.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/your-username/colors-of-life.git"
+  },
+  "bugs": {
+    "url": "https://github.com/your-username/colors-of-life/issues"
+  },
+  "homepage": "https://colorsoflife.app"
+}

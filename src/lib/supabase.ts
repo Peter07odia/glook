@@ -66,8 +66,8 @@ export const supabase = createClient<Database>(supabaseUrl, supabaseAnonKey, {
       }),
     },
     fetch: async (url, options = {}) => {
-      // TEMPORARY FIX: For storage and database requests, use native fetch to avoid header issues
-      if (url.includes('/storage/v1/') || url.includes('/rest/v1/')) {
+      // TEMPORARY FIX: For storage, database, and edge function requests, use native fetch to avoid header issues
+      if (url.includes('/storage/v1/') || url.includes('/rest/v1/') || url.includes('/functions/v1/')) {
         console.log('🚀 Using native fetch to bypass header issues');
         return fetch(url, options);
       }
@@ -118,6 +118,7 @@ export const supabase = createClient<Database>(supabaseUrl, supabaseAnonKey, {
           // Determine request type for proper header handling
           const isStorageRequest = url.includes('/storage/v1/');
           const isDatabaseRequest = url.includes('/rest/v1/');
+          const isEdgeFunctionRequest = url.includes('/functions/v1/');
           
           // Build headers with proper precedence - CRITICAL FIX for storage/database operations
           let finalHeaders: Record<string, string> = {
@@ -158,7 +159,8 @@ export const supabase = createClient<Database>(supabaseUrl, supabaseAnonKey, {
 
           // Debug logging for development
           if (__DEV__) {
-            console.log(`📋 Request headers for ${isStorageRequest ? 'STORAGE' : isDatabaseRequest ? 'DATABASE' : 'OTHER'}:`, {
+            const requestType = isStorageRequest ? 'STORAGE' : isDatabaseRequest ? 'DATABASE' : isEdgeFunctionRequest ? 'EDGE_FUNCTION' : 'OTHER';
+            console.log(`📋 Request headers for ${requestType}:`, {
               'Content-Type': finalHeaders['Content-Type'],
               'Authorization': finalHeaders['Authorization'] ? 'Bearer ***' : 'MISSING',
               'apikey': finalHeaders['apikey'] ? '***' : 'MISSING',

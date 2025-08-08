@@ -1,0 +1,37 @@
+<svg width="500" height="1000" viewBox="0 0 500 1000" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="grad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" style="stop-color:#FFF5F8;stop-opacity:1" />
+      <stop offset="100%" style="stop-color:#F5F0FF;stop-opacity:1" />
+    </linearGradient>
+  </defs>
+  
+  <!-- Background -->
+  <rect width="500" height="1000" fill="url(#grad)" rx="20"/>
+  
+  <!-- Phone Frame -->
+  <rect x="10" y="10" width="480" height="980" fill="rgba(255,255,255,0.95)" rx="15" stroke="rgba(121,40,202,0.1)" stroke-width="2"/>
+  
+  <!-- Status Bar -->
+  <rect x="30" y="30" width="440" height="20" fill="rgba(121,40,202,0.05)" rx="10"/>
+  
+  <!-- Main Content Area -->
+  <rect x="30" y="70" width="440" height="840" fill="rgba(255,255,255,0.8)" rx="12" stroke="rgba(121,40,202,0.1)" stroke-width="1"/>
+  
+  <!-- Title -->
+  <text x="250" y="480" text-anchor="middle" fill="#1C1C1E" font-family="Inter, Arial, sans-serif" font-size="18" font-weight="700">Choose Your Style</text>
+  
+  <!-- Subtitle -->
+  <text x="250" y="510" text-anchor="middle" fill="#8E8E93" font-family="Inter, Arial, sans-serif" font-size="12" font-weight="400">Select Your Gender Preference</text>
+  
+  <!-- Decorative Elements -->
+  <circle cx="460" cy="40" r="8" fill="#7928CA" opacity="0.3"/>
+  <circle cx="40" cy="960" r="6" fill="#FF0080" opacity="0.3"/>
+  <circle cx="250" cy="90" r="4" fill="#7928CA" opacity="0.5"/>
+  
+  <!-- Bottom Navigation -->
+  <rect x="30" y="950" width="440" height="30" fill="rgba(121,40,202,0.05)" rx="15"/>
+  <circle cx="60" cy="965" r="3" fill="#7928CA"/>
+  <circle cx="250" cy="965" r="3" fill="#8E8E93"/>
+  <circle cx="440" cy="965" r="3" fill="#8E8E93"/>
+</svg>

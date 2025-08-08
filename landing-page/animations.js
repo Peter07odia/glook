@@ -1,0 +1,630 @@
+// Colors of Life Landing Page Animations
+// Using Anime.js 4.0 for sophisticated animations
+
+class LandingPageAnimations {
+  constructor() {
+    this.isLoaded = false;
+    this.observers = [];
+    this.init();
+  }
+
+  init() {
+    // Wait for DOM to be fully loaded
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', () => this.setupAnimations());
+    } else {
+      this.setupAnimations();
+    }
+  }
+
+  setupAnimations() {
+    this.createScrollObserver();
+    this.initHeroAnimations();
+    this.initCarouselAnimations();
+    this.initInteractiveElements();
+    this.initFloatingElements();
+    this.initNavigationScroll();
+    console.log('🎬 Colors of Life animations initialized');
+  }
+
+  // Hero Section Animations
+  initHeroAnimations() {
+    // Main hero animation sequence
+    const heroTimeline = anime.timeline({
+      easing: 'easeOutExpo',
+      duration: 800,
+      autoplay: false
+    });
+
+    heroTimeline
+      .add({
+        targets: '.hero-badge',
+        opacity: [0, 1],
+        translateY: [20, 0],
+        duration: 600,
+        delay: 200
+      })
+      .add({
+        targets: '.hero-title',
+        opacity: [0, 1],
+        translateY: [30, 0],
+        duration: 800,
+        delay: '-=400'
+      })
+      .add({
+        targets: '.hero-subtitle',
+        opacity: [0, 1],
+        translateY: [20, 0],
+        duration: 600,
+        delay: '-=600'
+      })
+      .add({
+        targets: '.hero-cta',
+        opacity: [0, 1],
+        translateY: [20, 0],
+        duration: 600,
+        delay: '-=400'
+      })
+      .add({
+        targets: '.hero-visual',
+        opacity: [0, 1],
+        translateX: [50, 0],
+        scale: [0.9, 1],
+        duration: 1000,
+        delay: '-=800'
+      })
+      .add({
+        targets: '.floating-card',
+        opacity: [0, 1],
+        scale: [0.8, 1],
+        rotate: (el, i) => [anime.random(-20, 20), anime.random(-15, 15)],
+        delay: anime.stagger(200, { start: 400 }),
+        duration: 800,
+        complete: () => this.startFloatingAnimation()
+      });
+
+    // Start hero animation
+    setTimeout(() => heroTimeline.play(), 100);
+  }
+
+  // Floating cards animation
+  startFloatingAnimation() {
+    anime({
+      targets: '.floating-card.card-1',
+      translateY: [-20, 0, -20],
+      rotate: [-12, -8, -12],
+      duration: 4000,
+      easing: 'easeInOutSine',
+      loop: true
+    });
+
+    anime({
+      targets: '.floating-card.card-2',
+      translateY: [0, -15, 0],
+      rotate: [8, 12, 8],
+      duration: 5000,
+      easing: 'easeInOutSine',
+      loop: true,
+      delay: 1000
+    });
+
+    anime({
+      targets: '.floating-card.card-3',
+      translateY: [-10, 0, -10],
+      rotate: [-18, -13, -18],
+      duration: 6000,
+      easing: 'easeInOutSine',
+      loop: true,
+      delay: 2000
+    });
+  }
+
+  // Scroll-triggered animations
+  createScrollObserver() {
+    const observerOptions = {
+      threshold: 0.1,
+      rootMargin: '0px 0px -50px 0px'
+    };
+
+    // Section headers animation
+    this.observeElements('.section-title', (entries) => {
+      entries.forEach(entry => {
+        if (entry.isIntersecting) {
+          anime({
+            targets: entry.target,
+            opacity: [0, 1],
+            translateY: [30, 0],
+            duration: 800,
+            easing: 'easeOutExpo'
+          });
+        }
+      });
+    }, observerOptions);
+
+    // Section subtitles animation
+    this.observeElements('.section-subtitle', (entries) => {
+      entries.forEach(entry => {
+        if (entry.isIntersecting) {
+          anime({
+            targets: entry.target,
+            opacity: [0, 1],
+            translateY: [20, 0],
+            duration: 600,
+            easing: 'easeOutExpo',
+            delay: 200
+          });
+        }
+      });
+    }, observerOptions);
+
+    // Feature preview animation
+    this.observeElements('.feature-preview', (entries) => {
+      entries.forEach(entry => {
+        if (entry.isIntersecting) {
+          const previewTimeline = anime.timeline({
+            easing: 'easeOutExpo'
+          });
+
+          previewTimeline
+            .add({
+              targets: entry.target.querySelector('.video-container'),
+              opacity: [0, 1],
+              scale: [0.8, 1],
+              translateY: [50, 0],
+              duration: 800,
+              delay: 100
+            })
+            .add({
+              targets: entry.target.querySelector('.preview-text'),
+              opacity: [0, 1],
+              translateY: [30, 0],
+              duration: 800,
+              delay: '-=400'
+            })
+            .add({
+              targets: entry.target.querySelectorAll('.feature-point'),
+              opacity: [0, 1],
+              translateX: [-20, 0],
+              duration: 400,
+              delay: anime.stagger(100),
+              delay: '-=200'
+            });
+        }
+      });
+    }, observerOptions);
+
+    // Feature cards animation
+    this.observeElements('.feature-card', (entries) => {
+      entries.forEach((entry, index) => {
+        if (entry.isIntersecting) {
+          const featureTimeline = anime.timeline({
+            easing: 'easeOutExpo'
+          });
+
+          featureTimeline
+            .add({
+              targets: entry.target.querySelector('.feature-screenshot'),
+              opacity: [0, 1],
+              scale: [0.8, 1],
+              duration: 800,
+              delay: 100
+            })
+            .add({
+              targets: entry.target.querySelector('.feature-icon'),
+              opacity: [0, 1],
+              scale: [0, 1],
+              rotate: [180, 0],
+              duration: 600,
+              delay: '-=600'
+            })
+            .add({
+              targets: entry.target.querySelector('.feature-title'),
+              opacity: [0, 1],
+              translateY: [20, 0],
+              duration: 600,
+              delay: '-=400'
+            })
+            .add({
+              targets: entry.target.querySelector('.feature-description'),
+              opacity: [0, 1],
+              translateY: [15, 0],
+              duration: 500,
+              delay: '-=400'
+            })
+            .add({
+              targets: entry.target.querySelectorAll('.feature-list li'),
+              opacity: [0, 1],
+              translateX: [-20, 0],
+              duration: 400,
+              delay: anime.stagger(100),
+              delay: '-=200'
+            });
+        }
+      });
+    }, observerOptions);
+
+    // Download section animation
+    this.observeElements('.download-title', (entries) => {
+      entries.forEach(entry => {
+        if (entry.isIntersecting) {
+          const downloadTimeline = anime.timeline({
+            easing: 'easeOutExpo'
+          });
+
+          downloadTimeline
+            .add({
+              targets: '.download-title',
+              opacity: [0, 1],
+              translateY: [30, 0],
+              duration: 800
+            })
+            .add({
+              targets: '.download-subtitle',
+              opacity: [0, 1],
+              translateY: [20, 0],
+              duration: 600,
+              delay: '-=600'
+            })
+            .add({
+              targets: '.download-stats .stat',
+              opacity: [0, 1],
+              translateY: [20, 0],
+              scale: [0.8, 1],
+              duration: 600,
+              delay: anime.stagger(100),
+              delay: '-=400'
+            })
+            .add({
+              targets: '.download-actions',
+              opacity: [0, 1],
+              translateY: [20, 0],
+              duration: 600,
+              delay: '-=400'
+            })
+            .add({
+              targets: '.download-visual',
+              opacity: [0, 1],
+              translateX: [50, 0],
+              duration: 800,
+              delay: '-=600',
+              complete: () => this.animatePhoneStack()
+            });
+        }
+      });
+    }, observerOptions);
+  }
+
+  // Phone stack animation
+  animatePhoneStack() {
+    anime({
+      targets: '.phone-1',
+      translateX: [-50, -40],
+      translateY: [0, -10],
+      rotate: [-15, -10],
+      duration: 2000,
+      easing: 'easeInOutSine',
+      direction: 'alternate',
+      loop: true
+    });
+
+    anime({
+      targets: '.phone-2',
+      translateY: [-5, 5],
+      duration: 3000,
+      easing: 'easeInOutSine',
+      direction: 'alternate',
+      loop: true,
+      delay: 500
+    });
+
+    anime({
+      targets: '.phone-3',
+      translateX: [50, 40],
+      translateY: [0, -5],
+      rotate: [15, 10],
+      duration: 2500,
+      easing: 'easeInOutSine',
+      direction: 'alternate',
+      loop: true,
+      delay: 1000
+    });
+  }
+
+  // Carousel animations
+  initCarouselAnimations() {
+    let currentSlide = 0;
+    const slides = document.querySelectorAll('.screenshot-slide');
+    const dots = document.querySelectorAll('.nav-dot');
+    const totalSlides = slides.length;
+
+    // Auto-rotate carousel
+    const rotateCarousel = () => {
+      // Hide current slide
+      anime({
+        targets: slides[currentSlide],
+        opacity: 0,
+        translateX: -100,
+        duration: 600,
+        easing: 'easeInExpo'
+      });
+
+      // Update current slide
+      currentSlide = (currentSlide + 1) % totalSlides;
+
+      // Show new slide
+      setTimeout(() => {
+        anime({
+          targets: slides[currentSlide],
+          opacity: 1,
+          translateX: [100, 0],
+          duration: 800,
+          easing: 'easeOutExpo'
+        });
+
+        // Update active states
+        dots.forEach(dot => dot.classList.remove('active'));
+        slides.forEach(slide => slide.classList.remove('active'));
+        
+        dots[currentSlide].classList.add('active');
+        slides[currentSlide].classList.add('active');
+      }, 300);
+    };
+
+    // Start auto-rotation
+    setInterval(rotateCarousel, 4000);
+
+    // Dot click handlers
+    dots.forEach((dot, index) => {
+      dot.addEventListener('click', () => {
+        if (index !== currentSlide) {
+          // Hide current slide
+          anime({
+            targets: slides[currentSlide],
+            opacity: 0,
+            translateX: index > currentSlide ? -100 : 100,
+            duration: 400,
+            easing: 'easeInExpo'
+          });
+
+          currentSlide = index;
+
+          // Show new slide
+          setTimeout(() => {
+            anime({
+              targets: slides[currentSlide],
+              opacity: 1,
+              translateX: [index > currentSlide ? 100 : -100, 0],
+              duration: 600,
+              easing: 'easeOutExpo'
+            });
+
+            // Update active states
+            dots.forEach(d => d.classList.remove('active'));
+            slides.forEach(s => s.classList.remove('active'));
+            
+            dot.classList.add('active');
+            slides[currentSlide].classList.add('active');
+          }, 200);
+        }
+      });
+    });
+  }
+
+  // Interactive elements
+  initInteractiveElements() {
+    // CTA button hover animations
+    const ctaButtons = document.querySelectorAll('.cta-primary, .store-button');
+    ctaButtons.forEach(button => {
+      button.addEventListener('mouseenter', () => {
+        anime({
+          targets: button,
+          translateY: -4,
+          scale: 1.05,
+          duration: 300,
+          easing: 'easeOutQuart'
+        });
+      });
+
+      button.addEventListener('mouseleave', () => {
+        anime({
+          targets: button,
+          translateY: 0,
+          scale: 1,
+          duration: 400,
+          easing: 'easeOutElastic(1, .5)'
+        });
+      });
+    });
+
+    // Feature card hover effects
+    const featureCards = document.querySelectorAll('.feature-card');
+    featureCards.forEach(card => {
+      card.addEventListener('mouseenter', () => {
+        anime({
+          targets: card.querySelector('.feature-screenshot'),
+          scale: 1.05,
+          duration: 400,
+          easing: 'easeOutQuart'
+        });
+
+        anime({
+          targets: card.querySelector('.feature-icon'),
+          rotate: 360,
+          scale: 1.1,
+          duration: 600,
+          easing: 'easeOutElastic(1, .5)'
+        });
+      });
+
+      card.addEventListener('mouseleave', () => {
+        anime({
+          targets: card.querySelector('.feature-screenshot'),
+          scale: 1,
+          duration: 400,
+          easing: 'easeOutQuart'
+        });
+
+        anime({
+          targets: card.querySelector('.feature-icon'),
+          rotate: 0,
+          scale: 1,
+          duration: 400,
+          easing: 'easeOutQuart'
+        });
+      });
+    });
+
+    // Smooth scroll for navigation links
+    document.querySelectorAll('a[href^="#"]').forEach(link => {
+      link.addEventListener('click', (e) => {
+        e.preventDefault();
+        const target = document.querySelector(link.getAttribute('href'));
+        if (target) {
+          target.scrollIntoView({
+            behavior: 'smooth',
+            block: 'start'
+          });
+        }
+      });
+    });
+  }
+
+  // Stats counter animation
+  animateStats() {
+    const stats = [
+      { element: '.stat-number', finalValue: '10K+', duration: 2000 },
+      { element: '.stat-number:nth-child(2)', finalValue: '4.8★', duration: 2500 },
+      { element: '.stat-number:nth-child(3)', finalValue: '95%', duration: 3000 }
+    ];
+
+    stats.forEach((stat, index) => {
+      const element = document.querySelector(stat.element);
+      if (element) {
+        anime({
+          targets: { value: 0 },
+          value: 100,
+          duration: stat.duration,
+          easing: 'easeOutExpo',
+          delay: index * 200,
+          update: function(anim) {
+            const progress = Math.round(anim.progress);
+            if (index === 0) {
+              element.textContent = Math.round(progress * 0.1) + 'K+';
+            } else if (index === 1) {
+              element.textContent = (4.0 + (progress * 0.008)).toFixed(1) + '★';
+            } else {
+              element.textContent = Math.round(progress * 0.95) + '%';
+            }
+          },
+          complete: () => {
+            element.textContent = stat.finalValue;
+          }
+        });
+      }
+    });
+  }
+
+  // Utility function for intersection observer
+  observeElements(selector, callback, options = {}) {
+    const elements = document.querySelectorAll(selector);
+    if (elements.length === 0) return;
+
+    const observer = new IntersectionObserver(callback, {
+      threshold: 0.1,
+      rootMargin: '0px 0px -50px 0px',
+      ...options
+    });
+
+    elements.forEach(element => observer.observe(element));
+    this.observers.push(observer);
+  }
+
+  // Floating particles background effect (subtle)
+  initFloatingElements() {
+    // Create subtle floating particles
+    const createParticle = () => {
+      const particle = document.createElement('div');
+      particle.className = 'floating-particle';
+      particle.style.cssText = `
+        position: fixed;
+        width: 4px;
+        height: 4px;
+        background: linear-gradient(45deg, var(--primary), var(--secondary));
+        border-radius: 50%;
+        pointer-events: none;
+        z-index: 1;
+        opacity: 0.3;
+      `;
+
+      document.body.appendChild(particle);
+
+      // Animate particle
+      anime({
+        targets: particle,
+        translateY: [window.innerHeight + 50, -50],
+        translateX: [
+          anime.random(-100, window.innerWidth + 100),
+          anime.random(-100, window.innerWidth + 100)
+        ],
+        opacity: [0, 0.3, 0],
+        scale: [0, 1, 0],
+        duration: anime.random(8000, 15000),
+        easing: 'linear',
+        complete: () => {
+          particle.remove();
+        }
+      });
+    };
+
+    // Create particles periodically
+    setInterval(createParticle, 3000);
+  }
+
+  // Navigation scroll behavior
+  initNavigationScroll() {
+    let lastScrollY = window.scrollY;
+    let ticking = false;
+    const nav = document.querySelector('.nav');
+    
+    const updateNavigation = () => {
+      const currentScrollY = window.scrollY;
+      
+      if (currentScrollY > 100) {
+        if (currentScrollY > lastScrollY) {
+          // Scrolling down - hide nav
+          nav.classList.add('hidden');
+        } else {
+          // Scrolling up - show nav
+          nav.classList.remove('hidden');
+        }
+      } else {
+        // At top - show nav
+        nav.classList.remove('hidden');
+      }
+      
+      lastScrollY = currentScrollY;
+      ticking = false;
+    };
+
+    const onScroll = () => {
+      if (!ticking) {
+        requestAnimationFrame(updateNavigation);
+        ticking = true;
+      }
+    };
+
+    window.addEventListener('scroll', onScroll);
+  }
+
+  // Cleanup function
+  destroy() {
+    this.observers.forEach(observer => observer.disconnect());
+    this.observers = [];
+  }
+}
+
+// Initialize animations when page loads
+const landingAnimations = new LandingPageAnimations();
+
+// Export for potential use in other scripts
+window.ColorsOfLifeAnimations = landingAnimations;

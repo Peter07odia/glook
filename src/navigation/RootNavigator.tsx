@@ -11,6 +11,7 @@ export function RootNavigator() {
     <Stack.Navigator
       screenOptions={{
         headerShown: false,
+        gestureEnabled: false, // Disable built-in gestures to prevent conflicts
       }}
     >
       <Stack.Screen 
@@ -22,6 +23,7 @@ export function RootNavigator() {
         component={SearchScreen}
         options={{
           headerShown: false,
+          gestureEnabled: false, // Disable built-in gestures
         }}
       />
     </Stack.Navigator>

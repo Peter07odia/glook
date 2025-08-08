@@ -179,6 +179,43 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
   const [showOutfitFloatingCard, setShowOutfitFloatingCard] = useState(false);
   const [avatarCreationStep, setAvatarCreationStep] = useState<'prompt' | 'capture' | 'processing' | 'complete'>('prompt');
 
+  // Helper function to infer category from item name (try-on focused)
+  const inferCategoryFromName = (itemName: string): string => {
+    const name = itemName.toLowerCase();
+    
+    if (name.includes('shirt') || name.includes('t-shirt') || name.includes('blouse') || 
+        name.includes('top') || name.includes('sweater') || name.includes('hoodie') ||
+        name.includes('tank') || name.includes('polo')) {
+      return 'tops';
+    }
+    if (name.includes('jeans') || name.includes('pants') || name.includes('trousers') || 
+        name.includes('shorts') || name.includes('skirt') || name.includes('leggings')) {
+      return 'bottoms';
+    }
+    if (name.includes('dress') || name.includes('gown')) {
+      return 'dresses';
+    }
+    if (name.includes('jacket') || name.includes('coat') || name.includes('blazer') || 
+        name.includes('cardigan') || name.includes('vest') || name.includes('hoodie')) {
+      return 'outerwear';
+    }
+    if (name.includes('shoes') || name.includes('sneakers') || name.includes('boots') || 
+        name.includes('sandals') || name.includes('heels') || name.includes('flats') ||
+        name.includes('loafers') || name.includes('oxfords')) {
+      return 'shoes';
+    }
+    if (name.includes('bag') || name.includes('purse') || name.includes('backpack') ||
+        name.includes('necklace') || name.includes('earring') || name.includes('bracelet') ||
+        name.includes('ring') || name.includes('watch') || name.includes('sunglasses') ||
+        name.includes('glasses') || name.includes('hat') || name.includes('cap') ||
+        name.includes('scarf') || name.includes('belt') || name.includes('glove')) {
+      return 'accessories';
+    }
+    
+    // Default to tops for try-on compatibility
+    return 'tops';
+  };
+
   // Load wardrobe items for try-on from Supabase
   const loadWardrobeItems = async () => {
     try {
@@ -203,8 +240,9 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
         title: item.name,
         name: item.name,
         image: item.image_url,
-        price: item.price ? `$${item.price}` : 'Price N/A',
-        brand: item.brand
+        price: item.price ? `$${item.price.toFixed(2)}` : 'Price N/A',
+        brand: item.brand || 'Unknown Brand',
+        category: inferCategoryFromName(item.name) // Add category for try-on compatibility
       }));
       
       setWardrobeItems(formattedItems);
@@ -238,17 +276,20 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
     { id: 'all', label: 'All Items', icon: Package },
     { id: 'tops', label: 'Tops', icon: Shirt },
     { id: 'bottoms', label: 'Bottoms', icon: Package },
+    { id: 'dresses', label: 'Dresses', icon: Package },
     { id: 'outerwear', label: 'Outerwear', icon: Package },
     { id: 'shoes', label: 'Shoes', icon: Package },
     { id: 'accessories', label: 'Accessories', icon: Sparkles }
   ];
 
-  // Filter items by category (wardrobe items might not have categories, so show all for now)
+  // Filter items by category using intelligent inference
   const filteredItems = selectedCategory === 'all' 
     ? wardrobeItems 
     : wardrobeItems.filter(item => {
-        // If wardrobe item has no category, show it in all categories for now
-        return item.category === selectedCategory || !item.category;
+        // Use category inference to properly categorize items
+        const itemName = item.title || item.name || '';
+        const inferredCategory = inferCategoryFromName(itemName);
+        return inferredCategory === selectedCategory || item.category === selectedCategory;
       });
 
   // Calculate total outfit price
@@ -350,10 +391,23 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
        const { data: { session } } = await supabase.auth.getSession();
        const userId = session?.user?.id || 'anonymous-user';
        
-       // Get currently selected avatar ID
-       const avatarId = avatarSettings.selectedType === 'user' 
-         ? avatarSettings.selectedId
-         : avatarSettings.selectedId; // Default models already have correct ID format
+       // Get currently selected avatar ID - properly handle default models
+       let avatarId: string;
+       if (avatarSettings.selectedType === 'user') {
+         avatarId = avatarSettings.selectedId;
+       } else {
+         // For default models, we need to get the proper database UUID
+         console.log('🎯 Getting default model UUID for:', avatarSettings.selectedId);
+         const { defaultModelService } = await import('../../services/defaultModelService');
+         const defaultModelAvatar = await defaultModelService.getDefaultModelById(userId, avatarSettings.selectedId);
+         
+         if (!defaultModelAvatar) {
+           throw new Error(`Failed to create or get default model: ${avatarSettings.selectedId}`);
+         }
+         
+         avatarId = defaultModelAvatar.id;
+         console.log('✅ Got default model UUID:', avatarId);
+       }
        
        // Get selected clothing items
        const selectedItems = Object.entries(currentOutfit)

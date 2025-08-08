@@ -23,6 +23,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { Button } from '../ui/Button';
 import { Heading, AppText } from '../ui/Typography';
 import { colors } from '../../constants/colors';
+import ModalSwipeBackHandler from '../shared/ModalSwipeBackHandler';
 
 interface PhotoUploadScreenProps {
   visible: boolean;
@@ -197,7 +198,8 @@ export function PhotoUploadScreen({ visible, onClose, onPhotosUploaded }: PhotoU
 
   return (
     <Modal visible={visible} animationType="slide" presentationStyle="pageSheet">
-      <SafeAreaView style={styles.container}>
+      <ModalSwipeBackHandler enabled={true} threshold={100} onClose={onClose}>
+        <SafeAreaView style={styles.container}>
         {/* Header */}
         <View style={styles.header}>
           <TouchableOpacity style={styles.closeButton} onPress={onClose}>
@@ -262,6 +264,7 @@ export function PhotoUploadScreen({ visible, onClose, onPhotosUploaded }: PhotoU
 
         {renderImagePickerModal()}
       </SafeAreaView>
+      </ModalSwipeBackHandler>
     </Modal>
   );
 }

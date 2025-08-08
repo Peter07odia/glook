@@ -68,7 +68,17 @@ serve(async (req) => {
     }
 
     // Get request body
-    const { userId, avatarId, clothingItems, processingSettings, clothingItemData, tryonSettings } = await req.json()
+    const { 
+      userId, 
+      avatarId, 
+      clothingItems, 
+      processingSettings, 
+      clothingItemData, 
+      tryonSettings,
+      isPostTryOnVideoGeneration,
+      existingImageUrl,
+      tryOnResultId
+    } = await req.json()
 
     // Use the resolved user ID (either from auth or generated for anonymous)
     const resolvedUserId = finalUserId || userId || 'anonymous-user-' + Date.now()
@@ -77,7 +87,10 @@ serve(async (req) => {
       resolvedUserId, 
       avatarId, 
       clothingItems: clothingItems?.length || 0, 
-      isAnonymous 
+      isAnonymous,
+      isPostTryOnVideoGeneration,
+      existingImageUrl,
+      tryOnResultId
     })
 
     // Define default models mapping first
@@ -142,32 +155,52 @@ serve(async (req) => {
       categories: [...new Set(clothingItems.map(item => item.category))],
       processingSettings: {
         qualityLevel: processingSettings?.qualityLevel || 'high',
-        outputFormat: processingSettings?.generateVideo ? 'both' : 'image',
+        outputFormat: isPostTryOnVideoGeneration ? 'video' : (processingSettings?.generateVideo ? 'both' : 'image'),
         generateVideo: processingSettings?.generateVideo || true,
         videoLength: processingSettings?.videoLength || 5,
         aspectRatio: processingSettings?.aspectRatio || '9:16'
       }
     }
 
-    // Create initial try-on record in database using the correct client
-    console.log('📝 Creating try-on record with client for user:', resolvedUserId, 'isAnonymous:', isAnonymous)
-    const { data: tryOnRecord, error: insertError } = await supabaseClient
-      .from('virtual_tryon_results')
-      .insert({
-        user_id: resolvedUserId,
-        avatar_id: resolvedAvatarId,
-        clothing_item_id: clothingItems[0]?.itemId || null, // Primary clothing item
-        clothing_item_data: finalClothingItemData,
-        processing_status: 'processing'
-      })
-      .select()
-      .single()
+    // Create initial try-on record in database (skip for post-try-on video generation)
+    let tryOnRecord = null
+    
+    if (isPostTryOnVideoGeneration) {
+      console.log('📝 Using existing try-on record for video generation:', tryOnResultId)
+      // For post-try-on video generation, use the existing record
+      tryOnRecord = { id: tryOnResultId }
+      
+      // Update status to processing for video generation
+      await supabaseClient
+        .from('virtual_tryon_results')
+        .update({ 
+          processing_status: 'processing',
+          updated_at: new Date().toISOString()
+        })
+        .eq('id', tryOnResultId)
+      
+      console.log('✅ Updated existing record status to processing for video generation')
+    } else {
+      console.log('📝 Creating new try-on record with client for user:', resolvedUserId, 'isAnonymous:', isAnonymous)
+      const { data: newRecord, error: insertError } = await supabaseClient
+        .from('virtual_tryon_results')
+        .insert({
+          user_id: resolvedUserId,
+          avatar_id: resolvedAvatarId,
+          clothing_item_id: clothingItems[0]?.itemId || null, // Primary clothing item
+          clothing_item_data: finalClothingItemData,
+          processing_status: 'processing'
+        })
+        .select()
+        .single()
 
-    if (insertError) {
-      throw insertError
+      if (insertError) {
+        throw insertError
+      }
+      
+      tryOnRecord = newRecord
+      console.log('Created try-on record:', tryOnRecord.id)
     }
-
-    console.log('Created try-on record:', tryOnRecord.id)
 
     // Trigger n8n workflow
     const n8nWebhookUrl = Deno.env.get('N8N_WEBHOOK_URL')
@@ -184,14 +217,17 @@ serve(async (req) => {
         clothingItemData: finalClothingItemData,
         tryonSettings: tryonSettings || {
           qualityLevel: finalClothingItemData.processingSettings.qualityLevel,
-          outputFormat: finalClothingItemData.processingSettings.outputFormat,
+          outputFormat: isPostTryOnVideoGeneration ? 'video' : finalClothingItemData.processingSettings.outputFormat,
           autoCreateAvatar: false
         },
         // Additional metadata for N8N workflow tracking
-        tryOnRecordId: tryOnRecord.id,
+        tryOnRecordId: tryOnRecord.id, // Always use the correct record ID
         executionId: `tryon_fal_${resolvedUserId}_${Date.now()}`,
         timestamp: new Date().toISOString(),
-        isAnonymous: isAnonymous
+        isAnonymous: isAnonymous,
+        // Post try-on video generation flags
+        isPostTryOnVideoGeneration: isPostTryOnVideoGeneration,
+        existingImageUrl: existingImageUrl
       }
 
       console.log('🚀 Triggering n8n virtual try-on workflow')

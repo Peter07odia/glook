@@ -570,6 +570,152 @@ class VirtualTryOnService {
     const categoryType = item.categoryType || this.inferCategoryType(item.category);
     return categoryType === 'tops' || categoryType === 'outerwear';
   }
+
+  /**
+   * Generate video for an existing try-on result (Bring to Life feature)
+   */
+  async generateVideoForResult(tryOnResultId: string): Promise<{ success: boolean; message: string; error?: string }> {
+    try {
+      const user = await getCurrentUser();
+      if (!user) {
+        throw new Error('User not authenticated');
+      }
+
+      // Get the existing try-on result
+      const tryOnResult = await this.getTryOnResult(tryOnResultId);
+      if (!tryOnResult) {
+        throw new Error('Try-on result not found');
+      }
+
+      if (!tryOnResult.result_image_url) {
+        throw new Error('No image available for video generation');
+      }
+
+      if (tryOnResult.result_video_url) {
+        return {
+          success: false,
+          message: 'Video already exists for this try-on result',
+          error: 'VIDEO_ALREADY_EXISTS'
+        };
+      }
+
+      // Update status to indicate video generation started
+      await supabase
+        .from('virtual_tryon_results')
+        .update({ 
+          processing_status: 'processing',
+          updated_at: new Date().toISOString()
+        })
+        .eq('id', tryOnResultId)
+        .eq('user_id', user.id);
+
+      // Call the existing n8n workflow for video generation
+      // We'll use the same edge function but with the flag to indicate post-try-on video generation
+      const videoGenerationRequest = {
+        userId: user.id,
+        avatarId: tryOnResult.avatar_id || 'default-average', // Use existing avatar ID
+        clothingItems: tryOnResult.clothing_item_data?.items || [],
+        clothingItemData: {
+          ...tryOnResult.clothing_item_data,
+          processingSettings: {
+            qualityLevel: 'high',
+            outputFormat: 'video', // This will trigger video generation in your n8n workflow
+            generateVideo: true,
+            videoLength: 5,
+            aspectRatio: '9:16'
+          }
+        },
+        tryonSettings: {
+          qualityLevel: 'high',
+          outputFormat: 'video', // This will trigger video generation in your n8n workflow
+          autoCreateAvatar: false
+        },
+        // Additional fields for post-try-on video generation
+        isPostTryOnVideoGeneration: true, // Flag to identify this as post-try-on video generation
+        existingImageUrl: tryOnResult.result_image_url, // Use existing image
+        tryOnResultId: tryOnResultId,
+        timestamp: new Date().toISOString()
+      };
+
+      console.log('🎬 Starting video generation for existing try-on result:', {
+        tryOnResultId,
+        imageUrl: tryOnResult.result_image_url,
+        payload: videoGenerationRequest
+      });
+
+      // Use the existing virtual-tryon function
+      const { data, error } = await supabase.functions.invoke('virtual-tryon', {
+        body: videoGenerationRequest
+      });
+
+      console.log('🔄 Edge function response:', { data, error });
+
+      if (error) {
+        // Reset processing status if video generation failed to start
+        await supabase
+          .from('virtual_tryon_results')
+          .update({ 
+            processing_status: 'completed',
+            updated_at: new Date().toISOString()
+          })
+          .eq('id', tryOnResultId)
+          .eq('user_id', user.id);
+        
+        throw new Error(error.message);
+      }
+
+      return {
+        success: true,
+        message: 'Video generation started successfully'
+      };
+    } catch (error) {
+      console.error('Video generation failed:', error);
+      return {
+        success: false,
+        message: 'Failed to start video generation',
+        error: error instanceof Error ? error.message : 'Unknown error'
+      };
+    }
+  }
+
+  /**
+   * Poll for video generation completion
+   */
+  async pollVideoGeneration(tryOnResultId: string, maxAttempts: number = 30): Promise<TryOnResult | null> {
+    let attempts = 0;
+    
+    console.log(`🔄 Starting video generation polling for ${tryOnResultId} (max ${maxAttempts} attempts)`);
+    
+    while (attempts < maxAttempts) {
+      const result = await this.getTryOnResult(tryOnResultId);
+      
+      console.log(`📊 Polling attempt ${attempts + 1}/${maxAttempts}:`, {
+        hasResult: !!result,
+        status: result?.processing_status,
+        hasVideo: !!result?.result_video_url,
+        hasImage: !!result?.result_image_url
+      });
+      
+      if (result) {
+        // Check if video generation is complete (has video URL or failed)
+        if (result.result_video_url || result.processing_status === 'failed') {
+          console.log('✅ Video generation completed or failed:', {
+            status: result.processing_status,
+            hasVideo: !!result.result_video_url,
+            errorMessage: result.error_message
+          });
+          return result;
+        }
+      }
+      
+      // Wait 5 seconds before next attempt (video generation takes longer)
+      await new Promise(resolve => setTimeout(resolve, 5000));
+      attempts++;
+    }
+    
+    console.log('⏰ Video generation polling timed out after', maxAttempts, 'attempts');
+    return null; // Timeout
+  }
 }
 
 export const virtualTryOnService = new VirtualTryOnService();

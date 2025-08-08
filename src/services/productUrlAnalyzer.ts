@@ -213,9 +213,49 @@ export class ProductURLAnalyzer {
     /\/results/i
   ];
 
+  /**
+   * Normalize URL to ensure it has a valid protocol
+   */
+  private normalizeUrl(url: string): string {
+    if (!url) {
+      throw new Error('URL is required');
+    }
+
+    // Remove any leading/trailing whitespace
+    url = url.trim();
+
+    // If URL already has a protocol, return as-is
+    if (url.startsWith('http://') || url.startsWith('https://')) {
+      return url;
+    }
+
+    // If URL starts with //, add https:
+    if (url.startsWith('//')) {
+      return 'https:' + url;
+    }
+
+    // If URL is just a domain or path, add https://
+    if (!url.includes('://')) {
+      // Check if it looks like a domain (contains a dot but no slash at the beginning)
+      if (url.includes('.') && !url.startsWith('/')) {
+        return 'https://' + url;
+      }
+      // If it starts with a slash, it's a relative path - can't analyze
+      if (url.startsWith('/')) {
+        throw new Error('Relative URLs cannot be analyzed without a base URL');
+      }
+      // Default to adding https://
+      return 'https://' + url;
+    }
+
+    return url;
+  }
+
   analyzeURL(url: string): URLAnalysis {
     try {
-      const urlObj = new URL(url);
+      // Normalize URL to ensure it has a protocol
+      const normalizedUrl = this.normalizeUrl(url);
+      const urlObj = new URL(normalizedUrl);
       const domain = urlObj.hostname.toLowerCase();
       const pathname = urlObj.pathname;
       const search = urlObj.search;
@@ -230,7 +270,7 @@ export class ProductURLAnalyzer {
       
       if (sitePattern) {
         // Site-specific analysis
-        const result = this.analyzeSiteSpecific(url, sitePattern);
+        const result = this.analyzeSiteSpecific(normalizedUrl, sitePattern);
         isProduct = result.isProduct;
         confidence = result.confidence;
         indicators.push(...result.indicators);
@@ -238,7 +278,7 @@ export class ProductURLAnalyzer {
         extractedData.brand = sitePattern.brandName;
       } else {
         // Generic analysis
-        const result = this.analyzeGeneric(url);
+        const result = this.analyzeGeneric(normalizedUrl);
         isProduct = result.isProduct;
         confidence = result.confidence;
         indicators.push(...result.indicators);
@@ -253,11 +293,14 @@ export class ProductURLAnalyzer {
       };
       
     } catch (error) {
-      console.warn('URL analysis failed:', error);
+      const errorMessage = error instanceof Error ? error.message : 'Unknown error';
+      console.warn(`URL analysis failed for "${url}":`, errorMessage);
+      
       return {
         isProduct: false,
         confidence: 0,
-        indicators: ['invalid_url']
+        indicators: ['invalid_url', `error: ${errorMessage}`],
+        siteName: 'Unknown'
       };
     }
   }

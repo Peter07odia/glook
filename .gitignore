@@ -41,9 +41,23 @@ yarn-error.log*
 *credentials*
 *secrets*
 
+# MCP Configuration with credentials (use templates instead)
+.claude/mcp_config.json
+.mcp.json
+# Keep template versions
+!.claude/mcp_config.template.json
+!.mcp.template.json
+
 # vercel
 .vercel
 
 # typescript
 *.tsbuildinfo
-next-env.d.ts 
+next-env.d.ts
+
+# Playwright
+node_modules/
+/test-results/
+/playwright-report/
+/blob-report/
+/playwright/.cache/

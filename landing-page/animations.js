@@ -24,6 +24,9 @@ class LandingPageAnimations {
     this.initInteractiveElements();
     this.initFloatingElements();
     this.initNavigationScroll();
+    this.initAnnouncementBar();
+    this.initMobileMenu();
+    this.initHeaderAnimations();
     console.log('🎬 Colors of Life animations initialized');
   }
 
@@ -580,15 +583,17 @@ class LandingPageAnimations {
     setInterval(createParticle, 3000);
   }
 
-  // Navigation scroll behavior
+  // Enhanced Navigation scroll behavior
   initNavigationScroll() {
     let lastScrollY = window.scrollY;
     let ticking = false;
     const nav = document.querySelector('.nav');
+    const announcementBar = document.querySelector('.announcement-bar');
     
     const updateNavigation = () => {
       const currentScrollY = window.scrollY;
       
+      // Handle navigation hide/show
       if (currentScrollY > 100) {
         if (currentScrollY > lastScrollY) {
           // Scrolling down - hide nav
@@ -600,6 +605,15 @@ class LandingPageAnimations {
       } else {
         // At top - show nav
         nav.classList.remove('hidden');
+      }
+      
+      // Handle scrolled state
+      if (currentScrollY > 50 && !announcementBar.classList.contains('hidden')) {
+        nav.classList.add('scrolled');
+      } else if (announcementBar.classList.contains('hidden') && currentScrollY > 20) {
+        nav.classList.add('scrolled');
+      } else {
+        nav.classList.remove('scrolled');
       }
       
       lastScrollY = currentScrollY;
@@ -614,6 +628,141 @@ class LandingPageAnimations {
     };
 
     window.addEventListener('scroll', onScroll);
+  }
+
+  // Announcement bar functionality
+  initAnnouncementBar() {
+    const announcementBar = document.querySelector('.announcement-bar');
+    const closeButton = document.querySelector('.announcement-close');
+    const nav = document.querySelector('.nav');
+    
+    if (closeButton && announcementBar) {
+      closeButton.addEventListener('click', () => {
+        anime({
+          targets: announcementBar,
+          translateY: '-100%',
+          duration: 300,
+          easing: 'easeInQuart',
+          complete: () => {
+            announcementBar.classList.add('hidden');
+            nav.style.top = '0';
+            nav.classList.add('scrolled');
+          }
+        });
+      });
+    }
+  }
+
+  // Mobile menu functionality
+  initMobileMenu() {
+    const mobileMenuBtn = document.querySelector('.mobile-menu-btn');
+    const mobileMenuOverlay = document.querySelector('.mobile-menu-overlay');
+    const mobileMenuClose = document.querySelector('.mobile-menu-close');
+    const mobileNavLinks = document.querySelectorAll('.mobile-nav-link, .mobile-nav-cta');
+    
+    const openMobileMenu = () => {
+      mobileMenuBtn.classList.add('active');
+      mobileMenuOverlay.classList.add('active');
+      document.body.style.overflow = 'hidden';
+      
+      // Animate menu items
+      anime({
+        targets: '.mobile-nav-link, .mobile-nav-cta',
+        translateX: [50, 0],
+        opacity: [0, 1],
+        duration: 400,
+        delay: anime.stagger(100, { start: 200 }),
+        easing: 'easeOutExpo'
+      });
+    };
+    
+    const closeMobileMenu = () => {
+      mobileMenuBtn.classList.remove('active');
+      mobileMenuOverlay.classList.remove('active');
+      document.body.style.overflow = '';
+    };
+    
+    if (mobileMenuBtn) {
+      mobileMenuBtn.addEventListener('click', openMobileMenu);
+    }
+    
+    if (mobileMenuClose) {
+      mobileMenuClose.addEventListener('click', closeMobileMenu);
+    }
+    
+    if (mobileMenuOverlay) {
+      mobileMenuOverlay.addEventListener('click', (e) => {
+        if (e.target === mobileMenuOverlay) {
+          closeMobileMenu();
+        }
+      });
+    }
+    
+    // Close menu when clicking nav links
+    mobileNavLinks.forEach(link => {
+      link.addEventListener('click', () => {
+        closeMobileMenu();
+      });
+    });
+    
+    // Close menu on escape key
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && mobileMenuOverlay.classList.contains('active')) {
+        closeMobileMenu();
+      }
+    });
+  }
+
+  // Header entrance animation
+  initHeaderAnimations() {
+    // Animate announcement bar entrance
+    anime({
+      targets: '.announcement-bar',
+      translateY: ['-100%', '0%'],
+      duration: 600,
+      easing: 'easeOutExpo',
+      delay: 500
+    });
+    
+    // Animate navigation entrance
+    anime({
+      targets: '.nav',
+      opacity: [0, 1],
+      translateY: [-20, 0],
+      duration: 800,
+      easing: 'easeOutExpo',
+      delay: 800
+    });
+    
+    // Animate logo pulse
+    anime({
+      targets: '.logo-icon',
+      scale: [0.8, 1],
+      opacity: [0, 1],
+      duration: 800,
+      easing: 'easeOutElastic(1, .5)',
+      delay: 1000
+    });
+    
+    // Animate navigation links
+    anime({
+      targets: '.nav-link',
+      opacity: [0, 1],
+      translateY: [-10, 0],
+      duration: 400,
+      delay: anime.stagger(100, { start: 1200 }),
+      easing: 'easeOutExpo'
+    });
+    
+    // Animate CTA button
+    anime({
+      targets: '.nav-cta',
+      scale: [0.8, 1],
+      opacity: [0, 1],
+      duration: 600,
+      easing: 'easeOutElastic(1, .5)',
+      delay: 1400
+    });
   }
 
   // Cleanup function

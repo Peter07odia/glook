@@ -609,48 +609,42 @@ class VirtualTryOnService {
         .eq('id', tryOnResultId)
         .eq('user_id', user.id);
 
-      // Call the existing n8n workflow for video generation
-      // We'll use the same edge function but with the flag to indicate post-try-on video generation
-      const videoGenerationRequest = {
-        userId: user.id,
-        avatarId: tryOnResult.avatar_id || 'default-average', // Use existing avatar ID
-        clothingItems: tryOnResult.clothing_item_data?.items || [],
-        clothingItemData: {
-          ...tryOnResult.clothing_item_data,
-          processingSettings: {
-            qualityLevel: 'high',
-            outputFormat: 'video', // This will trigger video generation in your n8n workflow
-            generateVideo: true,
-            videoLength: 5,
-            aspectRatio: '9:16'
-          }
-        },
-        tryonSettings: {
-          qualityLevel: 'high',
-          outputFormat: 'video', // This will trigger video generation in your n8n workflow
-          autoCreateAvatar: false
-        },
-        // Additional fields for post-try-on video generation
-        isPostTryOnVideoGeneration: true, // Flag to identify this as post-try-on video generation
-        existingImageUrl: tryOnResult.result_image_url, // Use existing image
+      // Call the new n8n video creation webhook directly
+      const videoWebhookUrl = 'https://jabaranks7.app.n8n.cloud/webhook/video-creation';
+      const videoRequest = {
         tryOnResultId: tryOnResultId,
-        timestamp: new Date().toISOString()
+        userId: user.id,
+        prompt: 'Fashion model showing off their new outfit, natural pose, professional fashion photography, smooth movement, they turn 360 to show the beauty of the dress',
+        duration: 5,
+        aspectRatio: '9:16',
+        cfgScale: 0.7
       };
 
       console.log('🎬 Starting video generation for existing try-on result:', {
         tryOnResultId,
         imageUrl: tryOnResult.result_image_url,
-        payload: videoGenerationRequest
+        webhookUrl: videoWebhookUrl
       });
 
-      // Use the existing virtual-tryon function
-      const { data, error } = await supabase.functions.invoke('virtual-tryon', {
-        body: videoGenerationRequest
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 90000); // 90 second timeout for video generation
+
+      const response = await fetch(videoWebhookUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json',
+        },
+        body: JSON.stringify(videoRequest),
+        signal: controller.signal
       });
 
-      console.log('🔄 Edge function response:', { data, error });
+      clearTimeout(timeoutId);
 
-      if (error) {
+      if (!response.ok) {
+        const errorText = await response.text();
+        console.error('❌ Video webhook error:', errorText);
+        
         // Reset processing status if video generation failed to start
         await supabase
           .from('virtual_tryon_results')
@@ -661,8 +655,11 @@ class VirtualTryOnService {
           .eq('id', tryOnResultId)
           .eq('user_id', user.id);
         
-        throw new Error(error.message);
+        throw new Error(`Video generation failed: ${response.status} ${response.statusText}`);
       }
+
+      const responseData = await response.json();
+      console.log('✅ Video generation response:', responseData);
 
       return {
         success: true,
@@ -670,6 +667,24 @@ class VirtualTryOnService {
       };
     } catch (error) {
       console.error('Video generation failed:', error);
+      
+      // Reset processing status on any error
+      try {
+        const user = await getCurrentUser();
+        if (user) {
+          await supabase
+            .from('virtual_tryon_results')
+            .update({ 
+              processing_status: 'completed',
+              updated_at: new Date().toISOString()
+            })
+            .eq('id', tryOnResultId)
+            .eq('user_id', user.id);
+        }
+      } catch (resetError) {
+        console.error('Failed to reset processing status:', resetError);
+      }
+
       return {
         success: false,
         message: 'Failed to start video generation',

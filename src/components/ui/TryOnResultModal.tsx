@@ -20,8 +20,10 @@ import {
   Play,
   RefreshCw,
   Save,
-  Video
+  Video,
+  Image as ImageIcon
 } from 'lucide-react-native';
+import { Video as AVVideo } from 'expo-av';
 import * as MediaLibrary from 'expo-media-library';
 import * as FileSystem from 'expo-file-system';
 import { LoadingOverlay } from './FashionLoader';
@@ -186,17 +188,38 @@ export default function TryOnResultModal({
       <StatusBar hidden />
       <ModalSwipeBackHandler enabled={true} threshold={80} onClose={onClose}>
         <View style={styles.container}>
-        {/* Full Screen Image */}
-        <Image 
-          source={{ uri: tryOnResult.result_image_url }} 
-          style={styles.fullScreenImage}
-          resizeMode="contain"
-        />
+        {/* Full Screen Content - Image or Video */}
+        {showVideo && tryOnResult.result_video_url ? (
+          <AVVideo
+            source={{ uri: tryOnResult.result_video_url }}
+            style={styles.fullScreenImage}
+            useNativeControls
+            resizeMode="contain"
+            shouldPlay
+            isLooping
+          />
+        ) : (
+          <Image 
+            source={{ uri: tryOnResult.result_image_url }} 
+            style={styles.fullScreenImage}
+            resizeMode="contain"
+          />
+        )}
 
         {/* Close Button */}
         <TouchableOpacity onPress={onClose} style={styles.closeButton}>
           <X size={28} color="white" />
         </TouchableOpacity>
+
+        {/* Back to Image Button (when video is playing) */}
+        {showVideo && (
+          <TouchableOpacity 
+            onPress={() => setShowVideo(false)} 
+            style={[styles.closeButton, { left: 80 }]}
+          >
+            <Play size={28} color="white" />
+          </TouchableOpacity>
+        )}
 
         {/* Sidebar Action Icons */}
         <View style={styles.sidebarActions}>
@@ -227,11 +250,15 @@ export default function TryOnResultModal({
 
           {/* Video/Bring to Life Icon */}
           <TouchableOpacity 
-            onPress={tryOnResult.result_video_url ? () => setShowVideo(true) : handleBringToLife} 
+            onPress={tryOnResult.result_video_url ? () => setShowVideo(!showVideo) : handleBringToLife} 
             style={styles.sidebarButton}
             disabled={isGeneratingVideo}
           >
-            <Video size={24} color="white" />
+            {tryOnResult.result_video_url ? (
+              showVideo ? <ImageIcon size={24} color="white" /> : <Video size={24} color="white" />
+            ) : (
+              <Play size={24} color="white" />
+            )}
           </TouchableOpacity>
         </View>
 

@@ -6,10 +6,10 @@
         "-y", 
         "@supabase/mcp-server-supabase@latest", 
         "--read-only",
-        "--project-ref=jiwiclemrwjojoewmcnc"
+        "--project-ref=${SUPABASE_PROJECT_REF}"
       ],
       "env": {
-        "SUPABASE_ACCESS_TOKEN": "your_SUPABASE_api_key_here"
+        "SUPABASE_ACCESS_TOKEN": "${SUPABASE_ACCESS_TOKEN}"
       }
     }
   }

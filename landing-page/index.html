@@ -10,10 +10,14 @@
     <meta property="og:title" content="Colors of Life - AI Virtual Fashion">
     <meta property="og:description" content="Experience the future of fashion with AI-powered virtual try-on">
     <meta property="og:image" content="./assets/screenshots/hero-demo.png">
-    <meta property="og:url" content="https://colorsoflife.app">
+    <meta property="og:url" content="https://colorsoflife.store">
     
     <!-- Favicon -->
-    <link rel="icon" href="../assets/icon.png" type="image/png">
+    <link rel="icon" type="image/png" sizes="96x96" href="./assets/favicon-96x96.png">
+    <link rel="icon" type="image/png" sizes="32x32" href="./assets/favicon-32x32.png">
+    <link rel="icon" type="image/png" sizes="16x16" href="./assets/favicon-16x16.png">
+    <link rel="apple-touch-icon" sizes="180x180" href="./assets/colorful-favicon.png">
+    <link rel="shortcut icon" href="./assets/colorful-favicon.png">
     
     <!-- Google Fonts -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -27,19 +31,67 @@
     <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
-    <!-- Navigation -->
+    <!-- Announcement Bar -->
+    <div class="announcement-bar">
+        <div class="announcement-content">
+            <span class="announcement-text">🎉 New AI Stylist Update Available - Experience Emma 2.0!</span>
+            <button class="announcement-close" aria-label="Close announcement">×</button>
+        </div>
+    </div>
+
+    <!-- Enhanced Navigation -->
     <nav class="nav">
         <div class="nav-container">
             <div class="nav-logo">
-                <img src="../assets/icon.png" alt="Colors of Life" class="logo-icon">
+                <img src="./assets/main-logo.png" alt="Colors of Life" class="logo-icon">
                 <span class="logo-text">Colors of Life</span>
             </div>
-            <div class="nav-links">
-                <a href="#features" class="nav-link">Features</a>
-                <a href="#download" class="nav-link">Download</a>
+            
+            <div class="nav-content">
+                <div class="nav-actions">
+                    <a href="#download" class="nav-cta">
+                        <span>Get App</span>
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
+                            <path d="M7 17L17 7M17 7H7M17 7V17" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                        </svg>
+                    </a>
+                </div>
+            </div>
+
+            <!-- Mobile Menu Button -->
+            <button class="mobile-menu-btn" aria-label="Toggle mobile menu">
+                <span class="hamburger-line"></span>
+                <span class="hamburger-line"></span>
+                <span class="hamburger-line"></span>
+            </button>
+        </div>
+
+        <!-- Mobile Menu Overlay -->
+        <div class="mobile-menu-overlay">
+            <div class="mobile-menu">
+                <div class="mobile-menu-header">
+                    <img src="./assets/main-logo.png" alt="Colors of Life" class="mobile-logo">
+                    <button class="mobile-menu-close" aria-label="Close mobile menu">×</button>
+                </div>
+                <div class="mobile-nav-links">
+                    <a href="#download" class="mobile-nav-cta">Get App</a>
+                </div>
             </div>
         </div>
     </nav>
+
+    <!-- Intro Header Section -->
+    <section class="intro-header">
+        <div class="container">
+            <div class="intro-content">
+                <h1 class="intro-title">Transform Your Fashion Experience</h1>
+                <p class="intro-description">
+                    Discover your perfect style with Colors of Life - the revolutionary AI-powered fashion app 
+                    that lets you try on clothes virtually and get personalized styling recommendations.
+                </p>
+            </div>
+        </div>
+    </section>
 
     <!-- Hero Section -->
     <section class="hero" id="hero">
@@ -48,15 +100,10 @@
         </video>
         <div class="hero-container">
             <div class="hero-content">
-                <div class="hero-intro">
-                    <span class="intro-label">Introducing</span>
-                    <h1 class="brand-name">Colors of Life</h1>
-                </div>
-                
                 <h2 class="hero-title">
-                    Your personal <span class="gradient-text">AI stylist</span><br>
+                    Your personal <span class="highlight-text">AI stylist</span><br>
                     that helps you discover and try on<br>
-                    <span class="gradient-text">perfect fashion</span>
+                    <span class="highlight-text">perfect fashion</span>
                 </h2>
                 
                 <p class="hero-subtitle">
@@ -80,13 +127,13 @@
                 <div class="hero-content-visual">
                     <div class="floating-elements">
                         <div class="floating-card card-1">
-                            <img src="../assets/style folder/Casual attire female.png" alt="Casual Style">
+                            <img src="./assets/style folder/Casual attire female.png" alt="Casual Style">
                         </div>
                         <div class="floating-card card-2">
-                            <img src="../assets/style folder/Professional Portrait female.png" alt="Professional Style">
+                            <img src="./assets/style folder/Professional Portrait female.png" alt="Professional Style">
                         </div>
                         <div class="floating-card card-3">
-                            <img src="../assets/style folder/Bohemian Style female.png" alt="Bohemian Style">
+                            <img src="./assets/style folder/Bohemian Style female.png" alt="Bohemian Style">
                         </div>
                     </div>
                 </div>
@@ -101,7 +148,7 @@
                 <div class="preview-visual">
                     <div class="video-container">
                         <video class="preview-video" autoplay muted loop playsinline>
-                            <source src="../coloroflifevideos/public/virtual-tryon-feature.mp4" type="video/mp4">
+                            <source src="./assets/virtual-tryon-feature.mp4" type="video/mp4">
                         </video>
                         <div class="video-label">
                             <span>AI Fashion Preview</span>
@@ -282,7 +329,7 @@
             <div class="footer-content">
                 <div class="footer-brand">
                     <div class="footer-logo">
-                        <img src="../assets/icon.png" alt="Colors of Life">
+                        <img src="./assets/icon.png" alt="Colors of Life">
                         <span>Colors of Life</span>
                     </div>
                     <p class="footer-description">

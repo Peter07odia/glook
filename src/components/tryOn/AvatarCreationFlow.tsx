@@ -72,8 +72,12 @@ export function AvatarCreationFlow({ onAvatarCreated, onCancel, userId }: Avatar
         }
       );
 
-      setCapturedImage(optimizedImage.base64!);
-      setStep('preview');
+      if (optimizedImage.base64) {
+        setCapturedImage(optimizedImage.base64);
+        setStep('preview');
+      } else {
+        throw new Error('Failed to convert captured photo to base64');
+      }
     } catch (error) {
       Alert.alert('Error', 'Failed to capture photo. Please try again.');
       console.error('Photo capture error:', error);
@@ -91,9 +95,34 @@ export function AvatarCreationFlow({ onAvatarCreated, onCancel, userId }: Avatar
         base64: true,
       });
 
-      if (!result.canceled && result.assets[0].base64) {
-        setCapturedImage(result.assets[0].base64);
-        setStep('preview');
+      if (!result.canceled && result.assets[0]) {
+        const asset = result.assets[0];
+
+        // Check if base64 is available, if not, use ImageManipulator to get it
+        if (asset.base64) {
+          setCapturedImage(asset.base64);
+          setStep('preview');
+        } else if (asset.uri) {
+          // Fallback: use ImageManipulator to get base64 from URI
+          const optimizedImage = await ImageManipulator.manipulateAsync(
+            asset.uri,
+            [{ resize: { width: 1024, height: 1024 } }],
+            {
+              compress: 0.8,
+              format: ImageManipulator.SaveFormat.JPEG,
+              base64: true,
+            }
+          );
+
+          if (optimizedImage.base64) {
+            setCapturedImage(optimizedImage.base64);
+            setStep('preview');
+          } else {
+            throw new Error('Failed to convert image to base64');
+          }
+        } else {
+          throw new Error('No image data available');
+        }
       }
     } catch (error) {
       Alert.alert('Error', 'Failed to pick image. Please try again.');
@@ -103,23 +132,37 @@ export function AvatarCreationFlow({ onAvatarCreated, onCancel, userId }: Avatar
 
   // Process avatar creation
   const processAvatarCreation = useCallback(async () => {
-    if (!capturedImage) return;
+    if (!capturedImage) {
+      Alert.alert('Error', 'No image captured. Please take a photo first.');
+      return;
+    }
 
     setIsProcessing(true);
     setStep('processing');
     setProcessingProgress(0);
 
     try {
+      // Validate base64 data
+      if (typeof capturedImage !== 'string' || capturedImage.length === 0) {
+        throw new Error('Invalid image data format');
+      }
+
       // Convert base64 to image URI for the service
       const imageUri = `data:image/jpeg;base64,${capturedImage}`;
-      
+
       setProcessingStatus('Starting avatar creation...');
       setProcessingProgress(10);
+
+      console.log('🚀 Starting avatar creation with image length:', capturedImage.length);
 
       const result = await supabaseEdgeFunctionService.createAvatarWithUrl({
         imageUri,
         userId
       });
+
+      if (!result) {
+        throw new Error('No result received from avatar creation service');
+      }
 
       setProcessingStatus('Processing with AI...');
       setProcessingProgress(50);
@@ -145,8 +188,8 @@ export function AvatarCreationFlow({ onAvatarCreated, onCancel, userId }: Avatar
       }, 3000);
 
     } catch (error) {
-      Alert.alert('Error', 'Failed to create avatar. Please try again.');
-      console.error('Avatar creation error:', error);
+      console.error('❌ Avatar creation failed:', error);
+      Alert.alert('Error', `Failed to create avatar: ${error instanceof Error ? error.message : 'Unknown error'}`);
       setStep('preview');
     } finally {
       setIsProcessing(false);

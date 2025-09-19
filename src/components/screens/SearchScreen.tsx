@@ -10,7 +10,7 @@ import {
   FlatList,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Search as SearchIcon, Image as ImageIcon, Filter, ArrowLeft, Zap } from 'lucide-react-native';
+import { Search as SearchIcon, Image as ImageIcon, Filter, ArrowLeft } from 'lucide-react-native';
 
 // UI Components
 import { Heading, AppText } from '../ui/Typography';
@@ -22,7 +22,7 @@ import Toast from '../ui/Toast';
 
 // Services and State
 import { colors } from '../../constants/colors';
-import { googleCustomSearchService, SearchResult } from '../../services/googleCustomSearchService';
+import { googleCustomSearchService, SearchResult } from '../../services/search';
 import { savedItemsService } from '../../services/savedItemsService';
 import { searchHistoryService } from '../../services/searchHistoryService';
 import { searchItemToWardrobeService } from '../../services/searchItemToWardrobeService';
@@ -46,6 +46,7 @@ export default function SearchScreen() {
   
   const [savedItemIds, setSavedItemIds] = useState<Set<string>>(new Set());
   const [isSearchInputFocused, setIsSearchInputFocused] = useState(false);
+  
   
   // Toast state
   const [toastVisible, setToastVisible] = useState(false);
@@ -113,6 +114,7 @@ export default function SearchScreen() {
       setIsSearching(false);
     }
   };
+
 
   const handleLoadMore = async () => {
     if (!nextStartIndex || isLoadingMore || !searchQuery.trim()) {
@@ -350,6 +352,15 @@ export default function SearchScreen() {
             onBlur={() => setIsSearchInputFocused(false)}
             returnKeyType="search"
           />
+          <View style={styles.searchActionsContainer}>
+            <TouchableOpacity
+              style={styles.searchActionButton}
+              onPress={() => handleSearch(searchQuery)}
+              disabled={isSearching}
+            >
+              <SearchIcon size={20} color={isSearching ? colors.text.tertiary : colors.primary} />
+            </TouchableOpacity>
+          </View>
         </View>
       </View>
 
@@ -357,7 +368,9 @@ export default function SearchScreen() {
       {isSearching ? (
               <View style={styles.searchLoadingContainer}>
                 <FashionLoader size={48} />
-          <AppText style={styles.searchLoadingText}>Finding the best items for you...</AppText>
+          <AppText style={styles.searchLoadingText}>
+            Finding the best items for you...
+          </AppText>
               </View>
       ) : hasSearched && searchResults.length === 0 ? (
         <NoResultsEmptyState query={searchQuery} onRetry={() => handleSearch(searchQuery)} />
@@ -454,6 +467,16 @@ const styles = StyleSheet.create({
     flex: 1,
     fontSize: 16,
     color: colors.text.primary,
+  },
+  searchActionsContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  searchActionButton: {
+    padding: 8,
+    borderRadius: 8,
+    backgroundColor: colors.background.main,
   },
   searchLoadingContainer: {
     flex: 1,

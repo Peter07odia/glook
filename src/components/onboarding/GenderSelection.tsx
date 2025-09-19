@@ -15,6 +15,7 @@ const { width, height } = Dimensions.get('window');
 interface GenderSelectionProps {
   onGenderSelect: (gender: string) => void;
   onBack?: () => void;
+  onSkip?: () => void;
 }
 
 const genderOptions = [
@@ -35,7 +36,7 @@ const genderOptions = [
   },
 ];
 
-export default function GenderSelection({ onGenderSelect, onBack }: GenderSelectionProps) {
+export default function GenderSelection({ onGenderSelect, onBack, onSkip }: GenderSelectionProps) {
   const [selectedGender, setSelectedGender] = useState<string | null>(null);
   const [animatedValues] = useState(
     genderOptions.map(() => new Animated.Value(1))
@@ -69,7 +70,14 @@ export default function GenderSelection({ onGenderSelect, onBack }: GenderSelect
       <View style={styles.content}>
         {/* Header */}
         <View style={styles.header}>
-          <Text style={styles.title}>Select Gender</Text>
+          <View style={styles.headerContent}>
+            <Text style={styles.title}>Select Gender</Text>
+            {onSkip && (
+              <TouchableOpacity style={styles.skipButton} onPress={onSkip}>
+                <Text style={styles.skipButtonText}>Skip</Text>
+              </TouchableOpacity>
+            )}
+          </View>
         </View>
 
         {/* Gender Options */}
@@ -150,12 +158,31 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginBottom: 60,
   },
+  headerContent: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    width: '100%',
+    marginBottom: 8,
+  },
   title: {
     fontSize: 32,
     fontWeight: 'bold',
     color: '#1C1C1E',
     textAlign: 'center',
     lineHeight: 38,
+    flex: 1,
+  },
+  skipButton: {
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderRadius: 8,
+    backgroundColor: '#F3F4F6',
+  },
+  skipButtonText: {
+    fontSize: 14,
+    color: '#6B7280',
+    fontWeight: '600',
   },
   optionsContainer: {
     flex: 1,

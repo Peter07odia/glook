@@ -58,6 +58,8 @@ export interface TryOnResult {
   user_rating?: number;
   is_saved?: boolean;
   shared_publicly?: boolean;
+  user_action?: 'dismissed' | 'saved' | 'viewed';
+  user_action_timestamp?: string;
   created_at: string;
   updated_at: string;
 }
@@ -610,7 +612,7 @@ class VirtualTryOnService {
         .eq('user_id', user.id);
 
       // Call the new n8n video creation webhook directly
-      const videoWebhookUrl = 'https://jabaranks7.app.n8n.cloud/webhook/video-creation';
+      const videoWebhookUrl = process.env.EXPO_PUBLIC_N8N_VIDEO_WEBHOOK_URL || process.env.N8N_VIDEO_WEBHOOK_URL || 'https://jabaranks7.app.n8n.cloud/webhook/video-creation';
       const videoRequest = {
         tryOnResultId: tryOnResultId,
         userId: user.id,
@@ -730,6 +732,39 @@ class VirtualTryOnService {
     
     console.log('⏰ Video generation polling timed out after', maxAttempts, 'attempts');
     return null; // Timeout
+  }
+
+  /**
+   * Update the processing status of a try-on result
+   */
+  async updateTryOnStatus(tryonResultId: string, status: 'pending' | 'processing' | 'completed' | 'failed'): Promise<boolean> {
+    try {
+      const { data: { user } } = await supabase.auth.getUser();
+      if (!user) {
+        console.error('❌ User not authenticated');
+        return false;
+      }
+
+      const { error } = await supabase
+        .from('virtual_tryon_results')
+        .update({
+          processing_status: status,
+          updated_at: new Date().toISOString()
+        })
+        .eq('id', tryonResultId)
+        .eq('user_id', user.id);
+
+      if (error) {
+        console.error('❌ Error updating try-on status:', error);
+        return false;
+      }
+
+      console.log(`✅ Updated try-on ${tryonResultId} status to: ${status}`);
+      return true;
+    } catch (error) {
+      console.error('❌ Failed to update try-on status:', error);
+      return false;
+    }
   }
 }
 

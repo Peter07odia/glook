@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { View, ActivityIndicator, StyleSheet } from 'react-native';
 import { useAuth } from '../../contexts/AuthContext';
 import AuthScreen from './AuthScreen';
@@ -10,7 +10,6 @@ interface ProtectedRouteProps {
 
 const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ children }) => {
   const { isAuthenticated, loading } = useAuth();
-  const [guestMode, setGuestMode] = useState(false);
 
   // Show loading spinner while checking authentication
   if (loading) {
@@ -21,17 +20,13 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ children }) => {
     );
   }
 
-  // Show protected content if authenticated or in guest mode
-  if (isAuthenticated || guestMode) {
+  // Show protected content only if authenticated
+  if (isAuthenticated) {
     return <>{children}</>;
   }
 
-  // Show auth screen with skip option if not authenticated
-  const handleSkip = () => {
-    setGuestMode(true);
-  };
-
-  return <AuthScreen onSkip={handleSkip} />;
+  // Show auth screen without skip option - authentication required
+  return <AuthScreen />;
 };
 
 const styles = StyleSheet.create({

@@ -65,7 +65,6 @@ export function VirtualTryOnEngine({
   // Animation values
   const fadeAnim = useRef(new Animated.Value(0)).current;
   const scaleAnim = useRef(new Animated.Value(0.8)).current;
-  const progressAnim = useRef(new Animated.Value(0)).current;
 
   // Video ref
   const videoRef = useRef<Video>(null);
@@ -87,14 +86,6 @@ export function VirtualTryOnEngine({
     ]).start();
   }, []);
 
-  // Update progress animation
-  useEffect(() => {
-    Animated.timing(progressAnim, {
-      toValue: processingProgress / 100,
-      duration: 300,
-      useNativeDriver: false,
-    }).start();
-  }, [processingProgress]);
 
   // Start virtual try-on process
   const startTryOn = useCallback(async () => {
@@ -319,43 +310,21 @@ export function VirtualTryOnEngine({
       <Heading style={styles.stepTitle}>Creating Your Virtual Try-On</Heading>
       <AppText style={styles.processingStatus}>{processingStatus}</AppText>
 
-      {/* Animated Progress Bar */}
       <View style={styles.progressContainer}>
         <View style={styles.progressBar}>
-          <Animated.View 
+          <View
             style={[
               styles.progressFill,
-              {
-                width: progressAnim.interpolate({
-                  inputRange: [0, 1],
-                  outputRange: ['0%', '100%'],
-                }),
-              },
-            ]} 
+              { width: `${processingProgress}%` }
+            ]}
           />
         </View>
-        <AppText style={styles.progressText}>{Math.round(processingProgress)}%</AppText>
-      </View>
-
-      {/* Processing Steps */}
-      <View style={styles.processingSteps}>
-        <View style={[styles.processingStep, processingProgress >= 25 && styles.processingStepComplete]}>
-          <AppText style={styles.processingStepText}>Analyzing clothing item</AppText>
-        </View>
-        <View style={[styles.processingStep, processingProgress >= 50 && styles.processingStepComplete]}>
-          <AppText style={styles.processingStepText}>Generating virtual try-on</AppText>
-        </View>
-        <View style={[styles.processingStep, processingProgress >= 75 && styles.processingStepComplete]}>
-          <AppText style={styles.processingStepText}>Enhancing quality</AppText>
-        </View>
-        <View style={[styles.processingStep, processingProgress >= 100 && styles.processingStepComplete]}>
-          <AppText style={styles.processingStepText}>Finalizing result</AppText>
-        </View>
+        <AppText style={styles.progressText}>{processingProgress}%</AppText>
       </View>
 
       <AppText style={styles.stepDescription}>
-        Our AI is working to create a realistic virtual try-on experience. 
-        This usually takes 30-60 seconds.
+        We're using AI to analyze your avatar, fit the clothing item,
+        and create a high-quality virtual try-on experience.
       </AppText>
     </View>
   );
@@ -382,6 +351,10 @@ export function VirtualTryOnEngine({
                 }
               }}
             />
+            {/* Video icon indicator */}
+            <View style={styles.videoIconBadge}>
+              <Play size={16} color="#fff" fill="#fff" />
+            </View>
             <TouchableOpacity
               style={styles.videoPlayButton}
               onPress={toggleVideoPlayback}
@@ -733,6 +706,18 @@ const styles = StyleSheet.create({
   resultVideo: {
     width: '100%',
     height: '100%',
+  },
+  videoIconBadge: {
+    position: 'absolute',
+    top: 12,
+    left: 12,
+    backgroundColor: 'rgba(0, 0, 0, 0.8)',
+    borderRadius: 8,
+    paddingVertical: 4,
+    paddingHorizontal: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    zIndex: 1,
   },
   videoPlayButton: {
     position: 'absolute',

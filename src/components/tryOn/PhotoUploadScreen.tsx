@@ -47,7 +47,7 @@ export function PhotoUploadScreen({ visible, onClose, onPhotosUploaded }: PhotoU
   const [showImagePicker, setShowImagePicker] = useState<string | null>(null);
 
   // Example images for demonstration - showing different angles
-  const frontViewImage = 'https://jiwiclemrwjojoewmcnc.supabase.co/storage/v1/object/public/fashion-items/demo/avatar-sample.png';
+  const frontViewImage = require('../../../assets/front-view.png');
   const sideViewImage = require('../../../assets/side-view.png');
   const backViewImage = require('../../../assets/back-view.png');
   
@@ -419,7 +419,7 @@ const styles = StyleSheet.create({
   exampleImage: {
     width: '100%',
     height: '100%',
-    resizeMode: 'cover',
+    resizeMode: 'contain',
   },
   footer: {
     padding: 20,

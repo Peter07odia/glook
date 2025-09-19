@@ -15,11 +15,11 @@ import {
   Modal,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Send, ThumbsUp, ThumbsDown, ChevronDown, Camera, ImageIcon, Plus, Search as SearchIcon, X, Edit3, Menu } from 'lucide-react-native';
+import { Send, ThumbsUp, ThumbsDown, Camera, ImageIcon, Plus, Search as SearchIcon, X, Edit3, Menu } from 'lucide-react-native';
 import { colors } from '../../constants/colors';
 import { aiStylistService } from '../../services/aiStylistService';
 import { useAuth } from '../../contexts/AuthContext';
-import { googleCustomSearchService, SearchResult } from '../../services/googleCustomSearchService';
+import { googleCustomSearchService, SearchResult } from '../../services/search';
 import { savedItemsService } from '../../services/savedItemsService';
 import { searchItemToWardrobeService } from '../../services/searchItemToWardrobeService';
 import { aiChatFeedbackService } from '../../services/aiChatFeedbackService';
@@ -104,33 +104,6 @@ const FASHION_CHAT_SUGGESTIONS = [
   "Scarf styling ideas"
 ];
 
-// Stylist options
-const STYLIST_OPTIONS = [
-  {
-    id: 'emma',
-    name: 'Emma',
-    title: 'AI Fashion Stylist',
-    personality: 'Friendly & Trendy',
-    expertise: 'Everyday fashion & styling tips',
-    image: STYLIST_IMAGE_URL,
-  },
-  {
-    id: 'sophia',
-    name: 'Sophia',
-    title: 'Luxury Fashion Expert',
-    personality: 'Sophisticated & Elegant',
-    expertise: 'High-end fashion & formal wear',
-    image: 'https://images.unsplash.com/photo-1494790108755-2616c09b2d6a?w=150&h=150&fit=crop&crop=face&auto=format&q=80',
-  },
-  {
-    id: 'alex',
-    name: 'Alex',
-    title: 'Streetwear Specialist',
-    personality: 'Bold & Creative',
-    expertise: 'Streetwear, sneakers & urban style',
-    image: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150&h=150&fit=crop&crop=face&auto=format&q=80',
-  },
-];
 
 export default function AIChatStylistScreen() {
   const insets = useSafeAreaInsets();
@@ -146,8 +119,6 @@ export default function AIChatStylistScreen() {
   const textInputRef = useRef<TextInput>(null);
   
   // New state for header functionality
-  const [showStylistDropdown, setShowStylistDropdown] = useState(false);
-  const [selectedStylist, setSelectedStylist] = useState(STYLIST_OPTIONS[0]);
   const [showPhotoOptions, setShowPhotoOptions] = useState(false);
   const [showQuickSearch, setShowQuickSearch] = useState(false);
   const [quickSearchQuery, setQuickSearchQuery] = useState('');
@@ -256,7 +227,42 @@ export default function AIChatStylistScreen() {
 
   // Parse Emma's response for search offers
   const parseSearchOffer = (text: string): { hasOffer: boolean; searchTerms: string[]; textWithoutOffer: string } => {
-    // Multiple patterns to catch different variations
+    // Check for bullet-list format with "Tap any suggestion to search!" indicator
+    if (text.includes('Tap any suggestion to search!') || text.includes('tap any suggestion to search')) {
+      console.log('🎯 Detected Emma\'s bullet-list search offer format');
+      
+      // Extract bullet points (• character or - or * at start of line)
+      const bulletPattern = /^[•\-\*]\s*(.+)$/gm;
+      const matches = text.match(bulletPattern);
+      
+      if (matches && matches.length > 0) {
+        const searchTerms = matches
+          .map(match => match.replace(/^[•\-\*]\s*/, '').trim())
+          .filter(term => term.length > 0)
+          .slice(0, 5); // Limit to 5 suggestions
+          
+        // Remove the bullet points and "Tap any suggestion to search!" part for display
+        // Keep only the introductory text before the bullet points
+        const textWithoutOffer = text
+          .replace(/^([\s\S]*?)\n[•\-\*].*$/s, '$1') // Remove everything from first bullet point onwards
+          .replace(/Tap any suggestion to search!/gi, '')
+          .replace(/tap any suggestion to search!/gi, '')
+          .trim();
+        
+        console.log('🔍 Bullet-list search offer detected:', {
+          searchTerms,
+          originalText: text.substring(0, 100) + '...'
+        });
+        
+        return {
+          hasOffer: true,
+          searchTerms,
+          textWithoutOffer
+        };
+      }
+    }
+    
+    // Fallback to original patterns for backward compatibility
     const searchPatterns = [
       /Would you like me to search for (.+?) (?:to|so I can) show you some options\?/i,
       /Would you like me to search for (.+?) and show you some options\?/i,
@@ -275,8 +281,8 @@ export default function AIChatStylistScreen() {
           .split(/\s+and\s+|,\s*/)
           .map(term => term.trim())
           .filter(term => term.length > 0)
-          .slice(0, 5); // Limit to maximum 5 suggestions
-        // If only one term, enrich with simple variations so the user sees more than one option
+          .slice(0, 5);
+        // If only one term, enrich with simple variations
         if (searchTerms.length === 1) {
           const base = searchTerms[0];
           const variations = [
@@ -289,7 +295,7 @@ export default function AIChatStylistScreen() {
         
         const textWithoutOffer = text.replace(pattern, '').trim();
         
-        console.log('🔍 Search offer detected:', {
+        console.log('🔍 Traditional search offer detected:', {
           pattern: pattern.toString(),
           searchTerms,
           originalText: text.substring(0, 100) + '...'
@@ -860,6 +866,7 @@ export default function AIChatStylistScreen() {
               showsHorizontalScrollIndicator={false}
               contentContainerStyle={styles.searchOfferScrollContent}
               style={styles.searchOfferScroll}
+              keyboardShouldPersistTaps="handled"
             >
               {item.searchTerms.map((term, index) => (
                 <TouchableOpacity
@@ -874,14 +881,6 @@ export default function AIChatStylistScreen() {
           </View>
         )}
 
-        {/* Simple More button for AI messages */}
-        {!item.isUser && lines.length > 3 && (
-          <TouchableOpacity onPress={() => toggleExpanded(item.id)}>
-            <Text style={styles.moreText}>
-              {item.isExpanded ? 'Show Less' : 'More'}
-            </Text>
-          </TouchableOpacity>
-        )}
 
         {/* Feedback buttons for AI messages (only when there is actual text content and no search offer/results) */}
         {!item.isUser && !item.isError && hasContent && !item.hasSearchOffer && !(item.searchResults && item.searchResults.length > 0) && (
@@ -1140,11 +1139,6 @@ export default function AIChatStylistScreen() {
     return null;
   };
 
-  // Handle stylist selection
-  const handleStylistSelect = (stylist: any) => {
-    setSelectedStylist(stylist);
-    setShowStylistDropdown(false);
-  };
 
   // Handle photo options
   const handlePhotoAction = (action: 'camera' | 'photos') => {
@@ -1261,7 +1255,7 @@ export default function AIChatStylistScreen() {
   const renderNewHeader = () => {
     return (
       <View style={styles.newHeader}>
-        {/* Top Row: Chat History, Stylist Selection, Quick Search */}
+        {/* Top Row: Chat History and Quick Search */}
         <View style={styles.headerTopRow}>
           {/* Chat History Button */}
           <TouchableOpacity 
@@ -1271,21 +1265,8 @@ export default function AIChatStylistScreen() {
             <Menu size={20} color={colors.text.secondary} />
           </TouchableOpacity>
           
-          {/* Stylist Selection */}
-          <TouchableOpacity 
-            style={styles.stylistSelector}
-            onPress={() => setShowStylistDropdown(true)}
-          >
-            <Image 
-              source={{ uri: selectedStylist.image }}
-              style={styles.selectedStylistImage}
-            />
-            <View style={styles.selectedStylistInfo}>
-              <Text style={styles.selectedStylistName}>{selectedStylist.name}</Text>
-              <Text style={styles.selectedStylistTitle}>{selectedStylist.title}</Text>
-            </View>
-            <ChevronDown size={20} color={colors.text.secondary} />
-          </TouchableOpacity>
+          {/* Spacer */}
+          <View style={styles.headerSpacer} />
           
           {/* Quick Search / New Chat Button */}
           <TouchableOpacity 
@@ -1303,32 +1284,6 @@ export default function AIChatStylistScreen() {
     );
   };
 
-  // Render stylist dropdown as a drawer (no modal)
-  const renderStylistDropdown = () => {
-    if (!showStylistDropdown) return null;
-    
-    return (
-      <View style={styles.stylistDrawer}>
-        {STYLIST_OPTIONS.map((stylist) => (
-          <TouchableOpacity
-            key={stylist.id}
-            style={[
-              styles.stylistOption,
-              selectedStylist.id === stylist.id && styles.selectedStylistOption
-            ]}
-            onPress={() => handleStylistSelect(stylist)}
-          >
-            <Image source={{ uri: stylist.image }} style={styles.stylistOptionImage} />
-            <View style={styles.stylistOptionInfo}>
-              <Text style={styles.stylistOptionName}>{stylist.name}</Text>
-              <Text style={styles.stylistOptionPersonality}>{stylist.personality}</Text>
-              <Text style={styles.stylistOptionExpertise}>{stylist.expertise}</Text>
-            </View>
-          </TouchableOpacity>
-        ))}
-      </View>
-    );
-  };
 
   // Render photo options modal
   const renderPhotoOptions = () => (
@@ -1490,15 +1445,11 @@ export default function AIChatStylistScreen() {
         {/* New Header - always visible */}
         {renderNewHeader()}
         
-        {/* Stylist Dropdown Drawer - appears below header */}
-        {renderStylistDropdown()}
-        
         {/* Main Content Area */}
-        <TouchableOpacity 
+        <View 
           style={styles.contentContainer}
-          activeOpacity={1}
-          onPress={() => showStylistDropdown && setShowStylistDropdown(false)}
         >
+          
           {/* Welcome Screen - shows when no messages */}
           {messages.length === 0 ? (
             <ScrollView 
@@ -1519,9 +1470,10 @@ export default function AIChatStylistScreen() {
               contentContainerStyle={styles.messagesContent}
               ListFooterComponent={renderTypingIndicator}
               showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
             />
           )}
-        </TouchableOpacity>
+        </View>
         
         {/* Fashion Chat Suggestions */}
         {renderSuggestions()}
@@ -1566,9 +1518,9 @@ export default function AIChatStylistScreen() {
           behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
           keyboardVerticalOffset={0}
         >
-          <View style={[styles.inputContainer, { paddingBottom: Math.max(insets.bottom, 16) + 24 }]}>
+          <View style={[styles.inputContainer, { paddingBottom: Math.max(insets.bottom, 20) + 40 }]}>
             {/* Add Photo Button - Bottom Left */}
-            <TouchableOpacity 
+            <TouchableOpacity
               style={styles.addPhotoButtonInput}
               onPress={() => setShowPhotoOptions(true)}
             >
@@ -1582,12 +1534,12 @@ export default function AIChatStylistScreen() {
               onChangeText={handleTextInputChange}
               onFocus={handleTextInputFocus}
               onBlur={handleTextInputBlur}
+              onSubmitEditing={sendMessage}
               placeholder="Ask anything"
               placeholderTextColor={colors.text.secondary}
               multiline
               maxLength={500}
               returnKeyType="send"
-              onSubmitEditing={sendMessage}
             />
             <TouchableOpacity 
               style={[styles.sendButton, !inputText.trim() && styles.sendButtonDisabled]}
@@ -1695,6 +1647,14 @@ const styles = StyleSheet.create({
   },
   contentContainer: {
     flex: 1,
+  },
+  dropdownDismissOverlay: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    zIndex: 1,
   },
   welcomeScrollContainer: {
     flex: 1,
@@ -2103,36 +2063,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  stylistSelector: {
+  headerSpacer: {
     flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: colors.background.off,
-    marginHorizontal: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: 'rgba(121, 40, 202, 0.1)',
-  },
-  selectedStylistImage: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    marginRight: 10,
-  },
-  selectedStylistInfo: {
-    flex: 1,
-  },
-  selectedStylistName: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: colors.text.primary,
-  },
-  selectedStylistTitle: {
-    fontSize: 11,
-    color: colors.text.secondary,
-    marginTop: 1,
   },
   
   // Modal Overlay
@@ -2143,55 +2075,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   
-  // Stylist Drawer Styles (no modal overlay)
-  stylistDrawer: {
-    backgroundColor: colors.background.main,
-    borderBottomLeftRadius: 16,
-    borderBottomRightRadius: 16,
-    paddingVertical: 12,
-    borderWidth: 1,
-    borderTopWidth: 0,
-    borderColor: colors.border.light,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.1,
-    shadowRadius: 8,
-    elevation: 4,
-  },
-  stylistOption: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-  },
-  selectedStylistOption: {
-    backgroundColor: 'rgba(121, 40, 202, 0.08)',
-  },
-  stylistOptionImage: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    marginRight: 12,
-  },
-  stylistOptionInfo: {
-    flex: 1,
-  },
-  stylistOptionName: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: colors.text.primary,
-    marginBottom: 2,
-  },
-  stylistOptionPersonality: {
-    fontSize: 12,
-    color: colors.primary,
-    fontWeight: '500',
-    marginBottom: 2,
-  },
-  stylistOptionExpertise: {
-    fontSize: 11,
-    color: colors.text.secondary,
-  },
   
   // Photo Options Styles
   photoOptionsContainer: {
@@ -2294,8 +2177,9 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   quickActionsContainer: {
-    paddingVertical: 8,
+    paddingVertical: 12,
     paddingHorizontal: 16,
+    paddingBottom: 16,
     borderBottomWidth: 1,
     borderBottomColor: colors.border.light,
   },

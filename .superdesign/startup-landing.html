@@ -1,0 +1,1064 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Colors of Life - AI-Powered Fashion Startup Solutions</title>
+    <link rel="stylesheet" href="design_iterations/default_ui_darkmode.css">
+    <link rel="stylesheet" href="startup-styles.css">
+    <style>
+        /* Custom styles for startup landing page */
+        :root {
+            --primary-purple: #7928CA;
+            --primary-pink: #FF0080;
+            --primary-teal: #00D4AA;
+            --primary-indigo: #6366F1;
+            --gradient-primary: linear-gradient(135deg, var(--primary-purple) 0%, var(--primary-pink) 100%);
+            --gradient-hero: linear-gradient(135deg, var(--primary-purple) 0%, var(--primary-pink) 50%, var(--primary-teal) 100%);
+        }
+
+        /* Hero Section */
+        .hero-section {
+            min-height: 100vh;
+            background: var(--gradient-hero);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            text-align: center;
+            position: relative;
+            overflow: hidden;
+        }
+
+        .hero-content {
+            max-width: 800px;
+            padding: 2rem;
+            z-index: 2;
+        }
+
+        .hero-title {
+            font-size: clamp(2.5rem, 5vw, 4rem);
+            font-weight: 700;
+            color: white;
+            margin-bottom: 1.5rem;
+            line-height: 1.2;
+            text-shadow: 0 2px 10px rgba(0,0,0,0.3);
+        }
+
+        .hero-subtitle {
+            font-size: clamp(1.125rem, 2.5vw, 1.5rem);
+            color: rgba(255,255,255,0.9);
+            margin-bottom: 2.5rem;
+            line-height: 1.6;
+        }
+
+        .hero-cta {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.5rem;
+            background: rgba(255,255,255,0.2);
+            backdrop-filter: blur(10px);
+            border: 1px solid rgba(255,255,255,0.3);
+            color: white;
+            padding: 1rem 2rem;
+            border-radius: 50px;
+            text-decoration: none;
+            font-weight: 600;
+            transition: all 0.3s ease;
+            box-shadow: 0 8px 32px rgba(0,0,0,0.2);
+        }
+
+        .hero-cta:hover {
+            background: rgba(255,255,255,0.3);
+            transform: translateY(-2px);
+            box-shadow: 0 12px 40px rgba(0,0,0,0.3);
+        }
+
+        .scroll-indicator {
+            position: absolute;
+            bottom: 2rem;
+            left: 50%;
+            transform: translateX(-50%);
+            color: white;
+            animation: bounce 2s infinite;
+        }
+
+        @keyframes bounce {
+            0%, 20%, 50%, 80%, 100% { transform: translateX(-50%) translateY(0); }
+            40% { transform: translateX(-50%) translateY(-10px); }
+            60% { transform: translateX(-50%) translateY(-5px); }
+        }
+
+        /* Impact Metrics Section */
+        .impact-section {
+            padding: 5rem 0;
+            background: var(--background);
+        }
+
+        .metrics-container {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+            gap: 2rem;
+            margin-top: 3rem;
+        }
+
+        .metric-card {
+            background: var(--card);
+            border: 1px solid rgba(255,255,255,0.1);
+            border-radius: 1rem;
+            padding: 2rem;
+            text-align: center;
+            transition: all 0.3s ease;
+            position: relative;
+            overflow: hidden;
+        }
+
+        .metric-card::before {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            height: 3px;
+            background: var(--gradient-primary);
+        }
+
+        .metric-card:hover {
+            transform: translateY(-5px);
+            box-shadow: 0 20px 40px rgba(0,0,0,0.2);
+        }
+
+        .metric-icon {
+            width: 60px;
+            height: 60px;
+            background: rgba(121, 40, 202, 0.2);
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            margin: 0 auto 1rem;
+            font-size: 1.5rem;
+        }
+
+        .metric-value {
+            font-size: 2.5rem;
+            font-weight: 700;
+            color: var(--primary);
+            margin-bottom: 0.5rem;
+        }
+
+        .metric-description {
+            color: var(--muted-foreground);
+            line-height: 1.5;
+        }
+
+        /* Services Section */
+        .services-section {
+            padding: 5rem 0;
+            background: var(--card);
+        }
+
+        .services-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+            gap: 2rem;
+            margin-top: 3rem;
+        }
+
+        .service-card {
+            background: var(--background);
+            border-radius: 1rem;
+            overflow: hidden;
+            transition: all 0.3s ease;
+            border: 1px solid rgba(255,255,255,0.1);
+        }
+
+        .service-card:hover {
+            transform: translateY(-10px);
+            box-shadow: 0 25px 50px rgba(0,0,0,0.3);
+        }
+
+        .service-image {
+            height: 200px;
+            background: var(--gradient-primary);
+            position: relative;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 3rem;
+            color: white;
+        }
+
+        .service-content {
+            padding: 1.5rem;
+        }
+
+        .service-title {
+            font-size: 1.5rem;
+            font-weight: 600;
+            margin-bottom: 1rem;
+            background: var(--gradient-primary);
+            -webkit-background-clip: text;
+            background-clip: text;
+            -webkit-text-fill-color: transparent;
+        }
+
+        .service-description {
+            color: var(--muted-foreground);
+            margin-bottom: 1.5rem;
+            line-height: 1.6;
+        }
+
+        .services-list {
+            margin-bottom: 1.5rem;
+        }
+
+        .services-list-title {
+            font-weight: 600;
+            margin-bottom: 0.5rem;
+            color: var(--foreground);
+        }
+
+        .service-item {
+            color: var(--muted-foreground);
+            margin-bottom: 0.25rem;
+            font-size: 0.875rem;
+        }
+
+        .service-item::before {
+            content: '•';
+            color: var(--primary-purple);
+            margin-right: 0.5rem;
+        }
+
+        /* Process Section */
+        .process-section {
+            padding: 5rem 0;
+            background: var(--background);
+        }
+
+        .process-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+            gap: 2rem;
+            margin-top: 3rem;
+        }
+
+        .process-card {
+            background: var(--card);
+            border: 1px solid rgba(255,255,255,0.1);
+            border-radius: 1rem;
+            padding: 2rem;
+            text-align: center;
+            transition: all 0.3s ease;
+            cursor: pointer;
+            position: relative;
+            perspective: 1000px;
+        }
+
+        .process-card:hover {
+            transform: rotateY(5deg) translateY(-5px);
+            box-shadow: 0 20px 40px rgba(0,0,0,0.2);
+        }
+
+        .process-number {
+            display: inline-block;
+            width: 40px;
+            height: 40px;
+            background: var(--gradient-primary);
+            border-radius: 50%;
+            color: white;
+            font-weight: 700;
+            line-height: 40px;
+            margin-bottom: 1rem;
+        }
+
+        .process-title {
+            font-size: 1.25rem;
+            font-weight: 600;
+            margin-bottom: 1rem;
+            color: var(--foreground);
+        }
+
+        .process-description {
+            color: var(--muted-foreground);
+            line-height: 1.6;
+        }
+
+        /* Comparison Section */
+        .comparison-section {
+            padding: 5rem 0;
+            background: var(--card);
+        }
+
+        .comparison-container {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 2rem;
+            margin-top: 3rem;
+        }
+
+        .comparison-card {
+            background: var(--background);
+            border: 1px solid rgba(255,255,255,0.1);
+            border-radius: 1rem;
+            padding: 2rem;
+            position: relative;
+        }
+
+        .comparison-card.featured {
+            border: 2px solid var(--primary-purple);
+            background: linear-gradient(135deg, rgba(121, 40, 202, 0.1) 0%, rgba(255, 0, 128, 0.1) 100%);
+        }
+
+        .comparison-card.featured::before {
+            content: '✨ Recommended';
+            position: absolute;
+            top: -12px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: var(--gradient-primary);
+            color: white;
+            padding: 0.25rem 1rem;
+            border-radius: 1rem;
+            font-size: 0.75rem;
+            font-weight: 600;
+        }
+
+        .comparison-title {
+            font-size: 1.5rem;
+            font-weight: 600;
+            margin-bottom: 1rem;
+            color: var(--foreground);
+        }
+
+        .comparison-subtitle {
+            color: var(--muted-foreground);
+            margin-bottom: 1.5rem;
+            line-height: 1.6;
+        }
+
+        .comparison-features {
+            list-style: none;
+            margin-bottom: 2rem;
+        }
+
+        .comparison-features li {
+            padding: 0.5rem 0;
+            border-bottom: 1px solid rgba(255,255,255,0.05);
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+        }
+
+        .comparison-features li:last-child {
+            border-bottom: none;
+        }
+
+        /* Contact Form Section */
+        .contact-section {
+            padding: 5rem 0;
+            background: var(--background);
+        }
+
+        .form-container {
+            max-width: 600px;
+            margin: 3rem auto 0;
+            background: var(--card);
+            border: 1px solid rgba(255,255,255,0.1);
+            border-radius: 1rem;
+            padding: 2rem;
+        }
+
+        .form-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 1rem;
+            margin-bottom: 1rem;
+        }
+
+        .form-group {
+            margin-bottom: 1rem;
+        }
+
+        .form-label {
+            display: block;
+            margin-bottom: 0.5rem;
+            color: var(--foreground);
+            font-weight: 500;
+        }
+
+        .form-input, .form-textarea, .form-select {
+            width: 100%;
+            background: rgba(255, 255, 255, 0.05);
+            border: 1px solid rgba(255,255,255,0.1);
+            border-radius: 0.5rem;
+            padding: 0.75rem 1rem;
+            color: var(--foreground);
+            font-size: 1rem;
+            transition: all 0.3s ease;
+        }
+
+        .form-input:focus, .form-textarea:focus, .form-select:focus {
+            outline: none;
+            border-color: var(--primary-purple);
+            box-shadow: 0 0 0 3px rgba(121, 40, 202, 0.2);
+        }
+
+        .form-textarea {
+            resize: vertical;
+            min-height: 100px;
+        }
+
+        .services-checkboxes {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 0.5rem;
+            margin-top: 0.5rem;
+        }
+
+        .checkbox-item {
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+            padding: 0.5rem;
+            border-radius: 0.5rem;
+            transition: background-color 0.2s ease;
+            cursor: pointer;
+        }
+
+        .checkbox-item:hover {
+            background: rgba(255,255,255,0.05);
+        }
+
+        .checkbox-item input[type="checkbox"] {
+            width: 1rem;
+            height: 1rem;
+            accent-color: var(--primary-purple);
+        }
+
+        .budget-options {
+            display: flex;
+            gap: 1rem;
+            margin-top: 0.5rem;
+        }
+
+        .budget-option {
+            flex: 1;
+            text-align: center;
+        }
+
+        .budget-option input[type="radio"] {
+            display: none;
+        }
+
+        .budget-option label {
+            display: block;
+            padding: 0.75rem;
+            border: 1px solid rgba(255,255,255,0.1);
+            border-radius: 0.5rem;
+            cursor: pointer;
+            transition: all 0.3s ease;
+        }
+
+        .budget-option input[type="radio"]:checked + label {
+            background: var(--gradient-primary);
+            color: white;
+            border-color: transparent;
+        }
+
+        .submit-btn {
+            width: 100%;
+            background: var(--gradient-primary);
+            color: white;
+            border: none;
+            padding: 1rem 2rem;
+            border-radius: 0.5rem;
+            font-size: 1rem;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.3s ease;
+            margin-top: 1rem;
+        }
+
+        .submit-btn:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 10px 25px rgba(121, 40, 202, 0.3);
+        }
+
+        /* Section Headers */
+        .section-header {
+            text-align: center;
+            margin-bottom: 3rem;
+        }
+
+        .section-tag {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.5rem;
+            color: var(--muted-foreground);
+            font-size: 0.875rem;
+            font-weight: 500;
+            margin-bottom: 1rem;
+        }
+
+        .section-tag::before {
+            content: '';
+            width: 8px;
+            height: 8px;
+            background: var(--primary-purple);
+            border-radius: 50%;
+        }
+
+        .section-title {
+            font-size: clamp(2rem, 4vw, 3rem);
+            font-weight: 700;
+            color: var(--foreground);
+            line-height: 1.2;
+            margin-bottom: 1rem;
+        }
+
+        .section-subtitle {
+            font-size: 1.125rem;
+            color: var(--muted-foreground);
+            line-height: 1.6;
+            max-width: 800px;
+            margin: 0 auto;
+        }
+
+        /* Responsive Design */
+        @media (max-width: 768px) {
+            .hero-title {
+                font-size: 2.5rem;
+            }
+            
+            .metrics-container,
+            .services-grid,
+            .process-grid {
+                grid-template-columns: 1fr;
+            }
+            
+            .comparison-container {
+                grid-template-columns: 1fr;
+            }
+            
+            .form-grid {
+                grid-template-columns: 1fr;
+            }
+            
+            .budget-options {
+                flex-direction: column;
+            }
+            
+            .services-checkboxes {
+                grid-template-columns: 1fr;
+            }
+        }
+
+        /* Animations */
+        .fade-in {
+            opacity: 0;
+            transform: translateY(30px);
+            transition: all 0.6s ease;
+        }
+
+        .fade-in.visible {
+            opacity: 1;
+            transform: translateY(0);
+        }
+
+        .slide-in-left {
+            opacity: 0;
+            transform: translateX(-50px);
+            transition: all 0.6s ease;
+        }
+
+        .slide-in-left.visible {
+            opacity: 1;
+            transform: translateX(0);
+        }
+
+        .slide-in-right {
+            opacity: 0;
+            transform: translateX(50px);
+            transition: all 0.6s ease;
+        }
+
+        .slide-in-right.visible {
+            opacity: 1;
+            transform: translateX(0);
+        }
+    </style>
+</head>
+<body>
+    <!-- Hero Section -->
+    <section class="hero-section">
+        <div class="hero-content">
+            <h1 class="hero-title">Supercharge Your Fashion Startup with AI and Design</h1>
+            <p class="hero-subtitle">
+                Tailored Solutions to help fashion startups<br>
+                stand out and grow with cutting-edge AI technology
+            </p>
+            <a href="#contact" class="hero-cta">
+                Get Started
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M5 12h14M12 5l7 7-7 7"/>
+                </svg>
+            </a>
+        </div>
+        <div class="scroll-indicator">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M6 9l6 6 6-6"/>
+            </svg>
+        </div>
+    </section>
+
+    <!-- Impact Metrics Section -->
+    <section class="impact-section">
+        <div class="container">
+            <div class="section-header">
+                <div class="section-tag">Why Fashion Startups Need Colors of Life</div>
+                <h2 class="section-title">The Impact of our AI and Design on Fashion Startup Success</h2>
+            </div>
+            
+            <div class="metrics-container">
+                <div class="metric-card fade-in">
+                    <div class="metric-icon">💰</div>
+                    <div class="metric-value">$127M+</div>
+                    <div class="metric-description">
+                        Funding raised by our<br>
+                        fashion startup clients
+                    </div>
+                </div>
+                
+                <div class="metric-card fade-in">
+                    <div class="metric-icon">📈</div>
+                    <div class="metric-value">3.2x</div>
+                    <div class="metric-description">
+                        Higher valuation achieved with our<br>
+                        AI-powered fashion solutions
+                    </div>
+                </div>
+                
+                <div class="metric-card fade-in">
+                    <div class="metric-icon">👥</div>
+                    <div class="metric-value">89%</div>
+                    <div class="metric-description">
+                        Of investors say design quality<br>
+                        influences their funding decisions
+                    </div>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- Services Section -->
+    <section class="services-section">
+        <div class="container">
+            <div class="section-header">
+                <div class="section-tag">Our Fashion Startup Packages</div>
+                <h2 class="section-title">
+                    Empower your fashion startup with AI-driven design and technology that attract investors and drive growth.
+                </h2>
+            </div>
+            
+            <div class="services-grid">
+                <div class="service-card fade-in">
+                    <div class="service-image">🤖</div>
+                    <div class="service-content">
+                        <h3 class="service-title">AI Fashion Discovery</h3>
+                        <p class="service-description">
+                            We craft intelligent fashion discovery experiences that combine AI recommendations with seamless functionality, helping your fashion startup stand out and succeed.
+                        </p>
+                        <div class="services-list">
+                            <div class="services-list-title">Services:</div>
+                            <div class="service-item">AI-Powered Recommendations</div>
+                            <div class="service-item">Virtual Try-On Integration</div>
+                            <div class="service-item">Smart Search & Filters</div>
+                            <div class="service-item">Mobile-First Design</div>
+                            <div class="service-item">Real-time Fashion Trends</div>
+                            <div class="service-item">Social Shopping Features</div>
+                        </div>
+                        <button class="btn btn-primary">Learn More</button>
+                    </div>
+                </div>
+                
+                <div class="service-card fade-in">
+                    <div class="service-image">🎨</div>
+                    <div class="service-content">
+                        <h3 class="service-title">Fashion Brand Identity</h3>
+                        <p class="service-description">
+                            We craft unique fashion brand identities that reflect your startup's vision, creating a powerful connection with fashion-conscious audiences.
+                        </p>
+                        <div class="services-list">
+                            <div class="services-list-title">Services:</div>
+                            <div class="service-item">Fashion Logo Design</div>
+                            <div class="service-item">Brand Style Guidelines</div>
+                            <div class="service-item">Visual Identity System</div>
+                            <div class="service-item">Fashion Photography Direction</div>
+                            <div class="service-item">Social Media Templates</div>
+                            <div class="service-item">Investor Pitch Decks</div>
+                        </div>
+                        <button class="btn btn-primary">Learn More</button>
+                    </div>
+                </div>
+                
+                <div class="service-card fade-in">
+                    <div class="service-image">📸</div>
+                    <div class="service-content">
+                        <h3 class="service-title">Fashion Content Creation</h3>
+                        <p class="service-description">
+                            In the fast-paced fashion world, we craft content that stops the scroll, sparks style curiosity, and drives purchase decisions.
+                        </p>
+                        <div class="services-list">
+                            <div class="services-list-title">Services:</div>
+                            <div class="service-item">Fashion Photography</div>
+                            <div class="service-item">Style Guide Content</div>
+                            <div class="service-item">Fashion Show Reels</div>
+                            <div class="service-item">Influencer Collaborations</div>
+                            <div class="service-item">Trend Forecast Content</div>
+                            <div class="service-item">AR Fashion Filters</div>
+                        </div>
+                        <button class="btn btn-primary">Learn More</button>
+                    </div>
+                </div>
+                
+                <div class="service-card fade-in">
+                    <div class="service-image">⚡</div>
+                    <div class="service-content">
+                        <h3 class="service-title">Fashion Tech Platform</h3>
+                        <p class="service-description">
+                            From fashion MVP to Series A platform, we build the technical foundation that grows with your fashion startup.
+                        </p>
+                        <div class="services-list">
+                            <div class="services-list-title">Services:</div>
+                            <div class="service-item">React Native Apps</div>
+                            <div class="service-item">AI/ML Integration</div>
+                            <div class="service-item">Fashion APIs</div>
+                            <div class="service-item">E-commerce Platforms</div>
+                            <div class="service-item">Analytics Dashboards</div>
+                            <div class="service-item">Cloud Infrastructure</div>
+                        </div>
+                        <button class="btn btn-primary">Learn More</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- Process Section -->
+    <section class="process-section">
+        <div class="container">
+            <div class="section-header">
+                <div class="section-tag">How it works</div>
+                <h2 class="section-title">Our Simple 4-Step Fashion Startup Process</h2>
+            </div>
+            
+            <div class="process-grid">
+                <div class="process-card fade-in">
+                    <div class="process-number">01</div>
+                    <h3 class="process-title">Vision</h3>
+                    <p class="process-description">
+                        We start by understanding your fashion vision, target audience, and market positioning. Together, we align on how our services can elevate your fashion startup.
+                    </p>
+                </div>
+                
+                <div class="process-card fade-in">
+                    <div class="process-number">02</div>
+                    <h3 class="process-title">Solutions</h3>
+                    <p class="process-description">
+                        We craft cohesive fashion-tech solutions designed to grow with your startup, ensuring every element aligns with your brand and business goals.
+                    </p>
+                </div>
+                
+                <div class="process-card fade-in">
+                    <div class="process-number">03</div>
+                    <h3 class="process-title">Refinement</h3>
+                    <p class="process-description">
+                        We collaborate closely during the review process, incorporating your feedback until your fashion platform looks and feels perfect.
+                    </p>
+                </div>
+                
+                <div class="process-card fade-in">
+                    <div class="process-number">04</div>
+                    <h3 class="process-title">Launch</h3>
+                    <p class="process-description">
+                        With polished deliverables, we equip you with everything needed to launch your fashion startup and scale successfully.
+                    </p>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- Comparison Section -->
+    <section class="comparison-section">
+        <div class="container">
+            <div class="section-header">
+                <div class="section-tag">Comparison</div>
+                <h2 class="section-title">What makes us different from others</h2>
+            </div>
+            
+            <div class="comparison-container">
+                <div class="comparison-card slide-in-left">
+                    <h3 class="comparison-title">Other Fashion Agencies</h3>
+                    <p class="comparison-subtitle">
+                        Other agencies often provide generic solutions with higher costs and limited fashion expertise.
+                    </p>
+                    <ul class="comparison-features">
+                        <li>❌ Generic, one-size-fits-all solutions</li>
+                        <li>❌ Limited fashion industry knowledge</li>
+                        <li>❌ No AI/ML integration capabilities</li>
+                        <li>❌ High costs with hidden fees</li>
+                        <li>❌ Slow response times</li>
+                    </ul>
+                </div>
+                
+                <div class="comparison-card featured slide-in-right">
+                    <h3 class="comparison-title">Colors of Life</h3>
+                    <p class="comparison-subtitle">
+                        We strike the perfect balance between fashion expertise, AI technology, and transparent pricing.
+                    </p>
+                    <ul class="comparison-features">
+                        <li>✅ Fashion-focused, customized solutions</li>
+                        <li>✅ Deep AI/ML fashion technology expertise</li>
+                        <li>✅ Industry-specific knowledge and experience</li>
+                        <li>✅ Transparent, fair pricing model</li>
+                        <li>✅ Dedicated fashion technology team</li>
+                    </ul>
+                    <button class="btn btn-primary">Let's Talk 💬</button>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- Contact Form Section -->
+    <section id="contact" class="contact-section">
+        <div class="container">
+            <div class="section-header">
+                <div class="section-tag">Ready to start your fashion journey?</div>
+                <h2 class="section-title">Contact us</h2>
+                <p class="section-subtitle">Let's make an impact in fashion together</p>
+            </div>
+            
+            <div class="form-container fade-in">
+                <form id="contactForm">
+                    <div class="form-grid">
+                        <div class="form-group">
+                            <label class="form-label" for="name">Name *</label>
+                            <input type="text" id="name" name="name" class="form-input" required>
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label" for="company">Company</label>
+                            <input type="text" id="company" name="company" class="form-input">
+                        </div>
+                    </div>
+                    
+                    <div class="form-grid">
+                        <div class="form-group">
+                            <label class="form-label" for="email">Email *</label>
+                            <input type="email" id="email" name="email" class="form-input" required>
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label" for="phone">Phone</label>
+                            <input type="tel" id="phone" name="phone" class="form-input">
+                        </div>
+                    </div>
+                    
+                    <div class="form-group">
+                        <label class="form-label">I'm interested in...</label>
+                        <div class="services-checkboxes">
+                            <div class="checkbox-item">
+                                <input type="checkbox" id="ai-discovery" name="services" value="AI Fashion Discovery">
+                                <label for="ai-discovery">AI Fashion Discovery</label>
+                            </div>
+                            <div class="checkbox-item">
+                                <input type="checkbox" id="virtual-tryon" name="services" value="Virtual Try-On">
+                                <label for="virtual-tryon">Virtual Try-On</label>
+                            </div>
+                            <div class="checkbox-item">
+                                <input type="checkbox" id="fashion-branding" name="services" value="Fashion Branding">
+                                <label for="fashion-branding">Fashion Branding</label>
+                            </div>
+                            <div class="checkbox-item">
+                                <input type="checkbox" id="mobile-app" name="services" value="Mobile App Development">
+                                <label for="mobile-app">Mobile App Development</label>
+                            </div>
+                            <div class="checkbox-item">
+                                <input type="checkbox" id="fashion-photography" name="services" value="Fashion Photography">
+                                <label for="fashion-photography">Fashion Photography</label>
+                            </div>
+                            <div class="checkbox-item">
+                                <input type="checkbox" id="social-commerce" name="services" value="Social Commerce">
+                                <label for="social-commerce">Social Commerce</label>
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <div class="form-group">
+                        <label class="form-label">Project Budget (USD)</label>
+                        <div class="budget-options">
+                            <div class="budget-option">
+                                <input type="radio" id="budget-low" name="budget" value="< $10k">
+                                <label for="budget-low">< $10k</label>
+                            </div>
+                            <div class="budget-option">
+                                <input type="radio" id="budget-mid" name="budget" value="$10k - $50k">
+                                <label for="budget-mid">$10k - $50k</label>
+                            </div>
+                            <div class="budget-option">
+                                <input type="radio" id="budget-high" name="budget" value="> $50k">
+                                <label for="budget-high">> $50k</label>
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <div class="form-group">
+                        <label class="form-label" for="project">Tell us about your fashion startup vision...</label>
+                        <textarea id="project" name="project" class="form-textarea" rows="4"></textarea>
+                    </div>
+                    
+                    <button type="submit" class="submit-btn">
+                        Start Your Fashion Journey 🚀
+                    </button>
+                </form>
+            </div>
+        </div>
+    </section>
+
+    <script>
+        // Intersection Observer for animations
+        const observerOptions = {
+            threshold: 0.1,
+            rootMargin: '0px 0px -50px 0px'
+        };
+
+        const observer = new IntersectionObserver((entries) => {
+            entries.forEach(entry => {
+                if (entry.isIntersecting) {
+                    entry.target.classList.add('visible');
+                }
+            });
+        }, observerOptions);
+
+        // Observe all animated elements
+        document.querySelectorAll('.fade-in, .slide-in-left, .slide-in-right').forEach(el => {
+            observer.observe(el);
+        });
+
+        // Smooth scrolling for anchor links
+        document.querySelectorAll('a[href^="#"]').forEach(anchor => {
+            anchor.addEventListener('click', function (e) {
+                e.preventDefault();
+                const target = document.querySelector(this.getAttribute('href'));
+                if (target) {
+                    target.scrollIntoView({
+                        behavior: 'smooth',
+                        block: 'start'
+                    });
+                }
+            });
+        });
+
+        // Form submission
+        document.getElementById('contactForm').addEventListener('submit', function(e) {
+            e.preventDefault();
+            
+            // Get form data
+            const formData = new FormData(this);
+            const data = {
+                name: formData.get('name'),
+                company: formData.get('company'),
+                email: formData.get('email'),
+                phone: formData.get('phone'),
+                services: formData.getAll('services'),
+                budget: formData.get('budget'),
+                project: formData.get('project')
+            };
+            
+            // Simulate form submission
+            const submitBtn = this.querySelector('.submit-btn');
+            const originalText = submitBtn.textContent;
+            
+            submitBtn.textContent = 'Sending...';
+            submitBtn.disabled = true;
+            
+            setTimeout(() => {
+                alert('Thank you for your interest! We\'ll contact you soon to discuss your fashion startup vision.');
+                this.reset();
+                submitBtn.textContent = originalText;
+                submitBtn.disabled = false;
+            }, 2000);
+        });
+
+        // Parallax effect for hero section
+        window.addEventListener('scroll', () => {
+            const scrolled = window.pageYOffset;
+            const parallax = document.querySelector('.hero-section');
+            const speed = scrolled * 0.5;
+            
+            if (parallax) {
+                parallax.style.transform = `translateY(${speed}px)`;
+            }
+        });
+
+        // Counter animation for metrics
+        function animateCounter(element, target, duration = 2000) {
+            const start = 0;
+            const increment = target / (duration / 16);
+            let current = start;
+            
+            const timer = setInterval(() => {
+                current += increment;
+                if (current >= target) {
+                    current = target;
+                    clearInterval(timer);
+                }
+                
+                if (target >= 1000000000) {
+                    element.textContent = (current / 1000000000).toFixed(1) + 'B+';
+                } else if (target >= 1000000) {
+                    element.textContent = (current / 1000000).toFixed(0) + 'M+';
+                } else {
+                    element.textContent = current.toFixed(1) + 'x';
+                }
+            }, 16);
+        }
+
+        // Trigger counter animation when metrics section is visible
+        const metricsObserver = new IntersectionObserver((entries) => {
+            entries.forEach(entry => {
+                if (entry.isIntersecting) {
+                    const metrics = [
+                        { element: document.querySelector('.metric-value'), value: 127000000 },
+                        { element: document.querySelectorAll('.metric-value')[1], value: 3.2 },
+                        { element: document.querySelectorAll('.metric-value')[2], value: 89 }
+                    ];
+                    
+                    metrics.forEach((metric, index) => {
+                        setTimeout(() => {
+                            if (index === 0) {
+                                animateCounter(metric.element, metric.value);
+                            } else if (index === 1) {
+                                animateCounter(metric.element, metric.value);
+                            } else {
+                                const timer = setInterval(() => {
+                                    const current = parseFloat(metric.element.textContent) || 0;
+                                    if (current >= 89) {
+                                        metric.element.textContent = '89%';
+                                        clearInterval(timer);
+                                    } else {
+                                        metric.element.textContent = Math.floor(current + 2) + '%';
+                                    }
+                                }, 50);
+                            }
+                        }, index * 200);
+                    });
+                    
+                    metricsObserver.unobserve(entry.target);
+                }
+            });
+        }, { threshold: 0.5 });
+
+        metricsObserver.observe(document.querySelector('.metrics-container'));
+    </script>
+</body>
+</html>

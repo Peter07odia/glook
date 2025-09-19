@@ -1,6 +1,6 @@
 import React, { ReactNode } from 'react';
 import { StyleSheet } from 'react-native';
-import { PanGestureHandler } from 'react-native-gesture-handler';
+import { GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   useAnimatedStyle,
 } from 'react-native-reanimated';
@@ -43,11 +43,11 @@ export default function SwipeBackHandler({
   }
 
   return (
-    <PanGestureHandler onGestureEvent={gestureHandler}>
+    <GestureDetector gesture={gestureHandler}>
       <Animated.View style={[styles.container, animatedStyle]}>
         {children}
       </Animated.View>
-    </PanGestureHandler>
+    </GestureDetector>
   );
 }
 

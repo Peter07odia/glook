@@ -13,6 +13,7 @@ import AuthScreen from './src/components/auth/AuthScreen';
 import { TryOnProvider } from './src/contexts/TryOnContext';
 import { AuthProvider } from './src/contexts/AuthContext';
 import ProtectedRoute from './src/components/auth/ProtectedRoute';
+import ErrorBoundary from './src/components/shared/ErrorBoundary';
 
 type AppState = 'splash' | 'onboarding' | 'auth' | 'main';
 
@@ -21,24 +22,58 @@ export default function App() {
 
 
   const handleSplashFinish = async () => {
+    console.log('🚀 App: handleSplashFinish called');
+    
     try {
       // Check if user has completed onboarding and is authenticated
-      const hasCompletedOnboarding = await AsyncStorage.getItem('hasCompletedOnboarding');
-      const isAuthenticated = await AsyncStorage.getItem('isAuthenticated');
+      console.log('📱 App: Checking AsyncStorage for app state...');
       
-      if (hasCompletedOnboarding === 'true' && isAuthenticated === 'true') {
-        // User has completed onboarding and is authenticated, go to main app
+      // Add timeout to AsyncStorage operations for production builds
+      const getItemWithTimeout = async (key: string, timeout = 2000) => {
+        const timeoutPromise = new Promise((_, reject) =>
+          setTimeout(() => reject(new Error(`AsyncStorage timeout for ${key}`)), timeout)
+        );
+        return Promise.race([AsyncStorage.getItem(key), timeoutPromise]);
+      };
+
+      // Check environment variables are available
+      const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL;
+      if (!supabaseUrl) {
+        console.warn('⚠️ App: Supabase URL not found in environment - this may cause issues');
+      }
+      
+      // Get app state with shorter timeout and parallel execution
+      const [hasCompletedOnboarding, isAuthenticated] = await Promise.allSettled([
+        getItemWithTimeout('hasCompletedOnboarding'),
+        getItemWithTimeout('isAuthenticated')
+      ]);
+
+      const onboardingComplete = hasCompletedOnboarding.status === 'fulfilled' && 
+                                 hasCompletedOnboarding.value === 'true';
+      const userAuthenticated = isAuthenticated.status === 'fulfilled' && 
+                               isAuthenticated.value === 'true';
+      
+      console.log('📊 App: Storage state -', {
+        hasCompletedOnboarding: onboardingComplete,
+        isAuthenticated: userAuthenticated,
+        onboardingStatus: hasCompletedOnboarding.status,
+        authStatus: isAuthenticated.status
+      });
+      
+      if (onboardingComplete && userAuthenticated) {
+        console.log('✅ App: User onboarded and authenticated -> main app');
         setAppState('main');
-      } else if (hasCompletedOnboarding === 'true') {
-        // User completed onboarding but not authenticated, show auth
+      } else if (onboardingComplete) {
+        console.log('✅ App: User onboarded but not authenticated -> auth');
         setAppState('auth');
       } else {
-        // User hasn't completed onboarding, show onboarding flow
+        console.log('✅ App: User not onboarded -> onboarding');
         setAppState('onboarding');
       }
     } catch (error) {
-      console.error('Error checking app state:', error);
-      // Default to onboarding if we can't check
+      console.error('❌ App: Error checking app state:', error);
+      // Default to onboarding if we can't check - CRITICAL for production
+      console.log('🔄 App: Defaulting to onboarding due to error');
       setAppState('onboarding');
     }
   };
@@ -53,34 +88,24 @@ export default function App() {
 
 
 
-  if (appState === 'splash') {
-    return (
-      <SafeAreaProvider>
-        <CustomSplashScreen onFinish={handleSplashFinish} />
-      </SafeAreaProvider>
-    );
-  }
+  const renderAppContent = () => {
+    if (appState === 'splash') {
+      return <CustomSplashScreen onFinish={handleSplashFinish} />;
+    }
 
-  if (appState === 'onboarding') {
-    return (
-      <SafeAreaProvider>
-        <OnboardingFlow onComplete={handleOnboardingComplete} />
-      </SafeAreaProvider>
-    );
-  }
+    if (appState === 'onboarding') {
+      return <OnboardingFlow onComplete={handleOnboardingComplete} />;
+    }
 
-  if (appState === 'auth') {
-    return (
-      <SafeAreaProvider>
+    if (appState === 'auth') {
+      return (
         <AuthProvider>
           <AuthScreen onSkip={handleAuthComplete} />
         </AuthProvider>
-      </SafeAreaProvider>
-    );
-  }
+      );
+    }
 
-  return (
-    <SafeAreaProvider>
+    return (
       <AuthProvider>
         <ProtectedRoute>
           <TryOnProvider>
@@ -91,8 +116,22 @@ export default function App() {
           </TryOnProvider>
         </ProtectedRoute>
       </AuthProvider>
+    );
+  };
+
+  return (
+    <SafeAreaProvider>
+      <ErrorBoundary
+        onError={(error, errorInfo) => {
+          console.error('🚨 Global Error Boundary caught error:', error, errorInfo);
+        }}
+        onRetry={() => {
+          // Reset to splash to restart app flow
+          setAppState('splash');
+        }}
+      >
+        {renderAppContent()}
+      </ErrorBoundary>
     </SafeAreaProvider>
   );
 }
-
- 

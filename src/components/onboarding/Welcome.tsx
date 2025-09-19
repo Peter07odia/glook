@@ -16,10 +16,11 @@ const { width, height } = Dimensions.get('window');
 interface WelcomeProps {
   gender: string;
   selectedStyles: string[];
+  selectedBrands?: string[];
   onComplete: () => void;
 }
 
-export default function Welcome({ gender, selectedStyles, onComplete }: WelcomeProps) {
+export default function Welcome({ gender, selectedStyles, selectedBrands = [], onComplete }: WelcomeProps) {
   const [fadeAnim] = useState(new Animated.Value(0));
   const [slideAnim] = useState(new Animated.Value(50));
 
@@ -75,7 +76,7 @@ export default function Welcome({ gender, selectedStyles, onComplete }: WelcomeP
           <View style={styles.progressBar}>
             <View style={[styles.progressFill, { width: '100%' }]} />
           </View>
-          <Text style={styles.progressText}>Setup Complete!</Text>
+          <Text style={styles.progressText}>Step 4 of 4 - Complete!</Text>
         </View>
       </Animated.View>
     </SafeAreaView>

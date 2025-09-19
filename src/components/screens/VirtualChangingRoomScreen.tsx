@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import {
   View,
   Text,
@@ -50,15 +50,21 @@ import { useFocusEffect } from '@react-navigation/native';
 import { fashionItemService } from '../../services/fashionItemService';
 import { wardrobeService } from '../../services/wardrobeService';
 import { searchItemToWardrobeService } from '../../services/searchItemToWardrobeService';
+import { defaultModelService } from '../../services/defaultModelService';
 import { useAuth } from '../../contexts/AuthContext';
 
 import { Button } from '../ui/Button';
 import { Heading, AppText } from '../ui/Typography';
+import { AddItemCard } from '../ui/AddItemCard';
 import { colors } from '../../constants/colors';
 import { useTryOnContext } from '../../contexts/TryOnContext';
 import { supabaseEdgeFunctionService } from '../../lib/services/supabaseEdgeFunctionService';
 import { supabase } from '../../lib/supabase';
+import { virtualTryOnService } from '../../services/virtualTryOnService';
+import { BackgroundTryOnService } from '../../services/backgroundTryOnService';
 import { PhotoUploadScreen } from '../tryOn/PhotoUploadScreen';
+import LottieLoader from '../common/LottieLoader';
+import TryOnResultModal from '../ui/TryOnResultModal';
 // Removed DEFAULT_MODELS import to fix errors
 
 const { width, height } = Dimensions.get('window');
@@ -82,6 +88,7 @@ const sampleAvatar = {
 const initialOutfitState = {
   tops: null,
   bottoms: null,
+  dresses: null,
   outerwear: null,
   shoes: null,
   accessories: []
@@ -158,7 +165,21 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
   const insets = useSafeAreaInsets();
   
   // Try-on context
-  const { setHasClothesForTryOn, setSelectedClothesCount } = useTryOnContext();
+  const {
+    setSelectedClothesCount,
+    isProcessing: contextIsProcessing,
+    setIsProcessing: setContextIsProcessing,
+    showProfileBadge,
+    profileBadgeCount,
+    setShowProfileBadge,
+    setProfileBadgeCount,
+    addPendingResult,
+    getAndClearPendingResults,
+    startBackgroundProcessing,
+    completeBackgroundJob,
+    failBackgroundJob,
+    clearBackgroundJob
+  } = useTryOnContext();
   const { user: authUser, isAuthenticated } = useAuth();
   
   // State management
@@ -172,6 +193,12 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
     selectedType: 'default' // 'default' for model options, 'user' for user avatars
   });
   const [defaultModelId, setDefaultModelId] = useState('default-average'); // Store user's preferred default model
+
+  // Operation cancellation refs to prevent race conditions
+  const initialTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const pollTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const isOperationCancelledRef = useRef(false);
+  const processedResultsRef = useRef<Set<string>>(new Set());
   const [defaultAvatarType, setDefaultAvatarType] = useState<'default' | 'user'>('default'); // Track whether default is a model or user avatar
   const [hoveredItem, setHoveredItem] = useState<string | null>(null);
   const [showAvatarPrompt, setShowAvatarPrompt] = useState(false);
@@ -240,7 +267,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
         title: item.name,
         name: item.name,
         image: item.image_url,
-        price: item.price ? `$${item.price.toFixed(2)}` : 'Price N/A',
+        price: item.price ? `$${item.price.toFixed(2)}` : '$0.00', // Ensure price format
         brand: item.brand || 'Unknown Brand',
         category: inferCategoryFromName(item.name) // Add category for try-on compatibility
       }));
@@ -261,6 +288,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
   useFocusEffect(
     React.useCallback(() => {
       loadWardrobeItems();
+      // Note: No longer need to check pending results since we display immediately
     }, [])
   );
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
@@ -283,14 +311,24 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
   ];
 
   // Filter items by category using intelligent inference
-  const filteredItems = selectedCategory === 'all' 
-    ? wardrobeItems 
+  const filteredItems = selectedCategory === 'all'
+    ? wardrobeItems
     : wardrobeItems.filter(item => {
         // Use category inference to properly categorize items
         const itemName = item.title || item.name || '';
         const inferredCategory = inferCategoryFromName(itemName);
-        return inferredCategory === selectedCategory || item.category === selectedCategory;
+        // Handle legacy 'tops' -> 'top' and 'dresses' -> 'dress' mapping
+        const normalizedCategory = selectedCategory === 'top' ? 'top' :
+                                   selectedCategory === 'dress' ? 'dress' : selectedCategory;
+        const normalizedInferred = inferredCategory === 'tops' ? 'top' :
+                                   inferredCategory === 'dresses' ? 'dress' : inferredCategory;
+        return normalizedInferred === normalizedCategory || item.category === selectedCategory;
       });
+
+  // Handler for when a new item is added from photo library
+  const handleItemAdded = async () => {
+    await loadWardrobeItems(); // Refresh wardrobe items
+  };
 
   // Calculate total outfit price
   const totalOutfitPrice = Object.values(currentOutfit)
@@ -298,20 +336,71 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
     .filter(Boolean)
     .reduce((total: number, item: any) => total + (item?.price || 0), 0);
 
-  // Check if any clothing items are selected for try-on
-  const hasClothesForTryOn = Object.values(currentOutfit).some(item => 
-    Array.isArray(item) ? item.length > 0 : item !== null
-  );
+  // Helper function to count selected items consistently
+  const countSelectedItems = (outfit: any) => {
+    return Object.values(outfit).reduce((count, item) => {
+      if (Array.isArray(item)) {
+        return count + item.length;
+      }
+      return count + (item !== null ? 1 : 0);
+    }, 0);
+  };
 
-  // Update try-on context when outfit changes
-  useEffect(() => {
-    const clothesCount = Object.values(currentOutfit).filter(item => 
+  // Calculate total selected items (max 3 for new workflow) - MUST be before useEffects!
+  const totalSelectedItems = useMemo(() => countSelectedItems(currentOutfit), [currentOutfit]);
+
+  // Check if any clothing items are selected for try-on
+  const hasClothesForTryOn = useMemo(() =>
+    Object.values(currentOutfit).some(item =>
       Array.isArray(item) ? item.length > 0 : item !== null
-    ).length;
-    
-    setHasClothesForTryOn(hasClothesForTryOn);
-    setSelectedClothesCount(clothesCount);
-  }, [currentOutfit, hasClothesForTryOn, setHasClothesForTryOn, setSelectedClothesCount]);
+    ), [currentOutfit]
+  );
+  
+  // Debug logging for button activation
+  useEffect(() => {
+    console.log('🔴 Try-on button state:', {
+      hasClothesForTryOn,
+      totalSelectedItems,
+      isProcessingTryOn,
+      isRightSidebarCollapsed,
+      isLeftSidebarCollapsed,
+      tryOnResults: !!tryOnResults,
+      buttonShouldShow: hasClothesForTryOn && !isProcessingTryOn,
+      modalVisible: !!tryOnResults
+    });
+  }, [hasClothesForTryOn, totalSelectedItems, isProcessingTryOn, isRightSidebarCollapsed, isLeftSidebarCollapsed, tryOnResults]);
+
+  // Track previous count to prevent unnecessary updates
+  const prevCountRef = useRef(0);
+
+  // Update try-on context when outfit changes - PREVENT INFINITE LOOPS
+  useEffect(() => {
+    const newCount = Math.min(totalSelectedItems, 3);
+
+    console.log('🔄 Outfit changed, updating try-on context:', {
+      hasClothesForTryOn,
+      totalSelectedItems,
+      newCount,
+      previousCount: prevCountRef.current,
+      currentOutfitDetailed: Object.entries(currentOutfit).map(([category, item]) => ({
+        category,
+        hasItem: Array.isArray(item) ? item.length > 0 : item !== null,
+        count: Array.isArray(item) ? item.length : (item !== null ? 1 : 0),
+        itemNames: Array.isArray(item) ? item.map(i => i.name) : (item?.name || 'null')
+      })),
+      calculatedCount: countSelectedItems(currentOutfit)
+    });
+
+    // CRITICAL: Only update if the count actually changed to prevent infinite loops
+    if (prevCountRef.current !== newCount) {
+      console.log('📊 Updating clothes count:', prevCountRef.current, '→', newCount);
+      prevCountRef.current = newCount;
+      setSelectedClothesCount(newCount);
+    }
+  }, [totalSelectedItems]); // FIXED: Depend on totalSelectedItems, not currentOutfit
+
+  // Note: Removed hasClothesForTryOn sync with context to prevent infinite loops
+  // Each component calculates its own hasClothesForTryOn value as needed
 
   // Load user avatars on component mount
   useEffect(() => {
@@ -332,7 +421,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
     }
   };
 
-  // Handle item try-on
+  // Handle item try-on with support for single item only
   const handleTryOnItem = (item: any) => {
     console.log('🎯 Demo item selected for try-on:', {
       id: item.id,
@@ -341,29 +430,81 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
       brand: item.brand,
       price: item.price
     });
-    
-    setCurrentOutfit(prev => ({
-      ...prev,
-      [item.category]: item.category === 'accessories' 
-        ? [...(prev.accessories || []), item]
-        : item
-    }));
+
+    // Normalize category names for outfit storage (keep legacy structure for UI)
+    const outfitCategory = item.category === 'top' ? 'tops' :
+                           item.category === 'dress' ? 'dresses' : item.category;
+
+    // For single item mode, always clear all other items first
+    const currentCount = countSelectedItems(currentOutfit);
+    const existingItemInCategory = currentOutfit[outfitCategory];
+    const hasExistingItem = Array.isArray(existingItemInCategory) ?
+      existingItemInCategory.length > 0 : existingItemInCategory !== null;
+
+    console.log('📊 Single item selection:', {
+      category: outfitCategory,
+      currentCount,
+      hasExistingItem,
+      willReplace: hasExistingItem,
+      currentOutfit: currentOutfit
+    });
+
+    // Check if selecting a new item when one already exists (not in same category)
+    if (currentCount > 0 && !hasExistingItem) {
+      Alert.alert(
+        'Replace Current Item?',
+        'You can only try on 1 item at a time. This will replace your currently selected item.',
+        [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: 'Replace',
+            onPress: () => {
+              // Clear all items and set the new one
+              setCurrentOutfit({
+                ...initialOutfitState,
+                [outfitCategory]: item
+              });
+              setShowOutfitFloatingCard(true);
+              console.log(`✅ Item replaced. New selection:`, outfitCategory);
+              console.log('📊 Total items selected: 1 / 1 (after replacement)');
+            }
+          }
+        ]
+      );
+      return;
+    }
+
+    // If no items selected or replacing item in same category, proceed directly
+    if (hasExistingItem) {
+      // Replacing item in same category
+      setCurrentOutfit(prev => ({
+        ...prev,
+        [outfitCategory]: item
+      }));
+    } else {
+      // No items selected, clear all and set new item
+      setCurrentOutfit({
+        ...initialOutfitState,
+        [outfitCategory]: item
+      });
+    }
+
     setShowOutfitFloatingCard(true);
-    
-    console.log('✅ Item added to current outfit in category:', item.category);
+    console.log(`✅ Item ${hasExistingItem ? 'replaced' : 'selected'} in category:`, outfitCategory);
+    console.log('📊 Total items selected: 1 / 1 (after selection)');
   };
 
   // Handle remove item from outfit
   const handleRemoveItem = (category: string) => {
     setCurrentOutfit(prev => ({
       ...prev,
-      [category]: category === 'accessories' ? [] : null
+      [category]: null // Always set to null when removing (consistent with initial state)
     }));
     
     // Hide floating card if no items left
     const remainingItems = Object.values({
       ...currentOutfit,
-      [category]: category === 'accessories' ? [] : null
+      [category]: null // Always set to null when removing
     }).filter(item => Array.isArray(item) ? item.length > 0 : item !== null);
     if (remainingItems.length === 0) {
       setShowOutfitFloatingCard(false);
@@ -372,24 +513,140 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
 
   // Add virtual try-on processing state with enhanced progress tracking
   const [isProcessingTryOn, setIsProcessingTryOn] = useState(false);
+  const [showTryOnLoadingModal, setShowTryOnLoadingModal] = useState(false);
+  const [isLoadingModalMinimized, setIsLoadingModalMinimized] = useState(false);
   const [tryOnResults, setTryOnResults] = useState<any>(null);
   const [tryOnStep, setTryOnStep] = useState<'idle' | 'validating_avatar' | 'processing_image' | 'generating_video' | 'finalizing' | 'complete'>('idle');
-  const [tryOnProgress, setTryOnProgress] = useState(0);
-  const [tryOnCurrentStep, setTryOnCurrentStep] = useState('');
 
-  // Handle virtual try-on process
+  // Add missing ref for try-on polling state
+  const initialCheckCompleteRef = useRef(false);
+
+  // Add result display validation
+  useEffect(() => {
+    if (tryOnResults) {
+      console.log('🎯 RESULT VALIDATION - TryOnResults state updated:', {
+        id: tryOnResults.id,
+        hasImageUrl: !!tryOnResults.result_image_url,
+        imageUrl: tryOnResults.result_image_url?.substring(0, 50) + '...',
+        hasVideoUrl: !!tryOnResults.result_video_url,
+        modalShouldShow: !!tryOnResults,
+        timestamp: new Date().toISOString()
+      });
+    } else {
+      console.log('🚨 RESULT DEBUG - TryOnResults is NULL/UNDEFINED at:', new Date().toISOString());
+    }
+  }, [tryOnResults]);
+  const [tryOnCurrentStep, setTryOnCurrentStep] = useState('');
+  
+  // Handle closing the loading modal and activating profile badge
+  const handleCloseLoadingModal = () => {
+    // Don't allow closing the modal while processing - user must wait
+    console.log('🚫 Cannot close loading modal while try-on is processing');
+    return;
+
+    // Old logic removed - modal stays until completion
+    // setShowTryOnLoadingModal(false);
+    setProfileBadgeCount(1);
+    setShowProfileBadge(true);
+
+    // Auto-hide badge after 2 seconds
+    setTimeout(() => {
+      setShowProfileBadge(false);
+    }, 2000);
+  };
+
+  // Handle try-on result display
+  const handleTryOnResult = (tryOnResult: any) => {
+    console.log('🎯 Handling try-on result:', tryOnResult);
+
+    // Clear all timeouts to prevent timeout alert after successful results
+    if (initialTimeoutRef.current) {
+      clearTimeout(initialTimeoutRef.current);
+      initialTimeoutRef.current = null;
+      console.log('🧹 Cleared initial timeout after successful result');
+    }
+    if (pollTimeoutRef.current) {
+      clearTimeout(pollTimeoutRef.current);
+      pollTimeoutRef.current = null;
+      console.log('🧹 Cleared poll timeout after successful result');
+    }
+
+    // Update state with results
+    setTryOnResults(tryOnResult);
+    setTryOnStep('complete');
+    setIsProcessingTryOn(false);
+    setContextIsProcessing(false);
+    setShowTryOnLoadingModal(false);
+    setIsLoadingModalMinimized(false);
+
+    // Add to context for profile badge
+    if (tryOnResult && addPendingResult) {
+      addPendingResult(tryOnResult);
+    }
+
+    console.log('✅ Try-on result handling completed with timeout cleanup');
+  };
+
+  // Helper function to categorize errors
+  const categorizeError = (error: any): string => {
+    if (!error) return 'unknown';
+
+    const errorStr = error.toString().toLowerCase();
+    const message = error?.message?.toLowerCase() || '';
+
+    if (errorStr.includes('network') || errorStr.includes('fetch') || message.includes('network')) {
+      return 'network';
+    }
+    if (errorStr.includes('timeout') || message.includes('timeout')) {
+      return 'timeout';
+    }
+    if (errorStr.includes('avatar') || message.includes('avatar')) {
+      return 'avatar';
+    }
+    if (errorStr.includes('auth') || message.includes('unauthorized')) {
+      return 'auth';
+    }
+    if (errorStr.includes('validation') || message.includes('invalid')) {
+      return 'validation';
+    }
+    if (errorStr.includes('storage') || errorStr.includes('upload')) {
+      return 'storage';
+    }
+
+    return 'processing';
+  };
+
+  // Helper function to get user-friendly error messages
+  const getUserFriendlyErrorMessage = (errorType: string, error: any): string => {
+    const baseMessages = {
+      network: 'Network connection error. Please check your internet and try again.',
+      timeout: 'The request timed out. Please try again with a stable connection.',
+      avatar: 'Avatar processing error. Please ensure you have created an avatar first.',
+      auth: 'Authentication error. Please sign in again.',
+      validation: 'Invalid input data. Please check your selections and try again.',
+      storage: 'Image upload error. Please try selecting different items.',
+      processing: 'AI processing error. Our servers may be busy, please try again.',
+      unknown: 'An unexpected error occurred. Please try again.'
+    };
+
+    return baseMessages[errorType] || baseMessages.unknown;
+  };
+
+  // Handle virtual try-on process with background processing
   const handleVirtualTryOn = async () => {
     if (!hasClothesForTryOn) return;
-    
-    setIsProcessingTryOn(true);
+
+    console.log('🚀 Starting background virtual try-on process');
+
+    // Show brief confirmation modal
+    setShowTryOnLoadingModal(true);
     setTryOnStep('validating_avatar');
-    setTryOnProgress(0);
     setTryOnCurrentStep('Starting try-on process...');
     
-         try {
-       // Get current user ID and avatar ID
-       const { data: { session } } = await supabase.auth.getSession();
-       const userId = session?.user?.id || 'anonymous-user';
+    try {
+      // Get current user ID and avatar ID
+      const { data: { session } } = await supabase.auth.getSession();
+      const userId = session?.user?.id || 'anonymous-user';
        
        // Get currently selected avatar ID - properly handle default models
        let avatarId: string;
@@ -398,7 +655,6 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
        } else {
          // For default models, we need to get the proper database UUID
          console.log('🎯 Getting default model UUID for:', avatarSettings.selectedId);
-         const { defaultModelService } = await import('../../services/defaultModelService');
          const defaultModelAvatar = await defaultModelService.getDefaultModelById(userId, avatarSettings.selectedId);
          
          if (!defaultModelAvatar) {
@@ -409,51 +665,172 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
          console.log('✅ Got default model UUID:', avatarId);
        }
        
-       // Get selected clothing items
-       const selectedItems = Object.entries(currentOutfit)
-         .filter(([category, item]) => item !== null)
-         .map(([category, item]) => ({ 
-           category, 
-           imageUrl: item.image,
-           image: item.image, // Include both for compatibility
-           name: item.name,
-           itemId: item.id,
-           price: item.price,
-           brand: item.brand
-         }));
-
-       console.log('Starting virtual try-on with outfit:', selectedItems);
+       // Get selected clothing item (single item only)
+       const selectedItems = [];
        
-               // Start virtual try-on with Supabase Edge Function
-        const result = await supabaseEdgeFunctionService.performVirtualTryOn({
-          avatarId,
-          clothingItems: selectedItems,
-          userId,
-          // Add missing fields that N8N workflow expects
-          clothingItemData: {
-            processingSettings: {
-              qualityLevel: 'high',
-              outputFormat: 'both'
-            }
-          },
-          tryonSettings: {
-            qualityLevel: 'high',
-            outputFormat: 'both',
-            autoCreateAvatar: false
-          }
-        });
+       Object.entries(currentOutfit).forEach(([category, item]) => {
+         if (item !== null) {
+           // Add single item (no accessories array support in single-item mode)
+           selectedItems.push({
+             category,
+             imageUrl: item.image,
+             name: item.name || item.title,
+             itemId: item.id,
+             price: item.price,
+             brand: item.brand || 'Unknown Brand'
+           });
+         }
+       });
+       
+       console.log('🎬 Selected item for try-on (single item):', selectedItems.length, selectedItems);
+       
+        // Get avatar URL from selected avatar
+        let avatarUrl = '';
+        if (avatarSettings.selectedType === 'user') {
+          const selectedAvatar = userAvatars.find(avatar => avatar.id === avatarSettings.selectedId);
+          avatarUrl = selectedAvatar?.avatar_url || selectedAvatar?.original_image_url || '';
+        } else {
+          // For default models, we'll let the backend handle the URL
+          avatarUrl = '';
+        }
 
-        // Poll for completion with enhanced progress tracking
+      // Start virtual try-on with updated payload structure
+      const result = await supabaseEdgeFunctionService.performVirtualTryOn({
+        userId,
+        avatarId,
+        avatarUrl,
+        clothingItems: selectedItems,
+        clothingItemData: {
+          items: selectedItems,
+          totalItems: selectedItems.length,
+          categories: Array.from(new Set(selectedItems.map(item => item.category))),
+          processingSettings: {
+            qualityLevel: 'high',
+            outputFormat: 'image',
+            generateVideo: false,
+            videoLength: 5,
+            aspectRatio: '9:16'
+          }
+        },
+        tryonSettings: {
+          qualityLevel: 'high',
+          outputFormat: 'image',
+          autoCreateAvatar: false
+        }
+      });
+
+      console.log('🎯 Try-on request submitted successfully:', result.tryOnId);
+
+      // Show "Processing started" message for 3 seconds
+      setTryOnCurrentStep('Processing started! Check your profile in 20 seconds for results.');
+
+      setTimeout(() => {
+        // Hide loading modal and reset UI to normal state
+        setShowTryOnLoadingModal(false);
+        setIsLoadingModalMinimized(false);
+
+        console.log('✅ UI returned to normal - user can continue using app');
+      }, 3000);
+
+      // Start background processing with notification
+      const jobId = startBackgroundProcessing({
+        userId,
+        resultId: result.tryOnId
+      });
+
+      // Start background polling for the result
+      BackgroundTryOnService.startPolling(
+        {
+          id: jobId,
+          userId,
+          resultId: result.tryOnId,
+          startTime: Date.now(),
+          status: 'processing'
+        },
+        // On completion
+        (tryOnResult) => {
+          console.log('✅ Background try-on completed:', tryOnResult.id);
+          completeBackgroundJob(jobId, tryOnResult);
+        },
+        // On failure
+        (error) => {
+          console.log('❌ Background try-on failed:', error);
+          failBackgroundJob(jobId);
+        }
+      );
+
+      console.log('🚀 Background processing started - user can continue using the app');
+
+        
+        // First timeout: Check for results after 20 seconds
+        initialTimeoutRef.current = setTimeout(async () => {
+          console.log('⏰ Initial 20-second check - looking for results...');
+
+          // Check if operation was cancelled
+          if (isOperationCancelledRef.current) {
+            console.log('🚫 Initial timeout cancelled - operation aborted');
+            return;
+          }
+
+          try {
+            // Try to get the try-on result directly from the database
+            const dbResult = await virtualTryOnService.getTryOnResult(result.tryOnId);
+            
+            if (dbResult && (dbResult.result_image_url || dbResult.processing_status === 'completed')) {
+              console.log('✅ Found result after 20 seconds:', dbResult);
+              
+              // Create the try-on result object
+              const tryOnResult = {
+                id: dbResult.id,
+                user_id: dbResult.user_id,
+                avatar_id: dbResult.avatar_id,
+                result_image_url: dbResult.result_image_url,
+                result_video_url: dbResult.result_video_url,
+                processing_time_seconds: dbResult.processing_time_seconds,
+                processing_status: 'completed' as const,
+                created_at: dbResult.created_at,
+                updated_at: dbResult.updated_at,
+                clothing_item_data: dbResult.clothing_item_data || selectedItems
+              };
+              
+              // Show the results using enhanced result handler
+              handleTryOnResult(tryOnResult);
+              console.log('🎯 Results handled after 20-second check');
+              return; // Exit early, we found the results
+            }
+            
+            // If no results yet, continue with extended polling
+            initialCheckCompleteRef.current = true;
+            console.log('⏳ No results after 20 seconds, continuing with extended polling...');
+            
+            // Extended timeout for remaining polling (9 minutes 40 seconds)
+            pollTimeoutRef.current = setTimeout(() => {
+              console.log('⏰ Try-on polling timeout after 10 minutes total');
+              if (!isOperationCancelledRef.current) {
+                setIsProcessingTryOn(false);
+                setContextIsProcessing(false);
+                setShowTryOnLoadingModal(false);
+                setIsLoadingModalMinimized(false);
+                setTryOnStep('idle');
+                Alert.alert('Timeout', 'Try-on is taking longer than expected. Please try again.');
+              }
+            }, 9 * 60 * 1000 + 40 * 1000); // Remaining time: 9 minutes 40 seconds
+            
+          } catch (error) {
+            console.error('❌ Error during 20-second result check:', error);
+            // Continue with normal polling if direct check fails
+            initialCheckCompleteRef.current = true;
+          }
+        }, 20 * 1000); // 20 seconds
+        
         supabaseEdgeFunctionService.pollProcessingStatus(
          'tryon',
          result.tryOnId,
          (status) => {
            console.log('🎬 Try-on progress update:', status);
            
-           if (status?.progressPercentage !== undefined) {
-             setTryOnProgress(status.progressPercentage);
-           }
-           
+           // Progress percentage disabled - no numbers shown
+
            if (status?.currentStep) {
              setTryOnCurrentStep(status.currentStep);
              // Map detailed steps to UI steps
@@ -476,24 +853,91 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
            }
            
            if (status?.status === 'completed') {
+             if (initialTimeoutRef.current) {
+               clearTimeout(initialTimeoutRef.current);
+               initialTimeoutRef.current = null;
+             }
+             if (pollTimeoutRef.current) {
+               clearTimeout(pollTimeoutRef.current);
+               pollTimeoutRef.current = null;
+             }
              setTryOnStep('complete');
-             setTryOnProgress(100);
-             setTryOnResults({
-               resultImageUrl: status.resultImageUrl,
-               resultVideoUrl: status.resultVideoUrl,
-               processingTime: status.processingTime,
-               qualityScore: status.qualityScore,
-               tryOnId: status.tryOnId
+             
+             // 🔍 COMPREHENSIVE DEBUGGING - Check all status fields
+             console.log('🔍 DEBUGGING: Raw status object:', JSON.stringify(status, null, 2));
+             console.log('🔍 DEBUGGING: Image URL validation:', {
+               hasImageUrl: !!status.resultImageUrl,
+               imageUrlValue: status.resultImageUrl,
+               isValidUrl: status.resultImageUrl && status.resultImageUrl.startsWith('http')
              });
-             setIsProcessingTryOn(false);
-             console.log('✅ Try-on completed successfully:', status);
+             
+             // ⚠️ VALIDATION - Don't proceed without valid image URL
+             if (!status.resultImageUrl || !status.resultImageUrl.startsWith('http')) {
+               console.error('❌ CRITICAL ERROR: Try-on completed but no valid result image URL');
+               console.error('Status object:', status);
+               
+               // Reset states and show error
+               setIsProcessingTryOn(false);
+               setContextIsProcessing(false);
+               setShowTryOnLoadingModal(false);
+               setIsLoadingModalMinimized(false);
+               
+               Alert.alert(
+                 'Try-On Error', 
+                 'The virtual try-on completed processing but no result image was generated. This may be a temporary issue with our AI service. Please try again.',
+                 [{ text: 'OK', onPress: () => console.log('User acknowledged missing image error') }]
+               );
+               return;
+             }
+             
+             // Create proper TryOnResult object compatible with TryOnResultModal
+             const tryOnResult = {
+               id: status.tryOnId || `temp-${Date.now()}`,
+               user_id: userId,
+               avatar_id: avatarId,
+               result_image_url: status.resultImageUrl,
+               result_video_url: status.resultVideoUrl,
+               processing_time_seconds: status.processingTime,
+               processing_status: 'completed' as const,
+               created_at: new Date().toISOString(),
+               updated_at: new Date().toISOString(),
+               clothing_item_data: selectedItems
+             };
+             
+             // 🔍 DEBUGGING - Validate result object before setting state
+             console.log('🔍 DEBUGGING: Final tryOnResult object:', JSON.stringify(tryOnResult, null, 2));
+             console.log('🔍 DEBUGGING: Modal visibility check:', {
+               hasResult: !!tryOnResult,
+               hasImageUrl: !!tryOnResult.result_image_url,
+               modalWillShow: !!tryOnResult
+             });
+             
+             // Display results using enhanced result handler
+             handleTryOnResult(tryOnResult);
+             console.log('✅ Try-on completed successfully:', tryOnResult);
+             console.log('🖼️ Result image URL:', tryOnResult.result_image_url);
+             console.log('🎬 Result video URL:', tryOnResult.result_video_url);
+             console.log('🎭 Modal should now be visible with result:', !!tryOnResult.result_image_url);
+             console.log('🔄 Processing states reset - button should reappear after modal closes');
            } else if (status?.status === 'failed') {
+             if (initialTimeoutRef.current) {
+               clearTimeout(initialTimeoutRef.current);
+               initialTimeoutRef.current = null;
+             }
+             if (pollTimeoutRef.current) {
+               clearTimeout(pollTimeoutRef.current);
+               pollTimeoutRef.current = null;
+             }
+             // Immediately reset all states
              setIsProcessingTryOn(false);
+             setContextIsProcessing(false);
              setTryOnStep('idle');
-             setTryOnProgress(0);
+             setShowTryOnLoadingModal(false);
+             setIsLoadingModalMinimized(false);
              const errorMessage = status.errorMessage || 'Virtual try-on processing failed. Please try again.';
              Alert.alert('Try-On Failed', errorMessage);
              console.log('❌ Try-on failed:', status);
+             console.log('🔄 States reset after failure - button should be visible again');
            } else if (!status) {
              console.log('⚠️ Received null status in try-on polling');
            }
@@ -502,17 +946,62 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
        
      } catch (error) {
       console.error('Virtual try-on error:', error);
+
+      // Enhanced error handling with categorization and cleanup
+      const errorType = categorizeError(error);
+      const userMessage = getUserFriendlyErrorMessage(errorType, error);
+
+      // Clear all timeouts and reset all states immediately
+      if (initialTimeoutRef.current) {
+        clearTimeout(initialTimeoutRef.current);
+        initialTimeoutRef.current = null;
+      }
+      if (pollTimeoutRef.current) {
+        clearTimeout(pollTimeoutRef.current);
+        pollTimeoutRef.current = null;
+      }
+
+      // Reset UI states
       setIsProcessingTryOn(false);
+      setContextIsProcessing(false);
       setTryOnStep('idle');
-      
-      // Show specific error message if available
-      const errorMessage = error?.message || error?.error?.message || 'Failed to process virtual try-on. Please try again.';
-      Alert.alert('Error', errorMessage);
-      console.log('Error details:', {
+      setShowTryOnLoadingModal(false);
+      setIsLoadingModalMinimized(false);
+
+      // Clean up any failed database records that might have been created
+      try {
+        const currentResults = await virtualTryOnService.getTryOnResults();
+        const recentFailures = currentResults.filter(result => {
+          const ageInMinutes = (Date.now() - new Date(result.created_at).getTime()) / (60 * 1000);
+          return ageInMinutes < 5 &&
+                 result.processing_status === 'failed' &&
+                 !result.result_image_url &&
+                 !result.result_video_url;
+        });
+
+        if (recentFailures.length > 0) {
+          console.log('🧹 Cleaning up failed records after error:', recentFailures.length);
+          // Note: Cleanup will happen automatically via the periodic cleanup
+        }
+      } catch (cleanupError) {
+        console.error('Failed to check for cleanup after error:', cleanupError);
+      }
+
+      // Show categorized error message
+      Alert.alert('Try-On Error', userMessage, [
+        { text: 'Try Again', onPress: () => console.log('User chose to retry') },
+        { text: 'Cancel', style: 'cancel' }
+      ]);
+
+      console.log('Enhanced error details:', {
+        type: errorType,
         message: error?.message,
         error: error?.error,
+        userMessage,
         full: error
       });
+
+      console.log('🔄 States reset after error - button should be visible again');
     }
   };
 
@@ -674,8 +1163,11 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
 
             {avatarCreationStep === 'processing' && (
               <>
-                <ActivityIndicator size="large" color={colors.primary} style={styles.processingSpinner} />
-                <Text style={styles.processingTitle}>Creating Your Avatar</Text>
+                <LottieLoader 
+                  size={80}
+                  text="Creating Your Avatar..."
+                  progress={avatarProcessingProgress / 100}
+                />
                 <Text style={styles.processingText}>
                   Processing your photo with AI magic...
                 </Text>
@@ -857,12 +1349,17 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
             {/* Wardrobe Items */}
             <ScrollView style={styles.wardrobeItemsContainer} showsVerticalScrollIndicator={false}>
               <View style={styles.wardrobeGrid}>
+                {/* Add Item Card - Always shows as first item */}
+                <AddItemCard
+                  onItemAdded={handleItemAdded}
+                  style={styles.wardrobeItem}
+                />
+
                 {filteredItems.length === 0 ? (
-                  <View style={styles.emptyWardrobeContainer}>
-                    <ShoppingBag size={48} color={colors.text.secondary} />
-                    <Text style={styles.emptyWardrobeTitle}>No items in wardrobe</Text>
+                  <View style={styles.emptyWardrobeMessage}>
+                    <ShoppingBag size={32} color={colors.text.secondary} />
                     <Text style={styles.emptyWardrobeText}>
-                      Add items from search to get started with virtual try-on!
+                      Add items from search or your photos to get started!
                     </Text>
                   </View>
                 ) : (
@@ -1013,8 +1510,8 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
             </View>
           )}
 
-          {/* Floating Try-On Action Button - Hide when any drawer is open */}
-          {hasClothesForTryOn && !isProcessingTryOn && isRightSidebarCollapsed && isLeftSidebarCollapsed && (
+          {/* Floating Try-On Action Button with Item Count - Show when clothes selected and not processing */}
+          {hasClothesForTryOn && !isProcessingTryOn && (
             <TouchableOpacity
               style={styles.floatingTryOnButton}
               onPress={handleVirtualTryOn}
@@ -1022,7 +1519,27 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
             >
               <View style={styles.tryOnButtonGlow} />
               <PlayCircle size={24} color="#fff" />
-              <Text style={styles.floatingTryOnButtonText}>Try On Now</Text>
+              <View style={styles.tryOnButtonContent}>
+                <Text style={styles.floatingTryOnButtonText}>Try On Now</Text>
+                <Text style={styles.itemCountText}>1 item selected</Text>
+              </View>
+            </TouchableOpacity>
+          )}
+
+          {/* Small Floating "View Progress" Button - Show when processing is minimized */}
+          {isLoadingModalMinimized && contextIsProcessing && (
+            <TouchableOpacity
+              style={styles.viewProgressButton}
+              onPress={() => {
+                console.log('👁️ User wants to view progress again');
+                setShowTryOnLoadingModal(true);
+                setIsLoadingModalMinimized(false);
+              }}
+              activeOpacity={0.8}
+            >
+              <View style={styles.viewProgressButtonContent}>
+                <Text style={styles.viewProgressButtonText}>View Progress</Text>
+              </View>
             </TouchableOpacity>
           )}
         </View>
@@ -1068,17 +1585,11 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
                   {isProcessingAvatar && (
                     <View style={[styles.avatarOptionContainer, styles.processingAvatarContainer]}>
                       <View style={styles.processingAvatarBox}>
-                        <ActivityIndicator size="small" color={colors.primary} />
-                        <Text style={styles.processingAvatarText}>Creating...</Text>
-                        <View style={styles.progressBarFinal}>
-                          <View 
-                            style={[
-                              styles.progressFillFinal, 
-                              { width: `${avatarProcessingProgress}%` }
-                            ]} 
-                          />
-                        </View>
-                        <Text style={styles.progressTextFinal}>{avatarProcessingProgress}%</Text>
+                        <LottieLoader 
+                          size={50}
+                          text={`${avatarProcessingProgress}%`}
+                          progress={avatarProcessingProgress / 100}
+                        />
                       </View>
                     </View>
                   )}
@@ -1225,144 +1736,118 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
         )}
       </View>
 
-      {/* Virtual Try-On Processing Overlay with Enhanced Progress */}
-      {isProcessingTryOn && (
-        <Modal visible={isProcessingTryOn} transparent animationType="fade">
-          <View style={styles.processingOverlay}>
-            <View style={styles.processingCard}>
-              <ActivityIndicator size="large" color={colors.primary} style={styles.processingSpinner} />
-              
-              {/* Progress Bar */}
-              <View style={styles.progressContainer}>
-                <View style={styles.progressBarBackground}>
-                  <View style={[styles.progressBarFill, { width: `${tryOnProgress}%` }]} />
-                </View>
-                <Text style={styles.progressText}>{tryOnProgress}%</Text>
-              </View>
-              
-              <Text style={styles.processingTitle}>
-                {tryOnStep === 'validating_avatar' && 'Validating Avatar...'}
-                {tryOnStep === 'processing_image' && 'Processing Try-On...'}
-                {tryOnStep === 'generating_video' && 'Creating Video...'}
-                {tryOnStep === 'finalizing' && 'Finalizing...'}
-                {tryOnStep === 'complete' && 'Almost Ready!'}
-              </Text>
-              <Text style={styles.processingText}>
-                {tryOnStep === 'validating_avatar' && 'Preparing your avatar for the try-on session'}
-                {tryOnStep === 'processing_image' && 'Analyzing your outfit and fitting it to your avatar'}
-                {tryOnStep === 'generating_video' && 'Generating a beautiful video showcase of your look'}
-                {tryOnStep === 'finalizing' && 'Adding final touches and saving your results'}
-                {tryOnStep === 'complete' && 'Your virtual try-on is complete!'}
-              </Text>
-              
-              {/* Current Step Indicator */}
-              {tryOnCurrentStep && (
-                <Text style={styles.stepIndicator}>
-                  Step: {tryOnCurrentStep.replace(/_/g, ' ').toLowerCase()}
-                </Text>
-              )}
-              
-              {/* Show selected items being processed */}
-              <View style={styles.processingItemsContainer}>
-                {Object.entries(currentOutfit).map(([category, item]) => (
-                  item && (
-                    <View key={category} style={styles.processingItem}>
-                      <Image 
-                        source={
-                          typeof item.image === 'string' 
-                            ? { uri: item.image }
-                            : item.image
-                        } 
-                        style={styles.processingItemImage} 
-                      />
-                    </View>
-                  )
-                ))}
-              </View>
-            </View>
+      {/* Virtual Try-On Processing Overlay - Clean Centered Animation */}
+      {showTryOnLoadingModal && (
+        <Modal visible={showTryOnLoadingModal} transparent animationType="fade">
+          <View style={styles.processingOverlayClean}>
+            <LottieLoader
+              size={120}
+              text="Processing your virtual try-on..."
+              showProgress={false}
+            />
+            {/* X Button at top right */}
+            <TouchableOpacity
+              style={styles.closeButton}
+              onPress={() => {
+                console.log('📱 User minimized loading modal - processing continues in background');
+                setShowTryOnLoadingModal(false);
+                setIsLoadingModalMinimized(true);
+                // Keep isProcessingTryOn true so try-on button stays hidden
+                // Keep contextIsProcessing true so polling continues
+                console.log('🔄 Background processing continues. Small button will show to restore modal.');
+              }}
+            >
+              <Text style={styles.closeButtonText}>×</Text>
+            </TouchableOpacity>
           </View>
         </Modal>
       )}
 
-      {/* Try-On Results Modal */}
-      {tryOnResults && (
-        <Modal visible={!!tryOnResults} transparent animationType="slide">
-          <View style={styles.resultsOverlay}>
-            <View style={styles.resultsContainer}>
-              <View style={styles.resultsHeader}>
-                <Text style={styles.resultsTitle}>Your Try-On Result</Text>
-                <TouchableOpacity 
-                  style={styles.closeButton}
-                  onPress={() => {
-                    setTryOnResults(null);
-                    setTryOnStep('idle');
-                  }}
-                >
-                  <X size={24} color={colors.text.primary} />
-                </TouchableOpacity>
-              </View>
-              
-              <ScrollView style={styles.resultsContent} showsVerticalScrollIndicator={false}>
-                {/* Result Image */}
-                {console.log('🖼️ Try-on results:', tryOnResults)}
-                {tryOnResults?.resultImageUrl ? (
-                  <View style={styles.resultImageContainer}>
-                    <Image 
-                      source={{ uri: tryOnResults.resultImageUrl }} 
-                      style={styles.resultImage}
-                      resizeMode="contain"
-                      onError={(error) => console.log('❌ Image load error:', error)}
-                      onLoad={() => console.log('✅ Image loaded successfully')}
-                    />
-                  </View>
-                ) : (
-                  <View style={styles.resultImageContainer}>
-                    <Text style={{ textAlign: 'center', color: 'gray' }}>
-                      No image URL found in results
-                    </Text>
-                    <Text style={{ fontSize: 10, color: 'gray', marginTop: 5 }}>
-                      Results: {JSON.stringify(tryOnResults)}
-                    </Text>
-                  </View>
-                )}
-                
-                <Text style={styles.resultsDescription}>
-                  How does this outfit look on you?
-                </Text>
-                
-                {/* Action buttons */}
-                <View style={styles.resultsActions}>
-                  <TouchableOpacity style={styles.resultActionButton}>
-                    <Save size={20} color={colors.primary} />
-                    <Text style={styles.resultActionText}>Save</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity style={styles.resultActionButton}>
-                    <Share size={20} color={colors.primary} />
-                    <Text style={styles.resultActionText}>Share</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity style={styles.resultActionButton}>
-                    <Bookmark size={20} color={colors.primary} />
-                    <Text style={styles.resultActionText}>Add to Wardrobe</Text>
-                  </TouchableOpacity>
-                </View>
-                
-                <TouchableOpacity 
-                  style={styles.tryAnotherButton}
-                  onPress={() => {
-                    setTryOnResults(null);
-                    setTryOnStep('idle');
-                  }}
-                >
-                  <Text style={styles.tryAnotherButtonText}>Try Another Outfit</Text>
-                </TouchableOpacity>
-                
-                {/* Bottom padding for safe scrolling */}
-                <View style={{ height: 40 }} />
-              </ScrollView>
-            </View>
-          </View>
-        </Modal>
-      )}
+      {/* Try-On Results Modal - Using dedicated component */}
+      <TryOnResultModal
+        visible={!!tryOnResults}
+        onClose={(action = 'dismiss') => {
+          console.log('🚪 Closing try-on result modal with action:', action);
+
+          // Cancel any pending operations to prevent race conditions
+          isOperationCancelledRef.current = true;
+
+          // Clear all timeouts
+          if (initialTimeoutRef.current) {
+            clearTimeout(initialTimeoutRef.current);
+            initialTimeoutRef.current = null;
+          }
+          if (pollTimeoutRef.current) {
+            clearTimeout(pollTimeoutRef.current);
+            pollTimeoutRef.current = null;
+          }
+
+          // Handle different close actions
+          if (action === 'dismiss' && tryOnResults) {
+            // Mark result as dismissed to prevent showing in profile
+            const dismissedResult = {
+              ...tryOnResults,
+              user_action: 'dismissed',
+              user_action_timestamp: new Date().toISOString()
+            };
+            console.log('📝 Marking result as dismissed:', dismissedResult.id);
+
+            // Save dismissed status to database
+            supabase
+              .from('virtual_tryon_results')
+              .update({
+                user_action: 'dismissed',
+                user_action_timestamp: new Date().toISOString()
+              })
+              .eq('id', dismissedResult.id)
+              .then(({ error }) => {
+                if (error) {
+                  console.error('❌ Failed to save dismissed status:', error);
+                } else {
+                  console.log('✅ Dismissed status saved to database');
+                }
+              });
+          }
+
+          // Reset UI states
+          setTryOnResults(null);
+          setTryOnStep('idle');
+          setIsProcessingTryOn(false);
+          setContextIsProcessing(false);
+          setShowTryOnLoadingModal(false);
+          setIsLoadingModalMinimized(false);
+
+          console.log('🔄 Post-modal state:', {
+            isProcessingTryOn: false,
+            contextIsProcessing: false,
+            hasClothesForTryOn,
+            tryOnResults: null,
+            operationCancelled: isOperationCancelledRef.current
+          });
+
+          // Reset cancellation flag for next operation
+          setTimeout(() => {
+            isOperationCancelledRef.current = false;
+            processedResultsRef.current.clear();
+            console.log('🎯 Ready for next try-on operation');
+          }, 100);
+        }}
+        tryOnResult={tryOnResults}
+        onSave={() => {
+          // Handle saving the result
+          console.log('💾 Save try-on result:', tryOnResults?.id);
+          Alert.alert('Saved!', 'Your try-on result has been saved to your wardrobe.');
+        }}
+        onShopLook={() => {
+          // Handle shopping this look
+          console.log('🛍️ Shop this look:', tryOnResults?.clothing_item_data);
+          Alert.alert('Shop Look', 'Redirecting to shopping options...');
+        }}
+        onVideoGenerated={() => {
+          // Refresh data when video is generated
+          console.log('🎥 Video generated for result:', tryOnResults?.id);
+        }}
+      />
 
 
     </SafeAreaView>
@@ -2132,7 +2617,7 @@ const styles = StyleSheet.create({
   progressBarBackground: {
     width: '100%',
     height: 8,
-    backgroundColor: colors.background.secondary,
+    backgroundColor: colors.background.off,
     borderRadius: 4,
     overflow: 'hidden',
     marginBottom: 8,
@@ -2172,28 +2657,6 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   
-  progressContainer: {
-    marginBottom: 16,
-  },
-  
-  progressBar: {
-    height: 16,
-    backgroundColor: colors.background.off,
-    borderRadius: 8,
-    overflow: 'hidden',
-  },
-  
-  progressFill: {
-    height: '100%',
-    backgroundColor: colors.primary,
-  },
-  
-  progressText: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: colors.text.primary,
-    textAlign: 'center',
-  },
   
   processingPreview: {
     width: '100%',
@@ -2362,11 +2825,49 @@ const styles = StyleSheet.create({
     zIndex: 100,
   },
   
+  tryOnButtonContent: {
+    alignItems: 'center',
+    marginLeft: 8,
+  },
+
   floatingTryOnButtonText: {
     color: '#fff',
     fontSize: 16,
     fontWeight: '600',
-    marginLeft: 8,
+  },
+
+  itemCountText: {
+    color: 'rgba(255, 255, 255, 0.8)',
+    fontSize: 12,
+    fontWeight: '500',
+    marginTop: 2,
+  },
+
+  // Small View Progress Button - Bottom Right
+  viewProgressButton: {
+    position: 'absolute',
+    bottom: 120,
+    right: 20,
+    backgroundColor: colors.primary,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    borderRadius: 20,
+    shadowColor: colors.primary,
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.3,
+    shadowRadius: 6,
+    elevation: 5,
+    zIndex: 90,
+  },
+
+  viewProgressButtonContent: {
+    alignItems: 'center',
+  },
+
+  viewProgressButtonText: {
+    color: '#fff',
+    fontSize: 14,
+    fontWeight: '600',
   },
 
   // Processing Overlay Styles
@@ -2376,6 +2877,28 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     padding: 20,
+  },
+  
+  // Clean Processing Overlay - Just the animation centered
+  processingOverlayClean: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.7)',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  
+  // Close button for loading overlay
+  loadingCloseButton: {
+    position: 'absolute',
+    top: 60,
+    right: 20,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: 'rgba(255, 255, 255, 0.2)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    zIndex: 1000,
   },
   
   processingCard: {
@@ -2407,94 +2930,6 @@ const styles = StyleSheet.create({
     borderRadius: 8,
   },
 
-  // Results Modal Styles
-  resultsOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.8)',
-    justifyContent: 'flex-end',
-  },
-  
-  resultsContainer: {
-    backgroundColor: '#fff',
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
-    maxHeight: '90%',
-    flex: 1,
-  },
-  
-  resultsHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    padding: 20,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border.light,
-  },
-  
-  resultsTitle: {
-    fontSize: 18,
-    fontWeight: '600',
-    color: colors.text.primary,
-  },
-  
-  closeButton: {
-    padding: 8,
-  },
-  
-  resultsContent: {
-    padding: 20,
-  },
-  
-  resultImageContainer: {
-    alignItems: 'center',
-    marginBottom: 20,
-    backgroundColor: colors.background.off,
-    borderRadius: 12,
-    overflow: 'hidden',
-  },
-  
-  resultImage: {
-    width: '100%',
-    height: 400,
-    backgroundColor: colors.background.off,
-  },
-  
-  resultsDescription: {
-    fontSize: 14,
-    color: colors.text.secondary,
-    textAlign: 'center',
-    marginBottom: 24,
-  },
-  
-  resultsActions: {
-    flexDirection: 'row',
-    justifyContent: 'space-around',
-    marginBottom: 24,
-  },
-  
-  resultActionButton: {
-    alignItems: 'center',
-    gap: 8,
-  },
-  
-  resultActionText: {
-    fontSize: 12,
-    fontWeight: '500',
-    color: colors.primary,
-  },
-  
-  tryAnotherButton: {
-    backgroundColor: colors.primary,
-    borderRadius: 12,
-    padding: 16,
-    alignItems: 'center',
-  },
-  
-  tryAnotherButtonText: {
-    color: '#fff',
-    fontSize: 16,
-    fontWeight: '600',
-  },
 
   // New Horizontal Scrolling Styles
   horizontalScrollContainer: {
@@ -2827,5 +3262,33 @@ const styles = StyleSheet.create({
     color: colors.text.secondary,
     textAlign: 'center',
     lineHeight: 20,
+  },
+
+  emptyWardrobeMessage: {
+    width: '48%',
+    aspectRatio: 0.75,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 16,
+  },
+
+  // Close button for loading modal
+  closeButton: {
+    position: 'absolute',
+    top: Platform.OS === 'ios' ? 50 : 30,
+    right: 20,
+    backgroundColor: 'rgba(0, 0, 0, 0.6)',
+    borderRadius: 20,
+    width: 40,
+    height: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 10,
+  },
+
+  closeButtonText: {
+    fontSize: 24,
+    fontWeight: '300',
+    color: 'white',
   },
 });

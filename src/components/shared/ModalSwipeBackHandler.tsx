@@ -1,8 +1,7 @@
 import React, { ReactNode } from 'react';
 import { StyleSheet } from 'react-native';
-import { PanGestureHandler } from 'react-native-gesture-handler';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
-  useAnimatedGestureHandler,
   useAnimatedStyle,
   useSharedValue,
   runOnJS,
@@ -39,19 +38,19 @@ export default function ModalSwipeBackHandler({
     }
   };
 
-  const gestureHandler = useAnimatedGestureHandler({
-    onStart: () => {
+  const panGesture = Gesture.Pan()
+    .onStart(() => {
       if (enabled) {
         translateX.value = 0;
       }
-    },
-    onActive: (event) => {
+    })
+    .onUpdate((event) => {
       if (enabled && event.translationX > 0) {
         translateX.value = Math.min(event.translationX, 200);
         opacity.value = Math.max(0.5, 1 - event.translationX / 300);
       }
-    },
-    onEnd: (event) => {
+    })
+    .onEnd((event) => {
       if (!enabled) return;
       
       if (event.translationX > threshold && event.velocityX > 0) {
@@ -64,8 +63,7 @@ export default function ModalSwipeBackHandler({
         translateX.value = withSpring(0, { damping: 20, stiffness: 100 });
         opacity.value = withSpring(1, { damping: 20, stiffness: 100 });
       }
-    },
-  });
+    });
 
   const animatedStyle = useAnimatedStyle(() => {
     return {
@@ -79,11 +77,11 @@ export default function ModalSwipeBackHandler({
   }
 
   return (
-    <PanGestureHandler onGestureEvent={gestureHandler}>
+    <GestureDetector gesture={panGesture}>
       <Animated.View style={[styles.container, animatedStyle]}>
         {children}
       </Animated.View>
-    </PanGestureHandler>
+    </GestureDetector>
   );
 }
 

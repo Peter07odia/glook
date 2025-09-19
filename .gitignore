@@ -55,6 +55,19 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 
+# Expo local development files
+.expo/
+.expo-shared/
+
+# iOS native build artifacts
+ios/build/
+ios/Pods/
+ios/Podfile.lock
+
+# Android native build artifacts  
+android/build/
+android/app/build/
+
 # Playwright
 node_modules/
 /test-results/

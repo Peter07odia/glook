@@ -2,7 +2,7 @@ import React, { useRef, useEffect } from 'react';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRoute, useNavigation } from '@react-navigation/native';
-import { Animated, TouchableOpacity } from 'react-native';
+import { Animated, TouchableOpacity, View, Text, StyleSheet } from 'react-native';
 import { 
   MessageCircle, 
   Package, 
@@ -13,6 +13,7 @@ import {
 
 import { RootTabParamList } from '../types/navigation';
 import { colors } from '../constants/colors';
+import { useTryOnContext } from '../contexts/TryOnContext';
 
 // Import screens
 import DiscoverScreen from '../components/screens/DiscoverScreen';
@@ -64,6 +65,31 @@ const AnimatedTryOnIcon = ({ color, size, focused }: { color: string; size: numb
         size={focused ? 28 : size}
       />
     </Animated.View>
+  );
+};
+
+// Profile Icon with Badge Component
+const ProfileIconWithBadge = ({ color, size, focused }: { color: string; size: number; focused: boolean }) => {
+  const { showProfileBadge, profileBadgeCount } = useTryOnContext();
+  
+  // Show try-on badge if there are try-on results
+  const showIndicator = showProfileBadge && profileBadgeCount > 0;
+  const indicatorText = profileBadgeCount.toString();
+
+  return (
+    <View style={styles.iconContainer}>
+      <User 
+        color={focused ? '#7928CA' : '#8E8E93'} 
+        size={focused ? 26 : 24}
+      />
+      {showIndicator && (
+        <View style={styles.badge}>
+          <Text style={styles.badgeText}>
+            {indicatorText}
+          </Text>
+        </View>
+      )}
+    </View>
   );
 };
 
@@ -172,14 +198,37 @@ export function TabNavigator() {
         component={ProfileScreen}
         options={{
           tabBarIcon: ({ color, size, focused }) => (
-            <User 
-              color={focused ? '#7928CA' : '#8E8E93'} 
-              size={focused ? 26 : 24}
-            />
+            <ProfileIconWithBadge color={color} size={size} focused={focused} />
           ),
           headerShown: false,
         }}
       />
     </Tab.Navigator>
   );
-} 
+}
+
+// Styles for badge
+const styles = StyleSheet.create({
+  iconContainer: {
+    position: 'relative',
+  },
+  badge: {
+    position: 'absolute',
+    top: -2,
+    right: -6,
+    backgroundColor: '#FF3B30',
+    borderRadius: 10,
+    minWidth: 20,
+    height: 20,
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderWidth: 2,
+    borderColor: '#fff',
+  },
+  badgeText: {
+    color: '#fff',
+    fontSize: 12,
+    fontWeight: 'bold',
+    textAlign: 'center',
+  },
+}); 

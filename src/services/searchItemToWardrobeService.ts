@@ -21,7 +21,14 @@ interface SavedWardrobeItem {
   price?: number;
   brand?: string;
   original_url?: string;
-  source_type: 'search';
+  source_type: 'search' | 'user_upload';
+}
+
+interface UserUploadedItem {
+  imageUri: string;
+  fileName: string;
+  width?: number;
+  height?: number;
 }
 
 class SearchItemToWardrobeService {
@@ -65,6 +72,79 @@ class SearchItemToWardrobeService {
   }
   
   /**
+   * Upload local image file to Supabase storage
+   */
+  private async uploadLocalImageToStorage(imageUri: string, fileName: string): Promise<string | null> {
+    try {
+      logger.info('Starting local image upload to storage', { imageUri, fileName }, 'wardrobe');
+
+      // Ensure we have a valid session
+      const { session, error: sessionError } = await this.ensureValidSession();
+      if (sessionError || !session?.access_token) {
+        logger.error('No valid session for storage upload', { sessionError }, 'wardrobe');
+        return null;
+      }
+
+      logger.info('Valid session found for upload', {
+        userId: session.user.id,
+        expiresAt: session.expires_at
+      }, 'wardrobe');
+
+      // Read the local file
+      const response = await fetch(imageUri);
+      if (!response.ok) {
+        throw new Error(`Failed to read local image: ${response.status}`);
+      }
+
+      // Convert to Uint8Array for React Native compatibility
+      const arrayBuffer = await response.arrayBuffer();
+      const uint8Array = new Uint8Array(arrayBuffer);
+
+      // Generate unique filename for user uploads with user folder structure
+      const fileExtension = fileName.split('.').pop()?.toLowerCase() || 'jpg';
+      const uniqueFileName = `${session.user.id}/user-item-${Date.now()}.${fileExtension}`;
+
+      logger.info('Uploading user image to Supabase storage', {
+        fileName: uniqueFileName,
+        size: uint8Array.length,
+        sessionId: session.user.id
+      }, 'wardrobe');
+
+      // Upload to user-wardrobe-items bucket
+      const { data, error } = await supabase.storage
+        .from('user-wardrobe-items')
+        .upload(uniqueFileName, uint8Array, {
+          contentType: 'image/jpeg',
+          cacheControl: '3600',
+          upsert: false
+        });
+
+      if (error) {
+        logger.error('Failed to upload user image to storage', {
+          error: error.message,
+          statusCode: (error as any).statusCode,
+          details: error
+        }, 'wardrobe');
+        return null;
+      }
+
+      logger.info('Upload successful', { data }, 'wardrobe');
+
+      // Get public URL
+      const { data: publicUrlData } = supabase.storage
+        .from('user-wardrobe-items')
+        .getPublicUrl(uniqueFileName);
+
+      logger.info('User image uploaded successfully', { fileName: uniqueFileName, publicUrl: publicUrlData.publicUrl }, 'wardrobe');
+      return publicUrlData.publicUrl;
+
+    } catch (error) {
+      logger.error('Error uploading local image to storage', error, 'wardrobe');
+      return null;
+    }
+  }
+
+  /**
    * Download and upload image to Supabase storage
    */
   private async uploadImageToStorage(imageUrl: string, itemId: string): Promise<string | null> {
@@ -80,7 +160,6 @@ class SearchItemToWardrobeService {
       
       logger.info('Valid session found for upload', { 
         userId: session.user.id,
-        hasAccessToken: !!session.access_token,
         expiresAt: session.expires_at
       }, 'wardrobe');
       
@@ -471,7 +550,7 @@ class SearchItemToWardrobeService {
             price: fashionItem.price,
             brand: brand,
             original_url: fashionItem.style_attributes?.original_url,
-            source_type: 'search' as const
+            source_type: fashionItem.style_attributes?.source_type || 'search' as const
           };
         }) || [];
       
@@ -484,6 +563,108 @@ class SearchItemToWardrobeService {
     }
   }
   
+  /**
+   * Save user-uploaded item to wardrobe
+   */
+  async saveUserUploadedItem(item: UserUploadedItem): Promise<{ success: boolean; message: string; itemId?: string }> {
+    try {
+      logger.info('Starting save user-uploaded item to wardrobe', { fileName: item.fileName }, 'wardrobe');
+
+      // Test connection first
+      const connectionTest = await this.testConnection();
+      if (!connectionTest.success) {
+        return { success: false, message: connectionTest.message };
+      }
+
+      // Check authentication
+      const user = await getCurrentUser();
+      if (!user) {
+        return { success: false, message: 'User not authenticated' };
+      }
+
+      // Upload image to storage
+      const uploadedImageUrl = await this.uploadLocalImageToStorage(item.imageUri, item.fileName);
+      if (!uploadedImageUrl) {
+        return { success: false, message: 'Failed to upload image to storage' };
+      }
+
+      // Generate item name based on timestamp
+      const itemName = `My Fashion Item ${new Date().toLocaleDateString()}`;
+
+      // Create fashion item in database
+      const fashionItemData = {
+        name: itemName,
+        description: `User uploaded fashion item - ${itemName}`,
+        price: null, // User uploads don't have price info
+        original_price: null,
+        currency: 'USD',
+        images: [uploadedImageUrl],
+        tags: ['user_upload', 'wardrobe'],
+        style_attributes: {
+          source_type: 'user_upload',
+          uploaded_at: new Date().toISOString(),
+          original_filename: item.fileName,
+          dimensions: item.width && item.height ? { width: item.width, height: item.height } : null
+        },
+        is_active: true
+      };
+
+      logger.info('Creating user-uploaded fashion item in database', {
+        name: fashionItemData.name,
+        userId: user.id,
+        imageUrl: uploadedImageUrl
+      }, 'wardrobe');
+
+      const { data, error } = await supabase
+        .from('fashion_items')
+        .insert([fashionItemData])
+        .select()
+        .single();
+
+      if (error) {
+        logger.error('Failed to create user-uploaded fashion item', {
+          error: error.message,
+          code: error.code,
+          details: error,
+          data: fashionItemData
+        }, 'wardrobe');
+        return { success: false, message: 'Failed to create fashion item' };
+      }
+
+      if (!data) {
+        logger.error('User-uploaded fashion item created but no data returned', {
+          fashionItemData,
+          userId: user.id
+        }, 'wardrobe');
+        return { success: false, message: 'Failed to create fashion item' };
+      }
+
+      // Add to user favorites (wardrobe collection)
+      const addedToFavorites = await this.addToUserFavorites(user.id, data.id);
+      if (!addedToFavorites) {
+        // Clean up fashion item if favorites failed
+        await supabase.from('fashion_items').delete().eq('id', data.id);
+        return { success: false, message: 'Failed to add to wardrobe collection' };
+      }
+
+      logger.info('Successfully saved user-uploaded item to wardrobe', {
+        fashionItemId: data.id,
+        imageUrl: uploadedImageUrl,
+        fileName: item.fileName
+      }, 'wardrobe');
+
+      return {
+        success: true,
+        message: 'Item added to wardrobe successfully!',
+        itemId: data.id
+      };
+
+    } catch (error) {
+      logger.error('Error in saveUserUploadedItem', error, 'wardrobe');
+      return { success: false, message: 'Failed to add item to wardrobe' };
+    }
+  }
+
   /**
    * Remove item from wardrobe
    */
@@ -512,4 +693,4 @@ class SearchItemToWardrobeService {
 }
 
 export const searchItemToWardrobeService = new SearchItemToWardrobeService();
-export { SearchItemToWardrobeService, type SearchResultItem, type SavedWardrobeItem };
+export { SearchItemToWardrobeService, type SearchResultItem, type SavedWardrobeItem, type UserUploadedItem };

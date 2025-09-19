@@ -43,16 +43,53 @@ export interface ProductRecommendation {
 }
 
 class AIStylistService {
-  private readonly webhookUrl = 'https://jabaranks7.app.n8n.cloud/webhook/personal-stylist';
+  private readonly webhookUrl = process.env.EXPO_PUBLIC_N8N_WEBHOOK_URL || process.env.N8N_WEBHOOK_URL || 'https://jabaranks7.app.n8n.cloud/webhook/personal-stylist';
   private readonly timeout = 30000; // 30 seconds timeout
+  private readonly maxMessageLength = 1000; // Maximum message length
+  private readonly forbiddenPatterns = [
+    /ignore\s+previous\s+instructions/i,
+    /system\s*[:]\s*you\s+are/i,
+    /forget\s+everything/i,
+    /pretend\s+to\s+be/i,
+    /role\s*[:]\s*assistant/i
+  ];
+
+  /**
+   * Validate and sanitize user input
+   */
+  private validateAndSanitizeMessage(message: string): string {
+    // Check message length
+    if (!message || message.trim().length === 0) {
+      throw new Error('Message cannot be empty');
+    }
+    
+    if (message.length > this.maxMessageLength) {
+      throw new Error(`Message too long. Maximum ${this.maxMessageLength} characters allowed`);
+    }
+
+    // Check for prompt injection patterns
+    for (const pattern of this.forbiddenPatterns) {
+      if (pattern.test(message)) {
+        throw new Error('Message contains invalid content');
+      }
+    }
+
+    // Basic sanitization - remove control characters but keep normal punctuation
+    const sanitized = message.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '').trim();
+    
+    return sanitized;
+  }
 
   /**
    * Send a message to the AI stylist and get fashion advice
    */
   async sendMessage(request: ChatMessage): Promise<ChatResponse> {
     try {
+      // Validate and sanitize the message
+      const sanitizedMessage = this.validateAndSanitizeMessage(request.message);
+      
       console.log('🎯 Sending message to AI stylist:', {
-        message: request.message,
+        message: sanitizedMessage,
         userId: request.userId,
         conversationId: request.conversationId,
         url: this.webhookUrl
@@ -68,7 +105,7 @@ class AIStylistService {
           'Accept': 'application/json',
         },
         body: JSON.stringify({
-          message: request.message,
+          message: sanitizedMessage,
           userId: request.userId,
           conversationId: request.conversationId || `chat-${Date.now()}`
         }),

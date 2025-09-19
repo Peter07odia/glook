@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -7,23 +7,39 @@ import {
   StyleSheet,
   KeyboardAvoidingView,
   Platform,
-  ScrollView,
   Alert,
   ActivityIndicator,
   Image,
+  TouchableWithoutFeedback,
+  Keyboard,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { LinearGradient } from 'expo-linear-gradient';
 import { BlurView } from 'expo-blur';
-import { Mail, Lock, User, Eye, EyeOff, Apple } from 'lucide-react-native';
+import { Mail, Lock, User, Eye, EyeOff } from 'lucide-react-native';
+import { SvgXml } from 'react-native-svg';
+import Constants from 'expo-constants';
 import { useAuth } from '../../contexts/AuthContext';
 import { colors } from '../../constants/colors';
+import { supabase } from '../../lib/supabase';
+import { OAuthProvider } from '../../services/oauthService';
 
 type AuthMode = 'signin' | 'signup';
 
 interface AuthScreenProps {
   onSkip?: () => void;
 }
+
+// OAuth Provider Logos
+const GoogleLogoSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="24px" height="24px">
+  <path fill="#FFC107" d="M43.611,20.083H42V20H24v8h11.303c-1.649,4.657-6.08,8-11.303,8c-6.627,0-12-5.373-12-12c0-6.627,5.373-12,12-12c3.059,0,5.842,1.154,7.961,3.039l5.657-5.657C34.046,6.053,29.268,4,24,4C12.955,4,4,12.955,4,24c0,11.045,8.955,20,20,20c11.045,0,20-8.955,20-20C44,22.659,43.862,21.35,43.611,20.083z"/>
+  <path fill="#FF3D00" d="M6.306,14.691l6.571,4.819C14.655,15.108,18.961,12,24,12c3.059,0,5.842,1.154,7.961,3.039l5.657-5.657C34.046,6.053,29.268,4,24,4C16.318,4,9.656,8.337,6.306,14.691z"/>
+  <path fill="#4CAF50" d="M24,44c5.166,0,9.86-1.977,13.409-5.192l-6.19-5.238C29.211,35.091,26.715,36,24,36c-5.202,0-9.619-3.317-11.283-7.946l-6.522,5.025C9.505,39.556,16.227,44,24,44z"/>
+  <path fill="#1976D2" d="M43.611,20.083H42V20H24v8h11.303c-0.792,2.237-2.231,4.166-4.087,5.571c0.001-0.001,0.002-0.001,0.003-0.002l6.19,5.238C36.971,39.205,44,34,44,24C44,22.659,43.862,21.35,43.611,20.083z"/>
+</svg>`;
+
+const AppleLogoSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="20px" height="20px">
+  <path fill="#000000" d="M18.71,19.5C17.88,20.74 17,21.95 15.66,21.97C14.32,22 13.89,21.18 12.37,21.18C10.84,21.18 10.37,21.95 9.1,22C7.79,22.05 6.8,20.68 5.96,19.47C4.25,17 2.94,12.45 4.7,9.39C5.57,7.87 7.13,6.91 8.82,6.88C10.1,6.86 11.32,7.75 12.11,7.75C12.89,7.75 14.37,6.68 15.92,6.84C16.57,6.87 18.39,7.1 19.56,8.82C19.47,8.88 17.39,10.1 17.41,12.63C17.44,15.65 20.06,16.66 20.09,16.67C20.06,16.74 19.67,18.11 18.71,19.5M13,3.5C13.73,2.67 14.94,2.04 15.94,2C16.07,3.17 15.6,4.35 14.9,5.19C14.21,6.04 13.07,6.7 11.95,6.61C11.8,5.46 12.36,4.26 13,3.5Z"/>
+</svg>`;
 
 const AuthScreen: React.FC<AuthScreenProps> = ({ onSkip }) => {
   const [mode, setMode] = useState<AuthMode>('signin');
@@ -32,8 +48,42 @@ const AuthScreen: React.FC<AuthScreenProps> = ({ onSkip }) => {
   const [fullName, setFullName] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [showForgotPassword, setShowForgotPassword] = useState(false);
+  const [isGoogleSignInAvailable, setIsGoogleSignInAvailable] = useState(false);
+  const [isOAuthAvailable, setIsOAuthAvailable] = useState(true); // New OAuth BFF is always available
 
-  const { signIn, signUp, signInWithGoogle, signInWithApple } = useAuth();
+  const { signIn, signUp, signInWithGoogle, signInWithOAuth } = useAuth();
+
+  // Check if Google Sign-In is available (not in Expo Go)
+  useEffect(() => {
+    const checkGoogleSignInAvailability = () => {
+      try {
+        // Check if running in Expo Go
+        const isExpoGo = Constants.executionEnvironment === 'standalone' ? false : __DEV__;
+
+        if (isExpoGo) {
+          console.log('🚫 Google Sign-In not available - running in Expo Go');
+          setIsGoogleSignInAvailable(false);
+          return;
+        }
+
+        // Check if Google Sign-In module is available
+        try {
+          require('@react-native-google-signin/google-signin');
+          setIsGoogleSignInAvailable(true);
+          console.log('✅ Google Sign-In available');
+        } catch (error) {
+          console.log('🚫 Google Sign-In module not available');
+          setIsGoogleSignInAvailable(false);
+        }
+      } catch (error) {
+        console.log('🚫 Error checking Google Sign-In availability:', error);
+        setIsGoogleSignInAvailable(false);
+      }
+    };
+
+    checkGoogleSignInAvailability();
+  }, []);
 
   const handleEmailAuth = async () => {
     if (!email || !password) {
@@ -47,9 +97,9 @@ const AuthScreen: React.FC<AuthScreenProps> = ({ onSkip }) => {
     }
 
     setLoading(true);
-    
+
     try {
-      const result = mode === 'signin' 
+      const result = mode === 'signin'
         ? await signIn(email, password)
         : await signUp(email, password, fullName);
 
@@ -84,19 +134,61 @@ const AuthScreen: React.FC<AuthScreenProps> = ({ onSkip }) => {
     }
   };
 
-  const handleAppleAuth = async () => {
+  // New OAuth BFF Handler
+  const handleOAuthProvider = async (provider: OAuthProvider) => {
     setLoading(true);
     try {
-      const result = await signInWithApple();
+      console.log(`🚀 Starting OAuth ${provider} authentication`);
+      const result = await signInWithOAuth(provider);
+
       if (result.error) {
-        Alert.alert('Error', result.error.message);
+        console.error(`❌ OAuth ${provider} error:`, result.error);
+        Alert.alert(
+          'Authentication Error',
+          result.error.message || `Failed to sign in with ${provider}`
+        );
+      } else {
+        console.log(`✅ OAuth ${provider} authentication successful`);
       }
     } catch (error: any) {
-      Alert.alert('Error', error.message || 'Failed to sign in with Apple');
+      console.error(`❌ OAuth ${provider} exception:`, error);
+      Alert.alert(
+        'Authentication Error',
+        error.message || `Failed to sign in with ${provider}`
+      );
     } finally {
       setLoading(false);
     }
   };
+
+  const handleForgotPassword = async () => {
+    if (!email) {
+      Alert.alert('Error', 'Please enter your email address first');
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const { error } = await supabase.auth.resetPasswordForEmail(email, {
+        redirectTo: 'colorsoflife://reset-password',
+      });
+
+      if (error) {
+        Alert.alert('Error', error.message);
+      } else {
+        Alert.alert(
+          'Check your email',
+          'We sent you a password reset link. Please check your email and follow the instructions to reset your password.',
+          [{ text: 'OK', onPress: () => setShowForgotPassword(false) }]
+        );
+      }
+    } catch (error: any) {
+      Alert.alert('Error', error.message || 'Failed to send password reset email');
+    } finally {
+      setLoading(false);
+    }
+  };
+
 
   const handleSkip = () => {
     if (onSkip) {
@@ -113,11 +205,7 @@ const AuthScreen: React.FC<AuthScreenProps> = ({ onSkip }) => {
 
   return (
     <SafeAreaView style={styles.container}>
-      <LinearGradient
-                  colors={[colors.primary, colors.primaryDark]}
-        style={StyleSheet.absoluteFillObject}
-      />
-      
+
       {/* Skip Button */}
       {onSkip && (
         <View style={styles.skipContainer}>
@@ -126,165 +214,218 @@ const AuthScreen: React.FC<AuthScreenProps> = ({ onSkip }) => {
           </TouchableOpacity>
         </View>
       )}
-      
+
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         style={styles.keyboardAvoid}
+        keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 20}
       >
-        <View style={styles.mainContainer}>
-          {/* Header */}
-          <View style={styles.header}>
-            <View style={styles.logoContainer}>
-              <Image 
-                source={require('../../../assets/icon.png')} 
-                style={styles.logo}
-                resizeMode="contain"
-              />
-            </View>
-            <Text style={styles.title}>Colors of Life</Text>
-            <Text style={styles.subtitle}>
-              Discover your perfect style with AI
-            </Text>
-          </View>
-
-          {/* Auth Form */}
-          <BlurView intensity={10} style={styles.formContainer}>
-            <View style={styles.form}>
-              <Text style={styles.formTitle}>
-                {mode === 'signin' ? 'Welcome Back' : 'Create Account'}
-              </Text>
-              <Text style={styles.formSubtitle}>
-                {mode === 'signin'
-                  ? 'Sign in to continue your style journey'
-                  : 'Join the fashion revolution'}
-              </Text>
-
-              {/* Full Name Input (Signup only) */}
-              {mode === 'signup' && (
-                <View style={styles.inputContainer}>
-                  <User size={20} color={colors.textSecondary} style={styles.inputIcon} />
-                  <TextInput
-                    style={styles.input}
-                    placeholder="Full Name"
-                    placeholderTextColor={colors.textSecondary}
-                    value={fullName}
-                    onChangeText={setFullName}
-                    autoCapitalize="words"
-                    textContentType="name"
+        <TouchableWithoutFeedback onPress={Keyboard.dismiss}>
+          <View style={styles.contentWrapper}>
+            <View style={styles.contentContainer}>
+              {/* Header */}
+              <View style={styles.header}>
+                <View style={styles.logoContainer}>
+                  <Image
+                    source={require('../../../assets/icon.png')}
+                    style={styles.logo}
+                    resizeMode="contain"
                   />
                 </View>
-              )}
-
-              {/* Email Input */}
-              <View style={styles.inputContainer}>
-                <Mail size={20} color={colors.textSecondary} style={styles.inputIcon} />
-                <TextInput
-                  style={styles.input}
-                  placeholder="Email"
-                  placeholderTextColor={colors.textSecondary}
-                  value={email}
-                  onChangeText={setEmail}
-                  keyboardType="email-address"
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  textContentType="emailAddress"
-                />
+                <Text style={styles.title}>
+                  {mode === 'signin' ? 'Welcome Back' : 'Create Account'}
+                </Text>
+                <Text style={styles.subtitle}>
+                  {mode === 'signin'
+                    ? 'Please enter your details to sign in'
+                    : 'Please enter your details to create an account'}
+                </Text>
               </View>
 
-              {/* Password Input */}
-              <View style={styles.inputContainer}>
-                <Lock size={20} color={colors.textSecondary} style={styles.inputIcon} />
-                <TextInput
-                  style={styles.input}
-                  placeholder="Password"
-                  placeholderTextColor={colors.textSecondary}
-                  value={password}
-                  onChangeText={setPassword}
-                  secureTextEntry={!showPassword}
-                  textContentType={mode === 'signin' ? 'password' : 'newPassword'}
-                />
-                <TouchableOpacity
-                  onPress={() => setShowPassword(!showPassword)}
-                  style={styles.eyeIcon}
-                >
-                  {showPassword ? (
-                    <EyeOff size={20} color={colors.textSecondary} />
-                  ) : (
-                    <Eye size={20} color={colors.textSecondary} />
+              {/* Auth Form */}
+              <BlurView intensity={10} style={styles.formContainer}>
+                <View style={styles.form}>
+
+                  {/* Full Name Input (Signup only) */}
+                  {mode === 'signup' && (
+                    <View style={styles.inputContainer}>
+                      <User size={20} color={colors.textSecondary} style={styles.inputIcon} />
+                      <TextInput
+                        style={styles.input}
+                        placeholder="Full Name"
+                        placeholderTextColor={colors.textSecondary}
+                        value={fullName}
+                        onChangeText={setFullName}
+                        autoCapitalize="words"
+                        textContentType="name"
+                        returnKeyType="next"
+                      />
+                    </View>
                   )}
-                </TouchableOpacity>
-              </View>
 
-              {/* Submit Button */}
-              <TouchableOpacity
-                style={[styles.submitButton, loading && styles.submitButtonDisabled]}
-                onPress={handleEmailAuth}
-                disabled={loading}
-              >
-                {loading ? (
-                  <ActivityIndicator color="white" />
-                ) : (
-                  <Text style={styles.submitButtonText}>
-                    {mode === 'signin' ? 'Sign In' : 'Create Account'}
-                  </Text>
-                )}
-              </TouchableOpacity>
+                  {/* Email Input */}
+                  <View style={styles.inputContainer}>
+                    <Mail size={20} color={colors.textSecondary} style={styles.inputIcon} />
+                    <TextInput
+                      style={styles.input}
+                      placeholder="Email"
+                      placeholderTextColor={colors.textSecondary}
+                      value={email}
+                      onChangeText={setEmail}
+                      keyboardType="email-address"
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                      textContentType="emailAddress"
+                      returnKeyType="next"
+                    />
+                  </View>
 
-              {/* Divider */}
-              <View style={styles.divider}>
-                <View style={styles.dividerLine} />
-                <Text style={styles.dividerText}>or</Text>
-                <View style={styles.dividerLine} />
-              </View>
+                  {/* Password Input */}
+                  <View style={styles.inputContainer}>
+                    <Lock size={20} color={colors.textSecondary} style={styles.inputIcon} />
+                    <TextInput
+                      style={styles.input}
+                      placeholder="Password"
+                      placeholderTextColor={colors.textSecondary}
+                      value={password}
+                      onChangeText={setPassword}
+                      secureTextEntry={!showPassword}
+                      textContentType={mode === 'signin' ? 'password' : 'newPassword'}
+                      returnKeyType="done"
+                      onSubmitEditing={handleEmailAuth}
+                    />
+                    <TouchableOpacity
+                      onPress={() => setShowPassword(!showPassword)}
+                      style={styles.eyeIcon}
+                    >
+                      {showPassword ? (
+                        <EyeOff size={20} color={colors.textSecondary} />
+                      ) : (
+                        <Eye size={20} color={colors.textSecondary} />
+                      )}
+                    </TouchableOpacity>
+                  </View>
 
-              {/* Social Auth Buttons */}
-              <View style={styles.socialButtons}>
-                <TouchableOpacity
-                  style={styles.socialButton}
-                  onPress={handleGoogleAuth}
-                  disabled={loading}
-                >
-                  <Text style={styles.socialButtonText}>Continue with Google</Text>
-                </TouchableOpacity>
+                  {/* Forgot Password Link - Only show in signin mode */}
+                  {mode === 'signin' && (
+                    <TouchableOpacity
+                      style={styles.forgotPasswordContainer}
+                      onPress={handleForgotPassword}
+                      disabled={loading}
+                    >
+                      <Text style={styles.forgotPasswordText}>
+                        Forgot Password?
+                      </Text>
+                    </TouchableOpacity>
+                  )}
 
-                {Platform.OS === 'ios' && (
+                  {/* Submit Button */}
                   <TouchableOpacity
-                    style={[styles.socialButton, styles.appleButton]}
-                    onPress={handleAppleAuth}
+                    style={[styles.submitButton, loading && styles.submitButtonDisabled]}
+                    onPress={handleEmailAuth}
                     disabled={loading}
                   >
-                    <Apple size={20} color="white" style={styles.socialIcon} />
-                    <Text style={[styles.socialButtonText, styles.appleButtonText]}>
-                      Continue with Apple
-                    </Text>
+                    {loading ? (
+                      <ActivityIndicator color="white" />
+                    ) : (
+                      <Text style={styles.submitButtonText}>
+                        {mode === 'signin' ? 'Sign In' : 'Create Account'}
+                      </Text>
+                    )}
                   </TouchableOpacity>
-                )}
-              </View>
 
-              {/* Mode Toggle */}
-              <View style={styles.modeToggle}>
-                <Text style={styles.modeToggleText}>
-                  {mode === 'signin'
-                    ? "Don't have an account? "
-                    : 'Already have an account? '}
-                </Text>
-                <TouchableOpacity onPress={toggleMode}>
-                  <Text style={styles.modeToggleLink}>
-                    {mode === 'signin' ? 'Sign Up' : 'Sign In'}
-                  </Text>
-                </TouchableOpacity>
-              </View>
+                  {/* OAuth Divider */}
+                  <View style={styles.divider}>
+                    <View style={styles.dividerLine} />
+                    <Text style={styles.dividerText}>or</Text>
+                    <View style={styles.dividerLine} />
+                  </View>
+
+                  {/* OAuth Buttons - New BFF Pattern */}
+                  {isOAuthAvailable && (
+                    <View style={styles.socialButtons}>
+                      {/* Google OAuth BFF */}
+                      <TouchableOpacity
+                        style={[styles.socialButton, styles.googleButton]}
+                        onPress={() => handleOAuthProvider('google')}
+                        disabled={loading}
+                      >
+                        <View style={styles.socialButtonIcon}>
+                          <SvgXml xml={GoogleLogoSvg} width="24" height="24" />
+                        </View>
+                        <Text style={[styles.socialButtonText, styles.googleText]}>
+                          Continue with Google
+                        </Text>
+                      </TouchableOpacity>
+
+                      {/* Apple OAuth BFF - iOS only */}
+                      {Platform.OS === 'ios' && (
+                        <TouchableOpacity
+                          style={[styles.socialButton, styles.appleButton]}
+                          onPress={() => handleOAuthProvider('apple')}
+                          disabled={loading}
+                        >
+                          <View style={styles.socialButtonIcon}>
+                            <SvgXml xml={AppleLogoSvg} width="20" height="20" />
+                          </View>
+                          <Text style={[styles.socialButtonText, styles.appleText]}>
+                            Continue with Apple
+                          </Text>
+                        </TouchableOpacity>
+                      )}
+                    </View>
+                  )}
+
+                  {/* Legacy Google Sign-In - Fallback for development builds */}
+                  {!isOAuthAvailable && isGoogleSignInAvailable && (
+                    <View style={styles.socialButtons}>
+                      <TouchableOpacity
+                        style={[styles.socialButton, styles.googleButton]}
+                        onPress={handleGoogleAuth}
+                        disabled={loading}
+                      >
+                        <View style={styles.socialButtonIcon}>
+                          <SvgXml xml={GoogleLogoSvg} width="24" height="24" />
+                        </View>
+                        <Text style={[styles.socialButtonText, styles.googleText]}>
+                          Continue with Google (Legacy)
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+                  )}
+
+
+                  {/* Mode Toggle */}
+                  <View style={styles.modeToggle}>
+                    <Text style={styles.modeToggleText}>
+                      {mode === 'signin'
+                        ? "Don't have an account? "
+                        : 'Already have an account? '}
+                    </Text>
+                    <TouchableOpacity onPress={toggleMode}>
+                      <Text style={styles.modeToggleLink}>
+                        {mode === 'signin' ? 'Sign Up' : 'Sign In'}
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+
+                  {/* Privacy Policy Agreement */}
+                  <View style={styles.privacyContainer}>
+                    <Text style={styles.privacyText}>
+                      By continuing, you agree to our{' '}
+                      <Text style={styles.privacyLink}>Terms of Service</Text>
+                      {' '}and{' '}
+                      <Text style={styles.privacyLink}>Privacy Policy</Text>.
+                    </Text>
+                  </View>
+                </View>
+              </BlurView>
             </View>
-          </BlurView>
 
-          {/* Footer */}
-          <View style={styles.footer}>
-            <Text style={styles.footerText}>
-              By continuing, you agree to our Terms of Service and Privacy Policy
-            </Text>
           </View>
-        </View>
+        </TouchableWithoutFeedback>
       </KeyboardAvoidingView>
+
     </SafeAreaView>
   );
 };
@@ -292,6 +433,7 @@ const AuthScreen: React.FC<AuthScreenProps> = ({ onSkip }) => {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
+    backgroundColor: colors.background.main,
   },
   skipContainer: {
     position: 'absolute',
@@ -303,22 +445,27 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     paddingVertical: 10,
     borderRadius: 20,
-    backgroundColor: 'rgba(255, 255, 255, 0.2)',
+    backgroundColor: colors.background.off,
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.3)',
+    borderColor: colors.border.light,
   },
   skipButtonText: {
     fontSize: 16,
-    color: 'white',
+    color: colors.text.primary,
     fontWeight: '600',
   },
   keyboardAvoid: {
     flex: 1,
   },
-  mainContainer: {
+  contentWrapper: {
     flex: 1,
     justifyContent: 'center',
-    padding: 20,
+    paddingHorizontal: 20,
+    paddingVertical: 20,
+    paddingBottom: 80,
+  },
+  contentContainer: {
+    flex: 1,
   },
   header: {
     alignItems: 'center',
@@ -326,55 +473,50 @@ const styles = StyleSheet.create({
     marginBottom: 20,
   },
   logoContainer: {
-    width: 140,
-    height: 140,
-    borderRadius: 70,
-    backgroundColor: 'rgba(255, 255, 255, 0.2)',
+    width: 100,
+    height: 100,
+    borderRadius: 50,
+    backgroundColor: colors.background.off,
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 12,
+    borderWidth: 2,
+    borderColor: colors.border.light,
   },
   logo: {
     width: '85%',
     height: '85%',
   },
   title: {
-    fontSize: 28,
+    fontSize: 24,
     fontWeight: 'bold',
-    color: 'white',
-    marginBottom: 6,
+    color: colors.text.primary,
+    textAlign: 'center',
+    marginTop: 16,
+    marginBottom: 8,
   },
   subtitle: {
     fontSize: 14,
-    color: 'rgba(255, 255, 255, 0.8)',
+    color: colors.textSecondary,
     textAlign: 'center',
+    marginBottom: 8,
   },
   formContainer: {
     borderRadius: 20,
     overflow: 'hidden',
-    marginBottom: 16,
+    marginBottom: 10,
+    maxWidth: 400,
+    alignSelf: 'center',
+    width: '100%',
   },
   form: {
-    padding: 24,
+    padding: 20,
     backgroundColor: 'rgba(255, 255, 255, 0.85)',
-  },
-  formTitle: {
-    fontSize: 22,
-    fontWeight: 'bold',
-    color: colors.textPrimary,
-    textAlign: 'center',
-    marginBottom: 6,
-  },
-  formSubtitle: {
-    fontSize: 13,
-    color: colors.textSecondary,
-    textAlign: 'center',
-    marginBottom: 20,
   },
   inputContainer: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: colors.backgroundOff,
+    backgroundColor: colors.background.off,
     borderRadius: 12,
     marginBottom: 12,
     paddingHorizontal: 16,
@@ -386,10 +528,20 @@ const styles = StyleSheet.create({
   input: {
     flex: 1,
     fontSize: 16,
-    color: colors.textPrimary,
+    color: colors.text.primary,
   },
   eyeIcon: {
     padding: 4,
+  },
+  forgotPasswordContainer: {
+    alignItems: 'flex-end',
+    marginBottom: 8,
+    marginTop: 4,
+  },
+  forgotPasswordText: {
+    fontSize: 14,
+    color: colors.primary,
+    fontWeight: '500',
   },
   submitButton: {
     backgroundColor: colors.primary,
@@ -431,26 +583,67 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: 'white',
     borderRadius: 12,
     height: 50,
     borderWidth: 1,
-    borderColor: colors.textSecondary,
+    marginBottom: 12,
   },
-  appleButton: {
-    backgroundColor: 'black',
-    borderColor: 'black',
-  },
-  socialIcon: {
-    marginRight: 8,
+  socialButtonIcon: {
+    width: 24,
+    height: 24,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginRight: 12,
   },
   socialButtonText: {
     fontSize: 15,
     fontWeight: '500',
-    color: colors.textPrimary,
   },
-  appleButtonText: {
-    color: 'white',
+  // Google Button Styles
+  googleButton: {
+    backgroundColor: 'white',
+    borderColor: '#dadce0',
+  },
+  googleText: {
+    color: '#3c4043',
+  },
+  // Apple Button Styles
+  appleButton: {
+    backgroundColor: '#000000',
+    borderColor: '#000000',
+  },
+  appleText: {
+    color: '#ffffff',
+  },
+  // Legacy Google Logo (for backwards compatibility)
+  googleLogo: {
+    width: 24,
+    height: 24,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginRight: 12,
+  },
+  expoGoBanner: {
+    backgroundColor: '#E3F2FD',
+    borderRadius: 12,
+    padding: 16,
+    marginVertical: 16,
+    borderLeftWidth: 4,
+    borderLeftColor: '#2196F3',
+  },
+  expoGoText: {
+    fontSize: 13,
+    color: '#1565C0',
+    lineHeight: 18,
+    marginBottom: 8,
+  },
+  expoGoCode: {
+    fontSize: 12,
+    color: '#0D47A1',
+    fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
+    backgroundColor: '#F5F5F5',
+    padding: 8,
+    borderRadius: 6,
   },
   modeToggle: {
     flexDirection: 'row',
@@ -466,17 +659,20 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: colors.primary,
   },
-  footer: {
-    alignItems: 'center',
+  privacyContainer: {
+    marginTop: 16,
     paddingHorizontal: 20,
-    paddingTop: 12,
   },
-  footerText: {
-    fontSize: 11,
-    color: 'rgba(255, 255, 255, 0.7)',
+  privacyText: {
+    fontSize: 12,
+    color: colors.textSecondary,
     textAlign: 'center',
     lineHeight: 16,
   },
+  privacyLink: {
+    color: colors.primary,
+    fontWeight: '500',
+  },
 });
 
-export default AuthScreen; 
+export default AuthScreen;

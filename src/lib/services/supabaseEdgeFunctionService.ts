@@ -22,17 +22,40 @@ interface AvatarCreationResult {
 
 interface VirtualTryOnParams {
   avatarId: string;
+  avatarUrl?: string;
   clothingItems: Array<{
     category: string;
     imageUrl?: string;
     image?: string;
     name: string;
     itemId: string;
-    color?: string;
-    size?: string;
     brand?: string;
-    price?: number;
+    price?: string | number;
   }>;
+  clothingItemData?: {
+    items?: Array<{
+      itemId: string;
+      category: string;
+      name: string;
+      imageUrl: string;
+      brand?: string;
+      price?: string;
+    }>;
+    totalItems?: number;
+    categories?: string[];
+    processingSettings?: {
+      qualityLevel?: string;
+      outputFormat?: string;
+      generateVideo?: boolean;
+      videoLength?: number;
+      aspectRatio?: string;
+    };
+  };
+  tryonSettings?: {
+    qualityLevel?: string;
+    outputFormat?: string;
+    autoCreateAvatar?: boolean;
+  };
   userId: string;
   generateVideo?: boolean;
   videoLength?: number;
@@ -65,7 +88,6 @@ class SupabaseEdgeFunctionService {
       }
 
       console.log(`Calling edge function ${functionName} for user:`, session.user.id);
-      console.log('Edge function access token exists:', !!session.access_token);
 
       const { data: result, error } = await supabase.functions.invoke(functionName, {
         body: data,
@@ -100,7 +122,6 @@ class SupabaseEdgeFunctionService {
       console.log('Starting upload for user:', session.user.id);
       console.log('Image URI:', imageUri);
       console.log('File name:', fileName);
-      console.log('Session access token exists:', !!session.access_token);
 
       // For React Native, we need to handle file uploads differently
       // Create FormData for the upload
@@ -201,25 +222,22 @@ class SupabaseEdgeFunctionService {
         throw new Error('Authentication failed. Please sign in again.');
       }
 
-      // Convert image to base64 for upload
+      // Convert image to base64 for upload using React Native/Expo API
       console.log('📸 Converting image to base64...');
-      const response = await fetch(params.imageUri);
-      const blob = await response.blob();
-      
-      // Convert blob to base64
-      const base64Data = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onloadend = () => resolve(reader.result as string);
-        reader.onerror = reject;
-        reader.readAsDataURL(blob);
+      const FileSystem = await import('expo-file-system');
+      const base64Data = await FileSystem.readAsStringAsync(params.imageUri, {
+        encoding: FileSystem.EncodingType.Base64,
       });
 
-      console.log('✅ Image converted to base64 (length:', base64Data.length, ')');
+      // Add data URL prefix for proper base64 formatting
+      const dataUrl = `data:image/jpeg;base64,${base64Data}`;
+
+      console.log('✅ Image converted to base64 (length:', dataUrl.length, ')');
 
       // Payload for edge function
       const edgeFunctionPayload = {
         userId: params.userId,
-        imageData: base64Data, // Send as base64 data
+        imageData: dataUrl, // Send as base64 data URL
         processingSettings: {
           backgroundRemoval: true,
           qualityEnhancement: true,
@@ -309,24 +327,78 @@ class SupabaseEdgeFunctionService {
         throw new Error('No clothing items selected for try-on');
       }
 
-      // Prepare payload similar to avatar creation
+      // First, create a try-on record in Supabase to get the ID
+      const { data: tryOnRecord, error: recordError } = await supabase
+        .from('virtual_tryon_results')
+        .insert({
+          user_id: params.userId,
+          avatar_id: params.avatarId,
+          processing_status: 'pending',
+          // Use clothing_item_data (JSONB) column that exists in schema
+          clothing_item_data: {
+            items: params.clothingItems.map(item => ({
+              itemId: item.itemId || `item_${Date.now()}`,
+              category: item.category || 'top',
+              name: item.name || 'Clothing Item',
+              imageUrl: item.imageUrl || item.image,
+              brand: item.brand || 'Unknown Brand',
+              price: item.price || '$0.00'
+            })),
+            totalItems: params.clothingItems.length,
+            processingSettings: {
+              qualityLevel: params.qualityLevel || 'high',
+              outputFormat: params.tryonSettings?.outputFormat || 'image'
+            }
+          },
+          created_at: new Date().toISOString()
+        })
+        .select('id')
+        .single();
+
+      if (recordError || !tryOnRecord) {
+        console.error('Failed to create try-on record:', recordError);
+        throw new Error('Failed to initialize try-on process');
+      }
+
+      const tryOnRecordId = tryOnRecord.id;
+      console.log('✅ Created try-on record:', tryOnRecordId);
+
+      // Prepare payload matching your new n8n workflow exactly
+      const clothingItemsForPayload = params.clothingItems.slice(0, 3).map((item, index) => ({
+        itemId: item.itemId || `item_${index + 1}_${Date.now()}`,
+        category: item.category || 'top',
+        name: item.name || 'Clothing Item',
+        imageUrl: item.imageUrl || item.image,
+        brand: item.brand || 'Fashion Brand',
+        price: typeof item.price === 'string' ? item.price : `$${item.price || '0.00'}`
+      }));
+
       const edgeFunctionPayload = {
         userId: params.userId,
         avatarId: params.avatarId,
-        clothingItems: params.clothingItems.map(item => ({
-          itemId: item.itemId || `item_${Date.now()}`,
-          category: item.category || 'unknown',
-          name: item.name || 'Clothing Item',
-          imageUrl: item.imageUrl || item.image,
-          brand: item.brand,
-          price: item.price
-        })),
-        processingSettings: {
-          generateVideo: params.generateVideo !== false,
-          videoLength: params.videoLength || 5,
-          aspectRatio: params.aspectRatio || '9:16',
-          qualityLevel: params.qualityLevel || 'high'
-        }
+        avatarUrl: params.avatarUrl,
+        clothingItems: clothingItemsForPayload,
+        clothingItemData: {
+          items: clothingItemsForPayload,
+          totalItems: clothingItemsForPayload.length,
+          categories: Array.from(new Set(clothingItemsForPayload.map(item => item.category))),
+          processingSettings: {
+            qualityLevel: params.qualityLevel || 'high',
+            outputFormat: params.tryonSettings?.outputFormat || 'image',
+            generateVideo: params.generateVideo || false,
+            videoLength: params.videoLength || 5,
+            aspectRatio: params.aspectRatio || '9:16'
+          }
+        },
+        tryonSettings: {
+          qualityLevel: params.qualityLevel || 'high',
+          outputFormat: params.tryonSettings?.outputFormat || 'image',
+          autoCreateAvatar: params.tryonSettings?.autoCreateAvatar || false
+        },
+        tryOnRecordId: tryOnRecordId,
+        executionId: `tryon_fal_${params.userId}_${Date.now()}`,
+        timestamp: new Date().toISOString(),
+        isAnonymous: !session?.user
       };
 
       console.log('📤 Calling Virtual Try-On Edge Function with authentication');
@@ -368,7 +440,7 @@ class SupabaseEdgeFunctionService {
       console.log('✅ Virtual try-on started successfully:', result);
 
       return {
-        tryOnId: result.tryOnId,
+        tryOnId: tryOnRecordId, // Use our created record ID
         resultImageUrl: '', // Will be set by n8n workflow
         resultVideoUrl: '', // Will be set by n8n workflow
         processingTime,
@@ -496,11 +568,46 @@ class SupabaseEdgeFunctionService {
         else if (steps.fal_tryon_processing === 'processing') currentStep = 'processing_image';
         else if (steps.avatar_validation === 'completed') currentStep = 'processing_image';
         else currentStep = 'validating_avatar';
+      } else if (tryOn.created_at && tryOn.processing_status === 'processing') {
+        // Time-based estimation fallback (realistic progress indication)
+        const elapsedMinutes = (Date.now() - new Date(tryOn.created_at).getTime()) / 60000;
+        console.log(`⏱️ Time-based progress: ${elapsedMinutes.toFixed(1)} minutes elapsed`);
+        
+        // Virtual try-on typically takes 2-5 minutes, so we estimate progress accordingly
+        if (elapsedMinutes < 0.5) {
+          progressPercentage = 5; // Starting processing
+          currentStep = 'initializing';
+        } else if (elapsedMinutes < 1) {
+          progressPercentage = 15; // Avatar validation
+          currentStep = 'validating_avatar';
+        } else if (elapsedMinutes < 2.5) {
+          progressPercentage = Math.min(65, 15 + (elapsedMinutes - 1) * 30); // Main processing
+          currentStep = 'processing_image';
+        } else if (elapsedMinutes < 4) {
+          progressPercentage = Math.min(90, 65 + (elapsedMinutes - 2.5) * 15); // Finalizing
+          currentStep = 'finalizing_result';
+        } else {
+          progressPercentage = 95; // Almost done (but not 100% until actually completed)
+          currentStep = 'finalizing_result';
+        }
+        
+        console.log(`📊 Calculated progress: ${progressPercentage}% (${currentStep})`);
       } else {
-        // Fallback progress calculation
-        if (tryOn.processing_status === 'processing') progressPercentage = 50;
-        else if (tryOn.processing_status === 'completed') progressPercentage = 100;
-        else if (tryOn.processing_status === 'failed') progressPercentage = 0;
+        // Basic status-based progress (final fallback)
+        if (tryOn.processing_status === 'processing') {
+          progressPercentage = 50;
+          currentStep = 'processing_image';
+        } else if (tryOn.processing_status === 'completed') {
+          progressPercentage = 100;
+          currentStep = 'completed';
+        } else if (tryOn.processing_status === 'failed') {
+          progressPercentage = 0;
+          currentStep = 'failed';
+        } else {
+          // Status is 'pending' - show minimal progress to indicate activity
+          progressPercentage = 5;
+          currentStep = 'initializing';
+        }
       }
 
       console.log(`📊 Try-on progress: ${progressPercentage}% (${currentStep})`);
@@ -633,7 +740,7 @@ class SupabaseEdgeFunctionService {
     type: 'avatar' | 'tryon',
     id: string,
     onUpdate: (status: any) => void,
-    maxAttempts: number = 60 // Increased to 2 minutes for N8N workflow
+    maxAttempts: number = 20 // Reduced from 60 - should complete within 1 minute max
   ): Promise<void> {
     // Handle mock avatars - no need to poll, they're already complete
     if (type === 'avatar' && id.startsWith('avatar_')) {
@@ -679,8 +786,8 @@ class SupabaseEdgeFunctionService {
         return;
       }
 
-      // Poll every 3 seconds to give N8N workflow time to complete
-      setTimeout(poll, 3000);
+      // Poll every 2 seconds - faster feedback for better UX
+      setTimeout(poll, 2000);
     };
 
     poll();

@@ -1,0 +1,1347 @@
+// Simple Google Custom Search API Service
+// Clean implementation using only Google Custom Search API
+
+import AsyncStorage from '@react-native-async-storage/async-storage';
+
+export interface SearchResult {
+  id: string;
+  title: string;
+  brand: string;
+  price?: string;
+  image?: string;
+  url: string;
+  description?: string;
+  siteName?: string;
+}
+
+export interface SearchResponse {
+  query: string;
+  results: SearchResult[];
+  totalResults: number;
+  hasMore: boolean;
+  nextStartIndex?: number;
+  currentStartIndex: number;
+  stats?: {
+    totalTime?: number;
+    productsDetected?: number;
+    scraped?: number;
+  };
+  aiInterventionRequired?: boolean;
+}
+
+export class GoogleCustomSearchService {
+  private readonly apiKey: string;
+  private readonly searchEngineId: string;
+  private readonly baseUrl = 'https://www.googleapis.com/customsearch/v1';
+  private readonly cachePrefix = 'google_search_';
+  private readonly cacheExpiry = 1 * 60 * 60 * 1000; // 1 hour
+  private readonly firecrawlApiKey: string;
+  private readonly firecrawlEnabled: boolean;
+  private readonly firecrawlBaseUrl = 'https://api.firecrawl.dev/v2';
+
+  constructor() {
+    this.apiKey = process.env.EXPO_PUBLIC_GOOGLE_SHOPPING_API_KEY || '';
+    this.searchEngineId = process.env.EXPO_PUBLIC_GOOGLE_SEARCH_ENGINE_ID || '';
+    this.firecrawlEnabled = process.env.EXPO_PUBLIC_ENABLE_FIRECRAWL_ENHANCEMENT === 'true';
+    this.firecrawlApiKey = this.normalizeFirecrawlKey(process.env.EXPO_PUBLIC_FIRECRAWL_API_KEY || '');
+    
+    console.log(`🔧 Firecrawl enhancement: ${this.firecrawlEnabled ? 'ENABLED' : 'DISABLED'}`);
+    console.log(`🔑 Firecrawl API key configured: ${this.firecrawlApiKey ? 'YES' : 'NO'}`);
+    
+    // Validate API key format on initialization
+    if (this.firecrawlEnabled) {
+      this.validateApiKeyFormat();
+    }
+  }
+
+  /**
+   * Validate API key format and warn about common issues
+   */
+  private validateApiKeyFormat(): void {
+    if (!this.firecrawlApiKey) {
+      console.warn('🚨 Firecrawl API key is missing!');
+      return;
+    }
+    
+    if (!this.firecrawlApiKey.startsWith('fc-')) {
+      console.warn(`🚨 API key format warning: Expected to start with 'fc-', got '${this.firecrawlApiKey.substring(0, 3)}...'`);
+    }
+    
+    if (this.firecrawlApiKey.length < 30) {
+      console.warn(`🚨 API key length warning: Expected ~35+ chars, got ${this.firecrawlApiKey.length}`);
+    }
+    
+    console.log(`✅ API key format validation: starts with '${this.firecrawlApiKey.substring(0, 3)}', length: ${this.firecrawlApiKey.length}`);
+  }
+
+  /**
+   * Check if the service is properly configured
+   */
+  isConfigured(): boolean {
+    if (!this.apiKey) {
+      console.warn('⚠️ Google Custom Search not configured: EXPO_PUBLIC_GOOGLE_SHOPPING_API_KEY missing');
+      return false;
+    }
+    
+    if (!this.searchEngineId) {
+      console.warn('⚠️ Google Custom Search not configured: EXPO_PUBLIC_GOOGLE_SEARCH_ENGINE_ID missing');
+      return false;
+    }
+    
+    console.log('✅ Google Custom Search configured');
+    return true;
+  }
+
+  /**
+   * Main search method
+   */
+  async search(query: string, startIndex: number = 1, limit: number = 10): Promise<SearchResponse> {
+    if (!this.isConfigured()) {
+      return this.getEmptyResponse(query);
+    }
+
+    console.log(`🔍 Google Custom Search: "${query}" (start: ${startIndex}, limit: ${limit})`);
+    console.log('🎯 Using simplified approach - trusting your 70+ brand CSE configuration');
+
+    try {
+      const searchStartTime = Date.now();
+      
+      // Check cache first
+      const cacheKey = `${this.cachePrefix}${query}_${startIndex}_${limit}`;
+      const cached = await this.getFromCache(cacheKey);
+      if (cached) {
+        console.log('✅ Using cached results');
+        return cached;
+      }
+
+      // Perform search
+      const results = await this.performSearch(query, startIndex, limit);
+      
+      // Return results immediately, then enhance in background
+      const response: SearchResponse = {
+        query,
+        results: results, // Return original Google results immediately
+        totalResults: results.length,
+        hasMore: results.length >= limit,
+        nextStartIndex: results.length >= limit ? startIndex + limit : undefined,
+        currentStartIndex: startIndex,
+        stats: {
+          totalTime: Date.now() - searchStartTime,
+          productsDetected: results.length,
+          scraped: 0 // Will be updated as background enhancement progresses
+        },
+        aiInterventionRequired: false
+      };
+
+      // Start background Firecrawl enhancement (fire-and-forget)
+      if (this.firecrawlEnabled && this.firecrawlApiKey && results.length > 0) {
+        console.log('🔧 Starting background Firecrawl enhancement...');
+        this.enhanceResultsInBackground(results, query).catch(error => {
+          console.warn('⚠️ Background enhancement failed:', error);
+        });
+      } else {
+        console.log('❌ Firecrawl enhancement disabled or no results to enhance');
+      }
+
+      // Cache the response
+      await this.saveToCache(cacheKey, response);
+
+      console.log(`✅ Google Custom Search complete: ${results.length} results`);
+      return response;
+
+    } catch (error) {
+      console.error('❌ Google Custom Search failed:', error);
+      return this.getEmptyResponse(query);
+    }
+  }
+
+  /**
+   * Perform the actual Google Custom Search API call with fashion-focused parameters
+   */
+  private async performSearch(query: string, startIndex: number, limit: number): Promise<SearchResult[]> {
+    // Build fashion-focused search query
+    const fashionQuery = this.buildFashionQuery(query);
+    
+    const params = new URLSearchParams({
+      key: this.apiKey,
+      cx: this.searchEngineId,
+      q: fashionQuery,
+      start: startIndex.toString(),
+      num: Math.min(10, limit).toString(),
+      // Remove restrictive parameters that might limit brand diversity
+      safe: 'off',        // Allow more results
+      gl: 'us',           // Keep geographic location
+      // Removed lr (language restriction) to allow more international brands
+      filter: '0'         // Disable duplicate filtering to get more diverse results
+    });
+
+    const url = `${this.baseUrl}?${params.toString()}`;
+    console.log('🔗 Google Custom Search API URL:', url);
+    console.log('🔍 Fashion Query (sent to API):', fashionQuery);
+    console.log('🌐 Compare with your public CSE:', `https://cse.google.com/cse?cx=${this.searchEngineId}&q=${encodeURIComponent(fashionQuery)}`);
+
+    const response = await fetch(url, {
+      method: 'GET',
+      headers: {
+        'Accept': 'application/json',
+        'User-Agent': 'ColorsOfLife Fashion App/1.0'
+      },
+    });
+
+    if (!response.ok) {
+      const errorText = await response.text();
+      console.error('❌ Google Custom Search Error:', {
+        status: response.status,
+        statusText: response.statusText,
+        body: errorText.substring(0, 200)
+      });
+      throw new Error(`Google Custom Search error: ${response.status} ${response.statusText}`);
+    }
+
+    const data = await response.json();
+    console.log(`✅ Google Custom Search Response: ${data.items?.length || 0} results`);
+
+    return this.processSearchResults(data.items || []);
+  }
+
+  /**
+   * Build search query - keep it simple to match your public CSE behavior
+   */
+  private buildFashionQuery(query: string): string {
+    // Clean the query
+    const cleanQuery = query.trim();
+    
+    console.log(`🎯 Original query: "${cleanQuery}"`);
+    console.log(`🎯 Public CSE equivalent: https://cse.google.com/cse?cx=${this.searchEngineId}&q=${encodeURIComponent(cleanQuery)}`);
+    
+    // Return the query as-is to match public CSE behavior
+    // Your CSE is already configured with 70+ brands - let it do the work!
+    return cleanQuery;
+  }
+
+  /**
+   * Process Google search results into our format
+   */
+  private processSearchResults(items: any[]): SearchResult[] {
+    console.log(`🔄 Processing ${items.length} search results...`);
+    
+    const processedResults = items
+      .map((item, index) => {
+        const title = this.cleanTitle(item.title);
+        const brand = this.extractBrand(item);
+        const price = this.extractPrice(item);
+        const image = this.extractImage(item);
+        const description = this.cleanDescription(item.snippet);
+
+        const result: SearchResult = {
+          id: `search_${Date.now()}_${index}`,
+          title,
+          brand: brand || this.getBrandFromDomain(item.displayLink),
+          price,
+          image,
+          url: item.link,
+          description,
+          siteName: item.displayLink
+        };
+
+        console.log(`📦 Processed: ${result.brand} - ${result.title.substring(0, 50)}... ${price ? `(${price})` : ''}`);
+        return result;
+      })
+      .filter(result => this.isValidProductResult(result));
+
+    // Show brand diversity in results
+    const brands = new Set(processedResults.map(r => r.brand));
+    console.log(`🏷️ Brand diversity: ${brands.size} different brands found: ${Array.from(brands).join(', ')}`);
+    
+    return processedResults;
+  }
+
+  /**
+   * Enhance search results using Firecrawl with batch processing
+   */
+  private async enhanceResultsWithFirecrawl(results: SearchResult[]): Promise<SearchResult[]> {
+    console.log(`🚀 Starting Firecrawl enhancement for ${results.length} results...`);
+    
+    // Classify results by page type for priority processing
+    const { productPages, collectionPages } = this.classifyPageTypes(results);
+    console.log(`📊 Classification: ${productPages.length} product pages, ${collectionPages.length} collection pages`);
+    
+    // Process product pages first with batch processing
+    const enhancedProductPages = await this.batchProcessResults(productPages, 'product');
+    
+    // For now, skip collection pages - they'll be processed on-demand
+    console.log(`⏳ Collection pages queued for on-demand processing`);
+    
+    // Combine results maintaining original order
+    const enhancedResults = this.combineResultsInOriginalOrder(results, enhancedProductPages, collectionPages);
+    
+    console.log(`✅ Firecrawl enhancement complete: ${enhancedResults.length} results processed`);
+    return enhancedResults;
+  }
+
+  /**
+   * Enhance results in background without blocking the main response
+   * This runs asynchronously and can optionally notify the UI when complete
+   */
+  private async enhanceResultsInBackground(results: SearchResult[], query: string): Promise<void> {
+    try {
+      console.log(`🔄 Background enhancement starting for ${results.length} results...`);
+      
+      // Use the existing enhancement logic but don't block the response
+      const enhancedResults = await this.enhanceResultsWithFirecrawl(results);
+      
+      console.log(`✅ Background enhancement complete: ${enhancedResults.length} items processed`);
+      
+      // TODO: Future enhancement - emit event or update cache with enhanced results
+      // This would allow the UI to update dynamically as images are enhanced
+      // For now, enhanced results are logged but not propagated back to UI
+      
+    } catch (error) {
+      console.error('❌ Background enhancement failed:', error);
+      // Background enhancement failure shouldn't affect the user experience
+      // Original Google results are already displayed
+    }
+  }
+
+  /**
+   * Classify results into product pages vs collection/category pages
+   */
+  private classifyPageTypes(results: SearchResult[]): { productPages: SearchResult[], collectionPages: SearchResult[] } {
+    const productPages: SearchResult[] = [];
+    const collectionPages: SearchResult[] = [];
+    
+    for (const result of results) {
+      if (this.isProductPage(result.url)) {
+        productPages.push(result);
+      } else {
+        collectionPages.push(result);
+      }
+    }
+    
+    return { productPages, collectionPages };
+  }
+
+  /**
+   * Determine if a URL is a product page vs collection/category page
+   */
+  private isProductPage(url: string): boolean {
+    const lowerUrl = url.toLowerCase();
+    
+    // Product page indicators
+    const productPatterns = [
+      '/products/',
+      '/product/',
+      '/item/',
+      '/p/',
+      '/dp/',
+      '-p-',
+      '/shop/product',
+      '/buy/',
+      '/details/',
+    ];
+    
+    // Collection/category page indicators (lower priority)
+    const collectionPatterns = [
+      '/collections/',
+      '/categories/',
+      '/category/',
+      '/browse/',
+      '/shop/all',
+      '/men/',
+      '/women/',
+      '/kids/',
+      '/sale/',
+      '/new-arrivals',
+      '/trends/',
+    ];
+    
+    // First check for product patterns - these take priority
+    for (const pattern of productPatterns) {
+      if (lowerUrl.includes(pattern)) {
+        return true;
+      }
+    }
+    
+    // If no product patterns found, check if it's clearly a collection page
+    for (const pattern of collectionPatterns) {
+      if (lowerUrl.includes(pattern)) {
+        return false;
+      }
+    }
+    
+    // Default: assume it's a product page if uncertain
+    return true;
+  }
+
+  /**
+   * Process results in batches with configurable concurrency
+   */
+  private async batchProcessResults(results: SearchResult[], type: 'product' | 'collection'): Promise<SearchResult[]> {
+    if (results.length === 0) return [];
+    
+    const batchSize = 3; // Process 3 items concurrently
+    const enhancedResults: SearchResult[] = [];
+    
+    console.log(`⚡ Processing ${results.length} ${type} pages in batches of ${batchSize}`);
+    
+    for (let i = 0; i < results.length; i += batchSize) {
+      const batch = results.slice(i, i + batchSize);
+      const batchNumber = Math.floor(i / batchSize) + 1;
+      const totalBatches = Math.ceil(results.length / batchSize);
+      
+      console.log(`🔄 Processing batch ${batchNumber}/${totalBatches} (${batch.length} items)`);
+      
+      // Process batch in parallel
+      const batchPromises = batch.map(async (result) => {
+        try {
+          const enhanced = await this.enhanceResultWithFirecrawl(result);
+          return enhanced || result;
+        } catch (error) {
+          console.warn(`⚠️ Failed to enhance ${result.title}:`, error);
+          return result;
+        }
+      });
+      
+      // Wait for all items in batch to complete
+      const batchResults = await Promise.allSettled(batchPromises);
+      
+      // Extract successful results and log any failures
+      for (let j = 0; j < batchResults.length; j++) {
+        const batchResult = batchResults[j];
+        if (batchResult.status === 'fulfilled') {
+          enhancedResults.push(batchResult.value);
+        } else {
+          console.error(`❌ Batch item ${j} failed:`, batchResult.reason);
+          enhancedResults.push(batch[j]); // Fallback to original
+        }
+      }
+      
+      // Small delay between batches to avoid overwhelming the API
+      if (i + batchSize < results.length) {
+        await new Promise(resolve => setTimeout(resolve, 500));
+      }
+    }
+    
+    console.log(`✅ Batch processing complete: ${enhancedResults.length}/${results.length} items processed`);
+    return enhancedResults;
+  }
+
+  /**
+   * Combine enhanced results back into original order
+   */
+  private combineResultsInOriginalOrder(
+    originalResults: SearchResult[], 
+    enhancedProductPages: SearchResult[], 
+    collectionPages: SearchResult[]
+  ): SearchResult[] {
+    const enhancedMap = new Map<string, SearchResult>();
+    
+    // Map enhanced product pages by URL
+    enhancedProductPages.forEach(result => {
+      enhancedMap.set(result.url, result);
+    });
+    
+    // Map collection pages by URL (unenhanced for now)
+    collectionPages.forEach(result => {
+      enhancedMap.set(result.url, result);
+    });
+    
+    // Return results in original order
+    return originalResults.map(original => 
+      enhancedMap.get(original.url) || original
+    );
+  }
+
+
+  /**
+   * Enhance a single result using Firecrawl with site-specific extraction
+   */
+  private async enhanceResultWithFirecrawl(result: SearchResult): Promise<SearchResult | null> {
+    try {
+      console.log(`🔧 Crawling: ${result.url}`);
+      
+      const crawlResult = await this.callFirecrawlApi(result.url);
+
+      if (crawlResult && (crawlResult.markdown || crawlResult.html)) {
+        // Use site-specific extraction first, then fallback to generic
+        const extractedData = this.extractSiteSpecificData(result.url, crawlResult) || 
+                             this.extractGenericData(crawlResult);
+        
+        if (extractedData.images && extractedData.images.length > 0) {
+          console.log(`✅ Found ${extractedData.images.length} product images via Firecrawl`);
+          
+          return {
+            ...result,
+            image: extractedData.images[0], // Use the best image
+            price: extractedData.price || result.price,
+            description: extractedData.description || result.description
+          };
+        }
+      }
+      
+      return null;
+    } catch (error) {
+      console.warn(`⚠️ Firecrawl enhancement failed for ${result.url}:`, error);
+      return null;
+    }
+  }
+
+  /**
+   * Extract data using site-specific rules for major fashion retailers
+   */
+  private extractSiteSpecificData(url: string, crawlResult: any): { images: string[], price?: string, description?: string } | null {
+    const domain = this.extractDomain(url);
+    
+    switch (domain) {
+      case 'fashionnova.com':
+        return this.extractFashionNovaData(crawlResult);
+      case 'asos.com':
+        return this.extractAsosData(crawlResult);
+      case 'hm.com':
+      case 'h&m.com':
+        return this.extractHMData(crawlResult);
+      case 'zara.com':
+        return this.extractZaraData(crawlResult);
+      case 'forever21.com':
+        return this.extractForever21Data(crawlResult);
+      default:
+        return null;
+    }
+  }
+
+  /**
+   * Extract domain from URL for site-specific processing
+   */
+  private extractDomain(url: string): string {
+    try {
+      const urlObj = new URL(url);
+      return urlObj.hostname.replace('www.', '').toLowerCase();
+    } catch {
+      return '';
+    }
+  }
+
+  /**
+   * Fashion Nova specific data extraction
+   */
+  private extractFashionNovaData(crawlResult: any): { images: string[], price?: string, description?: string } {
+    const images: string[] = [];
+    let price: string | undefined;
+    let description: string | undefined;
+    
+    if (crawlResult.html) {
+      // Extract high-quality product images from Fashion Nova
+      const imagePatterns = [
+        /https:\/\/cdn\.shopify\.com\/s\/files\/[^"']*\.(?:jpg|jpeg|png|webp)/gi,
+        /product-media[^>]*><img[^>]*src="([^"]*)/gi,
+        /gallery-image[^>]*src="([^"]*)/gi
+      ];
+      
+      for (const pattern of imagePatterns) {
+        const matches = crawlResult.html.matchAll(pattern);
+        for (const match of matches) {
+          const imageUrl = match[1] || match[0];
+          if (imageUrl && this.isHighQualityProductImage(imageUrl)) {
+            images.push(imageUrl);
+          }
+        }
+      }
+      
+      // Extract price
+      const pricePatterns = [
+        /price-current[^>]*>[\s]*[$]?([\d,]+\.?\d*)/i,
+        /price[^>]*>[\s]*[$]?([\d,]+\.?\d*)/i,
+        /"price":\s*"?[\$]?([\d,]+\.?\d*)/i
+      ];
+      
+      for (const pattern of pricePatterns) {
+        const match = crawlResult.html.match(pattern);
+        if (match) {
+          price = `$${match[1]}`;
+          break;
+        }
+      }
+      
+      // Extract description
+      const descPatterns = [
+        /product-description[^>]*>([^<]*)/i,
+        /product-title[^>]*>([^<]*)/i
+      ];
+      
+      for (const pattern of descPatterns) {
+        const match = crawlResult.html.match(pattern);
+        if (match) {
+          description = match[1].trim();
+          break;
+        }
+      }
+    }
+    
+    return { 
+      images: Array.from(new Set(images)).slice(0, 5), // Remove duplicates, limit to 5
+      price, 
+      description 
+    };
+  }
+
+  /**
+   * ASOS specific data extraction
+   */
+  private extractAsosData(crawlResult: any): { images: string[], price?: string, description?: string } {
+    const images: string[] = [];
+    let price: string | undefined;
+    let description: string | undefined;
+    
+    if (crawlResult.html) {
+      // ASOS image patterns
+      const imageMatches = crawlResult.html.matchAll(/gallery-image[^>]*src="([^"]*)"/gi);
+      for (const match of imageMatches) {
+        if (this.isHighQualityProductImage(match[1])) {
+          images.push(match[1]);
+        }
+      }
+      
+      // ASOS price patterns
+      const priceMatch = crawlResult.html.match(/current-price[^>]*>[\s]*[£$€]?([\d,]+\.?\d*)/i);
+      if (priceMatch) {
+        price = `$${priceMatch[1]}`;
+      }
+    }
+    
+    return { images: Array.from(new Set(images)).slice(0, 5), price, description };
+  }
+
+  /**
+   * H&M specific data extraction
+   */
+  private extractHMData(crawlResult: any): { images: string[], price?: string, description?: string } {
+    const images: string[] = [];
+    let price: string | undefined;
+    
+    if (crawlResult.html) {
+      // H&M image patterns
+      const imageMatches = crawlResult.html.matchAll(/product-detail-main-image[^>]*src="([^"]*)"/gi);
+      for (const match of imageMatches) {
+        if (this.isHighQualityProductImage(match[1])) {
+          images.push(match[1]);
+        }
+      }
+      
+      // H&M price patterns
+      const priceMatch = crawlResult.html.match(/price[^>]*>[\s]*[£$€]?([\d,]+\.?\d*)/i);
+      if (priceMatch) {
+        price = `$${priceMatch[1]}`;
+      }
+    }
+    
+    return { images: Array.from(new Set(images)).slice(0, 5), price };
+  }
+
+  /**
+   * Zara specific data extraction
+   */
+  private extractZaraData(crawlResult: any): { images: string[], price?: string, description?: string } {
+    const images: string[] = [];
+    let price: string | undefined;
+    
+    if (crawlResult.html) {
+      // Zara uses specific image URLs
+      const imageMatches = crawlResult.html.matchAll(/https:\/\/static\.zara\.net\/[^"']*\.(?:jpg|jpeg|png|webp)/gi);
+      for (const match of imageMatches) {
+        if (this.isHighQualityProductImage(match[0])) {
+          images.push(match[0]);
+        }
+      }
+      
+      // Zara price extraction
+      const priceMatch = crawlResult.html.match(/"price":\s*"?[\$€£]?([\d,]+\.?\d*)/i);
+      if (priceMatch) {
+        price = `$${priceMatch[1]}`;
+      }
+    }
+    
+    return { images: Array.from(new Set(images)).slice(0, 5), price };
+  }
+
+  /**
+   * Forever21 specific data extraction
+   */
+  private extractForever21Data(crawlResult: any): { images: string[], price?: string, description?: string } {
+    const images: string[] = [];
+    let price: string | undefined;
+    
+    if (crawlResult.html) {
+      // Forever21 image patterns
+      const imageMatches = crawlResult.html.matchAll(/https:\/\/www\.forever21\.com\/[^"']*\.(?:jpg|jpeg|png|webp)/gi);
+      for (const match of imageMatches) {
+        if (this.isHighQualityProductImage(match[0])) {
+          images.push(match[0]);
+        }
+      }
+      
+      // Forever21 price
+      const priceMatch = crawlResult.html.match(/price[^>]*>[\s]*[$]?([\d,]+\.?\d*)/i);
+      if (priceMatch) {
+        price = `$${priceMatch[1]}`;
+      }
+    }
+    
+    return { images: Array.from(new Set(images)).slice(0, 5), price };
+  }
+
+  /**
+   * Generic data extraction fallback for unknown sites
+   */
+  private extractGenericData(crawlResult: any): { images: string[], price?: string, description?: string } {
+    const images: string[] = [];
+    let price: string | undefined;
+    let description: string | undefined;
+    
+    if (crawlResult.html) {
+      // Generic image extraction - look for product-related images
+      const imagePatterns = [
+        /product[^>]*><img[^>]*src="([^"]*)/gi,
+        /item[^>]*><img[^>]*src="([^"]*)/gi,
+        /<img[^>]*src="([^"]*)"[^>]*product/gi
+      ];
+      
+      for (const pattern of imagePatterns) {
+        const matches = crawlResult.html.matchAll(pattern);
+        for (const match of matches) {
+          if (this.isHighQualityProductImage(match[1])) {
+            images.push(match[1]);
+          }
+        }
+      }
+      
+      // Generic price extraction
+      const pricePatterns = [
+        /[\$£€](\d+(?:,\d{3})*(?:\.\d{2})?)/g,
+        /"price":\s*"?[\$£€]?(\d+(?:,\d{3})*(?:\.\d{2})?)/i
+      ];
+      
+      for (const pattern of pricePatterns) {
+        const match = crawlResult.html.match(pattern);
+        if (match) {
+          price = `$${match[1]}`;
+          break;
+        }
+      }
+    }
+    
+    // Try structured data (JSON-LD) as fallback
+    if (crawlResult.html && crawlResult.html.includes('application/ld+json')) {
+      const structuredData = this.extractStructuredData(crawlResult.html);
+      if (structuredData) {
+        if (structuredData.image && !images.length) {
+          images.push(...Array.isArray(structuredData.image) ? structuredData.image : [structuredData.image]);
+        }
+        if (structuredData.price && !price) {
+          price = structuredData.price;
+        }
+        if (structuredData.description && !description) {
+          description = structuredData.description;
+        }
+      }
+    }
+    
+    return { 
+      images: Array.from(new Set(images)).slice(0, 5), 
+      price, 
+      description 
+    };
+  }
+
+  /**
+   * Check if image URL represents a high-quality product image
+   */
+  private isHighQualityProductImage(imageUrl: string): boolean {
+    if (!imageUrl) return false;
+    
+    // Filter out low-quality or non-product images
+    const excludePatterns = [
+      'logo',
+      'banner',
+      'icon',
+      'thumb',
+      'small',
+      'xs',
+      '_s.',
+      '_sm.',
+      'badge',
+      'payment',
+      'social'
+    ];
+    
+    const lowerUrl = imageUrl.toLowerCase();
+    for (const pattern of excludePatterns) {
+      if (lowerUrl.includes(pattern)) {
+        return false;
+      }
+    }
+    
+    // Look for quality indicators
+    const qualityPatterns = [
+      'large',
+      'big',
+      'xl',
+      'high',
+      'detail',
+      'product',
+      'main',
+      '1000',
+      '800'
+    ];
+    
+    for (const pattern of qualityPatterns) {
+      if (lowerUrl.includes(pattern)) {
+        return true;
+      }
+    }
+    
+    // Default to true if no specific patterns found
+    return true;
+  }
+
+  /**
+   * Extract structured data (JSON-LD) from HTML
+   */
+  private extractStructuredData(html: string): any {
+    try {
+      const jsonLdMatch = html.match(/<script[^>]*type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/i);
+      if (jsonLdMatch) {
+        const jsonData = JSON.parse(jsonLdMatch[1]);
+        if (jsonData['@type'] === 'Product') {
+          return {
+            image: jsonData.image,
+            price: jsonData.offers?.price,
+            description: jsonData.name || jsonData.description
+          };
+        }
+      }
+    } catch (error) {
+      console.warn('Failed to parse structured data:', error);
+    }
+    return null;
+  }
+
+  /**
+   * Normalize Firecrawl API key values from env to avoid common mistakes
+   * - Strips leading "Bearer " if present
+   * - Trims surrounding quotes and whitespace
+   */
+  private normalizeFirecrawlKey(raw: string): string {
+    if (!raw) return '';
+    let key = raw.trim();
+    if (key.toLowerCase().startsWith('bearer ')) {
+      key = key.slice(7).trim();
+    }
+    if ((key.startsWith('"') && key.endsWith('"')) || (key.startsWith('\'') && key.endsWith('\''))) {
+      key = key.slice(1, -1).trim();
+    }
+    return key;
+  }
+
+  /**
+   * Call Firecrawl API directly (React Native compatible)
+   */
+  private async callFirecrawlApi(url: string): Promise<any> {
+    try {
+      // Debug the exact API key being used
+      const rawApiKey = process.env.EXPO_PUBLIC_FIRECRAWL_API_KEY;
+      console.log(`🔑 Raw API Key (first 15 chars): ${rawApiKey ? rawApiKey.substring(0, 15) + '...' : 'Missing'}`);
+      console.log(`🔑 Normalized API Key (first 15 chars): ${this.firecrawlApiKey ? this.firecrawlApiKey.substring(0, 15) + '...' : 'Missing'}`);
+      console.log(`🔑 API Key length: ${this.firecrawlApiKey ? this.firecrawlApiKey.length : 0} characters`);
+      
+      // Log exact curl command equivalent for comparison
+      const curlEquivalent = `curl -X POST https://api.firecrawl.dev/v2/scrape \\
+  -H "Content-Type: application/json" \\
+  -H "Authorization: Bearer ${this.firecrawlApiKey}" \\
+  -d '{"url":"${url}","formats":["markdown"]}'`;
+      console.log(`🐚 Equivalent curl command:`, curlEquivalent);
+      
+      const requestBody = {
+        url: url,
+        formats: ['markdown', 'html']  // Get both for comprehensive extraction
+      };
+      
+      const headers = {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${this.firecrawlApiKey}`,
+      };
+      
+      console.log(`📤 Request headers:`, headers);
+      console.log(`📤 Request body:`, JSON.stringify(requestBody));
+      console.log(`🌐 Full URL: ${this.firecrawlBaseUrl}/scrape`);
+      
+      const response = await fetch(`${this.firecrawlBaseUrl}/scrape`, {
+        method: 'POST',
+        headers: headers,
+        body: JSON.stringify(requestBody),
+      });
+
+      console.log(`📥 Response status: ${response.status} ${response.statusText}`);
+      console.log(`📥 Response headers:`, Object.fromEntries(response.headers));
+      
+      if (!response.ok) {
+        const errorText = await response.text();
+        console.log(`❌ Error response body:`, errorText);
+        
+        // Special handling for auth errors
+        if (response.status === 401) {
+          console.log(`🚨 Authentication failed! API key may be invalid or malformed.`);
+          console.log(`🔍 Debug - API key starts with: ${this.firecrawlApiKey.substring(0, 3)}`);
+          console.log(`🔍 Debug - Expected format: fc-xxxxx`);
+        }
+        
+        throw new Error(`Firecrawl API error: ${response.status} ${response.statusText} - ${errorText}`);
+      }
+
+      const result = await response.json();
+      console.log(`✅ API Response success:`, !!result.success);
+      
+      if (!result.success) {
+        throw new Error(`Firecrawl scraping failed: ${result.error || 'Unknown error'}`);
+      }
+
+      return result.data;
+    } catch (error) {
+      console.warn('⚠️ Firecrawl API call failed:', error);
+      throw error;
+    }
+  }
+
+  /**
+   * Extract images from crawled content
+   */
+  private extractImagesFromCrawledContent(data: any): string[] {
+    const images: string[] = [];
+    
+    try {
+      // Extract from markdown if available
+      if (data.markdown) {
+        const markdownImageRegex = /!\[.*?\]\((https?:\/\/[^\)]+)\)/g;
+        let match;
+        while ((match = markdownImageRegex.exec(data.markdown)) !== null) {
+          images.push(match[1]);
+        }
+      }
+      
+      // Extract from HTML if available
+      if (data.html) {
+        const imgTagRegex = /<img[^>]+src=["']([^"']+)["'][^>]*>/g;
+        let match;
+        while ((match = imgTagRegex.exec(data.html)) !== null) {
+          images.push(match[1]);
+        }
+      }
+      
+    } catch (error) {
+      console.warn('⚠️ Error extracting images from crawled content:', error);
+    }
+    
+    return Array.from(new Set(images)); // Remove duplicates
+  }
+
+  /**
+   * Filter images to find likely product images
+   */
+  private filterProductImages(images: string[], brand?: string): string[] {
+    return images.filter(imageUrl => {
+      const url = imageUrl.toLowerCase();
+      
+      // Skip obviously bad images
+      const skipPatterns = [
+        'logo',
+        'favicon',
+        'banner',
+        'header',
+        'footer',
+        'nav',
+        'icon',
+        'sprite',
+        'thumbnail',
+        'avatar',
+        'profile'
+      ];
+      
+      if (skipPatterns.some(pattern => url.includes(pattern))) {
+        return false;
+      }
+      
+      // Prefer images that look like product images
+      const goodPatterns = [
+        'product',
+        'item',
+        'model',
+        'wear',
+        'clothing',
+        'fashion',
+        '/c/',
+        '/p/',
+        '/products/',
+        'media',
+        'cdn'
+      ];
+      
+      return goodPatterns.some(pattern => url.includes(pattern)) || 
+             (brand && url.includes(brand.toLowerCase()));
+    }).slice(0, 5); // Limit to first 5 good images
+  }
+
+  /**
+   * Extract description from crawled content
+   */
+  private extractDescriptionFromCrawl(data: any): string {
+    try {
+      if (data.markdown) {
+        // Extract first meaningful paragraph
+        const paragraphs = data.markdown.split('\n\n')
+          .filter((p: string) => p.length > 50 && !p.startsWith('#'))
+          .slice(0, 3);
+        
+        if (paragraphs.length > 0) {
+          return paragraphs[0].replace(/[*#\[\]]/g, '').trim().substring(0, 200);
+        }
+      }
+    } catch (error) {
+      console.warn('⚠️ Error extracting description from crawl:', error);
+    }
+    return '';
+  }
+
+  /**
+   * Check if result looks like an individual product - simplified to trust your CSE configuration
+   */
+  private isValidProductResult(result: SearchResult): boolean {
+    const { title, url } = result;
+    const lowerTitle = title.toLowerCase();
+    const lowerUrl = url.toLowerCase();
+
+    // Minimal filtering - only exclude obvious non-product pages
+    // Allow collections since Firecrawl can extract product images from them
+    const excludePatterns = [
+      '/search?',
+      '/search/',
+      '/category-landing',
+      '/brand-landing',
+      'shop-all-',
+      'browse-all-'
+    ];
+
+    const isExcluded = excludePatterns.some(pattern => lowerUrl.includes(pattern));
+
+    if (isExcluded) {
+      console.log(`🚫 Filtered out category page: ${title}`);
+      return false;
+    }
+
+    // Trust your CSE - accept almost everything it returns
+    // Your brand configurations know what products to show better than our filtering logic
+    console.log(`✅ Accepted product: ${title}`);
+    return true;
+  }
+
+  /**
+   * Clean and improve titles
+   */
+  private cleanTitle(title: string): string {
+    return title
+      .replace(/\s*\|\s*.*$/, '') // Remove " | Brand Name" suffix
+      .replace(/\s*-\s*.*$/, '') // Remove " - Brand Name" suffix  
+      .replace(/Shop\s+/gi, '') // Remove "Shop "
+      .replace(/Buy\s+/gi, '') // Remove "Buy "
+      .replace(/\s+/g, ' ') // Normalize whitespace
+      .trim();
+  }
+
+  /**
+   * Extract brand from search result
+   */
+  private extractBrand(item: any): string | undefined {
+    // Try structured data first
+    if (item.pagemap?.product?.[0]?.brand) {
+      return item.pagemap.product[0].brand;
+    }
+
+    // Try metatags
+    if (item.pagemap?.metatags?.[0]?.brand) {
+      return item.pagemap.metatags[0].brand;
+    }
+
+    // Extract from title (pattern: "Brand - Product")
+    const titleMatch = item.title.match(/^([A-Z][a-zA-Z\s&]+?)\s*[-:]/);
+    if (titleMatch && titleMatch[1].length < 30) {
+      return titleMatch[1].trim();
+    }
+
+    return undefined;
+  }
+
+  /**
+   * Extract price from search result
+   */
+  private extractPrice(item: any): string | undefined {
+    // Try structured data first
+    if (item.pagemap?.product?.[0]?.price) {
+      return this.formatPrice(item.pagemap.product[0].price);
+    }
+
+    if (item.pagemap?.product?.[0]?.offers?.[0]?.price) {
+      return this.formatPrice(item.pagemap.product[0].offers[0].price);
+    }
+
+    // Try Open Graph meta tags
+    if (item.pagemap?.metatags?.[0]?.['og:price:amount']) {
+      const price = item.pagemap.metatags[0]['og:price:amount'];
+      return this.formatPrice(`$${price}`);
+    }
+
+    // Try other meta price tags
+    const metatags = item.pagemap?.metatags?.[0] || {};
+    const priceFields = ['price', 'product:price:amount', 'twitter:data1', 'product:price'];
+    for (const field of priceFields) {
+      if (metatags[field]) {
+        const price = this.formatPrice(metatags[field]);
+        if (price && price.match(/\$\d/)) {
+          return price;
+        }
+      }
+    }
+
+    // Text extraction from title and snippet
+    const searchText = `${item.title} ${item.snippet}`;
+    
+    // More comprehensive price patterns
+    const pricePatterns = [
+      /\$(\d{1,3}(?:,\d{3})*(?:\.\d{2})?)/g,
+      /(\d{1,3}(?:,\d{3})*(?:\.\d{2})?)\s*USD/gi,
+      /USD\s*(\d{1,3}(?:,\d{3})*(?:\.\d{2})?)/gi,
+      /€(\d{1,3}(?:,\d{3})*(?:\.\d{2})?)/g,
+      /£(\d{1,3}(?:,\d{3})*(?:\.\d{2})?)/g,
+      /Price:\s*\$?(\d{1,3}(?:,\d{3})*(?:\.\d{2})?)/gi,
+      /Sale:\s*\$?(\d{1,3}(?:,\d{3})*(?:\.\d{2})?)/gi,
+      /From\s*\$(\d{1,3}(?:,\d{3})*(?:\.\d{2})?)/gi,
+      /Only\s*\$(\d{1,3}(?:,\d{3})*(?:\.\d{2})?)/gi
+    ];
+
+    for (const pattern of pricePatterns) {
+      const matches = Array.from(searchText.matchAll(pattern));
+      if (matches.length > 0) {
+        const priceText = matches[0][1] || matches[0][0];
+        const numericPrice = parseFloat(priceText.replace(/[^\d.]/g, ''));
+        
+        // Filter for reasonable fashion prices ($1 - $5000)
+        if (numericPrice >= 1 && numericPrice <= 5000) {
+          return this.formatPrice(priceText.startsWith('$') ? priceText : `$${priceText}`);
+        }
+      }
+    }
+    
+    return undefined;
+  }
+
+  /**
+   * Extract image from search result
+   */
+  private extractImage(item: any): string | undefined {
+    if (item.pagemap?.cse_image?.[0]?.src) {
+      return item.pagemap.cse_image[0].src;
+    }
+
+    if (item.pagemap?.product?.[0]?.image) {
+      return item.pagemap.product[0].image;
+    }
+
+    if (item.pagemap?.metatags?.[0]?.['og:image']) {
+      return item.pagemap.metatags[0]['og:image'];
+    }
+
+    return undefined;
+  }
+
+  /**
+   * Format price consistently
+   */
+  private formatPrice(price: string): string {
+    if (!price) return '';
+    
+    let cleanPrice = price.toString().trim();
+    
+    // Add $ if missing
+    if (/^\d/.test(cleanPrice) && !cleanPrice.includes('$') && !cleanPrice.includes('€') && !cleanPrice.includes('£')) {
+      cleanPrice = `$${cleanPrice}`;
+    }
+    
+    // Remove .00 for whole dollar amounts
+    cleanPrice = cleanPrice.replace(/\.00$/, '');
+    
+    return cleanPrice;
+  }
+
+  /**
+   * Clean description text
+   */
+  private cleanDescription(description: string): string {
+    if (!description) return '';
+    
+    return description
+      .replace(/\d+\s+(days?|hours?|minutes?)\s+ago/gi, '')
+      .replace(/^\s*\.{3}\s*/, '')
+      .replace(/\s*\.{3}\s*$/, '')
+      .trim();
+  }
+
+  /**
+   * Get brand name from domain
+   */
+  private getBrandFromDomain(domain: string): string {
+    const lowerDomain = domain.toLowerCase();
+    
+    const brandMap: Record<string, string> = {
+      'amazon.com': 'Amazon',
+      'target.com': 'Target',
+      'walmart.com': 'Walmart',
+      'macys.com': "Macy's",
+      'nordstrom.com': 'Nordstrom',
+      'zara.com': 'Zara',
+      'hm.com': 'H&M',
+      'asos.com': 'ASOS',
+      'gap.com': 'Gap',
+      'forever21.com': 'Forever 21',
+      'shein.com': 'Shein',
+      'revolve.com': 'Revolve',
+      'fashionnova.com': 'Fashion Nova',
+      'oldnavy.com': 'Old Navy',
+      'nike.com': 'Nike',
+      'adidas.com': 'Adidas'
+    };
+
+    for (const [domainPart, brand] of Object.entries(brandMap)) {
+      if (lowerDomain.includes(domainPart)) {
+        return brand;
+      }
+    }
+
+    // Fallback: properly extract domain name and capitalize
+    const cleanDomain = lowerDomain.replace(/^www\d?\./, ''); // Remove www, www2, etc.
+    const domainName = cleanDomain.split('.')[0];
+    
+    if (domainName && domainName.length > 0) {
+      return domainName.charAt(0).toUpperCase() + domainName.slice(1);
+    }
+    
+    return 'Unknown Brand';
+  }
+
+  /**
+   * Cache management
+   */
+  private async getFromCache(key: string): Promise<SearchResponse | null> {
+    try {
+      const cached = await AsyncStorage.getItem(key);
+      if (!cached) return null;
+
+      const { data, timestamp } = JSON.parse(cached);
+      const age = Date.now() - timestamp;
+
+      if (age < this.cacheExpiry) {
+        return data;
+      } else {
+        await AsyncStorage.removeItem(key);
+        return null;
+      }
+    } catch (error) {
+      console.warn('⚠️ Cache read error:', error);
+      return null;
+    }
+  }
+
+  private async saveToCache(key: string, data: SearchResponse): Promise<void> {
+    try {
+      const cacheEntry = {
+        data,
+        timestamp: Date.now()
+      };
+      await AsyncStorage.setItem(key, JSON.stringify(cacheEntry));
+    } catch (error) {
+      console.warn('⚠️ Cache write error:', error);
+    }
+  }
+
+  /**
+   * Clear all cached search results
+   */
+  public async clearAllCache(): Promise<void> {
+    try {
+      console.log('🧹 Clearing all cached search results...');
+      
+      // Get all keys from AsyncStorage
+      const allKeys = await AsyncStorage.getAllKeys();
+      
+      // Filter keys that match our cache prefix
+      const cacheKeys = allKeys.filter(key => key.startsWith(this.cachePrefix));
+      
+      if (cacheKeys.length > 0) {
+        // Remove all cache keys
+        await AsyncStorage.multiRemove(cacheKeys);
+        console.log(`✅ Cleared ${cacheKeys.length} cached search results`);
+      } else {
+        console.log('ℹ️ No cached search results found to clear');
+      }
+    } catch (error) {
+      console.error('❌ Failed to clear cache:', error);
+      throw error;
+    }
+  }
+
+  /**
+   * Clear cache for specific query
+   */
+  public async clearQueryCache(query: string): Promise<void> {
+    try {
+      console.log(`🧹 Clearing cache for query: "${query}"`);
+      
+      const allKeys = await AsyncStorage.getAllKeys();
+      const queryKeys = allKeys.filter(key => 
+        key.startsWith(this.cachePrefix) && key.includes(query)
+      );
+      
+      if (queryKeys.length > 0) {
+        await AsyncStorage.multiRemove(queryKeys);
+        console.log(`✅ Cleared ${queryKeys.length} cached results for query: "${query}"`);
+      } else {
+        console.log(`ℹ️ No cached results found for query: "${query}"`);
+      }
+    } catch (error) {
+      console.error('❌ Failed to clear query cache:', error);
+      throw error;
+    }
+  }
+
+  private getEmptyResponse(query: string): SearchResponse {
+    return {
+      query,
+      results: [],
+      totalResults: 0,
+      hasMore: false,
+      currentStartIndex: 1,
+      stats: {
+        totalTime: 0,
+        productsDetected: 0,
+        scraped: 0
+      },
+      aiInterventionRequired: false
+    };
+  }
+
+  /**
+   * Load more results for an existing search
+   */
+  async loadMoreResults(query: string, startIndex: number, limit: number = 10): Promise<SearchResponse> {
+    console.log(`🔍 Loading more results for: "${query}" (start: ${startIndex}, limit: ${limit})`);
+    return this.search(query, startIndex, limit);
+  }
+}
+
+export const googleCustomSearchService = new GoogleCustomSearchService();

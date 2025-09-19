@@ -1,0 +1,32 @@
+<svg width="200" height="200" viewBox="0 0 200 200" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <g id="colors-of-life-logo">
+    <!-- Outer ring -->
+    <circle cx="100" cy="100" r="95" fill="url(#gradient1)" stroke="white" stroke-width="2"/>
+    
+    <!-- Inner white circle -->
+    <circle cx="100" cy="100" r="35" fill="white"/>
+    
+    <!-- Color segments -->
+    <path d="M 100 5 A 95 95 0 0 1 169.3 41.2 L 124.6 70.6 A 50 50 0 0 0 100 50 Z" fill="#FF0080"/>
+    <path d="M 169.3 41.2 A 95 95 0 0 1 169.3 158.8 L 124.6 129.4 A 50 50 0 0 0 124.6 70.6 Z" fill="#FF6B35"/>
+    <path d="M 169.3 158.8 A 95 95 0 0 1 30.7 158.8 L 75.4 129.4 A 50 50 0 0 0 124.6 129.4 Z" fill="#4CAF50"/>
+    <path d="M 30.7 158.8 A 95 95 0 0 1 30.7 41.2 L 75.4 70.6 A 50 50 0 0 0 75.4 129.4 Z" fill="#00BCD4"/>
+    <path d="M 30.7 41.2 A 95 95 0 0 1 100 5 L 100 50 A 50 50 0 0 0 75.4 70.6 Z" fill="#7928CA"/>
+    
+    <!-- Inner decorative elements -->
+    <circle cx="100" cy="100" r="15" fill="url(#innerGradient)" opacity="0.8"/>
+    <circle cx="100" cy="100" r="8" fill="white"/>
+  </g>
+  
+  <defs>
+    <radialGradient id="gradient1" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" style="stop-color:#7928CA;stop-opacity:1" />
+      <stop offset="100%" style="stop-color:#FF0080;stop-opacity:1" />
+    </radialGradient>
+    <linearGradient id="innerGradient" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" style="stop-color:#7928CA;stop-opacity:1" />
+      <stop offset="50%" style="stop-color:#FF0080;stop-opacity:1" />
+      <stop offset="100%" style="stop-color:#FF6B35;stop-opacity:1" />
+    </linearGradient>
+  </defs>
+</svg>

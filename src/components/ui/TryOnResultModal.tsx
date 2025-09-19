@@ -12,11 +12,11 @@ import {
   StatusBar,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { 
-  X, 
-  Download, 
-  Share2, 
-  Heart, 
+import {
+  X,
+  Download,
+  Share2,
+  Heart,
   Play,
   RefreshCw,
   Save,
@@ -30,12 +30,14 @@ import { LoadingOverlay } from './FashionLoader';
 import { colors } from '../../constants/colors';
 import { TryOnResult, virtualTryOnService } from '../../services/virtualTryOnService';
 import ModalSwipeBackHandler from '../shared/ModalSwipeBackHandler';
+import { Heading, AppText } from './Typography';
+import LottieLoader from '../common/LottieLoader';
 
 const { width, height } = Dimensions.get('window');
 
 interface TryOnResultModalProps {
   visible: boolean;
-  onClose: () => void;
+  onClose: (action?: 'dismiss' | 'save' | 'shop') => void;
   tryOnResult: TryOnResult | null;
   onSave?: () => void;
   onShopLook?: () => void;
@@ -54,6 +56,7 @@ export default function TryOnResultModal({
   const [showVideo, setShowVideo] = useState(false);
   const [isGeneratingVideo, setIsGeneratingVideo] = useState(false);
   const [videoGenerationProgress, setVideoGenerationProgress] = useState('');
+  const [progressPercentage, setProgressPercentage] = useState(0);
 
   const requestMediaLibraryPermission = async () => {
     const { status } = await MediaLibrary.requestPermissionsAsync();
@@ -122,10 +125,11 @@ export default function TryOnResultModal({
 
     setIsGeneratingVideo(true);
     setVideoGenerationProgress('Starting video generation...');
+    setProgressPercentage(10);
 
     try {
       const result = await virtualTryOnService.generateVideoForResult(tryOnResult.id);
-      
+
       if (!result.success) {
         if (result.error === 'VIDEO_ALREADY_EXISTS') {
           Alert.alert('Video Already Exists', 'This try-on result already has a video!');
@@ -135,19 +139,24 @@ export default function TryOnResultModal({
       }
 
       setVideoGenerationProgress('Bringing your try-on to life...');
-      
+      setProgressPercentage(50);
+
       // Poll for completion
       const completedResult = await virtualTryOnService.pollVideoGeneration(tryOnResult.id);
-      
+
       if (completedResult?.result_video_url) {
         setVideoGenerationProgress('Video ready!');
-        // Notify parent component to refresh data
-        onVideoGenerated?.();
-        Alert.alert(
-          'Success!', 
-          'Your try-on has been brought to life! You can now view the video.',
-          [{ text: 'Great!', onPress: () => onClose() }]
-        );
+        setProgressPercentage(100);
+
+        // Wait a moment to show completion
+        setTimeout(() => {
+          onVideoGenerated?.();
+          Alert.alert(
+            'Success!',
+            'Your try-on has been brought to life! You can now view the video.',
+            [{ text: 'Great!', onPress: () => onClose('dismiss') }]
+          );
+        }, 1000);
       } else {
         throw new Error('Video generation timed out or failed');
       }
@@ -161,6 +170,7 @@ export default function TryOnResultModal({
     } finally {
       setIsGeneratingVideo(false);
       setVideoGenerationProgress('');
+      setProgressPercentage(0);
     }
   };
 
@@ -177,7 +187,25 @@ export default function TryOnResultModal({
     );
   };
 
-  if (!tryOnResult) return null;
+  // 🔍 DEBUGGING - Modal render conditions with timing info
+  console.log('🔍 TryOnResultModal DEBUGGING:', {
+    visible,
+    hasTryOnResult: !!tryOnResult,
+    imageUrl: tryOnResult?.result_image_url?.substring(0, 50) + '...',
+    willRender: !!tryOnResult && visible,
+    timestamp: new Date().toISOString(),
+    propReceived: tryOnResult ? 'YES' : 'NO'
+  });
+  
+  if (!tryOnResult) {
+    console.log('❌ TryOnResultModal: No tryOnResult provided, not rendering');
+    return null;
+  }
+  
+  if (!tryOnResult.result_image_url) {
+    console.log('⚠️ TryOnResultModal: tryOnResult exists but no image URL, not rendering');
+    return null;
+  }
 
   return (
     <Modal
@@ -190,24 +218,32 @@ export default function TryOnResultModal({
         <View style={styles.container}>
         {/* Full Screen Content - Image or Video */}
         {showVideo && tryOnResult.result_video_url ? (
-          <AVVideo
-            source={{ uri: tryOnResult.result_video_url }}
-            style={styles.fullScreenImage}
-            useNativeControls
-            resizeMode="contain"
-            shouldPlay
-            isLooping
-          />
+          <View style={{ position: 'relative' }}>
+            <AVVideo
+              source={{ uri: tryOnResult.result_video_url }}
+              style={styles.fullScreenImage}
+              useNativeControls
+              resizeMode="contain"
+              shouldPlay
+              isLooping
+            />
+            {/* Video icon badge */}
+            <View style={styles.videoIconBadge}>
+              <Play size={16} color="#fff" fill="#fff" />
+            </View>
+          </View>
         ) : (
-          <Image 
-            source={{ uri: tryOnResult.result_image_url }} 
+          <Image
+            source={{ uri: tryOnResult.result_image_url }}
             style={styles.fullScreenImage}
             resizeMode="contain"
+            onLoad={() => console.log('✅ TryOnResultModal: Image loaded successfully:', tryOnResult.result_image_url)}
+            onError={(error) => console.error('❌ TryOnResultModal: Image failed to load:', error, 'URL:', tryOnResult.result_image_url)}
           />
         )}
 
         {/* Close Button */}
-        <TouchableOpacity onPress={onClose} style={styles.closeButton}>
+        <TouchableOpacity onPress={() => onClose('dismiss')} style={styles.closeButton}>
           <X size={28} color="white" />
         </TouchableOpacity>
 
@@ -241,8 +277,8 @@ export default function TryOnResultModal({
           </TouchableOpacity>
 
           {/* Try Another Outfit Icon */}
-          <TouchableOpacity 
-            onPress={onClose} 
+          <TouchableOpacity
+            onPress={() => onClose('dismiss')}
             style={styles.sidebarButton}
           >
             <RefreshCw size={24} color="white" />
@@ -262,12 +298,16 @@ export default function TryOnResultModal({
           </TouchableOpacity>
         </View>
 
-        {/* Video Generation Loading Overlay */}
-        <LoadingOverlay 
-          visible={isGeneratingVideo}
-          message={videoGenerationProgress || 'Bringing your try-on to life...'}
-          size={48}
-        />
+        {/* Video Generation Loading Overlay - Consistent with Try-On Animation */}
+        {isGeneratingVideo && (
+          <View style={styles.loadingOverlay}>
+            <LottieLoader
+              size={120}
+              text="Bringing to life..."
+              showProgress={false}
+            />
+          </View>
+        )}
       </View>
       </ModalSwipeBackHandler>
     </Modal>
@@ -315,6 +355,29 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     width: 50,
     height: 50,
+  },
+  videoIconBadge: {
+    position: 'absolute',
+    top: 80,
+    left: 20,
+    backgroundColor: 'rgba(0, 0, 0, 0.8)',
+    borderRadius: 8,
+    paddingVertical: 4,
+    paddingHorizontal: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    zIndex: 10,
+  },
+  loadingOverlay: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: 'rgba(0, 0, 0, 0.7)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    zIndex: 1000,
   },
 });
 

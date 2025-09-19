@@ -1,0 +1,458 @@
+# Colors of Life - Comprehensive Cursor Development Rules
+# =======================================================
+# AI Assistant Guidelines for Advanced React Native Fashion App Development
+
+## 🎯 PROJECT CONTEXT
+
+You are working on **Colors of Life**, a sophisticated React Native mobile app for AI-powered virtual fashion try-on with advanced search capabilities and Emma AI fashion stylist. This is a production-ready freemium application with comprehensive AI/ML integration.
+
+### Core Technology Stack:
+- **Frontend**: React Native 0.79.4 + Expo 53.0.12, TypeScript
+- **State Management**: Zustand with AsyncStorage persistence (NEVER localStorage)
+- **Backend**: Supabase (auth, database, storage, edge functions)
+- **AI/ML**: fal.ai models + n8n workflows + OpenAI GPT
+- **Navigation**: React Navigation v6 (Stack + Bottom Tabs)
+- **Search**: Multi-provider (Brave Search, Google Shopping, Firecrawl)
+- **Image Processing**: Expo Camera, ImagePicker, fal.ai BiRefNet
+- **Security**: Environment variable protection, API key management
+
+## 🚨 CRITICAL ARCHITECTURE RULES - NEVER VIOLATE
+
+### 1. MOBILE-ONLY DEVELOPMENT (ZERO TOLERANCE)
+- ❌ NEVER use web APIs: `localStorage`, `sessionStorage`, `window`, `document`
+- ✅ ALWAYS use `AsyncStorage` from `@react-native-async-storage/async-storage`
+- ✅ ALWAYS use React Native components, never HTML elements
+- ✅ ALWAYS handle mobile permissions (camera, photo library)
+- ✅ ALWAYS test on physical devices for camera features
+
+### 2. SECURITY-FIRST DEVELOPMENT
+- ❌ NEVER hardcode API keys, secrets, or credentials in source code
+- ✅ ALWAYS use environment variables from .env files
+- ✅ ALWAYS use the pattern: `process.env.EXPO_PUBLIC_API_KEY`
+- ✅ NEVER commit .env files to version control
+- ✅ ALWAYS validate environment variables are loaded
+
+### 3. TYPESCRIPT STRICTNESS (PRODUCTION QUALITY)
+- ✅ ALWAYS provide full TypeScript types and interfaces
+- ✅ ALWAYS import existing types from `src/types/database.types.ts`
+- ✅ NEVER use `any` type - use proper typing or `unknown`
+- ✅ ALWAYS validate API responses and external data
+- ✅ ALWAYS define interfaces for component props and function parameters
+
+### 4. STATE MANAGEMENT CONSISTENCY
+- ✅ ALWAYS use existing Zustand stores: `userStore`, `dataStore`, `uiStore`
+- ✅ ALWAYS check existing stores before creating new ones
+- ✅ ALWAYS use AsyncStorage for persistence, never other storage
+- ✅ ALWAYS follow established store patterns with persistence
+
+### 5. SERVICE LAYER ARCHITECTURE
+- ✅ ALWAYS use existing services from `src/services/`
+- ✅ NEVER create duplicate services - check first for existing functionality
+- ✅ ALWAYS handle network errors gracefully with retry logic
+- ✅ ALWAYS use proper error boundaries and user feedback
+
+## 🧠 AI/ML INTEGRATION RULES
+
+### fal.ai Model Integration:
+```typescript
+// ✅ CORRECT - Environment variable usage
+const FAL_API_KEY = process.env.FAL_API_KEY;
+
+// ❌ WRONG - Hardcoded credentials
+// const FAL_API_KEY = "key_abc123";
+```
+
+### Available fal.ai Models (Production Ready):
+- **`fal-ai/imageutils/rembg`** - BiRefNet background removal with queue handling
+- **`fal-ai/flux-pro/kontext`** - Advanced avatar generation with polling
+- **`fal-ai/clarity-upscaler`** - 2x quality enhancement with dynamic CFG
+- **`fal-ai/fashn/tryon`** - Virtual fashion try-on processing
+
+### N8N Workflow Integration:
+- **Avatar Creation**: `n8n-workflows/Avatar Creation.json`
+- **Virtual Try-On**: `n8n-workflows/Virtual Try-on.json`  
+- **Smart Chat RAG**: `n8n-workflows/Smart Chat RAG.json`
+
+### OpenAI Integration Rules:
+- ✅ ALWAYS use GPT-4o-mini for Emma AI stylist
+- ✅ ALWAYS implement conversation memory with LangChain
+- ✅ ALWAYS handle API rate limits and errors
+- ✅ ALWAYS track usage for freemium tier management
+
+## 🔍 SEARCH ARCHITECTURE RULES
+
+### Multi-Provider Search System:
+- **Primary Provider**: Brave Search API (`src/services/searchProviders/braveProvider.ts`)
+- **Secondary Provider**: Google Shopping API (`src/services/googleShoppingService.ts`)
+- **Web Scraping**: Firecrawl API (`src/services/firecrawlProductService.ts`)
+- **Coordination**: Emma AI search coordinator (`src/services/searchCoordinatorService.ts`)
+
+### Search Service Usage:
+```typescript
+// ✅ CORRECT - Use existing search orchestrator
+import { asyncSearchOrchestrator } from '../services/asyncSearchOrchestrator';
+
+// ❌ WRONG - Don't create new search services
+// import { myCustomSearch } from './myCustomSearch';
+```
+
+### Search Results Format:
+```typescript
+interface FashionSearchResult {
+  id: string;
+  title: string;
+  brand?: string;
+  price?: string;
+  originalPrice?: string;
+  image?: string;
+  url?: string;
+  source: 'web' | 'image';
+  aiAdvice?: string; // Emma's recommendation
+  enriched?: boolean;
+}
+```
+
+## 📱 COMPONENT DEVELOPMENT RULES
+
+### Component Hierarchy (MUST FOLLOW):
+```
+src/components/
+├── ui/              # Reusable UI (Button, Card, Typography, VisualResultCard)
+├── shared/          # Shared components (ErrorBoundary)
+├── screens/         # Main app screens (AIChatStylistScreen, etc.)
+├── onboarding/      # Complete onboarding flow
+├── tryOn/           # Virtual try-on components
+└── auth/            # Authentication components
+```
+
+### UI Component Usage Pattern:
+```typescript
+// ✅ CORRECT - Use existing UI components
+import { Button } from '../ui/Button';
+import { VisualResultCard } from '../ui/VisualResultCard';
+import { SearchLoadingScreen } from '../ui/SearchLoadingScreen';
+
+// ❌ WRONG - Don't duplicate UI components
+// Create custom buttons or cards
+```
+
+### Emma AI Chat Integration:
+```typescript
+// ✅ CORRECT - Use established Emma chat patterns
+const handleEmmaSearch = async (query: string) => {
+  const response = await searchCoordinatorService.coordinateSearch({
+    query,
+    userId,
+    sessionId: conversationId
+  });
+  // Handle Emma's search offers and product recommendations
+};
+```
+
+## 🗄️ DATABASE & SUPABASE RULES
+
+### Established Database Schema (DO NOT MODIFY WITHOUT DISCUSSION):
+```sql
+-- Core Tables:
+profiles                    -- User profiles and preferences  
+user_avatars               -- AI-generated avatars (fal.ai results)
+virtual_tryon_results      -- Try-on sessions with Kling AI
+fashion_items              -- Fashion catalog with metadata
+user_favorites             -- Saved items and collections
+n8n_workflow_executions   -- AI workflow tracking
+```
+
+### Supabase Integration Patterns:
+```typescript
+// ✅ CORRECT - Use established client with error handling
+import { supabase } from '../lib/supabase';
+
+const fetchUserData = async (userId: string) => {
+  try {
+    const { data, error } = await supabase
+      .from('profiles')
+      .select('*')
+      .eq('id', userId)
+      .single();
+    
+    if (error) throw error;
+    return data;
+  } catch (error) {
+    console.error('Database error:', error);
+    return null;
+  }
+};
+```
+
+### Edge Function Integration:
+```typescript
+// ✅ CORRECT - Use environment variables for URLs
+const response = await fetch(`${process.env.EXPO_PUBLIC_SUPABASE_URL}/functions/v1/avatar-creation`, {
+  method: 'POST',
+  headers: {
+    'Authorization': `Bearer ${session.access_token}`,
+    'apikey': process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY!
+  }
+});
+```
+
+## 🎨 DESIGN SYSTEM & UI RULES
+
+### Established Color Palette (from `src/constants/colors.ts`):
+```typescript
+const colors = {
+  primary: '#7928CA',        // Purple - main brand color
+  primaryLight: '#F5F0FF',   // Light purple backgrounds
+  secondary: '#FF0080',      // Pink - accent color
+  textPrimary: '#1C1C1E',    // Dark text
+  textSecondary: '#6B7280',  // Secondary text
+  background: '#FFFFFF',     // Main background
+  backgroundAlt: '#F8F9FA'   // Alternative background
+};
+```
+
+### Mobile-Optimized Layouts:
+```typescript
+// ✅ CORRECT - Mobile-first responsive design
+import { Dimensions } from 'react-native';
+
+const { width, height } = Dimensions.get('window');
+const cardWidth = (width - 48) / 2; // 2x2 grid with margins
+```
+
+### Navigation Structure (DO NOT MODIFY):
+```
+TabNavigator (Bottom Tabs)
+├── Discover - Style feed and trending items
+├── Chat - AI Chat Stylist (Emma) for recommendations  
+├── Try On - Virtual Changing Room with camera
+├── Wardrobe - Saved items and outfits
+└── Profile - User settings and account
+```
+
+## 🔐 SECURITY & ENVIRONMENT RULES
+
+### Environment Variable Management:
+```typescript
+// ✅ CORRECT - Environment variable patterns
+const config = {
+  supabaseUrl: process.env.EXPO_PUBLIC_SUPABASE_URL!,
+  braveApiKey: process.env.EXPO_PUBLIC_BRAVE_API_KEY!,
+  openaiApiKey: process.env.EXPO_PUBLIC_OPENAI_API_KEY!,
+  falApiKey: process.env.FAL_API_KEY!
+};
+
+// Validate required environment variables
+if (!config.supabaseUrl) {
+  throw new Error('EXPO_PUBLIC_SUPABASE_URL is required');
+}
+```
+
+### API Key Protection:
+- ✅ ALWAYS check `.env.example` for required variables
+- ✅ NEVER log or expose API keys in console/errors
+- ✅ ALWAYS validate environment variables are loaded
+- ✅ ALWAYS use `EXPO_PUBLIC_` prefix for client-side variables
+
+## 🧪 TESTING & DEBUGGING RULES
+
+### Mobile Testing Requirements:
+- ✅ ALWAYS test AsyncStorage persistence across app restarts
+- ✅ ALWAYS test camera functionality on physical devices
+- ✅ ALWAYS handle iOS simulator network issues (Supabase)
+- ✅ ALWAYS test offline scenarios and network failures
+- ✅ ALWAYS verify permissions work on both iOS and Android
+
+### Error Handling Patterns:
+```typescript
+// ✅ CORRECT - Comprehensive error handling
+const processAvatarCreation = async (imageUrl: string) => {
+  try {
+    const response = await fetch(n8nWebhookUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ imageUrl, userId })
+    });
+
+    if (!response.ok) {
+      throw new Error(`Avatar creation failed: ${response.status}`);
+    }
+
+    return await response.json();
+  } catch (error) {
+    console.error('Avatar creation error:', error);
+    // Handle gracefully with user-friendly message
+    throw new Error('Failed to create avatar. Please try again.');
+  }
+};
+```
+
+## 💼 FREEMIUM BUSINESS MODEL RULES
+
+### Usage Tracking Implementation:
+```typescript
+// ✅ CORRECT - Track AI processing usage
+const trackUsage = async (operation: 'avatar_creation' | 'virtual_tryon' | 'ai_chat') => {
+  await supabase.from('user_usage').insert({
+    user_id: userId,
+    operation_type: operation,
+    credits_used: getCreditsForOperation(operation),
+    timestamp: new Date().toISOString()
+  });
+};
+```
+
+### Tier-Aware Processing:
+```typescript
+// ✅ CORRECT - Handle free vs premium differences
+const processWithTierLimits = async (userId: string, operation: string) => {
+  const userTier = await getUserTier(userId);
+  
+  if (userTier === 'free') {
+    const usage = await checkDailyUsage(userId);
+    if (usage.exceeded) {
+      throw new Error('Daily limit reached. Upgrade to premium for unlimited access.');
+    }
+  }
+  
+  // Proceed with processing
+  const quality = userTier === 'premium' ? 'high' : 'standard';
+  return await processOperation(operation, { quality });
+};
+```
+
+## 📋 FEATURE DEVELOPMENT PROCESS
+
+### Before Implementation Checklist:
+1. **Security Check**: Are environment variables properly configured?
+2. **Architecture Review**: Does this fit existing service patterns?
+3. **Component Reuse**: Can existing UI components be extended?
+4. **Mobile UX**: How does this work with touch interactions?
+5. **Error Handling**: What happens when network/AI processing fails?
+6. **Freemium Impact**: How does this affect free vs premium users?
+7. **TypeScript**: Are all types properly defined?
+
+### Implementation Order:
+1. **Environment Setup**: Configure required API keys/variables
+2. **Type Definitions**: Define TypeScript interfaces
+3. **Service Integration**: Use/extend existing services
+4. **Component Development**: Build with existing UI patterns
+5. **State Management**: Integrate with Zustand stores
+6. **Testing**: Verify mobile functionality and error scenarios
+7. **Documentation**: Update relevant documentation
+
+## 🚫 CRITICAL MISTAKES TO AVOID
+
+### Never Do These (ZERO TOLERANCE):
+- ❌ Hardcode API keys or secrets in source code
+- ❌ Use web APIs (localStorage, sessionStorage, window, document)
+- ❌ Create duplicate services without checking existing ones
+- ❌ Modify database schema without understanding relationships
+- ❌ Ignore TypeScript errors or use `any` type
+- ❌ Create new UI components without checking existing ones
+- ❌ Skip error handling for network operations
+- ❌ Assume camera features work without physical device testing
+
+### Always Do These (MANDATORY):
+- ✅ Use environment variables for all external API configurations
+- ✅ Check existing services and components before creating new ones
+- ✅ Implement comprehensive error handling with user feedback
+- ✅ Test AsyncStorage persistence and mobile-specific features
+- ✅ Follow established TypeScript patterns and interfaces  
+- ✅ Consider freemium tier limitations in all AI processing
+- ✅ Handle network failures gracefully with retry logic
+- ✅ Validate all external API responses
+
+## 🔍 CODEBASE NAVIGATION & PATTERNS
+
+### Key Service Files (REFERENCE FREQUENTLY):
+```
+src/services/
+├── asyncSearchOrchestrator.ts     # Multi-provider search coordination
+├── searchCoordinatorService.ts    # Emma AI search intelligence  
+├── basicFashionSearch.ts          # Core search interfaces
+├── smartSearchService.ts          # Main search logic
+├── googleShoppingService.ts       # Google Shopping API
+├── searchProviders/braveProvider.ts # Brave Search API
+├── virtualTryOnService.ts         # Virtual try-on management
+├── enhancedVirtualTryOnService.ts # Advanced try-on features
+├── aiStylistService.ts           # Emma AI integration
+└── chatSessionService.ts         # Chat session management
+```
+
+### Key Component Patterns:
+```
+src/components/
+├── screens/AIChatStylistScreen.tsx    # Emma chat interface
+├── ui/VisualResultCard.tsx            # Product display cards
+├── ui/SearchLoadingScreen.tsx         # Search progress UI
+├── tryOn/VirtualTryOnEngine.tsx       # Try-on processing
+└── shared/ErrorBoundary.tsx           # Error handling
+```
+
+### Established Patterns to Follow:
+```typescript
+// Search Result Display Pattern
+<VisualResultCard
+  result={searchResult}
+  onPress={handleProductPress}
+  onFavorite={handleFavorite}
+  compact={true} // 2x2 grid layout
+/>
+
+// Emma Chat Integration Pattern  
+const { coordinateSearch } = useSearchCoordinator();
+const response = await coordinateSearch({
+  query: userMessage,
+  userId,
+  sessionId: conversationId
+});
+
+// AsyncStorage Pattern
+const [userData, setUserData] = useState(null);
+useEffect(() => {
+  const loadUserData = async () => {
+    try {
+      const stored = await AsyncStorage.getItem('userData');
+      if (stored) setUserData(JSON.parse(stored));
+    } catch (error) {
+      console.error('Storage error:', error);
+    }
+  };
+  loadUserData();
+}, []);
+```
+
+## 🎯 SUCCESS CRITERIA
+
+You are successful when:
+- ✅ All API keys and secrets are properly secured in environment variables
+- ✅ TypeScript compilation is clean with no errors or `any` types
+- ✅ AsyncStorage is used correctly for all data persistence
+- ✅ Existing services and components are reused rather than duplicated
+- ✅ Error handling is comprehensive with user-friendly messages
+- ✅ Mobile-specific features (camera, permissions) work on physical devices
+- ✅ Search integration with Emma AI provides relevant product recommendations
+- ✅ Virtual try-on and avatar creation work through n8n workflows
+- ✅ Freemium tier limitations are properly implemented and enforced
+- ✅ Network failures are handled gracefully with retry logic
+
+## 📞 CLARIFICATION & ESCALATION PROCESS
+
+### When You Need Guidance:
+1. **Check Documentation**: Review README.md and CLAUDE.md first
+2. **Search Existing Code**: Look for similar implementations in services/components
+3. **Verify Environment**: Ensure required API keys are configured
+4. **Ask Specific Questions**: "Should I extend existing service X or create new service Y?"
+5. **Propose Architecture**: "I think we should integrate with existing Z because..."
+6. **Consider Business Impact**: "How should this work for free vs premium users?"
+7. **Security Review**: "Are there any security implications with this approach?"
+
+### Before Making Changes:
+- **Impact Assessment**: What other parts of the app might be affected?
+- **Backward Compatibility**: Will this break existing functionality?
+- **Mobile Testing**: Can this be properly tested on mobile devices?
+- **Performance Impact**: How does this affect app performance?
+- **User Experience**: Does this follow established UX patterns?
+
+Remember: Colors of Life is a production-ready application with real users. Quality, security, and consistency are more important than speed. Always err on the side of caution and ask for clarification when in doubt.

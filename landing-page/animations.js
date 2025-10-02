@@ -283,54 +283,10 @@ class LandingPageAnimations {
               translateY: [20, 0],
               duration: 600,
               delay: '-=400'
-            })
-            .add({
-              targets: '.download-visual',
-              opacity: [0, 1],
-              translateX: [50, 0],
-              duration: 800,
-              delay: '-=600',
-              complete: () => this.animatePhoneStack()
             });
         }
       });
     }, observerOptions);
-  }
-
-  // Phone stack animation
-  animatePhoneStack() {
-    anime({
-      targets: '.phone-1',
-      translateX: [-50, -40],
-      translateY: [0, -10],
-      rotate: [-15, -10],
-      duration: 2000,
-      easing: 'easeInOutSine',
-      direction: 'alternate',
-      loop: true
-    });
-
-    anime({
-      targets: '.phone-2',
-      translateY: [-5, 5],
-      duration: 3000,
-      easing: 'easeInOutSine',
-      direction: 'alternate',
-      loop: true,
-      delay: 500
-    });
-
-    anime({
-      targets: '.phone-3',
-      translateX: [50, 40],
-      translateY: [0, -5],
-      rotate: [15, 10],
-      duration: 2500,
-      easing: 'easeInOutSine',
-      direction: 'alternate',
-      loop: true,
-      delay: 1000
-    });
   }
 
   // Carousel animations
@@ -777,3 +733,100 @@ const landingAnimations = new LandingPageAnimations();
 
 // Export for potential use in other scripts
 window.ColorsOfLifeAnimations = landingAnimations;
+
+class HowItWorksScroller {
+  constructor() {
+    if (typeof window === 'undefined') return;
+
+    this.section = document.querySelector('.how-it-works');
+    if (!this.section) return;
+
+    this.slides = Array.from(this.section.querySelectorAll('.how-slide'));
+    if (!this.slides.length) return;
+
+    this.activeIndex = -1;
+    this.ticking = false;
+
+    this.observeSlides();
+    this.setActiveSlide(0);
+    this.bindEvents();
+    this.updateActiveSlide();
+  }
+
+  observeSlides() {
+    const observerOptions = { threshold: 0.2, rootMargin: '0px 0px -20%' };
+    this.slideObserver = new IntersectionObserver((entries) => {
+      entries.forEach((entry) => {
+        if (entry.isIntersecting) {
+          entry.target.classList.add('is-visible');
+        }
+      });
+    }, observerOptions);
+
+    this.slides.forEach((slide) => this.slideObserver.observe(slide));
+  }
+
+  bindEvents() {
+    this.onScroll = this.handleScroll.bind(this);
+    this.onResize = this.handleResize.bind(this);
+
+    window.addEventListener('scroll', this.onScroll);
+    window.addEventListener('resize', this.onResize);
+  }
+
+  handleScroll() {
+    if (this.ticking) return;
+    this.ticking = true;
+
+    requestAnimationFrame(() => {
+      this.updateActiveSlide();
+      this.ticking = false;
+    });
+  }
+
+  handleResize() {
+    this.updateActiveSlide();
+  }
+
+  updateActiveSlide() {
+    const viewportHeight = window.innerHeight || document.documentElement.clientHeight;
+    let bestIndex = this.activeIndex;
+    let bestScore = 0;
+
+    this.slides.forEach((slide, index) => {
+      const rect = slide.getBoundingClientRect();
+      const visibleHeight = Math.max(0, Math.min(rect.bottom, viewportHeight * 0.88) - Math.max(rect.top, viewportHeight * 0.12));
+      const score = visibleHeight / Math.max(rect.height, 1);
+
+      if (score > bestScore) {
+        bestScore = score;
+        bestIndex = index;
+      }
+    });
+
+    this.setActiveSlide(bestIndex);
+  }
+
+  setActiveSlide(index) {
+    if (this.activeIndex !== index) {
+      this.activeIndex = index;
+
+      this.slides.forEach((slide, idx) => {
+        if (idx === index) {
+          slide.classList.add('is-active');
+          slide.classList.add('is-visible');
+        } else {
+          slide.classList.remove('is-active');
+        }
+      });
+    }
+
+    const stage = this.slides[index]?.dataset.stage;
+    if (stage) {
+      this.section.setAttribute('data-active-stage', stage);
+    }
+  }
+}
+
+const howItWorksScroller = new HowItWorksScroller();
+window.HowItWorksScroller = howItWorksScroller;

@@ -48,9 +48,12 @@
             </div>
             
             <div class="nav-content">
+                <div class="nav-links">
+                    <a href="#how-it-works" class="nav-link">How It Works</a>
+                </div>
                 <div class="nav-actions">
                     <a href="#download" class="nav-cta">
-                        <span>Get App</span>
+                        <span>Get the App</span>
                         <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
                             <path d="M7 17L17 7M17 7H7M17 7V17" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
                         </svg>
@@ -74,7 +77,8 @@
                     <button class="mobile-menu-close" aria-label="Close mobile menu">×</button>
                 </div>
                 <div class="mobile-nav-links">
-                    <a href="#download" class="mobile-nav-cta">Get App</a>
+                    <a href="#how-it-works" class="mobile-nav-link">How It Works</a>
+                    <a href="#download" class="mobile-nav-cta">Get the App</a>
                 </div>
             </div>
         </div>
@@ -119,7 +123,7 @@
                             <path d="M5 12H19M19 12L12 5M19 12L12 19" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
                         </svg>
                     </a>
-                    <a href="#features" class="cta-secondary">See How It Works</a>
+                    <a href="#how-it-works" class="cta-secondary">See How It Works</a>
                 </div>
             </div>
 
@@ -141,126 +145,80 @@
         </div>
     </section>
 
-    <!-- Clean Feature Preview Section -->
-    <section class="feature-preview">
+    <!-- How It Works Section -->
+    <section class="how-it-works" id="how-it-works">
         <div class="container">
-            <div class="preview-content">
-                <div class="preview-visual">
-                    <div class="video-container">
-                        <video class="preview-video" autoplay muted loop playsinline>
-                            <source src="./assets/virtual-tryon-feature.mp4" type="video/mp4">
-                        </video>
-                        <div class="video-label">
-                            <span>AI Fashion Preview</span>
-                        </div>
-                    </div>
-                </div>
-                
-                <div class="preview-text">
-                    <h2 class="preview-title">Experience Fashion Like Never Before</h2>
-                    <p class="preview-description">
-                        Colors of Life combines cutting-edge AI technology with intuitive design 
-                        to create the most advanced virtual fashion experience available.
-                    </p>
-                    
-                    <div class="preview-features">
-                        <div class="feature-point">
-                            <div class="feature-dot"></div>
-                            <span>Instant virtual try-on with realistic results</span>
-                        </div>
-                        <div class="feature-point">
-                            <div class="feature-dot"></div>
-                            <span>AI-powered personalized style recommendations</span>
-                        </div>
-                        <div class="feature-point">
-                            <div class="feature-dot"></div>
-                            <span>Seamless shopping experience across all devices</span>
-                        </div>
-                    </div>
-                </div>
+            <div class="how-intro" data-stage="intro">
+                <span class="section-label">How it works</span>
+                <h2 class="section-title">Experience Colors of Life in three effortless stages</h2>
+                <p class="section-subtitle">Scroll to see how you discover new looks, bring them onto your avatar, and step out with a finished fit.</p>
             </div>
-        </div>
-    </section>
 
-    <!-- Worldwide Search Section -->
-    <section class="worldwide-search">
-        <div class="container">
-            <div class="search-content">
-                <div class="search-text">
-                    <h2 class="search-title">Discover Billions of Fashion Items Worldwide</h2>
-                    <p class="search-description">
-                        Access an endless catalog of fashion from across the globe. Our AI-powered search 
-                        technology connects you to millions of fashion items from thousands of retailers worldwide.
-                    </p>
-                    
-                    <div class="search-features">
-                        <div class="feature-point">
-                            <div class="feature-dot"></div>
-                            <span>Search billions of products across global retailers</span>
-                        </div>
-                        <div class="feature-point">
-                            <div class="feature-dot"></div>
-                            <span>Real-time inventory and pricing updates</span>
-                        </div>
-                        <div class="feature-point">
-                            <div class="feature-dot"></div>
-                            <span>Intelligent filtering by style, size, and budget</span>
-                        </div>
-                    </div>
+            <article class="how-slide" data-stage="discover">
+                <div class="how-slide__content">
+                    <span class="how-slide__badge">1</span>
+                    <h3>Discover your perfect style</h3>
+                    <p>Let Emma, Style Stream, and personalised search surface looks that match your vibe.</p>
+                    <ul class="how-slide__list">
+                        <li>Chat with Emma for curated outfits.</li>
+                        <li>Swipe Style Stream to catch trending drops.</li>
+                        <li>Search millions of pieces with filters that know you.</li>
+                    </ul>
                 </div>
-                
-                <div class="search-visual">
-                    <div class="video-container">
-                        <video class="search-video" autoplay muted loop playsinline>
-                            <source src="./assets/worldwide search video.mp4" type="video/mp4">
-                        </video>
-                        <div class="video-label">
-                            <span>Global Fashion Search</span>
-                        </div>
-                    </div>
+                <div class="how-slide__visual how-visual how-visual--discover">
+                    <figure class="device device--discover device--discover-left">
+                        <img src="./assets/how-it-works/tiktok-style-stream.png" alt="Style Stream interface">
+                    </figure>
+                    <figure class="device device--discover device--discover-center">
+                        <video src="./assets/how-it-works/personal-stylist.mp4" autoplay muted loop playsinline preload="metadata"></video>
+                    </figure>
+                    <figure class="device device--discover device--discover-right">
+                        <video src="./assets/how-it-works/personalized-search.mp4" autoplay muted loop playsinline preload="metadata"></video>
+                    </figure>
                 </div>
-            </div>
-        </div>
-    </section>
+            </article>
 
-    <!-- Emma Chat Stylist Section -->
-    <section class="emma-chat">
-        <div class="container">
-            <div class="chat-content">
-                <div class="chat-text">
-                    <h2 class="chat-title">Meet Emma, Your AI Fashion Stylist</h2>
-                    <p class="chat-description">
-                        Chat naturally with Emma, your personal AI stylist who understands fashion trends, 
-                        your personal style, and helps you discover the perfect outfits for any occasion.
-                    </p>
-                    
-                    <div class="chat-features">
-                        <div class="feature-point">
-                            <div class="feature-dot"></div>
-                            <span>Natural conversation about fashion and style</span>
-                        </div>
-                        <div class="feature-point">
-                            <div class="feature-dot"></div>
-                            <span>Personalized recommendations based on your preferences</span>
-                        </div>
-                        <div class="feature-point">
-                            <div class="feature-dot"></div>
-                            <span>Expert styling advice for any occasion</span>
-                        </div>
-                    </div>
+            <article class="how-slide" data-stage="avatar">
+                <div class="how-slide__content">
+                    <span class="how-slide__badge">2</span>
+                    <h3>Create your avatar & try it on</h3>
+                    <p>Build a digital twin in seconds, then drop outfits straight on for instant feedback.</p>
+                    <ul class="how-slide__list">
+                        <li>Create or select an avatar from a selfie or saved profile.</li>
+                        <li>Layer outfits instantly and swap pieces on the fly.</li>
+                        <li>Compare final looks before saving or sharing.</li>
+                    </ul>
                 </div>
-                
-                <div class="chat-visual">
-                    <div class="video-container">
-                        <video class="chat-video" autoplay muted loop playsinline>
-                            <source src="./assets/emma chat.mp4" type="video/mp4">
-                        </video>
-                        <div class="video-label">
-                            <span>Emma AI Stylist</span>
-                        </div>
-                    </div>
+                <div class="how-slide__visual how-visual how-visual--avatar">
+                    <figure class="device device--avatar device--avatar-top">
+                        <img src="./assets/how-it-works/avatar-personal.png" alt="Avatar setup interface">
+                    </figure>
+                    <figure class="device device--avatar device--avatar-middle">
+                        <img src="./assets/how-it-works/selected-tryon.png" alt="Try-on in progress">
+                    </figure>
+                    <figure class="device device--avatar device--avatar-bottom">
+                        <img src="./assets/how-it-works/tryon-done.png" alt="Finished outfit on avatar">
+                    </figure>
                 </div>
-            </div>
+            </article>
+
+            <article class="how-slide" data-stage="bring-to-life">
+                <div class="how-slide__content">
+                    <span class="how-slide__badge">3</span>
+                    <h3>Bring it to life</h3>
+                    <p>Save the look, share it with your crew, or check out in a tap; your fit is ready.</p>
+                    <ul class="how-slide__list">
+                        <li>Export polished lookbooks and moodboards.</li>
+                        <li>Send outfits to friends or stylists for feedback.</li>
+                        <li>Shop the exact pieces when you’re ready.</li>
+                    </ul>
+                </div>
+                <div class="how-slide__visual how-visual how-visual--bring">
+                    <figure class="device device--bring">
+                        <video src="./assets/how-it-works/bring-to-life.mp4" autoplay muted loop playsinline preload="metadata" poster="./assets/how-it-works/tryon-done.png"></video>
+                    </figure>
+                </div>
+            </article>
         </div>
     </section>
 
@@ -307,19 +265,6 @@
                 </div>
             </div>
 
-            <div class="download-visual">
-                <div class="phone-stack">
-                    <div class="phone phone-1">
-                        <img src="./assets/screenshots/welcome-screen.png.svg" alt="Welcome Screen">
-                    </div>
-                    <div class="phone phone-2">
-                        <img src="./assets/screenshots/virtual-tryon.png.svg" alt="Virtual Try-On">
-                    </div>
-                    <div class="phone phone-3">
-                        <img src="./assets/screenshots/emma-chat.png.svg" alt="Emma Chat">
-                    </div>
-                </div>
-            </div>
         </div>
     </section>
 
@@ -340,15 +285,15 @@
                 <div class="footer-links">
                     <div class="link-group">
                         <h4>Product</h4>
-                        <a href="#features">Features</a>
+                        <a href="#how-it-works">How It Works</a>
                         <a href="#download">Download</a>
-                        <a href="#">Privacy</a>
+                        <a href="./privacy.html">Privacy</a>
                         <a href="#">Terms</a>
                     </div>
                     <div class="link-group">
                         <h4>Company</h4>
                         <a href="#">About</a>
-                        <a href="#">Contact</a>
+                        <a href="./contact.html">Contact</a>
                         <a href="#">Support</a>
                         <a href="#">Blog</a>
                     </div>
@@ -362,6 +307,6 @@
     </footer>
 
     <!-- JavaScript -->
-    <script src="./animations.js"></script>
+    <script src="./animations.js" defer></script>
 </body>
 </html>

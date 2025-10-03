@@ -285,8 +285,8 @@ supabase functions deploy item-flat-lay-conversion
 
 - `app.config.js` - NEW: Dynamic Expo configuration with env var loading
 - `SECURITY_BACKUP_2025-10-03.md` - Original configuration backup (DO NOT COMMIT)
-- `EAS_SECRETS_SETUP.md` - Step-by-step EAS Secrets setup guide
-- `scripts/configure-eas-secrets.sh` - Automated EAS Secrets configuration script
+- `EAS_CONFIGURATION_GUIDE.md` - Step-by-step EAS configuration guide (no secrets)
+- `scripts/configure-eas-secrets.sh` - Automated EAS configuration script
 - `.env.example` - Updated with prebuild documentation
 - Full security audit report (ask Claude for the comprehensive report)
 

@@ -10,10 +10,12 @@ import { RootNavigator } from './src/navigation/RootNavigator';
 import CustomSplashScreen from './src/components/SplashScreen';
 import OnboardingFlow from './src/components/onboarding/OnboardingFlow';
 import AuthScreen from './src/components/auth/AuthScreen';
+import AuthStateHandler from './src/components/auth/AuthStateHandler';
 import { TryOnProvider } from './src/contexts/TryOnContext';
 import { AuthProvider } from './src/contexts/AuthContext';
 import ProtectedRoute from './src/components/auth/ProtectedRoute';
 import ErrorBoundary from './src/components/shared/ErrorBoundary';
+import { initializeEnvironmentValidation } from './src/lib/validateEnvironment';
 
 type AppState = 'splash' | 'onboarding' | 'auth' | 'main';
 
@@ -23,7 +25,15 @@ export default function App() {
 
   const handleSplashFinish = async () => {
     console.log('🚀 App: handleSplashFinish called');
-    
+
+    // Validate environment configuration early
+    console.log('🔍 App: Running environment validation...');
+    const envValidation = initializeEnvironmentValidation();
+    if (!envValidation.isValid) {
+      console.error('❌ App: Critical environment variables missing - app functionality may be limited');
+      // Continue anyway but log the issues for debugging
+    }
+
     try {
       // Check if user has completed onboarding and is authenticated
       console.log('📱 App: Checking AsyncStorage for app state...');
@@ -72,6 +82,10 @@ export default function App() {
       }
     } catch (error) {
       console.error('❌ App: Error checking app state:', error);
+      console.error('❌ App: Error details:', {
+        message: error instanceof Error ? error.message : 'Unknown error',
+        stack: error instanceof Error ? error.stack : undefined
+      });
       // Default to onboarding if we can't check - CRITICAL for production
       console.log('🔄 App: Defaulting to onboarding due to error');
       setAppState('onboarding');
@@ -100,7 +114,9 @@ export default function App() {
     if (appState === 'auth') {
       return (
         <AuthProvider>
-          <AuthScreen onSkip={handleAuthComplete} />
+          <AuthStateHandler onAuthComplete={handleAuthComplete}>
+            <AuthScreen />
+          </AuthStateHandler>
         </AuthProvider>
       );
     }

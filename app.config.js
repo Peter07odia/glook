@@ -1,0 +1,201 @@
+// app.config.js - Dynamic Expo configuration with environment variable loading
+// This replaces app.json to enable dynamic env var injection during prebuild
+// Security: NO secrets hardcoded - all loaded from .env (gitignored) or EAS Secrets
+
+module.exports = ({ config }) => {
+  // Required environment variables for core functionality
+  const requiredEnvVars = [
+    'EXPO_PUBLIC_SUPABASE_URL',
+    'EXPO_PUBLIC_SUPABASE_ANON_KEY',
+  ];
+
+  // Only validate when NOT in EAS Build (EAS Build uses eas.json env section)
+  if (!process.env.EAS_BUILD) {
+    const missing = requiredEnvVars.filter(key => !process.env[key]);
+    if (missing.length > 0) {
+      throw new Error(
+        `❌ Missing required environment variables: ${missing.join(', ')}\n` +
+        '📝 Please copy .env.example to .env and fill in your API keys.\n' +
+        '📚 See .env.example for required configuration.'
+      );
+    }
+  }
+
+  return {
+    expo: {
+      name: "Colors of Life",
+      slug: "colorsoflife-mobile",
+      version: "1.0.0",
+      orientation: "portrait",
+      icon: "./assets/icon.png",
+      userInterfaceStyle: "light",
+      newArchEnabled: true,
+      scheme: "colorsoflife",
+      splash: {
+        image: "./assets/splash.png",
+        resizeMode: "contain",
+        backgroundColor: "#FFFFFF"
+      },
+      assetBundlePatterns: [
+        "**/*"
+      ],
+      ios: {
+        supportsTablet: true,
+        bundleIdentifier: "com.colorsoflife.mobile",
+        infoPlist: {
+          NSCameraUsageDescription: "This app uses the camera for virtual try-on features to help you see how clothes look on you.",
+          NSPhotoLibraryUsageDescription: "This app needs access to photo library to save your virtual try-on photos.",
+          CFBundleURLTypes: [
+            {
+              CFBundleURLName: "google-signin",
+              CFBundleURLSchemes: [
+                "com.googleusercontent.apps.343535649128-n1r9b09c7q6q1a3p2h119pdq6blogtja",
+                "colorsoflife"
+              ]
+            },
+            {
+              CFBundleURLName: "oauth-redirects",
+              CFBundleURLSchemes: [
+                "colorsoflife"
+              ]
+            }
+          ],
+          NSAppTransportSecurity: {
+            NSAllowsArbitraryLoads: false,
+            NSExceptionDomains: {
+              "supabase.co": {
+                NSExceptionMinimumTLSVersion: "TLSv1.2",
+                NSExceptionRequiresForwardSecrecy: true,
+                NSIncludesSubdomains: true,
+                NSExceptionAllowsInsecureHTTPLoads: false
+              },
+              "jiwiclemrwjojoewmcnc.supabase.co": {
+                NSExceptionMinimumTLSVersion: "TLSv1.2",
+                NSExceptionRequiresForwardSecrecy: true,
+                NSIncludesSubdomains: false,
+                NSExceptionAllowsInsecureHTTPLoads: false
+              },
+              "n8n.cloud": {
+                NSExceptionMinimumTLSVersion: "TLSv1.2",
+                NSExceptionRequiresForwardSecrecy: true,
+                NSIncludesSubdomains: true,
+                NSExceptionAllowsInsecureHTTPLoads: false
+              },
+              "jabaranks7.app.n8n.cloud": {
+                NSExceptionMinimumTLSVersion: "TLSv1.2",
+                NSExceptionRequiresForwardSecrecy: true,
+                NSIncludesSubdomains: false,
+                NSExceptionAllowsInsecureHTTPLoads: false
+              },
+              "fal.ai": {
+                NSExceptionMinimumTLSVersion: "TLSv1.2",
+                NSExceptionRequiresForwardSecrecy: true,
+                NSIncludesSubdomains: true,
+                NSExceptionAllowsInsecureHTTPLoads: false
+              },
+              "openai.com": {
+                NSExceptionMinimumTLSVersion: "TLSv1.2",
+                NSExceptionRequiresForwardSecrecy: true,
+                NSIncludesSubdomains: true,
+                NSExceptionAllowsInsecureHTTPLoads: false
+              },
+              "api.openai.com": {
+                NSExceptionMinimumTLSVersion: "TLSv1.2",
+                NSExceptionRequiresForwardSecrecy: true,
+                NSIncludesSubdomains: false,
+                NSExceptionAllowsInsecureHTTPLoads: false
+              },
+              "googleapis.com": {
+                NSExceptionMinimumTLSVersion: "TLSv1.2",
+                NSExceptionRequiresForwardSecrecy: true,
+                NSIncludesSubdomains: true,
+                NSExceptionAllowsInsecureHTTPLoads: false
+              },
+              "brave.com": {
+                NSExceptionMinimumTLSVersion: "TLSv1.2",
+                NSExceptionRequiresForwardSecrecy: true,
+                NSIncludesSubdomains: true,
+                NSExceptionAllowsInsecureHTTPLoads: false
+              }
+            }
+          }
+        }
+      },
+      android: {
+        package: "com.colorsoflife.mobile",
+        adaptiveIcon: {
+          foregroundImage: "./assets/adaptive-icon.png",
+          backgroundColor: "#7928CA"
+        },
+        permissions: [
+          "android.permission.CAMERA",
+          "android.permission.WRITE_EXTERNAL_STORAGE",
+          "android.permission.INTERNET",
+          "android.permission.ACCESS_NETWORK_STATE",
+          "android.permission.READ_EXTERNAL_STORAGE",
+          "android.permission.ACCESS_MEDIA_LOCATION"
+        ]
+      },
+      plugins: [
+        [
+          "expo-camera",
+          {
+            cameraPermission: "Allow $(PRODUCT_NAME) to access your camera for virtual try-on features."
+          }
+        ],
+        [
+          "expo-media-library",
+          {
+            photosPermission: "Allow $(PRODUCT_NAME) to access your photos to save virtual try-on images.",
+            savePhotosPermission: "Allow $(PRODUCT_NAME) to save photos.",
+            isAccessMediaLocationEnabled: true
+          }
+        ],
+        "expo-apple-authentication",
+        "expo-font",
+        "expo-web-browser"
+      ],
+      extra: {
+        eas: {
+          projectId: "067bd937-512d-459c-a383-014e3a970286"
+        },
+        // DYNAMIC ENVIRONMENT VARIABLE INJECTION
+        // These are loaded from .env during local/dev builds
+        // and from EAS Secrets during cloud builds (via eas.json env section)
+
+        // Supabase Configuration
+        supabaseUrl: process.env.EXPO_PUBLIC_SUPABASE_URL,
+        supabaseAnonKey: process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY,
+        supabaseServiceRoleKey: process.env.EXPO_PUBLIC_SUPABASE_SERVICE_ROLE_KEY,
+
+        // AI Services
+        openaiApiKey: process.env.EXPO_PUBLIC_OPENAI_API_KEY,
+        falApiKey: process.env.EXPO_PUBLIC_FAL_API_KEY,
+
+        // Search Providers
+        braveApiKey: process.env.EXPO_PUBLIC_BRAVE_API_KEY,
+        googleShoppingApiKey: process.env.EXPO_PUBLIC_GOOGLE_SHOPPING_API_KEY,
+        googleSearchEngineId: process.env.EXPO_PUBLIC_GOOGLE_SEARCH_ENGINE_ID,
+        googleShoppingEnabled: process.env.EXPO_PUBLIC_GOOGLE_SHOPPING_ENABLED,
+
+        // Google OAuth Configuration
+        googleWebClientId: process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID,
+        googleIosClientId: process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID,
+        googleAndroidClientId: process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID,
+
+        // App Configuration
+        appScheme: process.env.EXPO_PUBLIC_APP_SCHEME,
+
+        // n8n Workflow Integration
+        n8nWebhookUrl: process.env.EXPO_PUBLIC_N8N_WEBHOOK_URL,
+        n8nVideoWebhookUrl: process.env.EXPO_PUBLIC_N8N_VIDEO_WEBHOOK_URL,
+
+        // Local AI Processing Feature Flags
+        enableLocalAvatarCreation: process.env.EXPO_PUBLIC_ENABLE_LOCAL_AVATAR_CREATION === 'true',
+        enableLocalVirtualTryon: process.env.EXPO_PUBLIC_ENABLE_LOCAL_VIRTUAL_TRYON === 'true',
+        enableLocalVideoGeneration: process.env.EXPO_PUBLIC_ENABLE_LOCAL_VIDEO_GENERATION === 'true',
+        enableLocalEmmaChat: process.env.EXPO_PUBLIC_ENABLE_LOCAL_EMMA_CHAT === 'true',
+      }
+    }
+  };
+};

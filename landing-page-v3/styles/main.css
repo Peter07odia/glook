@@ -1039,6 +1039,17 @@ body {
     }
 }
 
+@keyframes textFadeInUp {
+    from {
+        opacity: 0;
+        transform: translateY(14px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
 /* Scroll-triggered animations */
 .animate-on-scroll {
     opacity: 0;
@@ -1049,6 +1060,28 @@ body {
 .animate-on-scroll.visible {
     opacity: 1;
     transform: translateY(0);
+}
+
+.animate-text {
+    opacity: 0;
+    transform: translateY(14px);
+}
+
+.animate-text.visible {
+    animation: textFadeInUp 0.6s ease forwards;
+    animation-delay: var(--text-animation-delay, 0s);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .animate-on-scroll,
+    .animate-on-scroll.visible,
+    .animate-text,
+    .animate-text.visible {
+        opacity: 1 !important;
+        transform: none !important;
+        transition: none !important;
+        animation: none !important;
+    }
 }
 
 /* Responsive Design */

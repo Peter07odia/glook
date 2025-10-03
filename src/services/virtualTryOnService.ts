@@ -1,5 +1,7 @@
 import { supabase } from '../lib/supabase';
 import { getCurrentUser } from '../lib/supabase';
+import { LocalVirtualTryOnService, LocalVideoService } from './ai';
+import { AIServiceConfig } from './ai/base';
 
 // Types for virtual try-on service
 export interface AvatarCreationRequest {
@@ -58,8 +60,13 @@ export interface TryOnResult {
   user_rating?: number;
   is_saved?: boolean;
   shared_publicly?: boolean;
-  user_action?: 'dismissed' | 'saved' | 'viewed';
-  user_action_timestamp?: string;
+  video_generation_status?: string;
+  video_requested_at?: string;
+  video_generation_error?: string;
+  processing_metadata?: any;
+  quality_score?: number;
+  fal_task_id?: string;
+  model_metadata?: any;
   created_at: string;
   updated_at: string;
 }
@@ -75,19 +82,101 @@ export interface UserAvatar {
 }
 
 class VirtualTryOnService {
+  private localTryOnService: LocalVirtualTryOnService;
+  private localVideoService: LocalVideoService;
+
+  constructor() {
+    this.localTryOnService = new LocalVirtualTryOnService();
+    this.localVideoService = new LocalVideoService();
+  }
   
   /**
-   * Create a user avatar - DEPRECATED: Use supabaseEdgeFunctionService.createAvatar instead
-   * This method is kept for backward compatibility but should not be used
+   * Create a user avatar - uses direct Edge Function or local AI based on feature flag
    */
   async createAvatar(request: AvatarCreationRequest): Promise<AvatarCreationResponse> {
-    console.warn('⚠️ virtualTryOnService.createAvatar is deprecated. Use supabaseEdgeFunctionService.createAvatar instead');
-    
-    return {
-      success: false,
-      message: 'This method is deprecated. Use supabaseEdgeFunctionService.createAvatar instead',
-      error: 'Method deprecated'
-    };
+    try {
+      const user = await getCurrentUser();
+      if (!user) {
+        throw new Error('User not authenticated');
+      }
+
+      // Check if local processing is enabled
+      if (AIServiceConfig.FEATURE_FLAGS.ENABLE_LOCAL_AVATAR_CREATION) {
+        console.log('🎯 Using local avatar creation processing');
+        return this.startLocalAvatarCreation(request, user);
+      }
+
+      console.log('🌐 Using Supabase Edge Function avatar creation processing');
+      return this.startEdgeFunctionAvatarCreation(request, user);
+    } catch (error) {
+      console.error('Avatar creation failed:', error);
+      return {
+        success: false,
+        message: 'Failed to create avatar',
+        error: error instanceof Error ? error.message : 'Unknown error'
+      };
+    }
+  }
+
+  /**
+   * Create avatar using Supabase Edge Function (direct fal.ai integration)
+   */
+  private async startEdgeFunctionAvatarCreation(request: AvatarCreationRequest, user: any): Promise<AvatarCreationResponse> {
+    try {
+      console.log('🎨 Starting avatar creation via Edge Function');
+
+      const response = await supabase.functions.invoke('avatar-creation-direct', {
+        body: {
+          userId: user.id,
+          imageData: request.userPhotoBase64,
+          processingSettings: {
+            qualityLevel: request.qualityLevel || 'high',
+            outputFormat: 'png'
+          }
+        }
+      });
+
+      if (response.error) {
+        throw new Error(`Edge Function error: ${response.error.message}`);
+      }
+
+      const data = response.data;
+
+      if (!data.success) {
+        throw new Error(data.error || 'Avatar creation failed');
+      }
+
+      console.log('✅ Avatar creation completed via Edge Function:', data.avatarId);
+
+      return {
+        success: true,
+        message: 'Avatar created successfully',
+        avatarId: data.avatarId,
+        avatarUrl: data.results.avatarUrl,
+        backgroundRemovedUrl: data.results.avatarUrl, // Same for single-step processing
+        processingTime: data.results.processingTime || 0,
+        executionId: data.executionId
+      };
+
+    } catch (error) {
+      console.error('❌ Edge Function avatar creation failed:', error);
+      throw error;
+    }
+  }
+
+  /**
+   * Create avatar using local AI processing (if enabled)
+   */
+  private async startLocalAvatarCreation(request: AvatarCreationRequest, user: any): Promise<AvatarCreationResponse> {
+    try {
+      // This would use LocalAvatarService if feature flag is enabled
+      // For now, we'll redirect to Edge Function as the primary method
+      console.log('🔄 Local avatar creation requested but redirecting to Edge Function');
+      return this.startEdgeFunctionAvatarCreation(request, user);
+    } catch (error) {
+      console.error('❌ Local avatar creation failed:', error);
+      throw error;
+    }
   }
 
   /**
@@ -198,7 +287,7 @@ class VirtualTryOnService {
   }
 
   /**
-   * Start virtual try-on process using Kling AI
+   * Start virtual try-on process - uses local AI or Supabase Edge Function based on feature flag
    */
   async startVirtualTryOn(request: VirtualTryOnRequest): Promise<VirtualTryOnResponse> {
     try {
@@ -207,6 +296,29 @@ class VirtualTryOnService {
         throw new Error('User not authenticated');
       }
 
+      // Check if local processing is enabled
+      if (AIServiceConfig.FEATURE_FLAGS.ENABLE_LOCAL_VIRTUAL_TRYON) {
+        console.log('🎯 Using local virtual try-on processing');
+        return this.startLocalVirtualTryOn(request, user);
+      }
+
+      console.log('🌐 Using Supabase Edge Function virtual try-on processing');
+      return this.startEdgeFunctionVirtualTryOn(request, user);
+    } catch (error) {
+      console.error('Virtual try-on failed:', error);
+      return {
+        success: false,
+        message: 'Failed to start virtual try-on',
+        error: error instanceof Error ? error.message : 'Unknown error'
+      };
+    }
+  }
+
+  /**
+   * Start virtual try-on using local AI processing
+   */
+  private async startLocalVirtualTryOn(request: VirtualTryOnRequest, user: any): Promise<VirtualTryOnResponse> {
+    try {
       // Validate clothing combination if multiple items
       if (request.clothingItems.length > 1) {
         const validation = this.validateOutfitCombination(request.clothingItems);
@@ -221,10 +333,80 @@ class VirtualTryOnService {
 
       // Prepare items with proper ordering
       const preparedItems = this.prepareClothingItemsForTryOn(request.clothingItems);
-      
-      // Enhanced request with category information
+
+      // Convert to local service format
+      const localRequest = {
+        userId: user.id,
+        avatarId: request.avatarId,
+        clothingItems: preparedItems.map(item => ({
+          id: item.id,
+          imageUrl: item.imageUrl || item.image, // Handle both field names for compatibility
+          name: item.name,
+          category: item.category,
+          categoryType: item.categoryType || this.inferCategoryType(item.category),
+          priority: item.priority
+        })),
+        tryOnMode: request.tryOnMode || (preparedItems.length > 1 ? 'outfit' : 'single'),
+        qualityLevel: 'high' as const,
+        metadata: {
+          hasBottoms: preparedItems.some(item => this.inferCategoryType(item.category) === 'bottoms'),
+          hasTops: preparedItems.some(item => this.inferCategoryType(item.category) === 'tops'),
+          hasOuterwear: preparedItems.some(item => this.inferCategoryType(item.category) === 'outerwear'),
+          totalItems: preparedItems.length
+        }
+      };
+
+      console.log('🚀 Starting local virtual try-on:', {
+        userId: localRequest.userId,
+        avatarId: localRequest.avatarId,
+        itemCount: localRequest.clothingItems.length,
+        tryOnMode: localRequest.tryOnMode
+      });
+
+      const result = await this.localTryOnService.performTryOn(localRequest);
+
+      // Convert local response to expected format
+      return {
+        success: result.success,
+        message: result.message,
+        tryonResultId: result.tryOnId,
+        executionId: result.executionId,
+        error: result.error
+      };
+    } catch (error) {
+      console.error('❌ Local virtual try-on failed:', error);
+      return {
+        success: false,
+        message: 'Failed to start local virtual try-on',
+        error: error instanceof Error ? error.message : 'Unknown error'
+      };
+    }
+  }
+
+  /**
+   * Start virtual try-on using Supabase Edge Function (legacy)
+   */
+  private async startEdgeFunctionVirtualTryOn(request: VirtualTryOnRequest, user: any): Promise<VirtualTryOnResponse> {
+    try {
+      // Validate clothing combination if multiple items
+      if (request.clothingItems.length > 1) {
+        const validation = this.validateOutfitCombination(request.clothingItems);
+        if (!validation.valid) {
+          return {
+            success: false,
+            message: validation.message || 'Invalid clothing combination',
+            error: 'INVALID_COMBINATION'
+          };
+        }
+      }
+
+      // Prepare items with proper ordering
+      const preparedItems = this.prepareClothingItemsForTryOn(request.clothingItems);
+
+      // Enhanced request with category information and user ID
       const enhancedRequest = {
         ...request,
+        userId: user.id, // Include user ID for edge function
         clothingItems: preparedItems,
         tryOnMode: request.tryOnMode || (preparedItems.length > 1 ? 'outfit' : 'single'),
         metadata: {
@@ -236,28 +418,27 @@ class VirtualTryOnService {
       };
 
       console.log('Starting virtual try-on with enhanced request:', {
+        userId: enhancedRequest.userId,
         avatarId: enhancedRequest.avatarId,
         itemCount: enhancedRequest.clothingItems.length,
         tryOnMode: enhancedRequest.tryOnMode,
         metadata: enhancedRequest.metadata
       });
 
-      const { data, error } = await supabase.functions.invoke('virtual-tryon', {
+      const { data, error } = await supabase.functions.invoke('virtual-tryon-direct', {
         body: enhancedRequest
       });
 
       if (error) {
-        throw new Error(error.message);
+        console.error('❌ Edge function error:', error);
+        throw new Error(`Edge function virtual-tryon-direct failed: ${error.message}`);
       }
 
       return data;
     } catch (error) {
-      console.error('Virtual try-on failed:', error);
-      return {
-        success: false,
-        message: 'Failed to start virtual try-on',
-        error: error instanceof Error ? error.message : 'Unknown error'
-      };
+      console.error('❌ Edge function virtual try-on failed:', error);
+      // Provide helpful error message
+      throw new Error(`Direct Edge function processing failed: ${error.message || 'Unknown error'}`);
     }
   }
 
@@ -583,6 +764,86 @@ class VirtualTryOnService {
         throw new Error('User not authenticated');
       }
 
+      // Check if local video generation is enabled
+      if (AIServiceConfig.FEATURE_FLAGS.ENABLE_LOCAL_VIDEO_GENERATION) {
+        console.log('🎯 Using local video generation');
+        return this.generateLocalVideoForResult(tryOnResultId, user);
+      }
+
+      console.log('🌐 Using n8n webhook video generation');
+      return this.generateN8nVideoForResult(tryOnResultId, user);
+    } catch (error) {
+      console.error('Video generation failed:', error);
+      return {
+        success: false,
+        message: 'Failed to start video generation',
+        error: error instanceof Error ? error.message : 'Unknown error'
+      };
+    }
+  }
+
+  /**
+   * Generate video using local AI service
+   */
+  private async generateLocalVideoForResult(tryOnResultId: string, user: any): Promise<{ success: boolean; message: string; error?: string }> {
+    try {
+      // Get the existing try-on result
+      const tryOnResult = await this.getTryOnResult(tryOnResultId);
+      if (!tryOnResult) {
+        throw new Error('Try-on result not found');
+      }
+
+      if (!tryOnResult.result_image_url) {
+        throw new Error('No image available for video generation');
+      }
+
+      if (tryOnResult.result_video_url) {
+        return {
+          success: false,
+          message: 'Video already exists for this try-on result',
+          error: 'VIDEO_ALREADY_EXISTS'
+        };
+      }
+
+      console.log('🚀 Starting local video generation:', {
+        tryOnResultId,
+        imageUrl: tryOnResult.result_image_url.substring(0, 50) + '...'
+      });
+
+      const videoRequest = {
+        userId: user.id,
+        tryOnResultId: tryOnResultId,
+        imageUrl: tryOnResult.result_image_url,
+        duration: 5,
+        qualityLevel: 'high' as const,
+        motionType: 'fashion_show' as const,
+        metadata: {
+          originalTryOnResult: tryOnResult.id
+        }
+      };
+
+      const result = await this.localVideoService.generateVideo(videoRequest);
+
+      return {
+        success: result.success,
+        message: result.message,
+        error: result.error
+      };
+    } catch (error) {
+      console.error('❌ Local video generation failed:', error);
+      return {
+        success: false,
+        message: 'Failed to start local video generation',
+        error: error instanceof Error ? error.message : 'Unknown error'
+      };
+    }
+  }
+
+  /**
+   * Generate video using n8n webhook (legacy)
+   */
+  private async generateN8nVideoForResult(tryOnResultId: string, user: any): Promise<{ success: boolean; message: string; error?: string }> {
+    try {
       // Get the existing try-on result
       const tryOnResult = await this.getTryOnResult(tryOnResultId);
       if (!tryOnResult) {
@@ -604,7 +865,7 @@ class VirtualTryOnService {
       // Update status to indicate video generation started
       await supabase
         .from('virtual_tryon_results')
-        .update({ 
+        .update({
           processing_status: 'processing',
           updated_at: new Date().toISOString()
         })
@@ -646,17 +907,17 @@ class VirtualTryOnService {
       if (!response.ok) {
         const errorText = await response.text();
         console.error('❌ Video webhook error:', errorText);
-        
+
         // Reset processing status if video generation failed to start
         await supabase
           .from('virtual_tryon_results')
-          .update({ 
+          .update({
             processing_status: 'completed',
             updated_at: new Date().toISOString()
           })
           .eq('id', tryOnResultId)
           .eq('user_id', user.id);
-        
+
         throw new Error(`Video generation failed: ${response.status} ${response.statusText}`);
       }
 
@@ -668,30 +929,23 @@ class VirtualTryOnService {
         message: 'Video generation started successfully'
       };
     } catch (error) {
-      console.error('Video generation failed:', error);
-      
+      console.error('n8n video generation failed:', error);
+
       // Reset processing status on any error
       try {
-        const user = await getCurrentUser();
-        if (user) {
-          await supabase
-            .from('virtual_tryon_results')
-            .update({ 
-              processing_status: 'completed',
-              updated_at: new Date().toISOString()
-            })
-            .eq('id', tryOnResultId)
-            .eq('user_id', user.id);
-        }
+        await supabase
+          .from('virtual_tryon_results')
+          .update({
+            processing_status: 'completed',
+            updated_at: new Date().toISOString()
+          })
+          .eq('id', tryOnResultId)
+          .eq('user_id', user.id);
       } catch (resetError) {
         console.error('Failed to reset processing status:', resetError);
       }
 
-      return {
-        success: false,
-        message: 'Failed to start video generation',
-        error: error instanceof Error ? error.message : 'Unknown error'
-      };
+      throw error;
     }
   }
 

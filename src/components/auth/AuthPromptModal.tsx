@@ -78,7 +78,7 @@ const AuthPromptModal: React.FC<AuthPromptModalProps> = ({
   if (showAuthScreen) {
     return (
       <Modal visible={visible} animationType="slide" presentationStyle="pageSheet">
-        <AuthScreen onSkip={onClose} />
+        <AuthScreen />
       </Modal>
     );
   }

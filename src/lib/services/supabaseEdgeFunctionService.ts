@@ -1,5 +1,6 @@
 import { supabase } from '../supabase';
 import { createClient } from '@supabase/supabase-js';
+import * as FileSystem from 'expo-file-system/legacy';
 
 interface EdgeFunctionError {
   message: string;
@@ -213,39 +214,33 @@ class SupabaseEdgeFunctionService {
     try {
       const startTime = Date.now();
 
-      console.log('🚀 Creating avatar via Supabase Edge Function');
+      console.log('🚀 Creating avatar via direct Edge Function (avatar-creation-direct)');
 
       // Get current session for authentication
       const { data: { session }, error: sessionError } = await supabase.auth.getSession();
-      if (sessionError) {
-        console.error('Session error:', sessionError);
-        throw new Error('Authentication failed. Please sign in again.');
-      }
 
       // Convert image to base64 for upload using React Native/Expo API
       console.log('📸 Converting image to base64...');
-      const FileSystem = await import('expo-file-system');
       const base64Data = await FileSystem.readAsStringAsync(params.imageUri, {
         encoding: FileSystem.EncodingType.Base64,
       });
 
       // Add data URL prefix for proper base64 formatting
-      const dataUrl = `data:image/jpeg;base64,${base64Data}`;
+      const dataUrl = `data:image/png;base64,${base64Data}`;
 
       console.log('✅ Image converted to base64 (length:', dataUrl.length, ')');
 
-      // Payload for edge function
+      // Payload for direct edge function
       const edgeFunctionPayload = {
         userId: params.userId,
         imageData: dataUrl, // Send as base64 data URL
         processingSettings: {
-          backgroundRemoval: true,
-          qualityEnhancement: true,
-          resolution: '1024x1024'
+          qualityLevel: 'high',
+          outputFormat: 'png'
         }
       };
 
-      console.log('📤 Calling Edge Function with authentication');
+      console.log('📤 Calling avatar-creation-direct Edge Function');
 
       // Prepare headers with authentication if available
       const headers: Record<string, string> = {
@@ -257,35 +252,39 @@ class SupabaseEdgeFunctionService {
         headers['Authorization'] = `Bearer ${session.access_token}`;
         console.log('🔐 Using authenticated request');
       } else {
-        console.log('⚠️ No session available, making unauthenticated request');
+        console.log('⚠️ No session available, making unauthenticated request (anonymous mode)');
       }
 
-      // Call edge function
-      const response2 = await fetch(`${process.env.EXPO_PUBLIC_SUPABASE_URL}/functions/v1/avatar-creation`, {
+      // Call new direct edge function
+      const response = await fetch(`${process.env.EXPO_PUBLIC_SUPABASE_URL}/functions/v1/avatar-creation-direct`, {
         method: 'POST',
         headers,
         body: JSON.stringify(edgeFunctionPayload)
       });
 
-      console.log('📊 Edge Function Response Status:', response2.status);
+      console.log('📊 Avatar Creation Direct Response Status:', response.status);
 
-      if (!response2.ok) {
-        const errorText = await response2.text();
-        console.error('❌ Edge Function Error:', errorText);
-        throw new Error(`Edge function failed: ${response2.status} ${response2.statusText}`);
+      if (!response.ok) {
+        const errorText = await response.text();
+        console.error('❌ Avatar Creation Direct Error:', errorText);
+        throw new Error(`Avatar creation failed: ${response.status} ${response.statusText}`);
       }
 
-      const result = await response2.json();
-      console.log('✅ Edge Function Success:', result);
+      const result = await response.json();
+      console.log('✅ Avatar Creation Direct Success:', result);
+
+      if (!result.success) {
+        throw new Error(result.error || 'Avatar creation failed');
+      }
 
       const processingTime = Date.now() - startTime;
 
       return {
         avatarId: result.avatarId,
-        avatarUrl: result.originalImageUrl,
-        backgroundRemovedUrl: '',
-        processingTime,
-        status: 'processing'
+        avatarUrl: result.results.avatarUrl,
+        backgroundRemovedUrl: result.results.avatarUrl, // Same for single-step processing
+        processingTime: result.results.processingTime || processingTime,
+        status: 'completed'
       };
 
     } catch (error) {

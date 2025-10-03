@@ -12,6 +12,7 @@ import {
   Image,
   TouchableWithoutFeedback,
   Keyboard,
+  Linking,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { BlurView } from 'expo-blur';
@@ -25,9 +26,7 @@ import { OAuthProvider } from '../../services/oauthService';
 
 type AuthMode = 'signin' | 'signup';
 
-interface AuthScreenProps {
-  onSkip?: () => void;
-}
+interface AuthScreenProps {}
 
 // OAuth Provider Logos
 const GoogleLogoSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="24px" height="24px">
@@ -37,11 +36,7 @@ const GoogleLogoSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 4
   <path fill="#1976D2" d="M43.611,20.083H42V20H24v8h11.303c-0.792,2.237-2.231,4.166-4.087,5.571c0.001-0.001,0.002-0.001,0.003-0.002l6.19,5.238C36.971,39.205,44,34,44,24C44,22.659,43.862,21.35,43.611,20.083z"/>
 </svg>`;
 
-const AppleLogoSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="20px" height="20px">
-  <path fill="#000000" d="M18.71,19.5C17.88,20.74 17,21.95 15.66,21.97C14.32,22 13.89,21.18 12.37,21.18C10.84,21.18 10.37,21.95 9.1,22C7.79,22.05 6.8,20.68 5.96,19.47C4.25,17 2.94,12.45 4.7,9.39C5.57,7.87 7.13,6.91 8.82,6.88C10.1,6.86 11.32,7.75 12.11,7.75C12.89,7.75 14.37,6.68 15.92,6.84C16.57,6.87 18.39,7.1 19.56,8.82C19.47,8.88 17.39,10.1 17.41,12.63C17.44,15.65 20.06,16.66 20.09,16.67C20.06,16.74 19.67,18.11 18.71,19.5M13,3.5C13.73,2.67 14.94,2.04 15.94,2C16.07,3.17 15.6,4.35 14.9,5.19C14.21,6.04 13.07,6.7 11.95,6.61C11.8,5.46 12.36,4.26 13,3.5Z"/>
-</svg>`;
-
-const AuthScreen: React.FC<AuthScreenProps> = ({ onSkip }) => {
+const AuthScreen: React.FC<AuthScreenProps> = () => {
   const [mode, setMode] = useState<AuthMode>('signin');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -52,33 +47,43 @@ const AuthScreen: React.FC<AuthScreenProps> = ({ onSkip }) => {
   const [isGoogleSignInAvailable, setIsGoogleSignInAvailable] = useState(false);
   const [isOAuthAvailable, setIsOAuthAvailable] = useState(true); // New OAuth BFF is always available
 
-  const { signIn, signUp, signInWithGoogle, signInWithOAuth } = useAuth();
+  const { signIn, signUp, signInWithGoogle, signInWithApple, signInWithOAuth } = useAuth();
 
-  // Check if Google Sign-In is available (not in Expo Go)
+  // Check if native Google Sign-In is available (not in Expo Go)
   useEffect(() => {
     const checkGoogleSignInAvailability = () => {
       try {
         // Check if running in Expo Go
-        const isExpoGo = Constants.executionEnvironment === 'standalone' ? false : __DEV__;
+        const isExpoGo = Constants.executionEnvironment === 'storeClient';
 
         if (isExpoGo) {
-          console.log('🚫 Google Sign-In not available - running in Expo Go');
+          console.log('⚠️ Running in Expo Go - Google Sign-In not available');
           setIsGoogleSignInAvailable(false);
+          setIsOAuthAvailable(false);
           return;
         }
 
         // Check if Google Sign-In module is available
         try {
-          require('@react-native-google-signin/google-signin');
-          setIsGoogleSignInAvailable(true);
-          console.log('✅ Google Sign-In available');
+          const googleSignInModule = require('@react-native-google-signin/google-signin');
+          if (googleSignInModule && googleSignInModule.GoogleSignin) {
+            setIsGoogleSignInAvailable(true);
+            setIsOAuthAvailable(true);
+            console.log('✅ Native Google Sign-In available');
+          } else {
+            setIsGoogleSignInAvailable(false);
+            setIsOAuthAvailable(false);
+            console.log('⚠️ Google Sign-In module loaded but not properly configured');
+          }
         } catch (error) {
-          console.log('🚫 Google Sign-In module not available');
+          console.log('⚠️ Native Google Sign-In not available - need development build');
           setIsGoogleSignInAvailable(false);
+          setIsOAuthAvailable(false);
         }
       } catch (error) {
-        console.log('🚫 Error checking Google Sign-In availability:', error);
+        console.log('⚠️ Error checking Google Sign-In availability:', error);
         setIsGoogleSignInAvailable(false);
+        setIsOAuthAvailable(false);
       }
     };
 
@@ -134,28 +139,23 @@ const AuthScreen: React.FC<AuthScreenProps> = ({ onSkip }) => {
     }
   };
 
-  // New OAuth BFF Handler
-  const handleOAuthProvider = async (provider: OAuthProvider) => {
+  // Google OAuth Handler (Native Google Sign-In)
+  const handleGoogleSignIn = async () => {
+    console.log('🎯 Google Sign-In button pressed');
     setLoading(true);
     try {
-      console.log(`🚀 Starting OAuth ${provider} authentication`);
-      const result = await signInWithOAuth(provider);
+      console.log('🚀 Starting native Google Sign-In');
+      const result = await signInWithGoogle();
 
       if (result.error) {
-        console.error(`❌ OAuth ${provider} error:`, result.error);
-        Alert.alert(
-          'Authentication Error',
-          result.error.message || `Failed to sign in with ${provider}`
-        );
+        console.error(`❌ Google sign-in error:`, result.error);
+        Alert.alert('Sign In Failed', result.error.message || 'Failed to sign in with Google');
       } else {
-        console.log(`✅ OAuth ${provider} authentication successful`);
+        console.log(`✅ Google authentication successful`);
       }
     } catch (error: any) {
-      console.error(`❌ OAuth ${provider} exception:`, error);
-      Alert.alert(
-        'Authentication Error',
-        error.message || `Failed to sign in with ${provider}`
-      );
+      console.error(`❌ Google sign-in exception:`, error);
+      Alert.alert('Sign In Failed', error.message || 'An unexpected error occurred');
     } finally {
       setLoading(false);
     }
@@ -189,12 +189,29 @@ const AuthScreen: React.FC<AuthScreenProps> = ({ onSkip }) => {
     }
   };
 
+  // Apple Sign-In Handler (Native Apple Authentication)
+  const handleAppleSignIn = async () => {
+    console.log('🍎 Apple Sign-In button pressed');
+    setLoading(true);
+    try {
+      console.log('🚀 Starting native Apple Sign-In');
+      const result = await signInWithApple();
 
-  const handleSkip = () => {
-    if (onSkip) {
-      onSkip();
+      if (result.error) {
+        console.error(`❌ Apple sign-in error:`, result.error);
+        Alert.alert('Sign In Failed', result.error.message || 'Failed to sign in with Apple');
+      } else {
+        console.log(`✅ Apple authentication successful`);
+      }
+    } catch (error: any) {
+      console.error(`❌ Apple sign-in exception:`, error);
+      Alert.alert('Sign In Failed', error.message || 'An unexpected error occurred');
+    } finally {
+      setLoading(false);
     }
   };
+
+
 
   const toggleMode = () => {
     setMode(mode === 'signin' ? 'signup' : 'signin');
@@ -203,17 +220,41 @@ const AuthScreen: React.FC<AuthScreenProps> = ({ onSkip }) => {
     setFullName('');
   };
 
+  // Open Terms of Service
+  const openTermsOfService = async () => {
+    const url = 'https://colorsoflife.store/terms.html';
+    try {
+      const supported = await Linking.canOpenURL(url);
+      if (supported) {
+        await Linking.openURL(url);
+      } else {
+        Alert.alert('Error', 'Unable to open Terms of Service');
+      }
+    } catch (error) {
+      console.error('Error opening Terms of Service:', error);
+      Alert.alert('Error', 'Unable to open Terms of Service');
+    }
+  };
+
+  // Open Privacy Policy
+  const openPrivacyPolicy = async () => {
+    const url = 'https://colorsoflife.store/privacy.html';
+    try {
+      const supported = await Linking.canOpenURL(url);
+      if (supported) {
+        await Linking.openURL(url);
+      } else {
+        Alert.alert('Error', 'Unable to open Privacy Policy');
+      }
+    } catch (error) {
+      console.error('Error opening Privacy Policy:', error);
+      Alert.alert('Error', 'Unable to open Privacy Policy');
+    }
+  };
+
   return (
     <SafeAreaView style={styles.container}>
 
-      {/* Skip Button */}
-      {onSkip && (
-        <View style={styles.skipContainer}>
-          <TouchableOpacity style={styles.skipButton} onPress={handleSkip}>
-            <Text style={styles.skipButtonText}>Skip</Text>
-          </TouchableOpacity>
-        </View>
-      )}
 
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
@@ -341,14 +382,36 @@ const AuthScreen: React.FC<AuthScreenProps> = ({ onSkip }) => {
                     <View style={styles.dividerLine} />
                   </View>
 
-                  {/* OAuth Buttons - New BFF Pattern */}
+                  {/* Expo Go Warning Banner */}
+                  {!isOAuthAvailable && Constants.executionEnvironment === 'storeClient' && (
+                    <View style={styles.expoGoBanner}>
+                      <Text style={styles.expoGoText}>
+                        🚀 <Text style={{fontWeight: 'bold'}}>Google Sign-In Not Available in Expo Go</Text>
+                        {'\n\n'}
+                        Native Google Sign-In requires a development build.
+                        {'\n\n'}
+                        <Text style={{fontWeight: '600'}}>To enable Google Sign-In:</Text>
+                        {'\n'}• iOS: <Text style={styles.expoGoCode}>npx expo run:ios --device</Text>
+                        {'\n'}• Android: <Text style={styles.expoGoCode}>npx expo run:android --device</Text>
+                        {'\n\n'}
+                        <Text style={{fontWeight: '600'}}>For now, please use email sign-in.</Text>
+                      </Text>
+                    </View>
+                  )}
+
+                  {/* OAuth Buttons - Native Google Sign-In */}
                   {isOAuthAvailable && (
                     <View style={styles.socialButtons}>
-                      {/* Google OAuth BFF */}
+                      {/* Google Sign-In (Native) */}
                       <TouchableOpacity
-                        style={[styles.socialButton, styles.googleButton]}
-                        onPress={() => handleOAuthProvider('google')}
+                        style={[
+                          styles.socialButton,
+                          styles.googleButton,
+                          loading && styles.buttonDisabled
+                        ]}
+                        onPress={handleGoogleSignIn}
                         disabled={loading}
+                        activeOpacity={0.8}
                       >
                         <View style={styles.socialButtonIcon}>
                           <SvgXml xml={GoogleLogoSvg} width="24" height="24" />
@@ -358,16 +421,22 @@ const AuthScreen: React.FC<AuthScreenProps> = ({ onSkip }) => {
                         </Text>
                       </TouchableOpacity>
 
-                      {/* Apple OAuth BFF - iOS only */}
+                      {/* Apple Sign-In - iOS only */}
                       {Platform.OS === 'ios' && (
                         <TouchableOpacity
-                          style={[styles.socialButton, styles.appleButton]}
-                          onPress={() => handleOAuthProvider('apple')}
+                          style={[
+                            styles.socialButton,
+                            styles.appleButton,
+                            loading && styles.buttonDisabled
+                          ]}
+                          onPress={handleAppleSignIn}
                           disabled={loading}
+                          activeOpacity={0.8}
                         >
-                          <View style={styles.socialButtonIcon}>
-                            <SvgXml xml={AppleLogoSvg} width="20" height="20" />
-                          </View>
+                          <Image
+                            source={require('../../../assets/apple-logo.png')}
+                            style={styles.appleLogo}
+                          />
                           <Text style={[styles.socialButtonText, styles.appleText]}>
                             Continue with Apple
                           </Text>
@@ -413,9 +482,19 @@ const AuthScreen: React.FC<AuthScreenProps> = ({ onSkip }) => {
                   <View style={styles.privacyContainer}>
                     <Text style={styles.privacyText}>
                       By continuing, you agree to our{' '}
-                      <Text style={styles.privacyLink}>Terms of Service</Text>
+                      <Text
+                        style={styles.privacyLink}
+                        onPress={openTermsOfService}
+                      >
+                        Terms of Service
+                      </Text>
                       {' '}and{' '}
-                      <Text style={styles.privacyLink}>Privacy Policy</Text>.
+                      <Text
+                        style={styles.privacyLink}
+                        onPress={openPrivacyPolicy}
+                      >
+                        Privacy Policy
+                      </Text>.
                     </Text>
                   </View>
                 </View>
@@ -434,25 +513,6 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: colors.background.main,
-  },
-  skipContainer: {
-    position: 'absolute',
-    top: 50,
-    right: 20,
-    zIndex: 10,
-  },
-  skipButton: {
-    paddingHorizontal: 20,
-    paddingVertical: 10,
-    borderRadius: 20,
-    backgroundColor: colors.background.off,
-    borderWidth: 1,
-    borderColor: colors.border.light,
-  },
-  skipButtonText: {
-    fontSize: 16,
-    color: colors.text.primary,
-    fontWeight: '600',
   },
   keyboardAvoid: {
     flex: 1,
@@ -603,6 +663,10 @@ const styles = StyleSheet.create({
   googleButton: {
     backgroundColor: 'white',
     borderColor: '#dadce0',
+    borderWidth: 1,
+  },
+  buttonDisabled: {
+    opacity: 0.6,
   },
   googleText: {
     color: '#3c4043',
@@ -614,6 +678,13 @@ const styles = StyleSheet.create({
   },
   appleText: {
     color: '#ffffff',
+  },
+  // Apple Logo
+  appleLogo: {
+    width: 20,
+    height: 20,
+    marginRight: 12,
+    tintColor: '#ffffff',
   },
   // Legacy Google Logo (for backwards compatibility)
   googleLogo: {
@@ -672,6 +743,7 @@ const styles = StyleSheet.create({
   privacyLink: {
     color: colors.primary,
     fontWeight: '500',
+    textDecorationLine: 'underline',
   },
 });
 

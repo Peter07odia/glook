@@ -18,6 +18,8 @@ interface SavedWardrobeItem {
   id: string;
   name: string;
   image_url: string;
+  flat_lay_url?: string;
+  flat_lay_processing_status?: 'pending' | 'processing' | 'completed' | 'failed';
   price?: number;
   brand?: string;
   original_url?: string;
@@ -345,6 +347,61 @@ class SearchItemToWardrobeService {
   }
   
   /**
+   * Trigger flat lay conversion for fashion item
+   */
+  private async triggerFlatLayConversion(fashionItemId: string, originalImageUrl: string): Promise<void> {
+    try {
+      logger.info('Triggering flat lay conversion', { fashionItemId, originalImageUrl }, 'wardrobe');
+
+      // Get current user for authentication
+      const user = await getCurrentUser();
+
+      // Prepare request for flat lay conversion Edge Function
+      const requestData = {
+        fashionItemId: fashionItemId,
+        originalImageUrl: originalImageUrl,
+        userId: user?.id || undefined // Optional for anonymous requests
+      };
+
+      // Call flat lay conversion Edge Function
+      const response = await fetch(`${supabase.supabaseUrl}/functions/v1/item-flat-lay-conversion`, {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${supabase.supabaseKey}`,
+          'apikey': supabase.supabaseKey,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify(requestData)
+      });
+
+      if (!response.ok) {
+        const errorText = await response.text();
+        logger.warn('Flat lay conversion failed', {
+          fashionItemId,
+          status: response.status,
+          error: errorText
+        }, 'wardrobe');
+        return; // Don't throw - flat lay conversion is optional
+      }
+
+      const result = await response.json();
+      logger.info('Flat lay conversion initiated successfully', {
+        fashionItemId,
+        success: result.success,
+        executionId: result.executionId
+      }, 'wardrobe');
+
+    } catch (error) {
+      // Log error but don't throw - flat lay conversion shouldn't block wardrobe saving
+      logger.warn('Error triggering flat lay conversion', {
+        fashionItemId,
+        originalImageUrl,
+        error: error.message
+      }, 'wardrobe');
+    }
+  }
+
+  /**
    * Add item to user favorites (wardrobe collection)
    */
   private async addToUserFavorites(userId: string, fashionItemId: string): Promise<boolean> {
@@ -484,19 +541,22 @@ class SearchItemToWardrobeService {
         return { success: false, message: 'Failed to add to wardrobe collection' };
       }
       
-      logger.info('Successfully saved item to wardrobe', { 
-        searchItemId: item.id, 
+      logger.info('Successfully saved item to wardrobe', {
+        searchItemId: item.id,
         fashionItemId,
         imageUrl: finalImageUrl,
         uploadedToSupabase: !!uploadedImageUrl
       }, 'wardrobe');
-      
-      const message = uploadedImageUrl 
+
+      // Trigger flat lay conversion (non-blocking)
+      this.triggerFlatLayConversion(fashionItemId, finalImageUrl);
+
+      const message = uploadedImageUrl
         ? 'Item saved to wardrobe with Supabase storage!'
         : 'Item saved to wardrobe successfully';
-      
-      return { 
-        success: true, 
+
+      return {
+        success: true,
         message,
         itemId: fashionItemId
       };
@@ -521,6 +581,8 @@ class SearchItemToWardrobeService {
             name,
             price,
             images,
+            flat_lay_url,
+            flat_lay_processing_status,
             style_attributes,
             created_at
           )
@@ -547,6 +609,8 @@ class SearchItemToWardrobeService {
             id: fashionItem.id,
             name: fashionItem.name,
             image_url: fashionItem.images?.[0] || '',
+            flat_lay_url: fashionItem.flat_lay_url,
+            flat_lay_processing_status: fashionItem.flat_lay_processing_status,
             price: fashionItem.price,
             brand: brand,
             original_url: fashionItem.style_attributes?.original_url,
@@ -652,6 +716,9 @@ class SearchItemToWardrobeService {
         imageUrl: uploadedImageUrl,
         fileName: item.fileName
       }, 'wardrobe');
+
+      // Trigger flat lay conversion (non-blocking)
+      this.triggerFlatLayConversion(data.id, uploadedImageUrl);
 
       return {
         success: true,

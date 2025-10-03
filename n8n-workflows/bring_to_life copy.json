@@ -1,0 +1,360 @@
+{
+  "name": "bring to life",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "video-creation",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "69045c19-8298-4b03-9b8b-1253b5fa5e5c",
+      "name": "Webhook Trigger",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -1168,
+        80
+      ],
+      "webhookId": "create-video"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Process incoming webhook data and prepare for video generation\nconst input = $input.first().json;\n\nconsole.log('=== WEBHOOK DATA RECEIVED ===');\nconsole.log(JSON.stringify(input, null, 2));\n\n// Extract data - handle both direct and body-wrapped formats\nconst data = input.body || input;\n\n// Validate required field\nif (!data.tryOnResultId) {\n  throw new Error('Missing required field: tryOnResultId');\n}\n\n// Extract and set defaults for all parameters\nconst config = {\n  tryOnResultId: data.tryOnResultId,\n  userId: data.userId || null,\n  prompt: data.prompt || \"Fashion model showcasing outfit, smooth 360-degree turn, professional photography, natural movement, elegant poses\",\n  duration: data.duration || 5,\n  aspectRatio: data.aspectRatio || \"9:16\",\n  cfgScale: data.cfgScale || 7,\n  timestamp: new Date().toISOString(),\n  executionId: `video_${Date.now()}`\n};\n\nconsole.log('=== PROCESSED CONFIG ===');\nconsole.log(JSON.stringify(config, null, 2));\n\nreturn config;"
+      },
+      "id": "4ebe6fdc-ffc9-47b6-b72b-15acc3bdbe24",
+      "name": "Process Input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -960,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "tableId": "virtual_tryon_results",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "id",
+              "keyValue": "={{ $json.tryOnResultId }}"
+            }
+          ]
+        }
+      },
+      "id": "0b503512-8e9c-4938-9a9b-391968366504",
+      "name": "Get Try-On Result",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        -768,
+        80
+      ],
+      "credentials": {
+        "supabaseApi": {
+          "id": "bFTjR5RpvpOw113j",
+          "name": "Supabase account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Extract image URL from database result\nconst dbResult = $input.first().json;\nconst config = $('Process Input').first().json;\n\nconsole.log('=== DATABASE RESULT ===');\nconsole.log(JSON.stringify(dbResult, null, 2));\n\n// Handle array or single object response\nconst record = Array.isArray(dbResult) ? dbResult[0] : dbResult;\n\nif (!record) {\n  throw new Error(`No try-on result found for ID: ${config.tryOnResultId}`);\n}\n\n// Find the image URL - check multiple possible field names\nconst imageFields = [\n  'result_image_url',\n  'result_url',\n  'output_image_url',\n  'output_url',\n  'image_url',\n  'final_url',\n  'processed_url',\n  'url'\n];\n\nlet imageUrl = null;\nfor (const field of imageFields) {\n  if (record[field]) {\n    imageUrl = record[field];\n    console.log(`Found image URL in field '${field}': ${imageUrl}`);\n    break;\n  }\n}\n\nif (!imageUrl) {\n  console.error('Available fields:', Object.keys(record));\n  console.error('Record data:', record);\n  throw new Error('No image URL found in database record. Check console for available fields.');\n}\n\n// Ensure URL has proper protocol\nif (!imageUrl.startsWith('http://') && !imageUrl.startsWith('https://')) {\n  if (imageUrl.includes('supabase')) {\n    // Update this with your actual Supabase URL\n    imageUrl = `https://YOUR-PROJECT.supabase.co/${imageUrl}`;\n  } else {\n    imageUrl = `https://${imageUrl}`;\n  }\n  console.log('Fixed URL protocol:', imageUrl);\n}\n\n// Return combined data for video generation\nreturn {\n  ...config,\n  imageUrl: imageUrl,\n  userId: record.user_id || record.userId || config.userId,\n  dbRecord: record\n};"
+      },
+      "id": "41a365ee-e545-4fcc-9903-a9b31c9b1720",
+      "name": "Extract Image URL",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -560,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "tableId": "virtual_tryon_results",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "id",
+              "condition": "eq",
+              "keyValue": "={{ $json.tryOnResultId }}"
+            }
+          ]
+        },
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "result_video_url",
+              "fieldValue": "={{ $json.videoUrl }}"
+            },
+            {
+              "fieldId": "created_at",
+              "fieldValue": "={{ $json.dbRecord.created_at }}"
+            },
+            {
+              "fieldId": "updated_at",
+              "fieldValue": "={{ $json.dbRecord.updated_at }}"
+            }
+          ]
+        }
+      },
+      "id": "e804abfe-d1c6-4780-a98e-e85073fe1c1c",
+      "name": "Update Database",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        64,
+        80
+      ],
+      "credentials": {
+        "supabaseApi": {
+          "id": "bFTjR5RpvpOw113j",
+          "name": "Supabase account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Process video generation response\nconst videoResponse = $input.first().json;\nconst requestData = $('Extract Image URL').first().json;\n\nconsole.log('=== VIDEO GENERATION RESPONSE ===');\nconsole.log(JSON.stringify(videoResponse, null, 2));\n\n// Extract video URL from response\nlet videoUrl = null;\n\nif (videoResponse.video?.url) {\n  videoUrl = videoResponse.video.url;\n} else if (videoResponse.url) {\n  videoUrl = videoResponse.url;\n} else if (videoResponse.output?.video_url) {\n  videoUrl = videoResponse.output.video_url;\n} else if (videoResponse.output?.url) {\n  videoUrl = videoResponse.output.url;\n}\n\nif (!videoUrl) {\n  console.error('Video response structure:', videoResponse);\n  throw new Error('No video URL found in fal.ai response');\n}\n\nconsole.log('Generated video URL:', videoUrl);\n\n// Calculate processing time\nconst processingTime = Math.round((new Date() - new Date(requestData.timestamp)) / 1000);\n\nreturn {\n  ...requestData,\n  videoUrl: videoUrl,\n  videoResponse: videoResponse,\n  processingTime: processingTime,\n  completedAt: new Date().toISOString()\n};"
+      },
+      "id": "c821291c-2b77-47d5-a208-ab3b3efc2553",
+      "name": "Process Video Response1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -160,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={\n  \"success\": true,\n  \"message\": \"Video generated successfully\",\n  \"data\": {\n    \"videoUrl\": \"{{ $json.result_video_url }}\",\n    \"imageUrl\": \"{{ $json.clothing_item_data.items[1].imageUrl }}\",\n    \"tryOnResultId\": \"{{ $('Process Input').item.json.tryOnResultId }}\",\n    \"userId\": \"{{ $('Process Input').item.json.userId }}\",\n    \"processingTime\": {{ $json.processing_time_seconds }},\n    \"timestamp\": \"{{ $('Process Video Response1').item.json.completedAt }}\"\n  }\n}",
+        "options": {
+          "responseCode": 200,
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "name": "Access-Control-Allow-Origin",
+                "value": "*"
+              },
+              {
+                "name": "Access-Control-Allow-Methods",
+                "value": "POST, OPTIONS"
+              }
+            ]
+          }
+        }
+      },
+      "id": "e76b654b-159c-46fc-b5d5-2444abba4797",
+      "name": "Success Response1",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [
+        304,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://fal.run/fal-ai/kling-video/v2.1/standard/image-to-video",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Key {{ $credentials.falAiApi.token }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "image_url",
+              "value": "={{ $json.imageUrl }}"
+            },
+            {
+              "name": "prompt",
+              "value": "={{ $json.prompt }}"
+            },
+            {
+              "name": "duration",
+              "value": "={{ $json.duration }}"
+            },
+            {
+              "name": "aspect_ratio",
+              "value": "={{ $json.aspectRatio }}"
+            },
+            {
+              "name": "cfg_scale",
+              "value": "={{ $json.cfgScale }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 300000
+        }
+      },
+      "id": "d35aab8c-184d-42ed-9c05-426091fd5e2d",
+      "name": "Generate Video",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -368,
+        80
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "BLpDWxKk0bPcI2eY",
+          "name": "falAiApi"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Webhook Trigger": {
+      "main": [
+        [
+          {
+            "node": "Process Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Process Input": {
+      "main": [
+        [
+          {
+            "node": "Get Try-On Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Try-On Result": {
+      "main": [
+        [
+          {
+            "node": "Extract Image URL",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Image URL": {
+      "main": [
+        [
+          {
+            "node": "Generate Video",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update Database": {
+      "main": [
+        [
+          {
+            "node": "Success Response1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Process Video Response1": {
+      "main": [
+        [
+          {
+            "node": "Update Database",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Video": {
+      "main": [
+        [
+          {
+            "node": "Process Video Response1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "pinData": {
+    "Webhook Trigger": [
+      {
+        "json": {
+          "headers": {
+            "host": "jabaranks7.app.n8n.cloud",
+            "user-agent": "Expo/1017721 CFNetwork/3826.400.120 Darwin/24.3.0",
+            "content-length": "319",
+            "accept": "application/json",
+            "accept-encoding": "gzip, br",
+            "accept-language": "en-CA,en-US;q=0.9,en;q=0.8",
+            "cdn-loop": "cloudflare; loops=1; subreqs=1",
+            "cf-connecting-ip": "2607:fea8:fd90:7ce7:c870:67b9:fd28:b655",
+            "cf-ew-via": "15",
+            "cf-ipcountry": "CA",
+            "cf-ray": "970bfda834f13a03-YYZ",
+            "cf-visitor": "{\"scheme\":\"https\"}",
+            "cf-worker": "n8n.cloud",
+            "content-type": "application/json",
+            "x-forwarded-for": "2607:fea8:fd90:7ce7:c870:67b9:fd28:b655, 172.69.214.238",
+            "x-forwarded-host": "jabaranks7.app.n8n.cloud",
+            "x-forwarded-port": "443",
+            "x-forwarded-proto": "https",
+            "x-forwarded-server": "traefik-prod-users-gwc-40-669b86c79-jfb7h",
+            "x-is-trusted": "yes",
+            "x-real-ip": "2607:fea8:fd90:7ce7:c870:67b9:fd28:b655"
+          },
+          "params": {},
+          "query": {},
+          "body": {
+            "tryOnResultId": "c1c5bf71-f0bc-48aa-a256-f261380149b6",
+            "userId": "21a662de-6f86-4083-b596-9ee3e4b7268d",
+            "prompt": "Fashion model showing off their new outfit, natural pose, professional fashion photography, smooth movement, they turn 360 to show the beauty of the dress",
+            "duration": 5,
+            "aspectRatio": "9:16",
+            "cfgScale": 0.7
+          },
+          "webhookUrl": "https://jabaranks7.app.n8n.cloud/webhook/video-creation",
+          "executionMode": "production"
+        }
+      }
+    ]
+  },
+  "triggerCount": 1,
+  "meta": {
+    "templateCredsSetupCompleted": true
+  }
+}

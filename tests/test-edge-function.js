@@ -1,8 +1,17 @@
 // Test script to debug edge function authentication
 const { createClient } = require('@supabase/supabase-js');
+require('dotenv').config();
 
-const supabaseUrl = 'https://jiwiclemrwjojoewmcnc.supabase.co';
-const supabaseAnonKey = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imppd2ljbGVtcndqb2pvZXdtY25jIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NDkzNDUzODAsImV4cCI6MjA2NDkyMTM4MH0.SyjT3ongR53fjz6sLVtoo76dNJQ-f2O4kM-itCAwQ7k';
+// Load from environment variables
+const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL;
+const supabaseAnonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
+
+// Validate environment variables
+if (!supabaseUrl || !supabaseAnonKey) {
+  console.error('❌ Error: Missing required environment variables');
+  console.error('Please ensure EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_ANON_KEY are set in .env file');
+  process.exit(1);
+}
 
 async function testEdgeFunction() {
   console.log('🧪 Testing Edge Function Authentication');

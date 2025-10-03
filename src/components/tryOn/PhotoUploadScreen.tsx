@@ -60,20 +60,27 @@ export function PhotoUploadScreen({ visible, onClose, onPhotosUploaded }: PhotoU
   const handlePhotoSelection = async (photoId: string, method: 'camera' | 'gallery') => {
     try {
       let result;
-      
+
       if (method === 'camera') {
         const { status } = await ImagePicker.requestCameraPermissionsAsync();
         if (status !== 'granted') {
           Alert.alert('Permission needed', 'Camera access is required to take photos');
           return;
         }
-        
+
         result = await ImagePicker.launchCameraAsync({
           mediaTypes: ImagePicker.MediaTypeOptions.Images,
           allowsEditing: false,
           quality: 0.8,
         });
       } else {
+        // Request media library permissions for gallery access
+        const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
+        if (status !== 'granted') {
+          Alert.alert('Permission needed', 'Photo library access is required to select photos');
+          return;
+        }
+
         result = await ImagePicker.launchImageLibraryAsync({
           mediaTypes: ImagePicker.MediaTypeOptions.Images,
           allowsEditing: false,

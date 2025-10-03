@@ -27,6 +27,7 @@ import {
   Camera,
   Upload,
   X,
+  Trash2,
 } from 'lucide-react-native';
 import * as ImagePicker from 'expo-image-picker';
 
@@ -56,6 +57,7 @@ interface SettingsModalProps {
   onLogOut: () => void;
   isAuthenticated: boolean;
   onSignIn?: () => void;
+  onDeleteAccount?: () => void;
   // For integrated edit profile
   user?: any;
   getProfile?: () => Promise<any>;
@@ -142,6 +144,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onLogOut,
   isAuthenticated,
   onSignIn,
+  onDeleteAccount,
   user,
   getProfile,
   updateProfile,
@@ -450,7 +453,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </Section>
 
               {/* Authentication Section */}
-              <Section isLast>
+              <Section>
                 {isAuthenticated ? (
                   <SettingItem
                     icon={<LogOut size={20} color={colors.error} />}
@@ -471,6 +474,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   />
                 )}
               </Section>
+
+              {/* Danger Zone - Account Deletion (App Store Requirement 5.1.1) */}
+              {isAuthenticated && (
+                <Section title="Danger Zone" isLast>
+                  <SettingItem
+                    icon={<Trash2 size={20} color={colors.error} />}
+                    title="Delete Account"
+                    onPress={onDeleteAccount || (() => {})}
+                    textColor={colors.error}
+                    showChevron={false}
+                    isLast
+                  />
+                </Section>
+              )}
             </ScrollView>
           </Animated.View>
 

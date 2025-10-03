@@ -8,8 +8,10 @@ export interface WardrobeItem {
   price: number;
   brand: string;
   image: string;
+  flatLayImage?: string; // URL to flat lay converted image for virtual try-on
   isFavorite: boolean;
   dateAdded: string;
+  flatLayProcessingStatus?: 'pending' | 'processing' | 'completed' | 'failed'; // Processing status for flat lay conversion
 }
 
 export interface OutfitState {

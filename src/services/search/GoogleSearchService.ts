@@ -82,40 +82,8 @@ class AsyncStorageAdapter implements StorageAdapter {
   }
 }
 
-class WebStorageAdapter implements StorageAdapter {
-  async getItem<T>(key: string, defaultValue?: T): Promise<T> {
-    try {
-      const data = localStorage.getItem(key);
-      return data ? JSON.parse(data) : defaultValue;
-    } catch {
-      return defaultValue as T;
-    }
-  }
-
-  async setItem<T>(key: string, value: T): Promise<void> {
-    try {
-      localStorage.setItem(key, JSON.stringify(value));
-    } catch (error) {
-      console.warn(`Failed to save to storage: ${error}`);
-    }
-  }
-
-  async removeItem(key: string): Promise<void> {
-    try {
-      localStorage.removeItem(key);
-    } catch (error) {
-      console.warn(`Failed to remove from storage: ${error}`);
-    }
-  }
-
-  async getAllKeys(): Promise<string[]> {
-    try {
-      return Object.keys(localStorage);
-    } catch {
-      return [];
-    }
-  }
-}
+// WebStorageAdapter removed - not compatible with React Native
+// This service should only be used with AsyncStorage (mobile platform)
 
 // ===== MAIN SERVICE =====
 export class GoogleSearchService {
@@ -130,20 +98,12 @@ export class GoogleSearchService {
   private readonly firecrawlEnabled: boolean;
   private readonly firecrawlBaseUrl = 'https://api.firecrawl.dev/v2';
 
-  // Platform detection
-  private readonly isWeb: boolean;
+  // Mobile-only - always use AsyncStorage
   private readonly storage: StorageAdapter;
 
-  constructor(platform?: 'mobile' | 'web' | 'auto') {
-    // Platform detection
-    if (platform === 'auto' || !platform) {
-      this.isWeb = typeof window !== 'undefined' && !(window as any).ReactNativeWebView;
-    } else {
-      this.isWeb = platform === 'web';
-    }
-
-    // Storage adapter selection
-    this.storage = this.isWeb ? new WebStorageAdapter() : new AsyncStorageAdapter();
+  constructor() {
+    // Always use AsyncStorage for React Native
+    this.storage = new AsyncStorageAdapter();
 
     // API configuration
     this.apiKey = process.env.EXPO_PUBLIC_GOOGLE_SHOPPING_API_KEY || '';
@@ -153,7 +113,7 @@ export class GoogleSearchService {
     this.firecrawlEnabled = process.env.EXPO_PUBLIC_ENABLE_FIRECRAWL_ENHANCEMENT === 'true';
     this.firecrawlApiKey = this.normalizeFirecrawlKey(process.env.EXPO_PUBLIC_FIRECRAWL_API_KEY || '');
 
-    console.log(`🔧 GoogleSearchService initialized for ${this.isWeb ? 'WEB' : 'MOBILE'}`);
+    console.log('🔧 GoogleSearchService initialized for MOBILE (React Native)');
     console.log(`🔧 Firecrawl enhancement: ${this.firecrawlEnabled ? 'ENABLED' : 'DISABLED'}`);
 
     // Initialize cache cleanup
@@ -226,7 +186,7 @@ export class GoogleSearchService {
    */
   getPlatformInfo() {
     return {
-      platform: this.isWeb ? 'web' : 'mobile',
+      platform: 'mobile',
       firecrawlEnabled: this.firecrawlEnabled,
       cacheEnabled: true,
       configured: this.isConfigured()
@@ -238,6 +198,11 @@ export class GoogleSearchService {
   private async performGoogleSearch(query: string, startIndex: number, limit: number): Promise<SearchResponse> {
     if (!this.isConfigured()) {
       throw new Error('Google Custom Search not configured. Missing API key or Search Engine ID.');
+    }
+
+    // Additional validation for placeholder values
+    if (this.apiKey.includes('XXXXX') || this.apiKey.includes('your_google_shopping_api_key_here')) {
+      throw new Error('Google API key appears to be a placeholder. Please check your environment configuration.');
     }
 
     const url = new URL(this.baseUrl);
@@ -390,9 +355,9 @@ export class GoogleSearchService {
 }
 
 // ===== FACTORY FUNCTION =====
-export const createGoogleSearchService = (platform?: 'mobile' | 'web' | 'auto'): GoogleSearchService => {
-  return new GoogleSearchService(platform);
+export const createGoogleSearchService = (): GoogleSearchService => {
+  return new GoogleSearchService();
 };
 
 // ===== DEFAULT INSTANCE =====
-export const googleSearchService = createGoogleSearchService('auto');
+export const googleSearchService = createGoogleSearchService();

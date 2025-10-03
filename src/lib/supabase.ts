@@ -33,10 +33,9 @@ if (!supabaseUrl || !supabaseAnonKey) {
   throw new Error('Missing Supabase environment variables. Please check your .env file.');
 }
 
-// Only log in development
+// Only log in development (without exposing sensitive data)
 if (__DEV__) {
-  console.log('Supabase URL:', supabaseUrl);
-  console.log('Supabase Key (first 20 chars):', supabaseAnonKey.substring(0, 20) + '...');
+  console.log('✅ Supabase configured');
   console.log('Platform:', Platform.OS, Platform.Version);
 }
 
@@ -49,7 +48,7 @@ export const supabase = createClient<Database>(supabaseUrl, supabaseAnonKey, {
     storage: AsyncStorage,
     autoRefreshToken: true,
     persistSession: true,
-    detectSessionInUrl: false,
+    detectSessionInUrl: true,
   },
   realtime: {
     params: {

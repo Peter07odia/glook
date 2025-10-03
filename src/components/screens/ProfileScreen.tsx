@@ -77,7 +77,7 @@ export default function ProfileScreen() {
   const [loadingProfile, setLoadingProfile] = useState(false);
 
   // Get authentication state
-  const { user: authUser, isAuthenticated, signIn, signOut, getProfile, updateProfile } = useAuth();
+  const { user: authUser, isAuthenticated, signIn, signOut, getProfile, updateProfile, deleteAccount } = useAuth();
 
   // Prevent duplicate API calls with ref
   const loadingRef = useRef(false);
@@ -146,12 +146,8 @@ export default function ProfileScreen() {
         continue;
       }
 
-      // Filter out dismissed results - don't show in profile
-      if (result.user_action === 'dismissed') {
-        dismissedResultsFiltered++;
-        console.log('🚫 Filtering out dismissed result:', result.id);
-        continue;
-      }
+      // Note: Dismissed results are no longer permanently filtered from profile
+      // Users can still dismiss them from the modal, but they remain visible in history
 
       // Filter out stale records
       const ageInHours = (Date.now() - new Date(result.created_at).getTime()) / (60 * 60 * 1000);
@@ -716,6 +712,84 @@ export default function ProfileScreen() {
     );
   };
 
+  // Handle Account Deletion (App Store Requirement 5.1.1)
+  const handleDeleteAccount = () => {
+    Alert.alert(
+      'Delete Account',
+      'This action is permanent and cannot be undone. All your data including:\n\n• Profile information\n• Avatar images\n• Virtual try-on results\n• Chat history\n• Search history\n\nwill be permanently deleted.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Continue',
+          style: 'destructive',
+          onPress: () => promptForConfirmationAndDelete(),
+        },
+      ]
+    );
+  };
+
+  const promptForConfirmationAndDelete = () => {
+    Alert.prompt(
+      'Confirm Account Deletion',
+      'Type DELETE (in capital letters) to confirm:',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete Account',
+          style: 'destructive',
+          onPress: async (confirmationText) => {
+            if (!confirmationText || confirmationText !== 'DELETE') {
+              Alert.alert(
+                'Confirmation Failed',
+                'You must type DELETE (in capital letters) to confirm account deletion.'
+              );
+              return;
+            }
+
+            // Show loading state
+            Alert.alert(
+              'Deleting Account',
+              'Please wait while we delete your account...',
+              [],
+              { cancelable: false }
+            );
+
+            try {
+              const result = await deleteAccount();
+
+              if (result.success) {
+                Alert.alert(
+                  'Account Deleted',
+                  'Your account has been successfully deleted. We\'re sorry to see you go.',
+                  [
+                    {
+                      text: 'OK',
+                      onPress: () => {
+                        // User is automatically signed out by deleteAccount
+                        console.log('Account deletion confirmed');
+                      },
+                    },
+                  ]
+                );
+              } else {
+                Alert.alert(
+                  'Deletion Failed',
+                  result.error || 'Failed to delete account. Please try again or contact support.'
+                );
+              }
+            } catch (error: any) {
+              Alert.alert(
+                'Error',
+                error.message || 'An unexpected error occurred. Please try again.'
+              );
+            }
+          },
+        },
+      ],
+      'plain-text'
+    );
+  };
+
   const renderContentItem = ({ item }: { item: ContentItem }) => (
     <TouchableOpacity style={styles.contentItem}>
       <View style={styles.contentImageContainer}>
@@ -1026,6 +1100,7 @@ export default function ProfileScreen() {
         onPrivacy={handlePrivacy}
         onTerms={handleTerms}
         onLogOut={handleSignOut}
+        onDeleteAccount={handleDeleteAccount}
         isAuthenticated={isAuthenticated}
         onSignIn={handleSignIn}
         user={authUser}

@@ -48,6 +48,7 @@ import * as MediaLibrary from 'expo-media-library';
 import { Video } from 'expo-av';
 import { useFocusEffect } from '@react-navigation/native';
 import { fashionItemService } from '../../services/fashionItemService';
+import SearchScreen from './SearchScreen';
 import { wardrobeService } from '../../services/wardrobeService';
 import { searchItemToWardrobeService } from '../../services/searchItemToWardrobeService';
 import { defaultModelService } from '../../services/defaultModelService';
@@ -187,6 +188,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
   const [isLeftSidebarCollapsed, setIsLeftSidebarCollapsed] = useState(true);
   const [isRightSidebarCollapsed, setIsRightSidebarCollapsed] = useState(true); // Closed by default to show try-on screen
   const [selectedCategory, setSelectedCategory] = useState('all');
+  const [showSearchModal, setShowSearchModal] = useState(false);
   const [currentOutfit, setCurrentOutfit] = useState(initialOutfitState);
   const [avatarSettings, setAvatarSettings] = useState({
     selectedId: 'default-average', // ID of selected model or avatar - default to average model
@@ -636,6 +638,19 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
   const handleVirtualTryOn = async () => {
     if (!hasClothesForTryOn) return;
 
+    // Validate that all selected clothing items have an image
+    const selectedItems = Object.values(currentOutfit)
+      .flat()
+      .filter(Boolean);
+    const missingImageIndex = selectedItems.findIndex(item => !item.image && !item.imageUrl);
+    if (missingImageIndex !== -1) {
+      Alert.alert(
+        'Missing Image',
+        `Clothing item ${missingImageIndex + 1} has no image. Please select a valid item with an image before trying on.`
+      );
+      return;
+    }
+
     console.log('🚀 Starting background virtual try-on process');
 
     // Show brief confirmation modal
@@ -669,7 +684,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
        const selectedItems = [];
        
        Object.entries(currentOutfit).forEach(([category, item]) => {
-         if (item !== null) {
+         if (item !== null && item.image) { // Only add items that have an image
            // Add single item (no accessories array support in single-item mode)
            selectedItems.push({
              category,
@@ -683,7 +698,16 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
        });
        
        console.log('🎬 Selected item for try-on (single item):', selectedItems.length, selectedItems);
-       
+
+       // Validate that we have at least one item with an image
+       if (selectedItems.length === 0) {
+         Alert.alert(
+           'No Valid Items',
+           'Please select clothing items with images before trying on.'
+         );
+         return;
+       }
+
         // Get avatar URL from selected avatar
         let avatarUrl = '';
         if (avatarSettings.selectedType === 'user') {
@@ -694,32 +718,24 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
           avatarUrl = '';
         }
 
-      // Start virtual try-on with updated payload structure
-      const result = await supabaseEdgeFunctionService.performVirtualTryOn({
-        userId,
+      // Start virtual try-on using the main service (with feature flag logic)
+      const result = await virtualTryOnService.startVirtualTryOn({
         avatarId,
-        avatarUrl,
-        clothingItems: selectedItems,
-        clothingItemData: {
-          items: selectedItems,
-          totalItems: selectedItems.length,
-          categories: Array.from(new Set(selectedItems.map(item => item.category))),
-          processingSettings: {
-            qualityLevel: 'high',
-            outputFormat: 'image',
-            generateVideo: false,
-            videoLength: 5,
-            aspectRatio: '9:16'
-          }
-        },
-        tryonSettings: {
-          qualityLevel: 'high',
-          outputFormat: 'image',
-          autoCreateAvatar: false
-        }
+        clothingItems: selectedItems.map(item => ({
+          id: item.itemId,
+          imageUrl: item.imageUrl,
+          name: item.name,
+          category: item.category,
+          categoryType: item.category as any
+        })),
+        tryOnMode: 'single'
       });
 
-      console.log('🎯 Try-on request submitted successfully:', result.tryOnId);
+      if (!result.success) {
+        throw new Error(result.error || result.message || 'Failed to start virtual try-on');
+      }
+
+      console.log('🎯 Try-on request submitted successfully:', result.tryonResultId);
 
       // Show "Processing started" message for 3 seconds
       setTryOnCurrentStep('Processing started! Check your profile in 20 seconds for results.');
@@ -735,7 +751,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
       // Start background processing with notification
       const jobId = startBackgroundProcessing({
         userId,
-        resultId: result.tryOnId
+        resultId: result.tryonResultId
       });
 
       // Start background polling for the result
@@ -743,7 +759,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
         {
           id: jobId,
           userId,
-          resultId: result.tryOnId,
+          resultId: result.tryonResultId,
           startTime: Date.now(),
           status: 'processing'
         },
@@ -774,7 +790,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
 
           try {
             // Try to get the try-on result directly from the database
-            const dbResult = await virtualTryOnService.getTryOnResult(result.tryOnId);
+            const dbResult = await virtualTryOnService.getTryOnResult(result.tryonResultId);
             
             if (dbResult && (dbResult.result_image_url || dbResult.processing_status === 'completed')) {
               console.log('✅ Found result after 20 seconds:', dbResult);
@@ -823,9 +839,13 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
           }
         }, 20 * 1000); // 20 seconds
         
-        supabaseEdgeFunctionService.pollProcessingStatus(
-         'tryon',
-         result.tryOnId,
+        // Skip edge function polling when using local service
+        if (process.env.EXPO_PUBLIC_ENABLE_LOCAL_VIRTUAL_TRYON === 'true') {
+          console.log('🎯 Using local service - skipping edge function polling');
+        } else {
+          supabaseEdgeFunctionService.pollProcessingStatus(
+           'tryon',
+           result.tryonResultId,
          (status) => {
            console.log('🎬 Try-on progress update:', status);
            
@@ -943,7 +963,8 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
            }
          }
        );
-       
+        } // End of else block for local service check
+
      } catch (error) {
       console.error('Virtual try-on error:', error);
 
@@ -1305,11 +1326,11 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
             {/* Category Section - Horizontal Scrollable Pills with Back Button */}
             <View style={styles.categorySection}>
               <View style={styles.categoryHeaderRow}>
-                <TouchableOpacity 
-                  style={styles.backButton} 
-                  onPress={() => setIsLeftSidebarCollapsed(true)}
+                <TouchableOpacity
+                  style={styles.searchButton}
+                  onPress={() => setShowSearchModal(true)}
                 >
-                  <ChevronLeft size={20} color={colors.text.secondary} />
+                  <Search size={20} color="#fff" />
                 </TouchableOpacity>
                 <ScrollView 
                   horizontal 
@@ -1375,13 +1396,16 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
                           <ActivityIndicator size="small" color={colors.primary} />
                         </View>
                       )}
-                      <Image 
+                      <Image
                         source={
-                          item.image 
-                            ? (typeof item.image === 'string' 
-                                ? { uri: item.image }
-                                : item.image)
-                            : { uri: 'https://via.placeholder.com/150x200/f0f0f0/999999?text=No+Image' }
+                          // Prefer flat lay image if available and processing completed
+                          item.flatLayImage && item.flatLayProcessingStatus === 'completed'
+                            ? { uri: item.flatLayImage }
+                            : item.image
+                              ? (typeof item.image === 'string'
+                                  ? { uri: item.image }
+                                  : item.image)
+                              : { uri: 'https://via.placeholder.com/150x200/f0f0f0/999999?text=No+Image' }
                         } 
                         style={styles.wardrobeItemImage}
                         onLoadStart={() => setImageLoadingStates(prev => ({ ...prev, [`wardrobe-${item.id}`]: true }))}
@@ -1520,8 +1544,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
               <View style={styles.tryOnButtonGlow} />
               <PlayCircle size={24} color="#fff" />
               <View style={styles.tryOnButtonContent}>
-                <Text style={styles.floatingTryOnButtonText}>Try On Now</Text>
-                <Text style={styles.itemCountText}>1 item selected</Text>
+                <Text style={styles.floatingTryOnButtonText}>Try On</Text>
               </View>
             </TouchableOpacity>
           )}
@@ -1784,29 +1807,8 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
 
           // Handle different close actions
           if (action === 'dismiss' && tryOnResults) {
-            // Mark result as dismissed to prevent showing in profile
-            const dismissedResult = {
-              ...tryOnResults,
-              user_action: 'dismissed',
-              user_action_timestamp: new Date().toISOString()
-            };
-            console.log('📝 Marking result as dismissed:', dismissedResult.id);
-
-            // Save dismissed status to database
-            supabase
-              .from('virtual_tryon_results')
-              .update({
-                user_action: 'dismissed',
-                user_action_timestamp: new Date().toISOString()
-              })
-              .eq('id', dismissedResult.id)
-              .then(({ error }) => {
-                if (error) {
-                  console.error('❌ Failed to save dismissed status:', error);
-                } else {
-                  console.log('✅ Dismissed status saved to database');
-                }
-              });
+            console.log('📝 User dismissed result:', tryOnResults.id);
+            // Note: Dismiss action is handled in UI only - no database tracking needed
           }
 
           // Reset UI states
@@ -1849,6 +1851,21 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
         }}
       />
 
+      {/* Search Modal */}
+      <Modal
+        visible={showSearchModal}
+        animationType="slide"
+        presentationStyle="pageSheet"
+        onRequestClose={() => setShowSearchModal(false)}
+      >
+        <SearchScreen
+          onClose={() => {
+            setShowSearchModal(false);
+            // Refresh wardrobe items to show newly added items
+            loadWardrobeItems();
+          }}
+        />
+      </Modal>
 
     </SafeAreaView>
   );
@@ -1920,6 +1937,17 @@ const styles = StyleSheet.create({
     padding: 8,
     borderRadius: 20,
     backgroundColor: '#F3F3F3',
+  },
+
+  searchButton: {
+    padding: 8,
+    borderRadius: 20,
+    backgroundColor: colors.primary,
+    shadowColor: colors.primary,
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.3,
+    shadowRadius: 4,
+    elevation: 3,
   },
   
   categoryScrollView: {

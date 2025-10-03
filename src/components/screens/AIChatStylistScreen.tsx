@@ -20,6 +20,7 @@ import { colors } from '../../constants/colors';
 import { aiStylistService } from '../../services/aiStylistService';
 import { useAuth } from '../../contexts/AuthContext';
 import { googleCustomSearchService, SearchResult } from '../../services/search';
+import { FashionSuggestion } from '../../services/fashionSuggestionsService';
 import { savedItemsService } from '../../services/savedItemsService';
 import { searchItemToWardrobeService } from '../../services/searchItemToWardrobeService';
 import { aiChatFeedbackService } from '../../services/aiChatFeedbackService';
@@ -27,6 +28,7 @@ import { chatSessionService } from '../../services/chatSessionService';
 import ProductPreviewModal from '../ui/ProductPreviewModal';
 import { VisualResultCard } from '../ui/VisualResultCard';
 import Toast from '../ui/Toast';
+import FashionSuggestions from '../ui/FashionSuggestions';
 
 interface ChatMessage {
   id: string;
@@ -36,6 +38,7 @@ interface ChatMessage {
   isError?: boolean;
   recommendations?: any[];
   stylingTips?: string[];
+  fashionSuggestions?: FashionSuggestion[];
   searchResults?: SearchResult[];
   isSearching?: boolean;
   isExpanded?: boolean;
@@ -48,6 +51,7 @@ interface ChatMessage {
   searchFeedbackGiven?: boolean;
   hasMoreResults?: boolean;
   currentSearchTerm?: string;
+  isGreeting?: boolean;
 }
 
 const STYLIST_NAME = "Emma";
@@ -117,6 +121,7 @@ export default function AIChatStylistScreen() {
   );
   const flatListRef = useRef<FlatList>(null);
   const textInputRef = useRef<TextInput>(null);
+  const scrollToBottomTimeoutRef = useRef<NodeJS.Timeout>();
   
   // New state for header functionality
   const [showPhotoOptions, setShowPhotoOptions] = useState(false);
@@ -159,14 +164,32 @@ export default function AIChatStylistScreen() {
 
   
 
+  // Direct scroll function - no delays
+  const scrollToBottom = (animated = true, delay = 100) => {
+    setTimeout(() => {
+      if (flatListRef.current) {
+        flatListRef.current.scrollToEnd({
+          animated,
+        });
+      }
+    }, delay);
+  };
+
   useEffect(() => {
-    // Auto-scroll to bottom when new messages are added
+    // Auto-scroll to bottom when new messages are added (with stable timing)
     if (messages.length > 0) {
-      setTimeout(() => {
-        flatListRef.current?.scrollToEnd({ animated: true });
-      }, 100);
+      scrollToBottom(true, 300);
     }
-  }, [messages]);
+  }, [messages.length]);
+
+  // Cleanup timeout on unmount
+  useEffect(() => {
+    return () => {
+      if (scrollToBottomTimeoutRef.current) {
+        clearTimeout(scrollToBottomTimeoutRef.current);
+      }
+    };
+  }, []);
 
   // Cleanup: finalize chat session when component unmounts
   useEffect(() => {
@@ -216,11 +239,13 @@ export default function AIChatStylistScreen() {
   }, []);
 
 
-  // Simple text formatting
+  // Text formatting - preserve bold for Emma's personality, remove images only
   const formatAIText = (text: string): string => {
     return text
-      .replace(/\*\*(.*?)\*\*/g, '$1') // Remove bold markdown
+      // Keep bold markdown for emphasis - it's part of Emma's style
+      // Only remove image markdown that can't be displayed
       .replace(/!\[Image\]\([^)]+\)/g, '') // Remove image links
+      .replace(/!\[.*?\]\([^)]+\)/g, '') // Remove all image markdown
       .trim();
   };
 
@@ -503,10 +528,10 @@ export default function AIChatStylistScreen() {
       const response = await googleCustomSearchService.search(searchTerm, 1, 8);
 
       if (response.results.length > 0) {
-        setMessages(prev => prev.map(msg => 
-          msg.id === searchMessageId 
-            ? { 
-                ...msg, 
+        setMessages(prev => prev.map(msg =>
+          msg.id === searchMessageId
+            ? {
+                ...msg,
                 isSearching: false,
                 searchResults: response.results.slice(0, 4), // Show first 4 results
                 showSearchFeedback: true,
@@ -525,6 +550,12 @@ export default function AIChatStylistScreen() {
               }
             : msg
         ));
+        // Improved scroll timing with requestAnimationFrame
+        requestAnimationFrame(() => {
+          setTimeout(() => {
+            flatListRef.current?.scrollToEnd({ animated: true });
+          }, 500);
+        });
         console.log(`✅ Unified search successful: ${response.results.length} results found (${response.stats?.productsDetected || 0} products detected, ${response.stats?.scraped || 0} scraped).`);
       } else {
         throw new Error('No products found.');
@@ -681,15 +712,35 @@ export default function AIChatStylistScreen() {
 
     // Add Emma's greeting if this is the first message
     const isFirstMessage = messages.length === 0;
-    
+
     setMessages(prev => [...prev, userMessage]);
     const messageText = inputText.trim();
     setInputText('');
     setIsTyping(true);
 
+    // Immediate scroll to show user's message
+    scrollToBottom(true, 100);
+
     try {
-      console.log('💬 Emma-first flow: Sending message to n8n...');
-      
+      // SMART SEARCH LOGIC: Detect user intent first
+      const searchIntent = detectSearchIntent(messageText);
+      console.log(`🔍 SEARCH INTENT DEBUG: "${messageText}" -> ${searchIntent}`);
+
+      if (searchIntent === 'direct_search') {
+        // DIRECT SEARCH: Show results immediately
+        console.log('🚀 DIRECT SEARCH: Triggering immediate search for:', messageText);
+
+        // Trigger immediate search
+        await handleSearchOffer(messageText);
+        setIsTyping(false);
+        return; // Skip Emma response for direct searches
+      }
+
+      console.log('💭 INSPIRATION MODE: Getting Emma response first');
+
+      // INSPIRATION FLOW: Get Emma's natural response first
+      console.log('Inspiration flow: Sending message to Emma...');
+
       // STEP 1: Always get Emma's natural response first
       const response = await aiStylistService.sendMessage({
         message: messageText,
@@ -703,7 +754,11 @@ export default function AIChatStylistScreen() {
 
       // STEP 2: Display Emma's natural response immediately
       const responseText = formatAIText(response.message);
-        
+
+      // Check if this was a greeting to avoid showing fashion suggestions
+      const isGreeting = ['hi', 'hello', 'hey', 'good morning', 'good afternoon', 'good evening']
+        .some(greeting => messageText.toLowerCase().trim() === greeting || messageText.toLowerCase().trim().startsWith(greeting + ' '));
+
       const aiMessage: ChatMessage = {
         id: (Date.now() + 1).toString(),
         text: responseText,
@@ -711,13 +766,17 @@ export default function AIChatStylistScreen() {
         timestamp: new Date(),
         isError: false,
         recommendations: response.recommendations,
+        fashionSuggestions: isGreeting ? [] : (response.fashionSuggestions || []), // No suggestions for greetings
         stylingTips: response.stylingTips,
         isSearching: false, // No loading indicator for Emma's response
         isExpanded: false,
+        isGreeting,
       };
-      
+
       setMessages(prev => [...prev, aiMessage]);
-      console.log('✅ Emma responded naturally first');
+      // Ensure AI response is visible
+      scrollToBottom(true, 400);
+      console.log('Emma responded naturally for inspiration query');
 
       // STEP 2.5: Save messages to chat session
       try {
@@ -739,8 +798,11 @@ export default function AIChatStylistScreen() {
           metadata: {
             searchTriggered: response.metadata?.searchTriggered || false,
             recommendations: response.recommendations,
+            fashionSuggestions: response.fashionSuggestions || [],
             stylingTips: response.stylingTips,
-            searchMetadata: response.metadata
+            searchMetadata: response.metadata,
+            hasFashionSuggestions: response.metadata?.hasFashionSuggestions || false,
+            suggestionsContext: response.metadata?.suggestionsContext
           }
         });
 
@@ -813,6 +875,7 @@ export default function AIChatStylistScreen() {
         timestamp: new Date(),
         isError: !response.success,
         recommendations: response.recommendations,
+        fashionSuggestions: response.fashionSuggestions || [],
         stylingTips: response.stylingTips,
       };
       
@@ -836,9 +899,16 @@ export default function AIChatStylistScreen() {
     const displayText = shouldTruncate ? lines.slice(0, 3).join('\n') : item.text;
     const contentText = item.hasSearchOffer ? (item.originalText || '') : displayText;
     const hasContent = (contentText || '').trim().length > 0;
-    
+
+    // Check if this message has search results without text content
+    const hasOnlyResults = !hasContent && item.searchResults && item.searchResults.length > 0;
+
     return (
-      <View style={[styles.messageContainer, item.isUser ? styles.userMessage : styles.aiMessage]}>
+      <View style={[
+        styles.messageContainer,
+        item.isUser ? styles.userMessage : styles.aiMessage,
+        hasOnlyResults && styles.messageContainerNoMargin  // Remove margin for result-only messages
+      ]}>
         {hasContent && (
           <Text
             style={[
@@ -911,8 +981,18 @@ export default function AIChatStylistScreen() {
             </TouchableOpacity>
           </View>
         )}
+
+        {/* Fashion Suggestions - smart filtering for high-quality, contextual suggestions only */}
+        {shouldShowSuggestions(item) && (
+          <FashionSuggestions
+            suggestions={getQualitySuggestions(item)}
+            onSuggestionPress={handleFashionSuggestion}
+            maxVisible={5}
+          />
+        )}
+
       {item.isError && !item.isUser && (
-        <TouchableOpacity 
+        <TouchableOpacity
           style={styles.retryButton}
           onPress={() => {
             // Get the previous user message to retry
@@ -926,7 +1006,7 @@ export default function AIChatStylistScreen() {
           <Text style={styles.retryButtonText}>Tap to retry</Text>
         </TouchableOpacity>
       )}
-      
+
       {/* Enhanced Product search results with VisualResultCards */}
       {item.searchResults && item.searchResults.length > 0 && (
         <View style={styles.productResultsSection}>
@@ -1106,6 +1186,8 @@ export default function AIChatStylistScreen() {
     if (!inputText.trim() && messages.length > 0) {
       setShowSuggestions(true);
     }
+    // Scroll to bottom when keyboard appears
+    scrollToBottom(true, 300);
   };
 
   // Handle text input blur
@@ -1150,13 +1232,192 @@ export default function AIChatStylistScreen() {
   // Handle quick search
   const handleQuickSearch = () => {
     if (!quickSearchQuery.trim()) return;
-    
+
     setShowQuickSearch(false);
     // Use existing search functionality
     setInputText(`Search for ${quickSearchQuery}`);
     setTimeout(() => {
       textInputRef.current?.focus();
     }, 100);
+  };
+
+  // Detect if user query is direct item search vs inspiration request
+  const detectSearchIntent = (query: string): 'direct_search' | 'inspiration' => {
+    const lowerQuery = query.toLowerCase().trim();
+
+    // GREETINGS AND SIMPLE MESSAGES - should NEVER trigger suggestions
+    const greetings = ['hi', 'hello', 'hey', 'good morning', 'good afternoon', 'good evening'];
+    const isGreeting = greetings.some(greeting => lowerQuery === greeting || lowerQuery.startsWith(greeting + ' '));
+
+    if (isGreeting) {
+      return 'inspiration'; // But will not show fashion suggestions for greetings
+    }
+
+    // EXPLICIT SEARCH VERBS - clear intent to search for products
+    const searchVerbs = /\b(find|search|show me|get me|buy|purchase|looking for|shop for|need)\b/.test(lowerQuery);
+
+    // SPECIFIC FASHION ITEMS - clear product searches
+    const directSearchKeywords = [
+      'dress', 'shirt', 'pants', 'jeans', 'skirt', 'top', 'blouse', 'sweater', 'jacket', 'coat'
+    ];
+
+    // DIRECT SEARCH INDICATORS - very specific searches only
+    const hasDirectItem = directSearchKeywords.some(keyword => lowerQuery.includes(keyword));
+
+    // Only trigger direct search for VERY specific queries with explicit search intent
+    const isVerySpecificSearch = searchVerbs && hasDirectItem;
+
+    if (isVerySpecificSearch) {
+      return 'direct_search';
+    }
+
+    // DEFAULT: Conversational
+    return 'inspiration';
+  };
+
+  // Helper: Check if suggestions should be displayed
+  const shouldShowSuggestions = (message: ChatMessage): boolean => {
+    // Don't show if already searching or has results
+    if (message.isSearching || message.searchResults?.length) {
+      return false;
+    }
+
+    // Don't show for greetings or user messages
+    if (message.isGreeting || message.isUser) {
+      return false;
+    }
+
+    // Must have suggestions
+    if (!message.fashionSuggestions || message.fashionSuggestions.length === 0) {
+      return false;
+    }
+
+    // Filter out low-quality/generic suggestions
+    const hasContextualSuggestions = message.fashionSuggestions.some(s =>
+      s.context !== 'Curated suggestion' && // Not generic fallback
+      s.context !== 'Fallback suggestion'   // Not low-confidence fallback
+    );
+
+    // Only show if we have at least one contextual suggestion
+    return hasContextualSuggestions;
+  };
+
+  // Helper: Get filtered high-quality suggestions for display
+  const getQualitySuggestions = (message: ChatMessage): FashionSuggestion[] => {
+    if (!message.fashionSuggestions) return [];
+
+    // Filter to only contextual, high-quality suggestions
+    return message.fashionSuggestions.filter(s =>
+      s.context !== 'Curated suggestion' &&
+      s.context !== 'Fallback suggestion'
+    );
+  };
+
+  // Handle fashion suggestion selection
+  const handleFashionSuggestion = async (suggestion: FashionSuggestion) => {
+    try {
+      console.log('🎯 Fashion suggestion selected:', suggestion.text);
+
+      // Find the last Emma message that has fashion suggestions
+      const lastEmmaMessage = messages
+        .filter(m => !m.isUser && m.fashionSuggestions && m.fashionSuggestions.length > 0)
+        .slice(-1)[0];
+
+      if (!lastEmmaMessage) {
+        console.warn('⚠️ No Emma message with fashion suggestions found');
+        return;
+      }
+
+      // Update Emma's message to show loading and hide suggestions
+      setMessages(prev => prev.map(msg =>
+        msg.id === lastEmmaMessage.id
+          ? {
+              ...msg,
+              isSearching: true,
+              fashionSuggestions: [], // Remove suggestion pills
+              currentSearchTerm: suggestion.searchTerm,
+              searchMetadata: {
+                searchQuery: suggestion.searchTerm,
+              },
+            }
+          : msg
+      ));
+
+      setIsTyping(true);
+
+      // Perform search
+      const response = await googleCustomSearchService.search(suggestion.searchTerm, 1, 8);
+
+      if (response.results.length > 0) {
+        // Update the SAME Emma message with search results
+        setMessages(prev => prev.map(msg =>
+          msg.id === lastEmmaMessage.id
+            ? {
+                ...msg,
+                text: msg.text || lastEmmaMessage.text, // Ensure Emma's text is preserved
+                isSearching: false,
+                searchResults: response.results.slice(0, 4),
+                showSearchFeedback: true,
+                hasMoreResults: (response.results.length > 4) || !!response.hasMore,
+                currentSearchTerm: suggestion.searchTerm,
+                searchMetadata: {
+                  ...msg.searchMetadata,
+                  searchQuery: suggestion.searchTerm,
+                  resultCount: response.results.length,
+                  usedProvider: 'unified_google_firecrawl',
+                  totalTime: response.stats?.totalTime,
+                  aiInterventionRequired: response.aiInterventionRequired,
+                  hasMoreResults: response.hasMore,
+                  nextStartIndex: response.nextStartIndex,
+                  remainingResults: response.results.slice(4),
+                },
+              }
+            : msg
+        ));
+
+        // Improved scroll timing with requestAnimationFrame
+        requestAnimationFrame(() => {
+          setTimeout(() => {
+            flatListRef.current?.scrollToEnd({ animated: true });
+          }, 500);
+        });
+
+        console.log(`✅ Fashion suggestion search successful: ${response.results.length} results`);
+      } else {
+        // Update message with error state
+        setMessages(prev => prev.map(msg =>
+          msg.id === lastEmmaMessage.id
+            ? {
+                ...msg,
+                isSearching: false,
+                isError: true,
+                text: msg.text + "\n\nSorry, I couldn't find any items for that. Try something else?",
+              }
+            : msg
+        ));
+      }
+
+      // Add analytics tracking
+      console.log('📊 Fashion suggestion interaction:', {
+        suggestionId: suggestion.id,
+        category: suggestion.category,
+        searchTerm: suggestion.searchTerm,
+        priority: suggestion.priority
+      });
+
+    } catch (error) {
+      console.error('❌ Failed to handle fashion suggestion:', error);
+      showToast('Unable to search right now. Please try again.', 'error');
+
+      // Reset searching state on error
+      setMessages(prev => prev.map(msg =>
+        !msg.isUser && msg.isSearching
+          ? { ...msg, isSearching: false }
+          : msg
+      ));
+    } finally {
+      setIsTyping(false);
+    }
   };
 
   // Handle new chat
@@ -1215,6 +1476,7 @@ export default function AIChatStylistScreen() {
         timestamp: new Date(msg.timestamp),
         isError: false,
         recommendations: msg.metadata?.recommendations,
+        fashionSuggestions: msg.metadata?.fashionSuggestions || [],
         stylingTips: msg.metadata?.stylingTips,
         searchResults: msg.metadata?.searchResults,
         userFeedback: msg.metadata?.feedback,
@@ -1471,6 +1733,8 @@ export default function AIChatStylistScreen() {
               ListFooterComponent={renderTypingIndicator}
               showsVerticalScrollIndicator={false}
               keyboardShouldPersistTaps="handled"
+              removeClippedSubviews={false}
+              getItemLayout={undefined}
             />
           )}
         </View>
@@ -1514,11 +1778,11 @@ export default function AIChatStylistScreen() {
         )}
         
         {/* Input Container with Keyboard Avoiding */}
-        <KeyboardAvoidingView 
+        <KeyboardAvoidingView
           behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-          keyboardVerticalOffset={0}
+          keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 20}
         >
-          <View style={[styles.inputContainer, { paddingBottom: Math.max(insets.bottom, 20) + 40 }]}>
+          <View style={[styles.inputContainer, { paddingBottom: Math.max(insets.bottom, 20) + 60 }]}>
             {/* Add Photo Button - Bottom Left */}
             <TouchableOpacity
               style={styles.addPhotoButtonInput}
@@ -1647,6 +1911,7 @@ const styles = StyleSheet.create({
   },
   contentContainer: {
     flex: 1,
+    backgroundColor: colors.background.main,
   },
   dropdownDismissOverlay: {
     position: 'absolute',
@@ -1666,14 +1931,20 @@ const styles = StyleSheet.create({
   },
   messagesList: {
     flex: 1,
+    // Improve scroll performance
+    scrollEventThrottle: 16,
   },
   messagesContent: {
     padding: 16,
-    paddingBottom: 100,
+    paddingBottom: 200, // Extra padding to ensure content is visible
+    flexGrow: 1,
   },
   messageContainer: {
     marginBottom: 16,
     maxWidth: '85%',
+  },
+  messageContainerNoMargin: {
+    marginBottom: 0,  // Remove margin when message has only search results (no text)
   },
   userMessage: {
     alignSelf: 'flex-end',
@@ -1740,6 +2011,9 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
     borderTopColor: colors.background.off,
     backgroundColor: colors.background.main,
+    // Prevent layout shifts during keyboard animations
+    position: 'relative',
+    zIndex: 1,
   },
   textInput: {
     flex: 1,
@@ -1800,7 +2074,7 @@ const styles = StyleSheet.create({
   // Product search results styles - no gray container, let cards float freely
   productResultsSection: {
     marginTop: 16,
-    marginBottom: 8,
+    marginBottom: 20, // Increased spacing to prevent cutoff
   },
   productResultsTitle: {
     fontSize: 14,
@@ -1930,7 +2204,7 @@ const styles = StyleSheet.create({
   },
   // Product grid layout - back to space-between but cleaner
   productGrid: {
-    paddingBottom: 20,
+    paddingBottom: 40, // Increased to ensure visibility above input
     paddingHorizontal: 6,
     flexDirection: 'row',
     flexWrap: 'wrap',

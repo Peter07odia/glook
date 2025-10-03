@@ -24,7 +24,6 @@ class LandingPageAnimations {
     this.initInteractiveElements();
     this.initFloatingElements();
     this.initNavigationScroll();
-    this.initAnnouncementBar();
     this.initMobileMenu();
     this.initHeaderAnimations();
     console.log('🎬 Colors of Life animations initialized');
@@ -544,7 +543,6 @@ class LandingPageAnimations {
     let lastScrollY = window.scrollY;
     let ticking = false;
     const nav = document.querySelector('.nav');
-    const announcementBar = document.querySelector('.announcement-bar');
     
     const updateNavigation = () => {
       const currentScrollY = window.scrollY;
@@ -564,9 +562,7 @@ class LandingPageAnimations {
       }
       
       // Handle scrolled state
-      if (currentScrollY > 50 && !announcementBar.classList.contains('hidden')) {
-        nav.classList.add('scrolled');
-      } else if (announcementBar.classList.contains('hidden') && currentScrollY > 20) {
+      if (currentScrollY > 20) {
         nav.classList.add('scrolled');
       } else {
         nav.classList.remove('scrolled');
@@ -584,29 +580,6 @@ class LandingPageAnimations {
     };
 
     window.addEventListener('scroll', onScroll);
-  }
-
-  // Announcement bar functionality
-  initAnnouncementBar() {
-    const announcementBar = document.querySelector('.announcement-bar');
-    const closeButton = document.querySelector('.announcement-close');
-    const nav = document.querySelector('.nav');
-    
-    if (closeButton && announcementBar) {
-      closeButton.addEventListener('click', () => {
-        anime({
-          targets: announcementBar,
-          translateY: '-100%',
-          duration: 300,
-          easing: 'easeInQuart',
-          complete: () => {
-            announcementBar.classList.add('hidden');
-            nav.style.top = '0';
-            nav.classList.add('scrolled');
-          }
-        });
-      });
-    }
   }
 
   // Mobile menu functionality
@@ -671,15 +644,6 @@ class LandingPageAnimations {
 
   // Header entrance animation
   initHeaderAnimations() {
-    // Animate announcement bar entrance
-    anime({
-      targets: '.announcement-bar',
-      translateY: ['-100%', '0%'],
-      duration: 600,
-      easing: 'easeOutExpo',
-      delay: 500
-    });
-    
     // Animate navigation entrance
     anime({
       targets: '.nav',

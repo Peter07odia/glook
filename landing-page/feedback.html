@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Feedback Program • Colors of Life</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <main class="static-page">
+    <div class="container">
+      <div class="static-page-nav">
+        <a href="./index.html" class="static-back-link">← Back to homepage</a>
+        <span class="static-page-subtitle">Program reference: App Store Distribution Guide 1.0.0</span>
+      </div>
+
+      <header class="static-page-header">
+        <h1 class="static-page-title">Feedback Program</h1>
+        <p class="static-page-subtitle">
+          This playbook summarizes the feedback workflow documented in our App Store Distribution Guide.
+          Use it to understand how we collect input, what to test, and how we turn your suggestions into
+          product improvements.
+        </p>
+      </header>
+
+      <section class="static-section">
+        <h2>1. Channels & Contacts</h2>
+        <div class="static-card-grid">
+          <div class="static-card">
+            <h3>Beta Feedback</h3>
+            <p>Email <a href="mailto:beta@colorsoflife.com">beta@colorsoflife.com</a> for TestFlight builds.
+              Include screenshots or screen recordings when possible.</p>
+          </div>
+          <div class="static-card">
+            <h3>Production Support</h3>
+            <p>Use <a href="mailto:support@colorsoflife.store">support@colorsoflife.store</a> or the in-app
+              help desk for live users. We aim to reply within 1–2 business days.</p>
+          </div>
+          <div class="static-card">
+            <h3>Direct In-App Reports</h3>
+            <p>TestFlight testers can send annotated screenshots directly through the TestFlight feedback
+              interface. These reports automatically include device and session diagnostics.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="static-section">
+        <h2>2. Priority Test Checklist</h2>
+        <p>The beta testing email template from our distribution guide lists the must-hit scenarios:</p>
+        <ul class="static-list">
+          <li>Sign in with Google and confirm onboarding completes.</li>
+          <li>Upload a well-lit photo to create an avatar (allow 30–60 seconds).</li>
+          <li>Search for items like “summer dress” or “casual t-shirt” and review results.</li>
+          <li>Try on at least three outfits and save a look to your wardrobe and camera roll.</li>
+          <li>Chat with Emma AI for outfit advice and note any confusing responses.</li>
+        </ul>
+        <p class="static-note">Report crashes, unexpected UI behaviour, slow performance, or missing guidance.</p>
+      </section>
+
+      <section class="static-section">
+        <h2>3. Request Template</h2>
+        <p>Use this TestFlight email template when asking for structured feedback:</p>
+        <pre class="static-code">Subject: TestFlight Build 1.0.0 (1) - Testing Checklist
+
+Hi Beta Testers!
+
+Thank you for helping test Colors of Life! Please cover the following:
+[ ] Sign in with Google
+[ ] Upload a clear photo for avatar creation and wait for the result
+[ ] Search for “summer dress” or “casual t-shirt”
+[ ] Try on at least 3 different items
+[ ] Chat with Emma AI and ask for outfit advice
+[ ] Save items to your wardrobe and export a look to Photos
+
+Please report crashes, confusing flows, or slow performance. Use TestFlight’s screenshot + feedback feature so we get context automatically.
+
+Thank you!
+The Colors of Life Team</pre>
+      </section>
+
+      <section class="static-section">
+        <h2>4. Turning Feedback into Action</h2>
+        <p>Our distribution guide maps the most common comments to the actions we take internally:</p>
+        <div class="static-table-wrapper">
+          <table class="static-table">
+            <thead>
+              <tr>
+                <th>Feedback</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>“Avatar creation failed”</td>
+                <td>Improve error handling, add retry logic, review fal.ai job logs.</td>
+              </tr>
+              <tr>
+                <td>“Upload crashed the app”</td>
+                <td>Patch image processing pipeline, add client-side validation.</td>
+              </tr>
+              <tr>
+                <td>“Try-on flow is confusing”</td>
+                <td>Ship onboarding tooltips and inline guidance.</td>
+              </tr>
+              <tr>
+                <td>“Search results feel off”</td>
+                <td>Tune filtering weights, review Brave/Google query logs.</td>
+              </tr>
+              <tr>
+                <td>“App feels slow”</td>
+                <td>Optimize image caching, profile startup metrics, add loading states.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="static-section">
+        <h2>5. Sharing Your Ideas</h2>
+        <p>When submitting feedback, please include:</p>
+        <ul class="static-list">
+          <li>Build number and device model (auto-filled when using TestFlight).</li>
+          <li>Expected vs. actual behaviour, plus steps to reproduce.</li>
+          <li>Screenshots or screen recordings for visual context.</li>
+          <li>Your feature ideas or quality-of-life improvements.</li>
+        </ul>
+        <p>
+          Prefer async? Reach us at <a href="mailto:feedback@colorsoflife.com">feedback@colorsoflife.com</a> and
+          we will route the request to the right squad.
+        </p>
+      </section>
+
+      <section class="static-section">
+        <h2>6. Release Readiness</h2>
+        <ul class="static-list">
+          <li>When feedback volume drops and major bugs are closed, we cut a fresh TestFlight build.</li>
+          <li>External testers are alerted automatically; internal testers manually promote builds.</li>
+          <li>We continue to use TestFlight post-launch for early feature access and A/B experiments.</li>
+        </ul>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

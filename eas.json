@@ -17,14 +17,21 @@
         "buildConfiguration": "Release"
       },
       "env": {
-        "EXPO_PUBLIC_SUPABASE_URL": "https://jiwiclemrwjojoewmcnc.supabase.co",
-        "EXPO_PUBLIC_SUPABASE_ANON_KEY": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imppd2ljbGVtcndqb2pvZXdtY25jIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NDkzNDUzODAsImV4cCI6MjA2NDkyMTM4MH0.SyjT3ongR53fjz6sLVtoo76dNJQ-f2O4kM-itCAwQ7k",
-        "EXPO_PUBLIC_BRAVE_API_KEY": "BSAB7DFZtoaUsW1KMmyq7Dbjo3gs_WL",
-        "EXPO_PUBLIC_OPENAI_API_KEY": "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",
-        "EXPO_PUBLIC_N8N_WEBHOOK_URL": "https://jabaranks7.app.n8n.cloud/webhook",
-        "FAL_API_KEY": "3e3eb2d5-3e3e-4b2d-8b2d-3e3eb2d53e3e",
-        "EXPO_PUBLIC_GOOGLE_SHOPPING_API_KEY": "AIzaSyDXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
-        "EXPO_PUBLIC_GOOGLE_SEARCH_ENGINE_ID": "017576662512468239146:omuauf_lfve"
+        "EXPO_PUBLIC_SUPABASE_URL": "$SUPABASE_URL",
+        "EXPO_PUBLIC_SUPABASE_ANON_KEY": "$SUPABASE_ANON_KEY",
+        "EXPO_PUBLIC_N8N_WEBHOOK_URL": "https://jabaranks7.app.n8n.cloud/webhook/personal-stylist",
+        "EXPO_PUBLIC_GOOGLE_SEARCH_ENGINE_ID": "0493d591221384a76",
+        "EXPO_PUBLIC_GOOGLE_SHOPPING_ENABLED": "true",
+        "EXPO_PUBLIC_ENABLE_FIRECRAWL_ENHANCEMENT": "true",
+        "EXPO_PUBLIC_OPENAI_API_KEY": "$OPENAI_API_KEY",
+        "EXPO_PUBLIC_GOOGLE_SHOPPING_API_KEY": "$GOOGLE_SHOPPING_API_KEY",
+        "EXPO_PUBLIC_BRAVE_API_KEY": "$BRAVE_API_KEY",
+        "EXPO_PUBLIC_FIRECRAWL_API_KEY": "$FIRECRAWL_API_KEY",
+        "EXPO_PUBLIC_FAL_API_KEY": "$FAL_API_KEY",
+        "EXPO_PUBLIC_GOOGLE_CLIENT_ID": "$GOOGLE_CLIENT_ID",
+        "EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID": "$GOOGLE_IOS_CLIENT_ID",
+        "EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID": "$GOOGLE_ANDROID_CLIENT_ID",
+        "EXPO_PUBLIC_APP_SCHEME": "colorsoflife"
       }
     },
     "production-testflight": {
@@ -33,16 +40,6 @@
       "ios": {
         "buildConfiguration": "Release",
         "simulator": false
-      },
-      "env": {
-        "EXPO_PUBLIC_SUPABASE_URL": "https://jiwiclemrwjojoewmcnc.supabase.co",
-        "EXPO_PUBLIC_SUPABASE_ANON_KEY": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imppd2ljbGVtcndqb2pvZXdtY25jIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NDkzNDUzODAsImV4cCI6MjA2NDkyMTM4MH0.SyjT3ongR53fjz6sLVtoo76dNJQ-f2O4kM-itCAwQ7k",
-        "EXPO_PUBLIC_BRAVE_API_KEY": "BSAB7DFZtoaUsW1KMmyq7Dbjo3gs_WL",
-        "EXPO_PUBLIC_OPENAI_API_KEY": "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",
-        "EXPO_PUBLIC_N8N_WEBHOOK_URL": "https://jabaranks7.app.n8n.cloud/webhook",
-        "FAL_API_KEY": "3e3eb2d5-3e3e-4b2d-8b2d-3e3eb2d53e3e",
-        "EXPO_PUBLIC_GOOGLE_SHOPPING_API_KEY": "AIzaSyDXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
-        "EXPO_PUBLIC_GOOGLE_SEARCH_ENGINE_ID": "017576662512468239146:omuauf_lfve"
       }
     }
   },

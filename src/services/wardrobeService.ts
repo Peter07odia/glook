@@ -8,11 +8,13 @@ interface WardrobeItem {
   price?: string;
   originalPrice?: string;
   image?: string;
+  flatLayImage?: string; // URL to flat lay converted image for virtual try-on
   source?: 'web' | 'database';
   url?: string;
   savedAt: string;
   rating?: number;
   reviewCount?: number;
+  flatLayProcessingStatus?: 'pending' | 'processing' | 'completed' | 'failed'; // Processing status for flat lay conversion
 }
 
 const WARDROBE_ITEMS_KEY = 'colorsoflife_wardrobe_items';

@@ -1,12 +1,15 @@
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import {
   View,
   Text,
   Image,
   TouchableOpacity,
+  TouchableWithoutFeedback,
   StyleSheet,
   Dimensions,
   ScrollView,
+  Animated,
+  Easing,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Heart, MessageCircle, Share, Bookmark, MoreHorizontal, Verified, Shirt, Star, ShoppingCart } from 'lucide-react-native';
@@ -24,7 +27,32 @@ export default function FashionFeedItem({ post, isActive }: FashionFeedItemProps
   const [isLiked, setIsLiked] = useState(false);
   const [isSaved, setIsSaved] = useState(false);
   const [showFullDescription, setShowFullDescription] = useState(false);
+  const [showControls, setShowControls] = useState(true);
   const insets = useSafeAreaInsets();
+
+  // Animation values for fade in/out
+  const controlsOpacity = useRef(new Animated.Value(1)).current;
+
+  // Toggle controls visibility with animation
+  const toggleControls = () => {
+    const newShowControls = !showControls;
+    setShowControls(newShowControls);
+
+    Animated.timing(controlsOpacity, {
+      toValue: newShowControls ? 1 : 0,
+      duration: 300,
+      easing: Easing.inOut(Easing.ease),
+      useNativeDriver: true,
+    }).start();
+  };
+
+  // Reset controls to visible when changing posts
+  useEffect(() => {
+    if (isActive && !showControls) {
+      setShowControls(true);
+      controlsOpacity.setValue(1);
+    }
+  }, [isActive]);
 
   const formatNumber = (num: number): string => {
     if (num >= 1000000) {
@@ -76,21 +104,32 @@ export default function FashionFeedItem({ post, isActive }: FashionFeedItemProps
 
   return (
     <View style={styles.container}>
-      {/* Main Image - Full Screen */}
-      <Image
-        source={{ uri: post.imageUrl }}
-        style={styles.image}
-        resizeMode="cover"
-      />
+      {/* Tap area for toggling controls */}
+      <TouchableWithoutFeedback onPress={toggleControls}>
+        <View style={styles.tapArea}>
+          {/* Main Image - Full Screen */}
+          <Image
+            source={{ uri: post.imageUrl }}
+            style={styles.image}
+            resizeMode="cover"
+          />
 
-      {/* Gradient Overlay */}
-      <LinearGradient
-        colors={['transparent', 'transparent', 'transparent', 'rgba(0,0,0,0.3)']}
-        style={[styles.gradient, { height: bottomSpacing }]}
-      />
+          {/* Gradient Overlay */}
+          <LinearGradient
+            colors={['transparent', 'transparent', 'transparent', 'rgba(0,0,0,0.3)']}
+            style={[styles.gradient, { height: bottomSpacing }]}
+          />
+        </View>
+      </TouchableWithoutFeedback>
 
-      {/* Right Side Actions */}
-      <View style={[styles.rightActions, { bottom: bottomSpacing - 30 }]}>
+      {/* Right Side Actions - Animated */}
+      <Animated.View
+        style={[
+          styles.rightActions,
+          { bottom: bottomSpacing - 30, opacity: controlsOpacity },
+        ]}
+        pointerEvents={showControls ? 'auto' : 'none'}
+      >
         {/* User Avatar */}
         <TouchableOpacity style={styles.avatarContainer} onPress={handleProfile}>
           <Image source={{ uri: post.user.avatar }} style={styles.avatar} />
@@ -126,10 +165,16 @@ export default function FashionFeedItem({ post, isActive }: FashionFeedItemProps
           <ShoppingCart size={30} color="white" />
           <Text style={styles.actionText}>${Math.floor(Math.random() * 100) + 29}</Text>
         </TouchableOpacity>
-      </View>
+      </Animated.View>
 
-      {/* Bottom Content */}
-      <View style={[styles.bottomContent, { bottom: bottomSpacing - 15 }]}>
+      {/* Bottom Content - Animated */}
+      <Animated.View
+        style={[
+          styles.bottomContent,
+          { bottom: bottomSpacing - 15, opacity: controlsOpacity },
+        ]}
+        pointerEvents={showControls ? 'auto' : 'none'}
+      >
         {/* User Info */}
         <View style={styles.userInfo}>
           <Text style={styles.username}>
@@ -156,7 +201,7 @@ export default function FashionFeedItem({ post, isActive }: FashionFeedItemProps
             )}
           </Text>
         </TouchableOpacity>
-      </View>
+      </Animated.View>
     </View>
   );
 }
@@ -167,6 +212,11 @@ const styles = StyleSheet.create({
     height,
     position: 'relative',
     backgroundColor: 'black',
+  },
+  tapArea: {
+    flex: 1,
+    width: '100%',
+    height: '100%',
   },
   image: {
     width: '100%',

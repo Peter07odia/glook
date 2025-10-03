@@ -1,343 +1,556 @@
 import { Platform } from 'react-native';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Crypto from 'expo-crypto';
-import * as WebBrowser from 'expo-web-browser';
-import * as Linking from 'expo-linking';
 import { AuthError } from '@supabase/supabase-js';
+import { supabase } from '../lib/supabase';
+import Constants from 'expo-constants';
 
 export type OAuthProvider = 'google' | 'apple';
-export type PlatformType = 'ios' | 'android' | 'web';
 
-interface OAuthInitiateResponse {
-  authUrl: string;
-  state: string;
+// Lazy load Apple Authentication to avoid crashes on Android
+let AppleAuthentication: any = null;
+let isAppleAuthenticationAvailable = false;
+
+// Try to load Apple Authentication module (iOS only)
+if (Platform.OS === 'ios') {
+  try {
+    AppleAuthentication = require('expo-apple-authentication');
+    isAppleAuthenticationAvailable = true;
+    console.log('✅ Apple Authentication module loaded successfully');
+  } catch (error) {
+    console.log('⚠️ Apple Authentication not available (Android or module not linked)');
+    isAppleAuthenticationAvailable = false;
+  }
 }
 
-interface OAuthCallbackResponse {
-  success: boolean;
-  user: any;
-  session: any;
-  error?: string;
+interface OAuthResult {
+  user?: any;
+  session?: any;
+  error?: AuthError;
 }
 
-interface PKCEParams {
-  codeVerifier: string;
-  codeChallenge: string;
-  state: string;
+// Lazy load Google Sign-In to avoid crashes in Expo Go
+let GoogleSignin: any = null;
+let statusCodes: any = null;
+let isGoogleSignInAvailable = false;
+
+// Try to load Google Sign-In module
+try {
+  const googleSignInModule = require('@react-native-google-signin/google-signin');
+  GoogleSignin = googleSignInModule.GoogleSignin;
+  statusCodes = googleSignInModule.statusCodes;
+  isGoogleSignInAvailable = true;
+  console.log('✅ Native Google Sign-In module loaded successfully');
+} catch (error) {
+  console.log('⚠️ Native Google Sign-In not available (running in Expo Go or module not linked)');
+  isGoogleSignInAvailable = false;
 }
 
+/**
+ * OAuth Service - Uses native Google Sign-In with Supabase signInWithIdToken
+ *
+ * IMPORTANT: This requires a development build or standalone app.
+ * It will NOT work in Expo Go.
+ *
+ * To use Google Sign-In:
+ * 1. Create a development build: npx expo run:ios --device
+ * 2. Or use EAS Build: eas build --profile development --platform ios
+ *
+ * Reference: https://supabase.com/docs/guides/auth/social-login/auth-google
+ */
 export class OAuthService {
-  private static readonly BFF_BASE_URL = process.env.EXPO_PUBLIC_OAUTH_BFF_URL || 'https://your-project.supabase.co/functions/v1/oauth-bff';
-  private static readonly APP_SCHEME = process.env.EXPO_PUBLIC_APP_SCHEME || 'colorsoflife';
+  private static isGoogleSignInConfigured = false;
 
   /**
-   * Generate PKCE parameters for secure OAuth flow
+   * Check if native Google Sign-In is available
    */
-  private static async generatePKCEParams(): Promise<PKCEParams> {
-    // Generate code verifier (43-128 characters, URL-safe)
-    const codeVerifier = await this.generateCodeVerifier();
-
-    // Generate code challenge (SHA256 hash of verifier, base64url encoded)
-    const codeChallenge = await this.generateCodeChallenge(codeVerifier);
-
-    // Generate secure state parameter for CSRF protection
-    const state = await this.generateSecureState();
-
-    return {
-      codeVerifier,
-      codeChallenge,
-      state
-    };
+  static isNativeGoogleSignInAvailable(): boolean {
+    return isGoogleSignInAvailable;
   }
 
-  private static async generateCodeVerifier(): Promise<string> {
-    const array = new Uint8Array(32);
-    await Crypto.getRandomBytesAsync(32).then(bytes => {
-      array.set(bytes);
-    });
-    return this.base64URLEncode(array);
+  /**
+   * Check if running in Expo Go
+   */
+  static isExpoGo(): boolean {
+    return Constants.executionEnvironment === 'storeClient';
   }
 
-  private static async generateCodeChallenge(verifier: string): Promise<string> {
-    const digest = await Crypto.digestStringAsync(
-      Crypto.CryptoDigestAlgorithm.SHA256,
-      verifier,
-      { encoding: Crypto.CryptoEncoding.BASE64 }
-    );
-    // Convert to base64url format manually
-    return digest.replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
-  }
-
-  private static async generateSecureState(): Promise<string> {
-    const timestamp = Date.now().toString();
-    const randomBytes = await Crypto.getRandomBytesAsync(16);
-    const random = this.base64URLEncode(randomBytes);
-    const platform = this.getCurrentPlatform();
-    const deviceId = await this.getDeviceId();
-
-    return `${timestamp}.${random}.${platform}.${deviceId}`;
-  }
-
-  private static base64URLEncode(buffer: Uint8Array): string {
-    const base64 = btoa(String.fromCharCode.apply(null, Array.from(buffer)));
-    return base64.replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
-  }
-
-  private static getCurrentPlatform(): PlatformType {
-    if (Platform.OS === 'ios') return 'ios';
-    if (Platform.OS === 'android') return 'android';
-    return 'web';
-  }
-
-  private static async getDeviceId(): Promise<string> {
-    try {
-      let deviceId = await AsyncStorage.getItem('oauth_device_id');
-      if (!deviceId) {
-        const randomBytes = await Crypto.getRandomBytesAsync(16);
-        deviceId = this.base64URLEncode(randomBytes);
-        await AsyncStorage.setItem('oauth_device_id', deviceId);
-      }
-      return deviceId;
-    } catch {
-      return 'unknown';
+  /**
+   * Configure Google Sign-In
+   * Must be called before any sign-in attempts
+   */
+  static async configureGoogleSignIn(): Promise<boolean> {
+    if (this.isGoogleSignInConfigured) {
+      return true;
     }
-  }
 
-  /**
-   * Initiate OAuth flow with specified provider
-   */
-  static async initiateOAuthFlow(provider: OAuthProvider): Promise<{ authUrl: string; error?: AuthError }> {
+    // Check if native module is available
+    if (!isGoogleSignInAvailable || !GoogleSignin) {
+      console.error('❌ Native Google Sign-In module not available');
+      console.error('💡 You need to create a development build to use Google Sign-In');
+      console.error('💡 Run: npx expo run:ios --device OR npx expo run:android --device');
+      return false;
+    }
+
     try {
-      console.log(`🔐 Initiating OAuth flow for provider: ${provider}`);
+      console.log('🔐 Configuring Google Sign-In...');
 
-      // Generate PKCE parameters
-      const pkceParams = await this.generatePKCEParams();
+      // Get the web client ID (used by Supabase)
+      const webClientId = process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID;
 
-      // Store PKCE parameters for later use in callback
-      await AsyncStorage.setItem('oauth_code_verifier', pkceParams.codeVerifier);
-      await AsyncStorage.setItem('oauth_state', pkceParams.state);
-      await AsyncStorage.setItem('oauth_provider', provider);
+      // Get platform-specific client IDs
+      const iosClientId = process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID;
+      const androidClientId = process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID;
 
-      // Call BFF to initiate OAuth flow
-      const response = await fetch(`${this.BFF_BASE_URL}/initiate`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY}`
-        },
-        body: JSON.stringify({
-          provider,
-          platform: this.getCurrentPlatform(),
-          deviceId: await this.getDeviceId()
-        })
-      });
-
-      if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.error || 'Failed to initiate OAuth flow');
+      if (!webClientId) {
+        console.error('❌ Missing EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID');
+        return false;
       }
 
-      const data: OAuthInitiateResponse = await response.json();
-
-      console.log('✅ OAuth flow initiated successfully');
-      return { authUrl: data.authUrl };
-
-    } catch (error) {
-      console.error('❌ OAuth initiation error:', error);
-      return {
-        authUrl: '',
-        error: {
-          message: error instanceof Error ? error.message : 'OAuth initiation failed',
-          name: 'OAuthInitiationError'
-        } as AuthError
+      // Platform-specific configuration
+      const config: any = {
+        webClientId, // Required for Supabase
+        scopes: ['openid', 'email', 'profile'], // Standard OAuth scopes
+        offlineAccess: false, // We don't need refresh tokens
       };
+
+      // Add platform-specific client IDs if available
+      if (Platform.OS === 'ios' && iosClientId) {
+        config.iosClientId = iosClientId;
+      } else if (Platform.OS === 'android' && androidClientId) {
+        // For Android, we may need the web client ID only
+        // Uncomment if you have server auth code flow issues:
+        // config.androidClientId = androidClientId;
+      }
+
+      console.log('✅ Google Sign-In configuration:', {
+        platform: Platform.OS,
+        hasWebClientId: !!webClientId,
+        hasIOSClientId: !!iosClientId,
+        hasAndroidClientId: !!androidClientId,
+      });
+
+      await GoogleSignin.configure(config);
+
+      this.isGoogleSignInConfigured = true;
+      console.log('✅ Google Sign-In configured successfully');
+      return true;
+    } catch (error) {
+      console.error('❌ Failed to configure Google Sign-In:', error);
+      return false;
     }
   }
 
   /**
-   * Handle OAuth callback with authorization code
+   * Sign in with Google using native Google Sign-In + Supabase signInWithIdToken
+   * This method works on both iOS and Android physical devices and dev builds
    */
-  static async handleOAuthCallback(url: string): Promise<{ user?: any; session?: any; error?: AuthError }> {
+  static async signInWithGoogle(): Promise<OAuthResult> {
     try {
-      console.log('🔄 Handling OAuth callback:', url);
+      console.log('🔐 Starting Google Sign-In with native flow...');
 
-      // Parse callback URL
-      const parsedUrl = Linking.parse(url);
-      const { code, state, error: oauthError } = parsedUrl.queryParams as any;
+      // Check if native module is available
+      if (!isGoogleSignInAvailable || !GoogleSignin) {
+        const errorMessage = this.isExpoGo()
+          ? 'Google Sign-In requires a development build.\n\nExpo Go does not support native modules.\n\nPlease create a development build:\n• iOS: npx expo run:ios --device\n• Android: npx expo run:android --device\n\nOr use email sign-in for now.'
+          : 'Google Sign-In module not available. Please rebuild your app.';
 
-      if (oauthError) {
-        throw new Error(`OAuth provider error: ${oauthError}`);
+        return {
+          error: {
+            message: errorMessage,
+            name: 'GoogleSignInNotAvailable'
+          } as AuthError
+        };
       }
 
-      if (!code || !state) {
-        throw new Error('Missing authorization code or state parameter');
+      // Ensure Google Sign-In is configured
+      const configured = await this.configureGoogleSignIn();
+      if (!configured) {
+        return {
+          error: {
+            message: 'Google Sign-In is not properly configured. Please check your environment variables.',
+            name: 'GoogleSignInConfigError'
+          } as AuthError
+        };
       }
 
-      // Retrieve stored OAuth parameters
-      const storedState = await AsyncStorage.getItem('oauth_state');
-      const storedCodeVerifier = await AsyncStorage.getItem('oauth_code_verifier');
-      const storedProvider = await AsyncStorage.getItem('oauth_provider') as OAuthProvider;
-
-      if (!storedState || !storedCodeVerifier || !storedProvider) {
-        throw new Error('Missing stored OAuth parameters');
+      // Check if device supports Google Play Services (Android)
+      if (Platform.OS === 'android') {
+        const hasPlayServices = await GoogleSignin.hasPlayServices();
+        if (!hasPlayServices) {
+          return {
+            error: {
+              message: 'Google Play Services is not available on this device.',
+              name: 'PlayServicesNotAvailable'
+            } as AuthError
+          };
+        }
       }
 
-      // Validate state parameter (CSRF protection)
-      if (state !== storedState) {
-        throw new Error('Invalid state parameter - potential CSRF attack');
+      // Sign out first to force account selection
+      const currentUser = await GoogleSignin.getCurrentUser();
+      if (currentUser) {
+        console.log('🔄 Signing out previous Google user...');
+        await GoogleSignin.signOut();
       }
 
-      // Exchange authorization code for tokens via BFF
-      const response = await fetch(`${this.BFF_BASE_URL}/callback`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY}`
-        },
-        body: JSON.stringify({
-          code,
-          state,
-          codeVerifier: storedCodeVerifier,
-          provider: storedProvider,
-          platform: this.getCurrentPlatform()
-        })
+      // Perform Google Sign-In
+      console.log('🚀 Opening Google Sign-In dialog...');
+      await GoogleSignin.hasPlayServices({ showPlayServicesUpdateDialog: true });
+      const userInfo = await GoogleSignin.signIn();
+
+      console.log('✅ Google Sign-In successful:', {
+        email: userInfo.data?.user?.email,
+        hasIdToken: !!userInfo.data?.idToken,
       });
 
-      if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.error || 'Token exchange failed');
+      // Extract the ID token
+      const idToken = userInfo.data?.idToken;
+      if (!idToken) {
+        console.error('❌ No ID token received from Google Sign-In');
+        return {
+          error: {
+            message: 'Failed to get authentication token from Google.',
+            name: 'NoIdToken'
+          } as AuthError
+        };
       }
 
-      const data: OAuthCallbackResponse = await response.json();
+      // Generate a nonce for additional security
+      const rawNonce = Math.random().toString(36).substring(2, 10);
+      const hashedNonce = await Crypto.digestStringAsync(
+        Crypto.CryptoDigestAlgorithm.SHA256,
+        rawNonce
+      );
 
-      if (!data.success) {
-        throw new Error(data.error || 'OAuth callback failed');
+      console.log('🔐 Signing in to Supabase with Google ID token...');
+
+      // Sign in to Supabase using the ID token
+      const { data, error } = await supabase.auth.signInWithIdToken({
+        provider: 'google',
+        token: idToken,
+        nonce: hashedNonce,
+      });
+
+      if (error) {
+        console.error('❌ Supabase signInWithIdToken error:', error);
+        return { error };
       }
 
-      // Clean up stored OAuth parameters
-      await AsyncStorage.multiRemove([
-        'oauth_code_verifier',
-        'oauth_state',
-        'oauth_provider'
-      ]);
+      if (!data.session) {
+        console.error('❌ No session created after Google Sign-In');
+        return {
+          error: {
+            message: 'Failed to create session after Google Sign-In',
+            name: 'NoSessionCreated'
+          } as AuthError
+        };
+      }
 
-      console.log('✅ OAuth callback handled successfully');
+      console.log('✅ Supabase authentication successful:', {
+        userId: data.user?.id,
+        email: data.user?.email,
+      });
+
       return {
         user: data.user,
         session: data.session
       };
 
-    } catch (error) {
-      console.error('❌ OAuth callback error:', error);
+    } catch (error: any) {
+      console.error('❌ Google Sign-In error:', error);
 
-      // Clean up on error
-      await AsyncStorage.multiRemove([
-        'oauth_code_verifier',
-        'oauth_state',
-        'oauth_provider'
-      ]);
+      // Handle specific Google Sign-In error codes
+      if (error.code === statusCodes.SIGN_IN_CANCELLED) {
+        return {
+          error: {
+            message: 'Google Sign-In was cancelled',
+            name: 'SignInCancelled'
+          } as AuthError
+        };
+      }
+
+      if (error.code === statusCodes.IN_PROGRESS) {
+        return {
+          error: {
+            message: 'Google Sign-In is already in progress',
+            name: 'SignInInProgress'
+          } as AuthError
+        };
+      }
+
+      if (error.code === statusCodes.PLAY_SERVICES_NOT_AVAILABLE) {
+        return {
+          error: {
+            message: 'Google Play Services is not available or outdated',
+            name: 'PlayServicesNotAvailable'
+          } as AuthError
+        };
+      }
 
       return {
         error: {
-          message: error instanceof Error ? error.message : 'OAuth callback failed',
-          name: 'OAuthCallbackError'
+          message: error.message || 'Google Sign-In failed',
+          name: error.name || 'GoogleSignInError'
         } as AuthError
       };
     }
   }
 
   /**
-   * Open OAuth URL in browser (platform-specific)
+   * Sign in with Apple using native Apple Authentication + Supabase signInWithIdToken
+   * This method works on iOS 13+ only
    */
-  static async openOAuthUrl(authUrl: string): Promise<{ error?: AuthError }> {
+  static async signInWithApple(): Promise<OAuthResult> {
     try {
-      const platform = this.getCurrentPlatform();
+      console.log('🍎 Starting Apple Sign-In with native flow...');
 
-      if (platform === 'web') {
-        // For web, redirect directly
-        window.location.href = authUrl;
-        return {};
-      } else {
-        // For mobile, use WebBrowser
-        const result = await WebBrowser.openAuthSessionAsync(
-          authUrl,
-          `${this.APP_SCHEME}://oauth/callback`
-        );
+      // Check if Apple Authentication is available (iOS only)
+      if (!isAppleAuthenticationAvailable || !AppleAuthentication) {
+        const errorMessage = Platform.OS === 'android'
+          ? 'Apple Sign-In is only available on iOS devices.'
+          : 'Apple Sign-In requires iOS 13 or later.\n\nPlease use email sign-in or update your iOS version.';
 
-        if (result.type === 'success' && result.url) {
-          // Handle the callback URL
-          return await this.handleOAuthCallback(result.url);
-        } else if (result.type === 'cancel') {
-          return {
-            error: {
-              message: 'User cancelled OAuth flow',
-              name: 'OAuthCancelled'
-            } as AuthError
-          };
-        } else {
-          return {
-            error: {
-              message: 'OAuth flow failed',
-              name: 'OAuthFailed'
-            } as AuthError
-          };
+        return {
+          error: {
+            message: errorMessage,
+            name: 'AppleAuthenticationNotAvailable'
+          } as AuthError
+        };
+      }
+
+      // Check if Apple Authentication is available on this device
+      const isAvailable = await AppleAuthentication.isAvailableAsync();
+      if (!isAvailable) {
+        return {
+          error: {
+            message: 'Apple Sign-In is not available on this device. Please use email sign-in.',
+            name: 'AppleAuthenticationNotSupported'
+          } as AuthError
+        };
+      }
+
+      console.log('🚀 Opening Apple Sign-In dialog...');
+
+      // Perform Apple Sign-In
+      const credential = await AppleAuthentication.signInAsync({
+        requestedScopes: [
+          AppleAuthentication.AppleAuthenticationScope.FULL_NAME,
+          AppleAuthentication.AppleAuthenticationScope.EMAIL,
+        ],
+      });
+
+      console.log('✅ Apple Sign-In successful:', {
+        user: credential.user,
+        hasIdentityToken: !!credential.identityToken,
+      });
+
+      // Extract the identity token
+      const identityToken = credential.identityToken;
+      if (!identityToken) {
+        console.error('❌ No identity token received from Apple Sign-In');
+        return {
+          error: {
+            message: 'Failed to get authentication token from Apple.',
+            name: 'NoIdentityToken'
+          } as AuthError
+        };
+      }
+
+      // Generate a nonce for additional security
+      const rawNonce = Math.random().toString(36).substring(2, 10);
+      const hashedNonce = await Crypto.digestStringAsync(
+        Crypto.CryptoDigestAlgorithm.SHA256,
+        rawNonce
+      );
+
+      console.log('🔐 Signing in to Supabase with Apple identity token...');
+
+      // Sign in to Supabase using the identity token
+      const { data, error } = await supabase.auth.signInWithIdToken({
+        provider: 'apple',
+        token: identityToken,
+        nonce: hashedNonce,
+      });
+
+      if (error) {
+        console.error('❌ Supabase signInWithIdToken error:', error);
+        return { error };
+      }
+
+      if (!data.session) {
+        console.error('❌ No session created after Apple Sign-In');
+        return {
+          error: {
+            message: 'Failed to create session after Apple Sign-In',
+            name: 'NoSessionCreated'
+          } as AuthError
+        };
+      }
+
+      console.log('✅ Supabase authentication successful:', {
+        userId: data.user?.id,
+        email: data.user?.email,
+      });
+
+      return {
+        user: data.user,
+        session: data.session
+      };
+
+    } catch (error: any) {
+      console.error('❌ Apple Sign-In error:', error);
+
+      // Handle user cancellation
+      if (error.code === 'ERR_CANCELED' || error.code === 'ERR_REQUEST_CANCELED') {
+        return {
+          error: {
+            message: 'Apple Sign-In was cancelled',
+            name: 'SignInCancelled'
+          } as AuthError
+        };
+      }
+
+      // Handle unknown error
+      return {
+        error: {
+          message: error.message || 'Apple Sign-In failed',
+          name: error.name || 'AppleSignInError'
+        } as AuthError
+      };
+    }
+  }
+
+  /**
+   * Sign out from Google and Supabase
+   */
+  static async signOut(): Promise<{ error?: AuthError }> {
+    try {
+      console.log('🔓 Signing out of Google and Supabase...');
+
+      // Sign out from Supabase
+      const { error: supabaseError } = await supabase.auth.signOut();
+      if (supabaseError) {
+        console.error('❌ Supabase sign out error:', supabaseError);
+        return { error: supabaseError };
+      }
+
+      // Sign out from Google if configured
+      if (this.isGoogleSignInConfigured) {
+        try {
+          const isSignedIn = await GoogleSignin.isSignedIn();
+          if (isSignedIn) {
+            await GoogleSignin.signOut();
+            console.log('✅ Signed out from Google');
+          }
+        } catch (googleError) {
+          console.error('⚠️ Google sign out error (non-fatal):', googleError);
+          // Don't return error for Google sign-out failures
         }
       }
-    } catch (error) {
-      console.error('❌ Error opening OAuth URL:', error);
+
+      console.log('✅ Sign out successful');
+      return {};
+    } catch (error: any) {
+      console.error('❌ Sign out error:', error);
       return {
         error: {
-          message: error instanceof Error ? error.message : 'Failed to open OAuth URL',
-          name: 'OAuthUrlError'
+          message: error.message || 'Sign out failed',
+          name: 'SignOutError'
         } as AuthError
       };
     }
   }
 
   /**
-   * Complete OAuth flow (initiate + open browser)
+   * Check if user is currently signed in to Google
    */
-  static async signInWithOAuth(provider: OAuthProvider): Promise<{ user?: any; session?: any; error?: AuthError }> {
+  static async isSignedIn(): Promise<boolean> {
     try {
-      console.log(`🚀 Starting OAuth sign-in with ${provider}`);
+      if (!this.isGoogleSignInConfigured) {
+        return false;
+      }
+      return await GoogleSignin.isSignedIn();
+    } catch (error) {
+      console.error('Error checking Google sign-in status:', error);
+      return false;
+    }
+  }
 
-      // Step 1: Initiate OAuth flow
-      const { authUrl, error: initiateError } = await this.initiateOAuthFlow(provider);
+  /**
+   * Get current Google user info
+   */
+  static async getCurrentUser() {
+    try {
+      if (!this.isGoogleSignInConfigured) {
+        await this.configureGoogleSignIn();
+      }
+      return await GoogleSignin.getCurrentUser();
+    } catch (error) {
+      console.error('Error getting current Google user:', error);
+      return null;
+    }
+  }
 
-      if (initiateError) {
-        return { error: initiateError };
+  /**
+   * Silently sign in if user was previously signed in
+   * Useful for automatic re-authentication
+   */
+  static async signInSilently(): Promise<OAuthResult> {
+    try {
+      console.log('🔄 Attempting silent Google Sign-In...');
+
+      const configured = await this.configureGoogleSignIn();
+      if (!configured) {
+        return {
+          error: {
+            message: 'Google Sign-In not configured',
+            name: 'NotConfigured'
+          } as AuthError
+        };
       }
 
-      // Step 2: Open OAuth URL in browser
-      const result = await this.openOAuthUrl(authUrl);
+      const userInfo = await GoogleSignin.signInSilently();
+      const idToken = userInfo.data?.idToken;
 
-      return result;
+      if (!idToken) {
+        return {
+          error: {
+            message: 'No ID token from silent sign-in',
+            name: 'NoIdToken'
+          } as AuthError
+        };
+      }
 
-    } catch (error) {
-      console.error(`❌ OAuth sign-in error for ${provider}:`, error);
+      const rawNonce = Math.random().toString(36).substring(2, 10);
+      const hashedNonce = await Crypto.digestStringAsync(
+        Crypto.CryptoDigestAlgorithm.SHA256,
+        rawNonce
+      );
+
+      const { data, error } = await supabase.auth.signInWithIdToken({
+        provider: 'google',
+        token: idToken,
+        nonce: hashedNonce,
+      });
+
+      if (error) {
+        return { error };
+      }
+
+      console.log('✅ Silent sign-in successful');
+      return {
+        user: data.user,
+        session: data.session
+      };
+
+    } catch (error: any) {
+      console.log('⚠️ Silent sign-in failed (expected if user not previously signed in)');
       return {
         error: {
-          message: error instanceof Error ? error.message : `${provider} OAuth sign-in failed`,
-          name: 'OAuthSignInError'
+          message: 'Silent sign-in failed',
+          name: 'SilentSignInFailed'
         } as AuthError
       };
-    }
-  }
-
-  /**
-   * Clean up any stored OAuth data
-   */
-  static async clearOAuthData(): Promise<void> {
-    try {
-      await AsyncStorage.multiRemove([
-        'oauth_code_verifier',
-        'oauth_state',
-        'oauth_provider',
-        'oauth_device_id'
-      ]);
-      console.log('🧹 OAuth data cleared');
-    } catch (error) {
-      console.error('❌ Error clearing OAuth data:', error);
     }
   }
 }

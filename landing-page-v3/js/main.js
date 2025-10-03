@@ -49,6 +49,86 @@ class EloquentStyleAnimations {
             el.classList.add('animate-on-scroll');
             this.observer.observe(el);
         });
+
+        this.prepareTextAnimations();
+    }
+
+    prepareTextAnimations() {
+        // Apply scroll-triggered animation to textual elements across the page
+        const textSelectors = [
+            '.nav-link',
+            '.nav-cta',
+            '.section-label',
+            '.section-title',
+            '.stat-number',
+            '.stat-description',
+            '.service-title',
+            '.service-description',
+            '.service-features-label',
+            '.service-feature',
+            '.service-feature-note',
+            '.service-link-text',
+            '.demo-link-text',
+            '.process-title',
+            '.process-link-text',
+            '.step-title',
+            '.step-description',
+            '.step-label',
+            '.step-number',
+            '.comparison-title',
+            '.comparison-description',
+            '.comparison-features-label',
+            '.comparison-feature',
+            '.comparison-link-text',
+            '.get-started-description',
+            '.get-started-link',
+            '.contact-title-text',
+            '.contact-form-title-line',
+            '.testimonials-label',
+            '.contact-form-placeholder p',
+            '.contact-cta',
+            '.footer-nav-title',
+            '.footer-nav-link',
+            '.footer-features-title',
+            '.footer-feature-link',
+            '.footer-categories-title',
+            '.footer-category-link',
+            '.newsletter-title',
+            '.newsletter-disclaimer',
+            '.newsletter-submit',
+            '.newsletter-link',
+            '.social-title',
+            '.copyright-text',
+            '.privacy-link'
+        ];
+
+        const textElements = document.querySelectorAll(textSelectors.join(', '));
+        let delayIndex = 0;
+        const processed = new Set();
+
+        textElements.forEach(element => {
+            if (processed.has(element)) return;
+            if (element.matches('.hero-title, .hero-cta, .hero-subtitle')) {
+                processed.add(element);
+                return;
+            }
+
+            const textContent = element.textContent ? element.textContent.trim() : '';
+            if (!textContent) {
+                processed.add(element);
+                return;
+            }
+
+            if (!element.classList.contains('animate-text')) {
+                element.classList.add('animate-text');
+                const delay = (delayIndex % 6) * 0.05;
+                element.style.setProperty('--text-animation-delay', `${delay}s`);
+                this.observer.observe(element);
+                delayIndex++;
+            }
+
+            processed.add(element);
+        });
     }
 
     // Animate numbers exactly like Eloquent's stats

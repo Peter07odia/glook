@@ -1,0 +1,322 @@
+{
+  "name": "Avatar Creation",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "avatar-creation",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "8fd8609a-41e9-44fa-aaf6-9179d59065ca",
+      "name": "Avatar Creation Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -752,
+        0
+      ],
+      "webhookId": "f4423461-e83c-42f6-819f-5e9179e323d1",
+      "notes": "📋 SETUP: 1) Webhook receives POST from Supabase Edge Function 2) Path: avatar-creation 3) Method: POST 4) Payload: {avatarId, userId, originalImageUrl, processingSettings}"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 📋 FIXED INPUT VALIDATOR FOR AVATAR BACKGROUND REMOVAL\nconst inputData = $input.first().json;\n\nconsole.log('🔍 Complete Input received:', JSON.stringify(inputData, null, 2));\n\n// Extract data from various possible locations\nlet imageUrl = null;\nlet userId = null;\nlet avatarId = null;\n\n// Check direct properties first\nif (inputData.imageUrl) imageUrl = inputData.imageUrl;\nif (inputData.originalImageUrl) imageUrl = inputData.originalImageUrl;\nif (inputData.userId) userId = inputData.userId;\nif (inputData.avatarId) avatarId = inputData.avatarId;\n\n// Check nested in body (most likely location for Supabase)\nif (inputData.body) {\n  console.log('📦 Body content:', JSON.stringify(inputData.body, null, 2));\n  if (inputData.body.imageUrl) imageUrl = inputData.body.imageUrl;\n  if (inputData.body.originalImageUrl) imageUrl = inputData.body.originalImageUrl;\n  if (inputData.body.userId) userId = inputData.body.userId;\n  if (inputData.body.avatarId) avatarId = inputData.body.avatarId;\n}\n\n// Validation\nif (!imageUrl) {\n  throw new Error('No image URL provided. Please include imageUrl or originalImageUrl in the request.');\n}\n\nif (!userId) {\n  throw new Error('No userId provided. Please include userId in the request.');\n}\n\nif (!avatarId) {\n  throw new Error('No avatarId provided. Please include avatarId in the request.');\n}\n\n// Validate URL format\nif (!imageUrl.startsWith('http')) {\n  throw new Error('Invalid image URL format. URL must start with http/https.');\n}\n\nconsole.log('✅ Validated imageUrl:', imageUrl);\nconsole.log('✅ Validated userId:', userId);\nconsole.log('✅ Validated avatarId:', avatarId);\n\nreturn {\n  imageUrl: imageUrl,\n  userId: userId,\n  avatarId: avatarId,\n  timestamp: new Date().toISOString()\n};"
+      },
+      "id": "e4aba909-b075-446e-8883-69efb936ee7f",
+      "name": "Input Validator",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -464,
+        0
+      ],
+      "notes": "📋 CODE NODE: Validates input and extracts imageUrl, userId, and avatarId"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://fal.run/fal-ai/imageutils/rembg",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Key {{ $credentials.falAiApi.token }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "image_url",
+              "value": "={{ $json.imageUrl }}"
+            },
+            {
+              "name": "model",
+              "value": "General Use (Light)"
+            },
+            {
+              "name": "operating_resolution",
+              "value": "1024x1024"
+            },
+            {
+              "name": "output_format",
+              "value": "png"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "d94c1b2a-3f12-4b6c-8f6d-2bfb003312cc",
+      "name": "fal.ai - Background Removal",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -224,
+        0
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "BLpDWxKk0bPcI2eY",
+          "name": "falAiApi"
+        }
+      },
+      "notes": "📋 HTTP REQUEST: Removes background using fal.ai"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 📋 BACKGROUND REMOVAL RESPONSE PROCESSOR - FIXED\nconst falResponse = $input.first().json;\nconst inputData = $('Input Validator').first().json;\n\nconsole.log('🔍 fal.ai Response:', JSON.stringify(falResponse, null, 2));\n\n// Handle different response statuses\nif (falResponse.status === 'IN_QUEUE') {\n  throw new Error(`Request queued. Position: ${falResponse.queue_position}. Please retry in a few seconds.`);\n}\n\nif (falResponse.status === 'IN_PROGRESS') {\n  throw new Error(`Processing in progress. Please retry in 10 seconds.`);\n}\n\nif (falResponse.status === 'FAILED') {\n  throw new Error(`Background removal failed: ${JSON.stringify(falResponse.error || 'Unknown error')}`);\n}\n\n// Extract the processed image URL\nlet backgroundRemovedUrl = null;\n\n// Try different possible response formats from fal.ai\nif (falResponse.images && falResponse.images.length > 0 && falResponse.images[0].url) {\n  backgroundRemovedUrl = falResponse.images[0].url;\n} else if (falResponse.image && falResponse.image.url) {\n  backgroundRemovedUrl = falResponse.image.url;\n} else if (falResponse.image_url) {\n  backgroundRemovedUrl = falResponse.image_url;\n} else if (falResponse.data && falResponse.data.image_url) {\n  backgroundRemovedUrl = falResponse.data.image_url;\n} else if (falResponse.url) {\n  backgroundRemovedUrl = falResponse.url;\n}\n\nif (!backgroundRemovedUrl) {\n  throw new Error('No processed image URL found in response: ' + JSON.stringify(falResponse));\n}\n\n// Validate the URL\nif (typeof backgroundRemovedUrl !== 'string' || !backgroundRemovedUrl.startsWith('http')) {\n  throw new Error('Invalid processed image URL: ' + backgroundRemovedUrl);\n}\n\nconsole.log('✅ Background removal completed');\nconsole.log('✅ Original URL:', inputData.imageUrl);\nconsole.log('✅ Background removed URL:', backgroundRemovedUrl);\n\nreturn {\n  originalImageUrl: inputData.imageUrl,\n  backgroundRemovedUrl: backgroundRemovedUrl,\n  userId: inputData.userId,\n  avatarId: inputData.avatarId,\n  processedAt: new Date().toISOString(),\n  requestId: falResponse.request_id || null\n};"
+      },
+      "id": "fc72bc68-6c24-4eed-93fc-6c1dca60bc25",
+      "name": "Process Results",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "notes": "📋 CODE NODE: Processes fal.ai response and extracts background-removed image URL"
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "tableId": "user_avatars",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "id",
+              "condition": "eq",
+              "keyValue": "={{ $('Process Results').first().json.avatarId }}"
+            }
+          ]
+        },
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "user_id",
+              "fieldValue": "={{ $('Process Results').first().json.userId }}"
+            },
+            {
+              "fieldId": "processing_status",
+              "fieldValue": "completed"
+            },
+            {
+              "fieldId": "original_image_url",
+              "fieldValue": "={{ $('Process Results').first().json.originalImageUrl }}"
+            },
+            {
+              "fieldId": "background_removed_url",
+              "fieldValue": "={{ $('Process Results').first().json.backgroundRemovedUrl }}"
+            },
+            {
+              "fieldId": "avatar_url",
+              "fieldValue": "={{ $('Process Results').first().json.backgroundRemovedUrl }}"
+            },
+            {
+              "fieldId": "avatar_type",
+              "fieldValue": "ai_generated"
+            },
+            {
+              "fieldId": "is_primary",
+              "fieldValue": "true"
+            },
+            {
+              "fieldId": "enhancement_metadata",
+              "fieldValue": "={{ JSON.stringify({ backgroundRemoval: true, processedAt: $('Process Results').first().json.processedAt, requestId: $('Process Results').first().json.requestId }) }}"
+            },
+            {
+              "fieldId": "n8n_task_id",
+              "fieldValue": "={{ $workflow.executionId }}"
+            },
+            {
+              "fieldId": "updated_at",
+              "fieldValue": "={{ new Date().toISOString() }}"
+            }
+          ]
+        }
+      },
+      "id": "a4c2bbe9-254b-4a81-a145-107de905918f",
+      "name": "Update Avatar in Database",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        224,
+        0
+      ],
+      "credentials": {
+        "supabaseApi": {
+          "id": "bFTjR5RpvpOw113j",
+          "name": "Supabase account"
+        }
+      },
+      "notes": "📋 SUPABASE NODE: Updates the existing avatar record with background removal results\n\n🔧 FIXED CONFIGURATION:\n1. ✅ Uses avatarId from Process Results for filter condition\n2. ✅ Uses userId from Process Results  \n3. ✅ Uses backgroundRemovedUrl for both background_removed_url and avatar_url\n4. ✅ Sets processing_status to 'completed'\n5. ✅ Includes workflow execution ID for tracking\n\n📝 CORRECTED FIELD MAPPING:\n- avatarId → Filter condition (id = avatarId)\n- userId → user_id field\n- originalImageUrl → original_image_url field\n- backgroundRemovedUrl → background_removed_url field\n- backgroundRemovedUrl → avatar_url field (since this is the final result)"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ {\n  \"success\": true,\n  \"message\": \"Avatar background removed successfully\",\n  \"avatarId\": $('Process Results').first().json.avatarId,\n  \"userId\": $('Process Results').first().json.userId,\n  \"originalImageUrl\": $('Process Results').first().json.originalImageUrl,\n  \"backgroundRemovedUrl\": $('Process Results').first().json.backgroundRemovedUrl,\n  \"avatarUrl\": $('Process Results').first().json.backgroundRemovedUrl,\n  \"processedAt\": $('Process Results').first().json.processedAt,\n  \"requestId\": $('Process Results').first().json.requestId,\n  \"executionId\": $workflow.executionId,\n  \"databaseUpdated\": true\n} }}",
+        "options": {
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "name": "Access-Control-Allow-Origin",
+                "value": "*"
+              }
+            ]
+          }
+        }
+      },
+      "id": "b07fc6da-af3e-4ebc-9c9f-feba1512156e",
+      "name": "Success Response",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [
+        480,
+        0
+      ],
+      "notes": "📋 WEBHOOK RESPONSE: Returns success response with all relevant data\n\n🔧 FIXED RESPONSE:\n✅ References only existing nodes (Process Results)\n✅ Returns all relevant data from the workflow\n✅ Includes proper CORS headers\n✅ Clear success message"
+    }
+  ],
+  "connections": {
+    "Avatar Creation Webhook": {
+      "main": [
+        [
+          {
+            "node": "Input Validator",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Input Validator": {
+      "main": [
+        [
+          {
+            "node": "fal.ai - Background Removal",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "fal.ai - Background Removal": {
+      "main": [
+        [
+          {
+            "node": "Process Results",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Process Results": {
+      "main": [
+        [
+          {
+            "node": "Update Avatar in Database",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update Avatar in Database": {
+      "main": [
+        [
+          {
+            "node": "Success Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "pinData": {
+    "Avatar Creation Webhook": [
+      {
+        "json": {
+          "headers": {
+            "host": "jabaranks7.app.n8n.cloud",
+            "user-agent": "Deno/2.1.4 (variant; SupabaseEdgeRuntime/1.68.0-develop.39)",
+            "content-length": "390",
+            "accept": "*/*",
+            "accept-encoding": "gzip, br",
+            "accept-language": "*",
+            "cdn-loop": "cloudflare; loops=1; subreqs=1",
+            "cf-connecting-ip": "2600:1f11:743:d04:a013:8d90:b655:fd94",
+            "cf-ew-via": "15",
+            "cf-ipcountry": "CA",
+            "cf-ray": "972fbf082329a290-YUL",
+            "cf-visitor": "{\"scheme\":\"https\"}",
+            "cf-worker": "n8n.cloud",
+            "content-type": "application/json",
+            "x-forwarded-for": "2600:1f11:743:d04:a013:8d90:b655:fd94, 162.158.127.29",
+            "x-forwarded-host": "jabaranks7.app.n8n.cloud",
+            "x-forwarded-port": "443",
+            "x-forwarded-proto": "https",
+            "x-forwarded-server": "traefik-prod-users-gwc-40-669b86c79-jfb7h",
+            "x-is-trusted": "yes",
+            "x-real-ip": "2600:1f11:743:d04:a013:8d90:b655:fd94"
+          },
+          "params": {},
+          "query": {},
+          "body": {
+            "avatarId": "253f38d9-427d-4dce-aaae-ee81c0fb0435",
+            "userId": "7f18d198-3ac8-4bee-af70-e069a5a8d43c",
+            "originalImageUrl": "https://jiwiclemrwjojoewmcnc.supabase.co/storage/v1/object/public/avatars/7f18d198-3ac8-4bee-af70-e069a5a8d43c/avatars/253f38d9-427d-4dce-aaae-ee81c0fb0435_1755838193507.jpg",
+            "processingSettings": {
+              "backgroundRemoval": true,
+              "avatarGeneration": true,
+              "qualityUpscaling": true
+            }
+          },
+          "webhookUrl": "https://jabaranks7.app.n8n.cloud/webhook/avatar-creation",
+          "executionMode": "production"
+        }
+      }
+    ]
+  },
+  "triggerCount": 1,
+  "meta": {
+    "templateCredsSetupCompleted": true
+  }
+}

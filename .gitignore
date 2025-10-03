@@ -74,3 +74,8 @@ node_modules/
 /playwright-report/
 /blob-report/
 /playwright/.cache/
+coloroflifevideos/
+
+# Security backups (contain actual secrets - DO NOT COMMIT)
+SECURITY_BACKUP_*.md
+*_BACKUP_*.md

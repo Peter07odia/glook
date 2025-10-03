@@ -29,7 +29,11 @@ import { searchItemToWardrobeService } from '../../services/searchItemToWardrobe
 import { useAuth } from '../../contexts/AuthContext';
 import { useNavigation } from '@react-navigation/native';
 
-export default function SearchScreen() {
+interface SearchScreenProps {
+  onClose?: () => void;
+}
+
+export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
   const navigation = useNavigation();
   const { user, isAuthenticated } = useAuth();
   
@@ -337,7 +341,7 @@ export default function SearchScreen() {
     <SafeAreaView style={styles.container}>
       {/* Header */}
       <View style={styles.header}>
-        <TouchableOpacity style={styles.backButton} onPress={() => navigation.goBack()}>
+        <TouchableOpacity style={styles.backButton} onPress={() => onClose ? onClose() : navigation.goBack()}>
           <ArrowLeft size={24} color={colors.primary} />
         </TouchableOpacity>
         <View style={styles.searchInputContainer}>

@@ -33,7 +33,7 @@ interface TryOnContextType {
   addPendingResult: (result: TryOnResult) => void;
   getAndClearPendingResults: () => TryOnResult[];
   markResultsAsRead: () => void;
-  startBackgroundProcessing: (jobData: { userId: string; resultId: string }) => void;
+  startBackgroundProcessing: (jobData: { userId: string; resultId: string }) => string;
   completeBackgroundJob: (jobId: string, result: TryOnResult) => void;
   failBackgroundJob: (jobId: string) => void;
   clearBackgroundJob: (jobId: string) => void;

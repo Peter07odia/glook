@@ -28,16 +28,28 @@ export default function App() {
 
     // Validate environment configuration early
     console.log('🔍 App: Running environment validation...');
+
+    // Debug: Log environment variable availability for production debugging
+    console.log('🔧 DEBUG: Environment Variables Status:', {
+      supabase: !!process.env.EXPO_PUBLIC_SUPABASE_URL ? '✅' : '❌',
+      supabaseKey: !!process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY ? '✅' : '❌',
+      googleWeb: !!process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID ? '✅' : '❌',
+      googleIos: !!process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID ? '✅' : '❌',
+      openai: !!process.env.EXPO_PUBLIC_OPENAI_API_KEY ? '✅' : '❌',
+      googleShopping: !!process.env.EXPO_PUBLIC_GOOGLE_SHOPPING_API_KEY ? '✅' : '❌',
+    });
+
     const envValidation = initializeEnvironmentValidation();
     if (!envValidation.isValid) {
       console.error('❌ App: Critical environment variables missing - app functionality may be limited');
+      console.error('❌ Missing variables:', envValidation.errors);
       // Continue anyway but log the issues for debugging
     }
 
     try {
       // Check if user has completed onboarding and is authenticated
       console.log('📱 App: Checking AsyncStorage for app state...');
-      
+
       // Add timeout to AsyncStorage operations for production builds
       const getItemWithTimeout = async (key: string, timeout = 2000) => {
         const timeoutPromise = new Promise((_, reject) =>
@@ -50,6 +62,7 @@ export default function App() {
       const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL;
       if (!supabaseUrl) {
         console.warn('⚠️ App: Supabase URL not found in environment - this may cause issues');
+        console.warn('⚠️ This usually means EAS secrets are not configured correctly');
       }
       
       // Get app state with shorter timeout and parallel execution

@@ -112,16 +112,16 @@ export function validateEnvironment(): ValidationResult {
   }
 
   // Google OAuth validation (for Google Sign-In)
-  const googleWebClientId = process.env.EXPO_PUBLIC_GOOGLE_CLIENT_ID;
+  const googleWebClientId = process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID;
   const googleIosClientId = process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID;
   const googleAndroidClientId = process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID;
 
   if (!googleWebClientId) {
-    errors.push('Missing EXPO_PUBLIC_GOOGLE_CLIENT_ID - Google Sign-In will not work');
+    errors.push('Missing EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID - Google Sign-In will not work');
   } else if (!googleWebClientId.includes('.apps.googleusercontent.com')) {
-    errors.push('EXPO_PUBLIC_GOOGLE_CLIENT_ID appears to be invalid (should end with .apps.googleusercontent.com)');
+    errors.push('EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID appears to be invalid (should end with .apps.googleusercontent.com)');
   } else if (googleWebClientId.includes('your_') || googleWebClientId.includes('_here')) {
-    errors.push('EXPO_PUBLIC_GOOGLE_CLIENT_ID appears to be a placeholder');
+    errors.push('EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID appears to be a placeholder');
   }
 
   if (!googleIosClientId) {

@@ -32,6 +32,7 @@ function getCorsHeaders(origin: string | null): Record<string, string> {
 interface AvatarCreationRequest {
   userId: string;
   imageData: string; // base64 with data URL prefix
+  gender?: 'male' | 'female'; // Gender for avatar creation prompt
   processingSettings?: {
     qualityLevel?: 'high' | 'medium' | 'low';
     outputFormat?: 'png' | 'jpeg';
@@ -141,6 +142,7 @@ serve(async (req) => {
     }
 
     console.log('🎨 Starting avatar creation for user:', requestData.userId, isAnonymous ? '(anonymous)' : '(authenticated)')
+    console.log('👤 Gender selected:', requestData.gender || 'NOT PROVIDED - defaulting to female')
     const startTime = Date.now()
 
     // Step 1: Upload image to Supabase Storage
@@ -185,8 +187,15 @@ serve(async (req) => {
       throw new Error('FAL_API_KEY not configured')
     }
 
-    // Your specific avatar creation prompt (single-step processing)
-    const avatarPrompt = "Edit this image for use in a virtual try-on app. Keep the person's body and facial features exactly the same. clean the background so it matches a plain studio-style backdrop with a white tone. Ensure consistent lighting, no shadows, and no extra elements. Maintain realistic proportions, sharp details, and natural skin tone. The final output should be a high-quality full-body image."
+    // Gender-specific avatar creation prompts
+    const malePrompt = "Transform this image into a male try-on avatar. Keep the same face, body shape, and hair, but replace the clothing with a plain fitted t-shirt and gym shorts. Use a neutral background suitable for digital outfit overlays. Make sure the shirt is untucked"
+
+    const femalePrompt = "Transform this image into a female try-on avatar. Keep the same face, body shape, and hair, but replace the clothing with a fitted neutral dress or slim top and short skirt. Background should be simple and consistent for virtual try-on"
+
+    // Select prompt based on gender (default to female if not specified)
+    const avatarPrompt = requestData.gender === 'male' ? malePrompt : femalePrompt
+    console.log('🎯 Using prompt for gender:', requestData.gender || 'female (default)')
+    console.log('📝 Prompt:', avatarPrompt.substring(0, 100) + '...')
 
     const falResponse = await fetch('https://fal.run/fal-ai/nano-banana/edit', {
       method: 'POST',

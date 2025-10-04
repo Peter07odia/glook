@@ -301,6 +301,10 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
   const [userAvatars, setUserAvatars] = useState<any[]>([]); // Store user's created avatars
   const [imageLoadingStates, setImageLoadingStates] = useState<{[key: string]: boolean}>({}); // Track image loading states
 
+  // Virtual try-on processing state (moved up to prevent hoisting issues)
+  const [isProcessingTryOn, setIsProcessingTryOn] = useState(false);
+  const [tryOnResults, setTryOnResults] = useState<any>(null);
+
   // Categories for filtering
   const categories = [
     { id: 'all', label: 'All Items', icon: Package },
@@ -339,8 +343,8 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
     .reduce((total: number, item: any) => total + (item?.price || 0), 0);
 
   // Helper function to count selected items consistently
-  const countSelectedItems = (outfit: any) => {
-    return Object.values(outfit).reduce((count, item) => {
+  const countSelectedItems = (outfit: any): number => {
+    return Object.values(outfit).reduce<number>((count: number, item: any): number => {
       if (Array.isArray(item)) {
         return count + item.length;
       }
@@ -513,11 +517,9 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
     }
   };
 
-  // Add virtual try-on processing state with enhanced progress tracking
-  const [isProcessingTryOn, setIsProcessingTryOn] = useState(false);
+  // Additional virtual try-on state (isProcessingTryOn and tryOnResults moved up earlier)
   const [showTryOnLoadingModal, setShowTryOnLoadingModal] = useState(false);
   const [isLoadingModalMinimized, setIsLoadingModalMinimized] = useState(false);
-  const [tryOnResults, setTryOnResults] = useState<any>(null);
   const [tryOnStep, setTryOnStep] = useState<'idle' | 'validating_avatar' | 'processing_image' | 'generating_video' | 'finalizing' | 'complete'>('idle');
 
   // Add missing ref for try-on polling state
@@ -723,6 +725,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
         avatarId,
         clothingItems: selectedItems.map(item => ({
           id: item.itemId,
+          image: item.imageUrl, // Required by ClothingItem type
           imageUrl: item.imageUrl,
           name: item.name,
           category: item.category,
@@ -1193,13 +1196,27 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
                   Processing your photo with AI magic...
                 </Text>
                 <View style={styles.progressContainer}>
-                  <View style={styles.progressBar}>
-                    <View style={[styles.progressFill, { width: `${avatarProcessingProgress}%` }]} />
+                  <View style={styles.progressBarBackground}>
+                    <View style={[styles.progressBarFill, { width: `${avatarProcessingProgress}%` }]} />
                   </View>
                   <Text style={styles.progressText}>{avatarProcessingProgress}%</Text>
                 </View>
-                {capturedImage && (
-                  <Image source={{ uri: capturedImage }} style={styles.processingPreview} />
+                {capturedImage ? (
+                  <Image
+                    source={{ uri: capturedImage }}
+                    style={styles.processingPreview as ImageStyle}
+                    resizeMode="contain"
+                    onError={() => {
+                      // fallback to placeholder if image fails to load
+                      // (optional: you can define a placeholder image in your assets)
+                    }}
+                  />
+                ) : (
+                  <Image
+                    source={{ uri: 'https://via.placeholder.com/150x200/f0f0f0/999999?text=No+Image' }}
+                    style={styles.processingPreview as ImageStyle}
+                    resizeMode="contain"
+                  />
                 )}
               </>
             )}
@@ -1230,38 +1247,39 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
     );
   };
 
-  const handlePhotosUploaded = async (photos: { front?: string; side?: string; back?: string }) => {
+  const handlePhotosUploaded = async (photos: { front?: string; side?: string; back?: string }, gender: 'male' | 'female') => {
     // Close photo upload screen
     setShowPhotoUpload(false);
-    
+
     // Open the avatar settings drawer (right sidebar)
     setIsRightSidebarCollapsed(false);
     setIsLeftSidebarCollapsed(true); // Ensure left drawer is closed
-    
+
     // Start avatar creation process
     setAvatarCreationStep('processing');
     setIsProcessingAvatar(true);
     setAvatarProcessingProgress(0);
-    
+
     try {
       // Get current user ID - simplified approach
       const { data: { session } } = await supabase.auth.getSession();
-      
+
       // For development/testing: Use a fallback user ID if no session
       const userId = session?.user?.id || 'anonymous-user-' + Date.now();
-      
+
       // Use the front image for avatar creation
       const frontImage = photos.front;
       if (!frontImage) {
         throw new Error('Front view image is required');
       }
-      
-      console.log('Processing avatar with photos for user:', userId);
-      
-      // Start avatar creation
+
+      console.log('Processing avatar with photos for user:', userId, 'Gender:', gender);
+
+      // Start avatar creation with gender-specific prompt
       const result = await supabaseEdgeFunctionService.createAvatar({
         imageUri: frontImage,
-        userId: userId
+        userId: userId,
+        gender: gender
       });
 
       // Poll for completion with progress updates
@@ -1406,8 +1424,8 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
                                   ? { uri: item.image }
                                   : item.image)
                               : { uri: 'https://via.placeholder.com/150x200/f0f0f0/999999?text=No+Image' }
-                        } 
-                        style={styles.wardrobeItemImage}
+                        }
+                        style={styles.wardrobeItemImage as ImageStyle}
                         onLoadStart={() => setImageLoadingStates(prev => ({ ...prev, [`wardrobe-${item.id}`]: true }))}
                         onLoad={() => setImageLoadingStates(prev => ({ ...prev, [`wardrobe-${item.id}`]: false }))}
                         onError={(error) => {
@@ -1454,16 +1472,16 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
             >
               <Image
                 source={
-                  avatarSettings.selectedType === 'default' 
+                  avatarSettings.selectedType === 'default'
                     ? (modelOptions.find(model => model.id === avatarSettings.selectedId)?.image || sampleAvatar.image)
                     : (
-                        userAvatars.find(avatar => avatar.id === avatarSettings.selectedId)?.avatar_url || 
+                        userAvatars.find(avatar => avatar.id === avatarSettings.selectedId)?.avatar_url ||
                         userAvatars.find(avatar => avatar.id === avatarSettings.selectedId)?.original_image_url
-                      ) 
+                      )
                       ? { uri: userAvatars.find(avatar => avatar.id === avatarSettings.selectedId)?.avatar_url || userAvatars.find(avatar => avatar.id === avatarSettings.selectedId)?.original_image_url }
                       : sampleAvatar.image
                 }
-                style={styles.avatarImage}
+                style={styles.avatarImage as ImageStyle}
                 resizeMode="contain"
               />
             </TouchableOpacity>
@@ -1513,11 +1531,11 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
                   >
                     <Image 
                       source={
-                        Array.isArray(item) 
+                        Array.isArray(item)
                           ? (typeof item[0]?.image === 'string' ? { uri: item[0].image } : item[0]?.image)
                           : (typeof item.image === 'string' ? { uri: item.image } : item.image)
-                      } 
-                      style={styles.squareItemImage} 
+                      }
+                      style={styles.squareItemImage as ImageStyle}
                     />
                     <TouchableOpacity 
                       style={styles.removeItemButtonSquare}
@@ -1630,9 +1648,9 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
                         console.log('Selected user avatar:', avatar.id);
                       }}
                     >
-                      <Image 
+                      <Image
                         source={{ uri: avatar.avatar_url || avatar.original_image_url }}
-                        style={styles.avatarOptionImage}
+                        style={styles.avatarOptionImage as ImageStyle}
                         resizeMode="contain"
                       />
                       {avatarSettings.selectedType === 'user' && avatarSettings.selectedId === avatar.id && (
@@ -1668,9 +1686,9 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
                   {/* Show current sample avatar if no user avatars exist */}
                   {userAvatars.length === 0 && (
                     <TouchableOpacity style={[styles.avatarOptionContainer, styles.selectedAvatarContainer]}>
-                      <Image 
-                        source={sampleAvatar.image} 
-                        style={styles.avatarOptionImage}
+                      <Image
+                        source={{ uri: sampleAvatar.image }}
+                        style={styles.avatarOptionImage as ImageStyle}
                         resizeMode="cover"
                       />
                     </TouchableOpacity>
@@ -1713,9 +1731,9 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
                             <ActivityIndicator size="small" color={colors.primary} />
                           </View>
                         )}
-                        <Image 
-                          source={model.image} 
-                          style={styles.modelImage}
+                        <Image
+                          source={model.image}
+                          style={styles.modelImage as ImageStyle}
                           resizeMode="contain"
                           onLoadStart={() => setImageLoadingStates(prev => ({ ...prev, [`model-${model.id}`]: true }))}
                           onLoad={() => setImageLoadingStates(prev => ({ ...prev, [`model-${model.id}`]: false }))}
@@ -2108,7 +2126,7 @@ const styles = StyleSheet.create({
     width: '90%',
     height: '85%',
     borderRadius: 60, // Very dramatic rounded corners - almost pill-shaped
-  },
+  } as ImageStyle,
   
   // Floating Control Icons
   floatingIcon: {
@@ -2195,7 +2213,7 @@ const styles = StyleSheet.create({
     borderTopLeftRadius: 12,
     borderTopRightRadius: 12,
     resizeMode: 'cover',
-  },
+  } as ImageStyle,
   
   removeItemButtonSquare: {
     position: 'absolute',
@@ -2988,7 +3006,7 @@ const styles = StyleSheet.create({
     width: '100%',
     height: '100%',
     resizeMode: 'contain',
-  },
+  } as ImageStyle,
   
   addAvatarBox: {
     flex: 1,
@@ -3140,7 +3158,7 @@ const styles = StyleSheet.create({
     width: '100%',
     height: '100%',
     resizeMode: 'contain',
-  },
+  } as ImageStyle,
   
   modelOptionText: {
     fontSize: 11,

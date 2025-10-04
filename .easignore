@@ -1,0 +1,60 @@
+# EAS Build Ignore File
+# Exclude unnecessary files to reduce upload size and build time
+
+# Testing & Development
+e2e/
+tests/
+__tests__/
+*.test.ts
+*.test.tsx
+*.spec.ts
+*.spec.tsx
+coverage/
+.nyc_output/
+
+# Documentation & Markdown
+*.md
+docs/
+claudedocs/
+DUPLICATION_ANALYSIS_COMPREHENSIVE.md
+APP_STORE_FIX_SUMMARY.md
+EMMA_AI_SYSTEM_PROMPT.md
+
+# Screenshots & Images
+screenshots/
+*.png
+*.jpg
+*.jpeg
+*.gif
+!assets/**/*.png
+!assets/**/*.jpg
+
+# Playwright MCP
+.playwright-mcp/
+
+# Build artifacts (will be regenerated)
+android/build/
+android/app/build/
+ios/build/
+*.log
+
+# Videos
+coloroflifevideos/
+*.mp4
+*.mov
+*.avi
+
+# IDE & Editor
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Git
+.git/
+.gitignore
+
+# Misc
+.DS_Store
+Thumbs.db

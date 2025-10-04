@@ -11,6 +11,7 @@ interface EdgeFunctionError {
 interface AvatarCreationParams {
   imageUri: string;
   userId: string;
+  gender?: 'male' | 'female';
 }
 
 interface AvatarCreationResult {
@@ -234,6 +235,7 @@ class SupabaseEdgeFunctionService {
       const edgeFunctionPayload = {
         userId: params.userId,
         imageData: dataUrl, // Send as base64 data URL
+        gender: params.gender || 'female', // Default to female if not specified
         processingSettings: {
           qualityLevel: 'high',
           outputFormat: 'png'

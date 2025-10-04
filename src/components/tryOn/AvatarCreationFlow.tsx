@@ -37,6 +37,7 @@ export function AvatarCreationFlow({ onAvatarCreated, onCancel, userId }: Avatar
   const [processingProgress, setProcessingProgress] = useState(0);
   const [avatarResult, setAvatarResult] = useState<any>(null);
   const [hasPermission, setHasPermission] = useState<boolean | null>(null);
+  const [selectedGender, setSelectedGender] = useState<'male' | 'female'>('female');
 
   const cameraRef = useRef<Camera>(null);
 
@@ -157,7 +158,8 @@ export function AvatarCreationFlow({ onAvatarCreated, onCancel, userId }: Avatar
 
       const result = await supabaseEdgeFunctionService.createAvatarWithUrl({
         imageUri,
-        userId
+        userId,
+        gender: selectedGender
       });
 
       if (!result) {
@@ -208,6 +210,29 @@ export function AvatarCreationFlow({ onAvatarCreated, onCancel, userId }: Avatar
         Take a clear photo of yourself for the best virtual try-on experience. 
         Make sure you're well-lit and facing the camera directly.
       </AppText>
+
+      {/* Gender Selection Toggle */}
+      <View style={styles.genderToggleContainer}>
+        <AppText style={styles.genderLabel}>Select Gender:</AppText>
+        <View style={styles.genderButtons}>
+          <TouchableOpacity
+            style={[styles.genderButton, selectedGender === 'female' && styles.genderButtonActive]}
+            onPress={() => setSelectedGender('female')}
+          >
+            <AppText style={[styles.genderButtonText, selectedGender === 'female' && styles.genderButtonTextActive]}>
+              Female
+            </AppText>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.genderButton, selectedGender === 'male' && styles.genderButtonActive]}
+            onPress={() => setSelectedGender('male')}
+          >
+            <AppText style={[styles.genderButtonText, selectedGender === 'male' && styles.genderButtonTextActive]}>
+              Male
+            </AppText>
+          </TouchableOpacity>
+        </View>
+      </View>
 
       <View style={styles.tipsContainer}>
         <AppText style={styles.tipsTitle}>📸 Photo Tips:</AppText>
@@ -662,5 +687,39 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(0, 0, 0, 0.1)',
     justifyContent: 'center',
     alignItems: 'center',
+  },
+  genderToggleContainer: {
+    width: '100%',
+    marginBottom: 20,
+    alignItems: 'center',
+  },
+  genderLabel: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: colors.text.primary,
+    marginBottom: 12,
+  },
+  genderButtons: {
+    flexDirection: 'row',
+    gap: 12,
+  },
+  genderButton: {
+    paddingVertical: 10,
+    paddingHorizontal: 24,
+    borderRadius: 20,
+    borderWidth: 2,
+    borderColor: colors.primary,
+    backgroundColor: 'transparent',
+  },
+  genderButtonActive: {
+    backgroundColor: colors.primary,
+  },
+  genderButtonText: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: colors.primary,
+  },
+  genderButtonTextActive: {
+    color: '#fff',
   },
 }); 

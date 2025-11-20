@@ -3,12 +3,12 @@ import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRoute, useNavigation } from '@react-navigation/native';
 import { Animated, TouchableOpacity, View, Text, StyleSheet } from 'react-native';
-import { 
-  MessageCircle, 
-  Package, 
-  Shirt, 
-  User, 
-  Compass 
+import {
+  MessageCircle,
+  Package,
+  Shirt,
+  User,
+  Compass
 } from 'lucide-react-native';
 
 import { RootTabParamList } from '../types/navigation';
@@ -71,15 +71,15 @@ const AnimatedTryOnIcon = ({ color, size, focused }: { color: string; size: numb
 // Profile Icon with Badge Component
 const ProfileIconWithBadge = ({ color, size, focused }: { color: string; size: number; focused: boolean }) => {
   const { showProfileBadge, profileBadgeCount } = useTryOnContext();
-  
+
   // Show try-on badge if there are try-on results
   const showIndicator = showProfileBadge && profileBadgeCount > 0;
   const indicatorText = profileBadgeCount.toString();
 
   return (
     <View style={styles.iconContainer}>
-      <User 
-        color={focused ? '#7928CA' : '#8E8E93'} 
+      <User
+        color={focused ? '#7928CA' : '#8E8E93'}
         size={focused ? 26 : 24}
       />
       {showIndicator && (
@@ -90,6 +90,28 @@ const ProfileIconWithBadge = ({ color, size, focused }: { color: string; size: n
         </View>
       )}
     </View>
+  );
+};
+
+// Header Right Component with CreditBadge
+const HeaderRightComponent = () => {
+  const [showSubscriptionModal, setShowSubscriptionModal] = useState(false);
+
+  return (
+    <>
+      <View style={{ marginRight: 12 }}>
+        <CreditBadge
+          compact
+          onPress={() => setShowSubscriptionModal(true)}
+        />
+      </View>
+      {showSubscriptionModal && (
+        <SubscriptionModal
+          visible={showSubscriptionModal}
+          onClose={() => setShowSubscriptionModal(false)}
+        />
+      )}
+    </>
   );
 };
 
@@ -158,12 +180,14 @@ export function TabNavigator() {
         component={AIChatStylistScreen}
         options={{
           tabBarIcon: ({ color, size, focused }) => (
-            <MessageCircle 
-              color={focused ? '#7928CA' : '#8E8E93'} 
+            <MessageCircle
+              color={focused ? '#7928CA' : '#8E8E93'}
               size={focused ? 26 : 24}
             />
           ),
-          headerShown: false,
+          headerShown: true,
+          headerTitle: 'Emma AI Stylist',
+          headerRight: () => <HeaderRightComponent />,
           tabBarLabel: 'Chat',
         }}
       />
@@ -175,8 +199,9 @@ export function TabNavigator() {
             <AnimatedTryOnIcon color={color} size={size} focused={focused} />
           ),
           headerTitle: 'Virtual Try-On',
+          headerShown: true,
+          headerRight: () => <HeaderRightComponent />,
           tabBarLabel: 'Try On',
-          headerShown: false,
         }}
       />
       <Tab.Screen

@@ -1,8 +1,11 @@
 // Consolidated Google Custom Search Service
 // Unified implementation for mobile and web platforms
 // Combines features from all previous versions with clean architecture
+// Now supports Brave Search as alternative provider via feature flags
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { braveSearchService } from './BraveSearchService';
+import { AIServiceConfig } from '../ai/base/ServiceConfig';
 
 // ===== INTERFACES =====
 export interface SearchResult {
@@ -14,6 +17,7 @@ export interface SearchResult {
   url: string;
   description?: string;
   siteName?: string;
+  isCollection?: boolean;
 }
 
 export interface SearchResponse {
@@ -36,6 +40,7 @@ export interface SearchOptions {
   startIndex?: number;
   enableFirecrawl?: boolean;
   cacheEnabled?: boolean;
+  includePricing?: boolean;
 }
 
 // ===== STORAGE ADAPTERS =====
@@ -98,6 +103,10 @@ export class GoogleSearchService {
   private readonly firecrawlEnabled: boolean;
   private readonly firecrawlBaseUrl = 'https://api.firecrawl.dev/v2';
 
+  // Search provider configuration (Google or Brave)
+  private readonly searchProvider: 'google' | 'brave';
+  private readonly braveSearchEnabled: boolean;
+
   // Mobile-only - always use AsyncStorage
   private readonly storage: StorageAdapter;
 
@@ -113,8 +122,13 @@ export class GoogleSearchService {
     this.firecrawlEnabled = process.env.EXPO_PUBLIC_ENABLE_FIRECRAWL_ENHANCEMENT === 'true';
     this.firecrawlApiKey = this.normalizeFirecrawlKey(process.env.EXPO_PUBLIC_FIRECRAWL_API_KEY || '');
 
+    // Search provider configuration (feature flag controlled)
+    this.braveSearchEnabled = AIServiceConfig.FEATURE_FLAGS.ENABLE_BRAVE_SEARCH;
+    this.searchProvider = AIServiceConfig.FEATURE_FLAGS.SEARCH_PROVIDER as 'google' | 'brave';
+
     console.log('🔧 GoogleSearchService initialized for MOBILE (React Native)');
     console.log(`🔧 Firecrawl enhancement: ${this.firecrawlEnabled ? 'ENABLED' : 'DISABLED'}`);
+    console.log(`🔍 Search provider: ${this.searchProvider.toUpperCase()} (Brave enabled: ${this.braveSearchEnabled})`);
 
     // Initialize cache cleanup
     this.clearOldCache();
@@ -127,6 +141,25 @@ export class GoogleSearchService {
     const startTime = Date.now();
 
     try {
+      // Check AsyncStorage for user preference override (from settings toggle)
+      const userPreference = await this.getSearchProviderOverride();
+      console.log(`🔧 Toggle state: ${userPreference || 'none'} | Feature flag: Brave=${this.braveSearchEnabled}`);
+
+      // User preference ALWAYS overrides feature flags - this is the whole point of the toggle!
+      // Only check feature flags if user hasn't set a preference
+      const useBrave = userPreference
+        ? userPreference === 'brave'  // User explicitly chose Brave
+        : (this.searchProvider === 'brave' && this.braveSearchEnabled); // Feature flag defaults
+
+      // Route to Brave Search if enabled (either by user toggle or feature flags)
+      if (useBrave) {
+        console.log(`🔍 Routing to Brave Search for: ${query} ${userPreference ? '(user preference)' : '(feature flag)'}`);
+        return await braveSearchService.search(query, startIndex, limit, options);
+      }
+
+      // Default: Use Google Search (existing implementation)
+      console.log(`🔍 Using Google Search for: ${query} ${userPreference === 'google' ? '(user preference)' : '(default)'}`);
+
       // Check cache first (if enabled)
       if (options?.cacheEnabled !== false) {
         const cachedResult = await this.getCachedResult(query, startIndex, limit);
@@ -139,19 +172,12 @@ export class GoogleSearchService {
       // Perform search
       const searchResults = await this.performGoogleSearch(query, startIndex, limit);
 
-      // Enhanced processing with Firecrawl (if enabled)
-      let enhancedResults = searchResults.results;
-      if (options?.enableFirecrawl !== false && this.firecrawlEnabled && this.firecrawlApiKey) {
-        enhancedResults = await this.enhanceWithFirecrawl(searchResults.results);
-      }
-
       const response: SearchResponse = {
         ...searchResults,
-        results: enhancedResults,
         stats: {
           totalTime: Date.now() - startTime,
-          productsDetected: enhancedResults.length,
-          scraped: this.firecrawlEnabled ? enhancedResults.length : 0
+          productsDetected: searchResults.results.length,
+          scraped: 0
         }
       };
 
@@ -172,6 +198,23 @@ export class GoogleSearchService {
    */
   async loadMoreResults(query: string, startIndex: number, limit: number = 10, options?: SearchOptions): Promise<SearchResponse> {
     return this.search(query, startIndex, limit, options);
+  }
+
+  /**
+   * Convenience helper to return only product results for fashion queries.
+   * Mirrors the legacy `searchFashionItems` API used across the app.
+   */
+  async searchFashionItems(query: string, options?: SearchOptions): Promise<SearchResult[]> {
+    const startIndex = options?.startIndex ?? 1;
+    const limit = options?.limit ?? 6;
+
+    try {
+      const response = await this.search(query, startIndex, limit, options);
+      return response.results;
+    } catch (error) {
+      console.error('searchFashionItems failed', { query, error });
+      return [];
+    }
   }
 
   /**
@@ -212,7 +255,10 @@ export class GoogleSearchService {
     url.searchParams.set('start', startIndex.toString());
     url.searchParams.set('num', Math.min(limit, 10).toString());
     url.searchParams.set('safe', 'active');
-    url.searchParams.set('fields', 'items(title,link,snippet,pagemap/cse_image,pagemap/metatags),searchInformation(totalResults)');
+    url.searchParams.set(
+      'fields',
+      'items(title,link,snippet,displayLink,pagemap/cse_image,pagemap/metatags,pagemap/product,pagemap/offer,pagemap/aggregateoffer,pagemap/aggregaterating),searchInformation(totalResults)'
+    );
 
     const response = await fetch(url.toString());
 
@@ -220,46 +266,120 @@ export class GoogleSearchService {
       throw new Error(`Google API error: ${response.status} ${response.statusText}`);
     }
 
-    const data = await response.json();
+      const data = await response.json();
 
-    return {
-      query,
-      results: this.processGoogleResults(data.items || [], startIndex),
-      totalResults: parseInt(data.searchInformation?.totalResults || '0'),
-      hasMore: startIndex + limit < parseInt(data.searchInformation?.totalResults || '0'),
-      nextStartIndex: startIndex + limit,
-      currentStartIndex: startIndex
-    };
+      return {
+        query,
+        results: this.processGoogleResults(data.items || [], startIndex),
+        totalResults: parseInt(data.searchInformation?.totalResults || '0'),
+        hasMore: startIndex + limit < parseInt(data.searchInformation?.totalResults || '0'),
+        nextStartIndex: startIndex + limit,
+        currentStartIndex: startIndex
+      };
   }
 
   private processGoogleResults(items: any[], startIndex: number): SearchResult[] {
-    return items.map((item, index) => {
-      const image = item.pagemap?.cse_image?.[0]?.src ||
-                   item.pagemap?.metatags?.[0]?.['og:image'] ||
-                   item.pagemap?.metatags?.[0]?.image;
+    const productResults: SearchResult[] = [];
+    const categoryFallbacks: SearchResult[] = [];
 
-      const brand = this.extractBrand(item.title, item.snippet);
-      const price = this.extractPrice(item.title, item.snippet);
+    (items || []).forEach((item, index) => {
+      const pagemap = item?.pagemap ?? {};
+      const metatags = Array.isArray(pagemap.metatags) ? pagemap.metatags[0] ?? {} : {};
+      const product = Array.isArray(pagemap.product) ? pagemap.product[0] : pagemap.product;
+      const offer = Array.isArray(pagemap.offer) ? pagemap.offer[0] : pagemap.offer;
+      const aggregateOffer = Array.isArray(pagemap.aggregateoffer) ? pagemap.aggregateoffer[0] : pagemap.aggregateoffer;
+      const structuredOffer = offer || aggregateOffer;
+      const url = item?.link || '';
+      const title = item?.title || '';
+      const snippet = item?.snippet || '';
 
-      return {
-        id: `google_${startIndex + index}_${Date.now()}`,
-        title: this.cleanTitle(item.title),
+      const isProductType =
+        typeof metatags['og:type'] === 'string' && metatags['og:type'].toLowerCase().includes('product');
+      const hasProductSignals = Boolean(product || structuredOffer || isProductType);
+      const looksLikeCategory = this.isLikelyCategoryUrl(url, title);
+      const productKeys = product ? Object.keys(product) : [];
+      const offerKeys = structuredOffer ? Object.keys(structuredOffer) : [];
+
+      const brand = this.extractBrand({
+        title,
+        snippet,
+        product,
+        metatags
+      });
+
+      const price = this.extractPrice({
+        title,
+        snippet,
+        offer: structuredOffer,
+        metatags
+      });
+
+      const image = this.extractImage({
+        pagemap,
+        product,
+        metatags
+      });
+
+      const resultId = this.buildStableId(url, startIndex + index);
+      const baseResult: SearchResult = {
+        id: resultId,
+        title: this.cleanTitle(title),
         brand,
         price,
         image,
-        url: item.link,
-        description: item.snippet,
-        siteName: this.extractSiteName(item.link)
+        url,
+        description: snippet,
+        siteName: this.extractSiteName(url)
       };
+
+      if (!hasProductSignals) {
+        console.log('ℹ️ Missing product signals', {
+          index: startIndex + index,
+          title: baseResult.title,
+          url,
+          pagemapKeys: Object.keys(pagemap),
+          productKeys,
+          offerKeys,
+          ogType: metatags?.['og:type']
+        });
+      }
+
+      if (!hasProductSignals && looksLikeCategory) {
+        categoryFallbacks.push({ ...baseResult, isCollection: true });
+        console.log('⚠️ Category result captured for fallback', {
+          index: startIndex + index,
+          id: resultId,
+          title: baseResult.title,
+          url,
+          hasProductSignals,
+          looksLikeCategory
+        });
+        return;
+      }
+
+      productResults.push(baseResult);
+      console.log('✅ Processed Google result', {
+        index: startIndex + index,
+        id: resultId,
+        title: this.cleanTitle(title),
+        url,
+        brand,
+        price,
+        hasProductSignals,
+        imageAvailable: !!image
+      });
     });
+
+    if (productResults.length === 0 && categoryFallbacks.length > 0) {
+      console.log('⚠️ Falling back to category results due to lack of product matches', {
+        fallbackCount: categoryFallbacks.length
+      });
+      return categoryFallbacks;
+    }
+
+    return productResults;
   }
 
-  private async enhanceWithFirecrawl(results: SearchResult[]): Promise<SearchResult[]> {
-    // Implement Firecrawl enhancement (simplified for consolidation)
-    // This would contain the Firecrawl logic from the original service
-    console.log(`🔥 Firecrawl enhancement would process ${results.length} results`);
-    return results;
-  }
 
   // ===== CACHE METHODS =====
 
@@ -267,7 +387,16 @@ export class GoogleSearchService {
     const cacheKey = this.getCacheKey(query, startIndex, limit);
     const cached = await this.storage.getItem<{ timestamp: number; data: SearchResponse }>(cacheKey);
 
-    if (cached && Date.now() - cached.timestamp < this.cacheExpiry) {
+    if (cached) {
+      const isExpired = Date.now() - cached.timestamp > this.cacheExpiry;
+      const isEmpty = !cached.data?.results || cached.data.results.length === 0;
+
+      if (isExpired || isEmpty) {
+        console.log('🗑️ Cache entry invalidated', { cacheKey, isExpired, isEmpty });
+        await this.storage.removeItem(cacheKey);
+        return null;
+      }
+
       return cached.data;
     }
 
@@ -275,6 +404,11 @@ export class GoogleSearchService {
   }
 
   private async cacheResult(query: string, startIndex: number, limit: number, result: SearchResponse): Promise<void> {
+    if (!result.results || result.results.length === 0) {
+      console.log('🚫 Skipping cache for empty result set', { query, startIndex, limit });
+      return;
+    }
+
     const cacheKey = this.getCacheKey(query, startIndex, limit);
     await this.storage.setItem(cacheKey, {
       timestamp: Date.now(),
@@ -304,22 +438,67 @@ export class GoogleSearchService {
 
   // ===== UTILITY METHODS =====
 
+  /**
+   * Check AsyncStorage for user's search provider preference override
+   * This allows the settings toggle to work without editing .env files
+   */
+  private async getSearchProviderOverride(): Promise<'google' | 'brave' | null> {
+    try {
+      const STORAGE_KEY = '@search_provider_override';
+      // Use AsyncStorage directly to avoid double-parsing
+      const saved = await AsyncStorage.getItem(STORAGE_KEY);
+
+      if (!saved) return null;
+
+      const preference = JSON.parse(saved) as { provider: 'google' | 'brave'; enabled: boolean };
+      return preference.enabled ? preference.provider : null;
+    } catch (error) {
+      console.warn('Error reading search provider override:', error);
+      return null;
+    }
+  }
+
   private normalizeFirecrawlKey(key: string): string {
     return key?.startsWith('fc-') ? key : key;
   }
 
-  private extractBrand(title: string, snippet: string): string {
-    // Brand extraction logic (simplified)
+  private extractBrand({
+    title,
+    snippet,
+    product,
+    metatags
+  }: {
+    title: string;
+    snippet: string;
+    product?: Record<string, any>;
+    metatags?: Record<string, any>;
+  }): string {
+    const structuredCandidates = [
+      product?.brand,
+      product?.Brand,
+      product?.manufacturer,
+      product?.producer,
+      metatags?.['product:brand'],
+      metatags?.['og:brand'],
+      typeof product?.['brand'] === 'object' ? product?.['brand']?.name : undefined
+    ];
+
+    for (const candidate of structuredCandidates) {
+      if (typeof candidate === 'string' && candidate.trim().length > 0) {
+        return candidate.trim();
+      }
+    }
+
     const text = `${title} ${snippet}`.toLowerCase();
-    const brandIndicators = ['by ', 'from ', 'brand:', '- '];
+    const brandIndicators = [' by ', ' from ', ' brand:', ' - '];
 
     for (const indicator of brandIndicators) {
-      const index = text.indexOf(indicator);
-      if (index !== -1) {
-        const afterIndicator = text.substring(index + indicator.length);
-        const brand = afterIndicator.split(/[\s\-\|,\.]/)[0];
-        if (brand && brand.length > 2) {
-          return brand.charAt(0).toUpperCase() + brand.slice(1);
+      const idx = text.indexOf(indicator);
+      if (idx !== -1) {
+        const after = text.substring(idx + indicator.length);
+        const brandToken = after.split(/[\s\-\|,\.]/)[0];
+        if (brandToken && brandToken.length > 2) {
+          return brandToken.charAt(0).toUpperCase() + brandToken.slice(1);
         }
       }
     }
@@ -327,11 +506,132 @@ export class GoogleSearchService {
     return 'Unknown';
   }
 
-  private extractPrice(title: string, snippet: string): string | undefined {
+  private extractPrice({
+    title,
+    snippet,
+    offer,
+    metatags
+  }: {
+    title: string;
+    snippet: string;
+    offer?: Record<string, any>;
+    metatags?: Record<string, any>;
+  }): string | undefined {
+    const structuredCandidates = [
+      this.formatStructuredPrice(offer?.price, offer?.pricecurrency || offer?.priceCurrency),
+      this.formatStructuredPrice(
+        metatags?.['product:price:amount'],
+        metatags?.['product:price:currency']
+      ),
+      this.formatStructuredPrice(metatags?.['og:price:amount'], metatags?.['og:price:currency']),
+      this.formatStructuredPrice(metatags?.['twitter:data1'], metatags?.['twitter:label1'])
+    ];
+
+    for (const candidate of structuredCandidates) {
+      if (candidate) {
+        return candidate;
+      }
+    }
+
     const text = `${title} ${snippet}`;
-    const pricePattern = /\$[\d,]+(?:\.\d{2})?|\$\d+(?:\.\d{2})?|USD?\s*[\d,]+(?:\.\d{2})?|£[\d,]+(?:\.\d{2})?|€[\d,]+(?:\.\d{2})?/i;
+    const pricePattern =
+      /\$[\d,]+(?:\.\d{2})?|\$\d+(?:\.\d{2})?|USD?\s*[\d,]+(?:\.\d{2})?|£[\d,]+(?:\.\d{2})?|€[\d,]+(?:\.\d{2})?/i;
     const match = text.match(pricePattern);
     return match ? match[0] : undefined;
+  }
+
+  private extractImage({
+    pagemap,
+    product,
+    metatags
+  }: {
+    pagemap: Record<string, any>;
+    product?: Record<string, any>;
+    metatags?: Record<string, any>;
+  }): string | undefined {
+    const imageCandidates = [
+      this.unwrapFirst(product?.image),
+      this.unwrapFirst(product?.imageurl || product?.imageUrl),
+      pagemap?.cse_image?.[0]?.src,
+      metatags?.['og:image'],
+      metatags?.['twitter:image'],
+      metatags?.image
+    ];
+
+    for (const candidate of imageCandidates) {
+      if (typeof candidate === 'string' && candidate.trim().length > 0) {
+        return candidate;
+      }
+    }
+
+    return undefined;
+  }
+
+  private unwrapFirst(value: any): string | undefined {
+    if (!value) return undefined;
+    if (Array.isArray(value)) {
+      return value.length > 0 ? `${value[0]}` : undefined;
+    }
+    return `${value}`;
+  }
+
+  private formatStructuredPrice(
+    amount?: string | number,
+    currency?: string
+  ): string | undefined {
+    if (amount === undefined || amount === null || amount === '') {
+      return undefined;
+    }
+
+    const normalizedAmount =
+      typeof amount === 'number' ? amount.toFixed(2) : `${amount}`.trim();
+    if (!normalizedAmount) {
+      return undefined;
+    }
+
+    const normalizedCurrency = currency ? `${currency}`.trim().toUpperCase() : '';
+
+    if (normalizedCurrency === 'USD' || normalizedCurrency === '$' || normalizedCurrency === 'US$') {
+      return normalizedAmount.startsWith('$') ? normalizedAmount : `$${normalizedAmount}`;
+    }
+
+    if (normalizedCurrency && !normalizedAmount.startsWith(normalizedCurrency)) {
+      return `${normalizedCurrency} ${normalizedAmount}`;
+    }
+
+    return normalizedAmount;
+  }
+
+  private isLikelyCategoryUrl(url: string, title: string): boolean {
+    const listingPatterns = [
+      /\/browse\//i,
+      /\/category\//i,
+      /\/collections?\//i,
+      /\/search\//i,
+      /\/c\//i,
+      /filter=/i,
+      /sort=/i
+    ];
+
+    if (listingPatterns.some((pattern) => pattern.test(url))) {
+      return true;
+    }
+
+    const titleLower = title.toLowerCase();
+    const listingKeywords = ['for women', 'for men', 'collection', 'dresses', 'shop', 'sale'];
+    return listingKeywords.some((keyword) => titleLower.includes(keyword));
+  }
+
+  private buildStableId(url: string, fallbackIndex: number): string {
+    const seed = url || `result-${fallbackIndex}`;
+    let hash = 0;
+
+    for (let i = 0; i < seed.length; i += 1) {
+      hash = (hash << 5) - hash + seed.charCodeAt(i);
+      hash |= 0;
+    }
+
+    return `google_${Math.abs(hash)}`;
   }
 
   private cleanTitle(title: string): string {

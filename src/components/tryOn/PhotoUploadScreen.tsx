@@ -217,7 +217,11 @@ export function PhotoUploadScreen({ visible, onClose, onPhotosUploaded }: PhotoU
           <View style={styles.headerSpacer} />
         </View>
 
-        <ScrollView style={styles.content} showsVerticalScrollIndicator={false}>
+        <ScrollView
+          style={styles.content}
+          contentContainerStyle={styles.contentContainer}
+          showsVerticalScrollIndicator={false}
+        >
           {/* Instructions */}
           <View style={styles.instructionsSection}>
             <Text style={styles.subtitle}>Upload your photo for avatar creation</Text>
@@ -252,30 +256,30 @@ export function PhotoUploadScreen({ visible, onClose, onPhotosUploaded }: PhotoU
               ))}
             </ScrollView>
           </View>
-
-          {/* Gender Selection */}
-          <View style={styles.genderSection}>
-            <Text style={styles.genderLabel}>Select Gender:</Text>
-            <View style={styles.genderButtons}>
-              <TouchableOpacity
-                style={[styles.genderButton, selectedGender === 'female' && styles.genderButtonActive]}
-                onPress={() => setSelectedGender('female')}
-              >
-                <Text style={[styles.genderButtonText, selectedGender === 'female' && styles.genderButtonTextActive]}>
-                  Female
-                </Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.genderButton, selectedGender === 'male' && styles.genderButtonActive]}
-                onPress={() => setSelectedGender('male')}
-              >
-                <Text style={[styles.genderButtonText, selectedGender === 'male' && styles.genderButtonTextActive]}>
-                  Male
-                </Text>
-              </TouchableOpacity>
-            </View>
-          </View>
         </ScrollView>
+
+        {/* Gender Selection */}
+        <View style={styles.genderSection}>
+          <Text style={styles.genderLabel}>Select Gender:</Text>
+          <View style={styles.genderButtons}>
+            <TouchableOpacity
+              style={[styles.genderButton, selectedGender === 'female' && styles.genderButtonActive]}
+              onPress={() => setSelectedGender('female')}
+            >
+              <Text style={[styles.genderButtonText, selectedGender === 'female' && styles.genderButtonTextActive]}>
+                Female
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.genderButton, selectedGender === 'male' && styles.genderButtonActive]}
+              onPress={() => setSelectedGender('male')}
+            >
+              <Text style={[styles.genderButtonText, selectedGender === 'male' && styles.genderButtonTextActive]}>
+                Male
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </View>
 
         {/* Process Button */}
         <View style={styles.footer}>
@@ -333,6 +337,9 @@ const styles = StyleSheet.create({
   content: {
     flex: 1,
     paddingHorizontal: 20,
+  },
+  contentContainer: {
+    paddingBottom: 24,
   },
   instructionsSection: {
     paddingVertical: 24,
@@ -424,7 +431,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   examplesSection: {
-    marginBottom: 32,
+    marginBottom: 16,
   },
   examplesTitle: {
     fontSize: 16,
@@ -549,7 +556,7 @@ const styles = StyleSheet.create({
   },
   // Gender Selection Styles
   genderSection: {
-    paddingVertical: 24,
+    paddingVertical: 16,
     paddingHorizontal: 20,
     alignItems: 'center',
   },

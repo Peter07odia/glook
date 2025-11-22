@@ -13,6 +13,7 @@ interface ModalSwipeBackHandlerProps {
   enabled?: boolean;
   threshold?: number;
   onClose: () => void; // Direct close function - NO navigation
+  edgeActivationWidth?: number;
 }
 
 /**
@@ -20,11 +21,12 @@ interface ModalSwipeBackHandlerProps {
  * This version ONLY works with modals and NEVER touches navigation
  * Safe for PhotoUpload, TryOnResult, and other modal components
  */
-export default function ModalSwipeBackHandler({ 
-  children, 
-  enabled = true, 
+export default function ModalSwipeBackHandler({
+  children,
+  enabled = true,
   threshold = 100,
   onClose,
+  edgeActivationWidth = 30,
 }: ModalSwipeBackHandlerProps) {
   const translateX = useSharedValue(0);
   const opacity = useSharedValue(1);
@@ -39,20 +41,20 @@ export default function ModalSwipeBackHandler({
   };
 
   const panGesture = Gesture.Pan()
+    .enabled(enabled)
+    .maxPointers(1)
+    .hitSlop({ left: 0, width: edgeActivationWidth })
     .onStart(() => {
-      if (enabled) {
-        translateX.value = 0;
-      }
+      translateX.value = 0;
+      opacity.value = 1;
     })
     .onUpdate((event) => {
-      if (enabled && event.translationX > 0) {
+      if (event.translationX > 0) {
         translateX.value = Math.min(event.translationX, 200);
         opacity.value = Math.max(0.5, 1 - event.translationX / 300);
       }
     })
     .onEnd((event) => {
-      if (!enabled) return;
-      
       if (event.translationX > threshold && event.velocityX > 0) {
         // Complete the swipe back gesture
         translateX.value = withSpring(200, { damping: 20, stiffness: 100 });
@@ -63,6 +65,10 @@ export default function ModalSwipeBackHandler({
         translateX.value = withSpring(0, { damping: 20, stiffness: 100 });
         opacity.value = withSpring(1, { damping: 20, stiffness: 100 });
       }
+    })
+    .onFinalize(() => {
+      translateX.value = 0;
+      opacity.value = 1;
     });
 
   const animatedStyle = useAnimatedStyle(() => {

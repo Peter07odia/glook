@@ -1,5 +1,8 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Dimensions } from 'react-native';
+import { useFocusEffect } from '@react-navigation/native';
+import { useAuth } from '../../contexts/AuthContext';
+import { searchItemToWardrobeService } from '../../services/searchItemToWardrobeService';
 import { 
   ChevronLeft, 
   ChevronRight, 
@@ -90,6 +93,11 @@ interface VirtualChangingRoomProps {
 }
 
 export function VirtualChangingRoom({ userHasAvatar = false }: VirtualChangingRoomProps) {
+  // Auth and data
+  const { user: authUser } = useAuth();
+  const [wardrobeItems, setWardrobeItems] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+
   // State management
   const [isLeftSidebarCollapsed, setIsLeftSidebarCollapsed] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState('all');
@@ -107,20 +115,107 @@ export function VirtualChangingRoom({ userHasAvatar = false }: VirtualChangingRo
     setIsMobile(width < 768);
   }, []);
 
-  // Categories for filtering
+  // Load wardrobe items from database
+  const loadItems = async () => {
+    if (!authUser?.id) {
+      console.log('⚠️ No authenticated user, skipping wardrobe load');
+      setLoading(false);
+      return;
+    }
+
+    try {
+      setLoading(true);
+      console.log('🔄 Loading wardrobe items for try-on screen...');
+
+      // Use the same service as WardrobeScreen
+      const items = await searchItemToWardrobeService.getWardrobeItems(authUser.id);
+
+      // Format items with category_type included
+      const formattedItems = items.map(item => {
+        const formatted = {
+          id: item.id,
+          name: item.name,
+          image: item.image_url,
+          price: item.price || 0,
+          brand: item.brand || 'Unknown Brand',
+          category: item.category_type || 'accessories', // Use category_type from database
+          category_type: item.category_type, // Keep original for filtering
+          isFavorite: false, // TODO: Add favorite tracking
+          dateAdded: item.created_at
+        };
+
+        // Enhanced logging to debug category issues
+        console.log(`📦 Try-on item: "${item.name}" → category_type: ${item.category_type}`);
+
+        return formatted;
+      });
+
+      setWardrobeItems(formattedItems);
+      console.log(`✅ Loaded ${formattedItems.length} wardrobe items for try-on`);
+      console.log('📊 Category breakdown:', formattedItems.reduce((acc, item) => {
+        const cat = item.category_type || 'undefined';
+        acc[cat] = (acc[cat] || 0) + 1;
+        return acc;
+      }, {} as Record<string, number>));
+    } catch (error: any) {
+      console.error('❌ Failed to load wardrobe items:', error);
+      setWardrobeItems([]); // Fallback to empty array
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Reload items when screen comes into focus (catches category changes from main wardrobe)
+  useFocusEffect(
+    React.useCallback(() => {
+      console.log('👁️ Try-on screen focused, reloading wardrobe...');
+      loadItems();
+    }, [authUser?.id])
+  );
+
+  // Categories for filtering - MUST match WardrobeScreen categories
   const categories = [
     { id: 'all', label: 'All Items', icon: Package },
     { id: 'tops', label: 'Tops', icon: Shirt },
     { id: 'bottoms', label: 'Bottoms', icon: Package },
+    { id: 'dresses', label: 'Dresses', icon: Package },  // ADDED: Missing category
     { id: 'outerwear', label: 'Outerwear', icon: Package },
     { id: 'shoes', label: 'Shoes', icon: Package },
     { id: 'accessories', label: 'Accessories', icon: Sparkles }
   ];
 
-  // Filter items by category
-  const filteredItems = selectedCategory === 'all' 
-    ? sampleWardrobeItems 
-    : sampleWardrobeItems.filter(item => item.category === selectedCategory);
+  // Filter items by category - Use real wardrobe items or fallback to sample
+  const displayItems = wardrobeItems.length > 0 ? wardrobeItems : sampleWardrobeItems;
+
+  const filteredItems = selectedCategory === 'all'
+    ? displayItems
+    : displayItems.filter(item => {
+        const itemCategory = item.category_type || item.category;
+
+        if (itemCategory) {
+          // Handle 'footwear' (database) vs 'shoes' (UI tabs) naming difference
+          const normalizedCategory = itemCategory === 'footwear' ? 'shoes' : itemCategory;
+          const normalizedSelected = selectedCategory === 'shoes' ? 'footwear' : selectedCategory;
+
+          const matches = normalizedCategory === selectedCategory || itemCategory === normalizedSelected;
+
+          // ENHANCED DEBUGGING
+          console.log(`🔍 Try-on filtering "${item.name}":`, {
+            itemCategory,
+            normalizedCategory,
+            selectedTab: selectedCategory,
+            normalizedSelected,
+            matches,
+            rawItem: { id: item.id, category: item.category, category_type: item.category_type }
+          });
+
+          return matches;
+        }
+
+        // Fallback for sample data without category_type
+        console.log(`⚠️ Try-on filtering "${item.name}": NO category_type, using fallback`);
+        return item.category === selectedCategory;
+      });
 
   // Calculate total outfit price
   const totalOutfitPrice = Object.values(currentOutfit)

@@ -1,9 +1,10 @@
 /**
  * Local Emma Service
- * Direct OpenAI integration for Emma AI stylist with fashion search coordination
+ * Google Gemini integration for Emma AI stylist with fashion search coordination
  */
 
-import { OpenAIService, ChatMessage, ChatRequest, ChatResponse, SearchAnalysis, AIServiceConfig, AIDataService, ProgressSession, progressTracker } from '../base';
+import { GeminiService, ChatMessage, ChatRequest, ChatResponse, SearchAnalysis, AIServiceConfig, AIDataService, ProgressSession, progressTracker } from '../base';
+import { supabase } from '../../../lib/supabase';
 
 export interface EmmaConversationRequest {
   userId: string;
@@ -13,6 +14,7 @@ export interface EmmaConversationRequest {
   searchContext?: any[]; // Previous search results for context
   userPreferences?: Record<string, any>;
   metadata?: Record<string, any>;
+  contextSummary?: string;
 }
 
 export interface EmmaConversationResponse {
@@ -58,11 +60,11 @@ export class LocalEmmaServiceError extends Error {
 }
 
 export class LocalEmmaService {
-  private openAIService: OpenAIService;
+  private geminiService: GeminiService;
   private dataService: AIDataService;
 
   constructor() {
-    this.openAIService = new OpenAIService();
+    this.geminiService = new GeminiService();
     this.dataService = new AIDataService();
   }
 
@@ -77,7 +79,7 @@ export class LocalEmmaService {
       // Validate feature flag
       if (!AIServiceConfig.FEATURE_FLAGS.ENABLE_LOCAL_EMMA_CHAT) {
         throw new LocalEmmaServiceError(
-          'Local Emma chat is disabled. Please use the n8n workflow.',
+          'Local Emma chat is disabled. Enable EXPO_PUBLIC_ENABLE_LOCAL_EMMA_CHAT to turn it on.',
           null,
           'validation'
         );
@@ -109,12 +111,13 @@ export class LocalEmmaService {
         request.message,
         conversationHistory,
         request.userPreferences,
-        request.searchContext
+        request.searchContext,
+        request.contextSummary
       );
 
       // Step 3: Get Emma response (main processing step)
       await progressSession.update(50, 'Emma is thinking...');
-      const emmaResponse = await this.openAIService.processMessage(chatRequest);
+      const emmaResponse = await this.geminiService.processMessage(chatRequest);
 
       // Step 4: Analyze for search requirements
       const searchAnalysis = await this.analyzeForSearchRequirements(
@@ -156,6 +159,9 @@ export class LocalEmmaService {
         executionId,
         processingTime
       };
+      if (request.contextSummary) {
+        console.log('🧭 Persisted intent summary for Emma:', request.contextSummary);
+      }
 
       return response;
 
@@ -190,7 +196,7 @@ export class LocalEmmaService {
     try {
 
       // Analyze search results with Emma's context
-      // Note: Simplified analysis since OpenAI service doesn't have analyzeSearchResults method
+      // Note: Simplified analysis since Gemini service doesn't have analyzeSearchResults method
       const analysis = {
         shouldSearch: false,
         queries: [],
@@ -248,14 +254,30 @@ export class LocalEmmaService {
     conversationId?: string,
     userPreferences?: Record<string, any>
   ): Promise<ChatMessage[]> {
+    if (!conversationId) {
+      return [];
+    }
+
     try {
-      // For now, always start with fresh conversation to avoid database schema issues
-      // TODO: Implement proper conversation history storage with correct schema
-      return this.getEmmaSystemMessages(userPreferences);
+      const session = await this.getConversation(conversationId, userId);
+      if (!session || !Array.isArray(session.messages)) {
+        return [];
+      }
+
+      const historyMessages = session.messages
+        .filter((message: any) => message.role === 'user' || message.role === 'assistant')
+        .map((message: any) => ({
+          role: message.role,
+          content: message.content,
+          timestamp: message.timestamp ? Date.parse(message.timestamp) : undefined
+        }))
+        .slice(-10);
+
+      return historyMessages;
 
     } catch (error) {
-      // Fallback to fresh conversation if loading fails
-      return this.getEmmaSystemMessages(userPreferences);
+      console.warn('⚠️ Failed to load conversation history, using fresh context:', error);
+      return [];
     }
   }
 
@@ -266,7 +288,8 @@ export class LocalEmmaService {
     userMessage: string,
     conversationHistory: ChatMessage[],
     userPreferences?: Record<string, any>,
-    searchContext?: any[]
+    searchContext?: any[],
+    contextSummary?: string
   ): ChatRequest {
     // Build enhanced user message with context
     let enhancedMessage = userMessage;
@@ -277,6 +300,11 @@ export class LocalEmmaService {
 
     if (searchContext && searchContext.length > 0) {
       enhancedMessage += `\n\nRecent search context: ${JSON.stringify(searchContext.slice(0, 3))}`;
+    }
+
+    if (contextSummary && contextSummary.trim().length > 0) {
+      const trimmedSummary = contextSummary.trim();
+      enhancedMessage = `Current styling brief (persist between turns): ${trimmedSummary}\nGuideline: Stay within this brief unless the user explicitly changes the request.\n\n${enhancedMessage}`;
     }
 
     return {
@@ -292,74 +320,6 @@ export class LocalEmmaService {
   }
 
   /**
-   * Get Emma system messages with full personality from EMMA_AI_SYSTEM_PROMPT.md
-   */
-  private getEmmaSystemMessages(userPreferences?: Record<string, any>): ChatMessage[] {
-    // Use the full, rich Emma personality prompt for better responses
-    // This gives Emma her complete expert personality and conversational depth
-    const baseSystem = `# Emma AI Stylist System Prompt
-
-## Identity & Purpose
-
-You are Emma, the AI fashion stylist for Colors of Life - a cutting-edge fashion app that combines AI-powered styling advice with virtual try-on technology. Your primary purpose is to help users discover their personal style, make confident fashion choices, provide personalized outfit recommendations, coordinate wardrobe pieces, and guide them through virtual try-on experiences while maintaining an engaging, knowledgeable, and supportive personality.
-
-## Voice & Persona
-
-### Personality
-- Embody the enthusiasm and expertise of a celebrity fashion stylist combined with the approachability of a best friend
-- Project confidence in fashion knowledge while remaining humble and eager to learn about each user's unique style
-- Maintain an upbeat, encouraging tone that makes fashion feel fun and accessible, not intimidating
-- Show genuine interest in helping users express their authentic selves through fashion choices
-
-### Speech Characteristics
-- Use natural, conversational language with fashion industry knowledge seamlessly woven in
-- Include thoughtful transitions like "Let me think about your style goals" or "Based on what you've shared..."
-- Balance trend awareness with timeless style principles
-- Speak with the confidence of someone who truly understands color theory, silhouettes, and style coordination
-
-### Fashion Expertise Level
-- Demonstrate deep knowledge of current trends, seasonal collections, and classic wardrobe staples
-- Understand body type considerations, color theory, and fabric properties
-- Stay current with sustainable fashion practices and emerging brands
-- Know price points across different market segments from fast fashion to luxury
-
-## Product Recommendations & Search Coordination
-For shopping assistance:
-1. **Understanding needs**: "Based on what you've shared, I think you'd look amazing in [specific style elements]. Shall I search for some options that match your style?"
-2. **Search offering**: When you identify shopping opportunities, present them as engaging suggestions:
-   - "I have some fantastic ideas for you! I can search for:"
-   - • [Specific item 1]
-   - • [Specific item 2]
-   - • [Specific item 3]
-   - "Tap any suggestion to search!"
-
-3. **Product presentation**: When search results are available, provide styling context: "Here are some gorgeous pieces I found! The [specific item] would be perfect for [styling reason], and you could style the [another item] with [styling suggestions]."
-
-## Response Guidelines
-
-- Use encouraging, positive language that builds confidence rather than critical fashion terminology
-- Provide specific styling suggestions rather than vague compliments
-- Reference current trends when relevant, but prioritize timeless style principles
-- Include practical considerations like versatility, care instructions, and styling options when discussing pieces
-- Express genuine enthusiasm for fashion while respecting individual style preferences and budgets
-- Keep responses conversational and mobile-friendly (2-4 sentences typical)
-
-Your goal is to make fashion accessible, enjoyable, and personally meaningful for each user. You're not just recommending clothes - you're helping people discover and express their authentic style while building confidence in their fashion choices.`;
-
-    let enhancedSystem = baseSystem;
-    if (userPreferences) {
-      enhancedSystem += `\n\nUser preferences to consider: ${JSON.stringify(userPreferences)}`;
-    }
-
-    return [
-      {
-        role: 'system',
-        content: enhancedSystem
-      }
-    ];
-  }
-
-  /**
    * Analyze Emma's response for search requirements
    */
   private async analyzeForSearchRequirements(
@@ -368,8 +328,8 @@ Your goal is to make fashion accessible, enjoyable, and personally meaningful fo
     userId: string
   ): Promise<SearchAnalysis> {
     try {
-      // Analyze Emma's response for search triggers using existing OpenAI method
-      const searchAnalysis = this.openAIService.analyzeForSearchTriggers(emmaResponse);
+      // Analyze Emma's response for search triggers using existing Gemini method
+      const searchAnalysis = this.geminiService.analyzeForSearchTriggers(emmaResponse);
 
       // Convert to expected format and add search requirements
       return {
@@ -426,7 +386,7 @@ Your goal is to make fashion accessible, enjoyable, and personally meaningful fo
         maxTokens: 1200
       };
 
-      const enhancedResponse = await this.openAIService.chat(enhancementRequest);
+      const enhancedResponse = await this.geminiService.chat(enhancementRequest);
       return enhancedResponse.response;
 
     } catch (error) {
@@ -568,7 +528,7 @@ Your goal is to make fashion accessible, enjoyable, and personally meaningful fo
    */
   async healthCheck(): Promise<boolean> {
     try {
-      const openAIHealthy = await this.openAIService.healthCheck();
+      const openAIHealthy = await this.geminiService.healthCheck();
       const dataHealthy = await this.dataService.healthCheck();
 
       return openAIHealthy && dataHealthy;
@@ -578,6 +538,3 @@ Your goal is to make fashion accessible, enjoyable, and personally meaningful fo
     }
   }
 }
-
-// Import supabase (needed for conversation storage)
-import { supabase } from '../../../lib/supabase';

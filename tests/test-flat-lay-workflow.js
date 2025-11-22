@@ -96,14 +96,9 @@ async function testFlatLayConversion(fashionItemId) {
   console.log('   📡 Testing flat lay conversion Edge Function...');
 
   try {
-    // Get the original image URL from the fashion item
-    const { data: fashionItem } = await supabase
-      .from('fashion_items')
-      .select('images')
-      .eq('id', fashionItemId)
-      .single();
-
-    const originalImageUrl = fashionItem?.images?.[0] || TEST_IMAGE_URL;
+    // Force use of TEST_IMAGE_URL for reliable testing with publicly accessible image
+    console.log('   📸 Using test image URL:', TEST_IMAGE_URL);
+    const originalImageUrl = TEST_IMAGE_URL;
 
     const response = await fetch(`${process.env.EXPO_PUBLIC_SUPABASE_URL}/functions/v1/item-flat-lay-conversion`, {
       method: 'POST',

@@ -15,6 +15,35 @@ const NETWORK_CHECK_INTERVAL = 5000; // 5 seconds
 const requestCache = new Map();
 const REQUEST_CACHE_DURATION = 1000; // 1 second
 
+// React Native sometimes passes a Headers instance from another realm; convert it safely
+const headersToObject = (headers?: HeadersInit | Record<string, string>): Record<string, string> => {
+  if (!headers) {
+    return {};
+  }
+
+  try {
+    // new Headers(...) works for objects, arrays, and Headers instances
+    const normalized = new Headers(headers as HeadersInit);
+    const result: Record<string, string> = {};
+    normalized.forEach((value, key) => {
+      result[key] = value;
+    });
+    return result;
+  } catch {
+    // Fallback for environments without Headers (should be rare)
+    if (Array.isArray(headers)) {
+      return headers.reduce((acc, [key, value]) => {
+        if (key && typeof value !== 'undefined') {
+          acc[key] = value;
+        }
+        return acc;
+      }, {} as Record<string, string>);
+    }
+
+    return { ...(headers as Record<string, string>) };
+  }
+};
+
 // Monitor network state
 NetInfo.addEventListener(state => {
   isNetworkConnected = state.isConnected ?? false;
@@ -65,9 +94,17 @@ export const supabase = createClient<Database>(supabaseUrl, supabaseAnonKey, {
       }),
     },
     fetch: async (url, options = {}) => {
-      // TEMPORARY FIX: For storage, database, and edge function requests, use native fetch to avoid header issues
-      if (url.includes('/storage/v1/') || url.includes('/rest/v1/') || url.includes('/functions/v1/')) {
-        console.log('🚀 Using native fetch to bypass header issues');
+      // TEMPORARY FIX: For storage and database requests only, use native fetch to avoid header issues
+      // Edge Functions MUST go through normal flow to preserve Authorization headers
+      if (url.includes('/storage/v1/') || url.includes('/rest/v1/')) {
+        console.log('🚀 Using native fetch for storage/database to bypass header issues');
+        const headers = (options as any).headers || {};
+        console.log('🔍 [DEBUG] Native fetch headers:', {
+          hasAuth: !!headers['Authorization'],
+          hasApiKey: !!headers['apikey'],
+          authPreview: headers['Authorization'] ? headers['Authorization'].substring(0, 20) + '...' : 'MISSING',
+          requestType: url.includes('/storage/v1/') ? 'Storage' : 'Database'
+        });
         return fetch(url, options);
       }
       // Enhanced network check for iOS simulator
@@ -120,16 +157,12 @@ export const supabase = createClient<Database>(supabaseUrl, supabaseAnonKey, {
           const isEdgeFunctionRequest = url.includes('/functions/v1/');
           
           // Build headers with proper precedence - CRITICAL FIX for storage/database operations
-          let finalHeaders: Record<string, string> = {
-            // Always include the API key first
-            'apikey': supabaseAnonKey,
-          };
+          const originalHeaders = headersToObject((options as any).headers);
 
-          // CRITICAL FIX: Always start with original headers and only add what's needed
-          finalHeaders = {
-            // Start with ALL original headers from Supabase.js
-            ...options.headers,
-            // Only override essential headers
+          // CRITICAL FIX: Always start with original headers (which might be a Headers instance) and only add what's needed
+          let finalHeaders: Record<string, string> = {
+            ...originalHeaders,
+            // Ensure the anon key is always present (without losing Authorization, etc.)
             'apikey': supabaseAnonKey,
           };
 

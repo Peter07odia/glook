@@ -2,6 +2,7 @@
   "name": "installed-nodes",
   "private": true,
   "dependencies": {
-    "n8n-nodes-mcp": "0.1.28"
+    "n8n-nodes-mcp": "0.1.29",
+    "n8n-nodes-evolution-api": "1.0.4"
   }
 }

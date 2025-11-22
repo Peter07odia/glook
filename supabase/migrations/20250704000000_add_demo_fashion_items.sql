@@ -17,7 +17,10 @@ VALUES
     (gen_random_uuid(), 'Classic Basics', 'Essential Wardrobe Items', true)
 ON CONFLICT (name) DO NOTHING;
 
--- Get the category and brand IDs we just created
+/* NOTE:
+   The CTE below was previously used by the now-commented INSERT statements.
+   It is retained for reference but commented out to avoid syntax errors.
+
 WITH category_ids AS (
     SELECT 
         id as category_id,
@@ -32,6 +35,7 @@ brand_ids AS (
     FROM public.brands 
     WHERE name IN ('Demo Collection', 'Ed Hardy Style', 'Classic Basics')
 )
+*/
 
 -- COMMENTED OUT: Fashion items INSERT to prevent conflicts with TypeScript demo items
 -- Demo fashion items are now managed in src/data/demoWardrobeItems.ts instead of database

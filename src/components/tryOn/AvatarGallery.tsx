@@ -67,20 +67,38 @@ export function AvatarGallery({
   const loadAvatars = useCallback(async () => {
     try {
       setIsLoading(true);
-      
+
+      // DEBUG: Check if new code is loaded
+      console.log('🔍 AvatarGallery: Loading avatars for user', userId);
+
       // Load default models and user avatars in parallel
       const [defaultModelsData, userAvatars] = await Promise.all([
         defaultModelService.getDefaultModelsForUser(userId),
         enhancedVirtualTryOnService.getUserAvatars()
       ]);
-      
-      // Filter out custom avatars (exclude default models that might be in user avatars)
-      const customAvatars = userAvatars.filter(avatar => 
-        avatar.avatar_type !== 'generic' || !avatar.metadata?.isDefaultModel
+
+      // DEBUG: Log what we got
+      console.log('📊 Default models loaded:', defaultModelsData.length);
+      console.log('📊 User avatars loaded:', userAvatars.length);
+
+      // Check if any default models leaked into userAvatars
+      const defaultsInUserAvatars = userAvatars.filter((avatar: any) =>
+        avatar.is_default_model === true ||
+        avatar.avatar_type === 'generic'
       );
-      
+
+      if (defaultsInUserAvatars.length > 0) {
+        console.error('❌ PROBLEM: Default models found in user avatars!');
+        console.error('   Count:', defaultsInUserAvatars.length);
+        console.error('   This means the code changes did not take effect');
+        console.error('   → Restart app with: npm start -- --reset-cache');
+      } else {
+        console.log('✅ Avatar separation working correctly');
+      }
+
+      // No filtering needed - getUserAvatars() already excludes default models at database level
       setDefaultModels(defaultModelsData as Avatar[]);
-      setAvatars(customAvatars);
+      setAvatars(userAvatars);
       
       // Set default selected avatar if none selected
       if (!selectedAvatar) {

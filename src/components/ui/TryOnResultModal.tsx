@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   View,
   Modal,
@@ -10,60 +10,228 @@ import {
   Share,
   Platform,
   StatusBar,
+  FlatList,
+  ActivityIndicator,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   X,
-  Download,
   Share2,
-  Heart,
   Play,
-  RefreshCw,
   Save,
-  Video,
-  Image as ImageIcon
+  Image as ImageIcon,
+  MessageCircle,
+  Trash2
 } from 'lucide-react-native';
 import { Video as AVVideo } from 'expo-av';
 import * as MediaLibrary from 'expo-media-library';
-import * as FileSystem from 'expo-file-system';
-import { LoadingOverlay } from './FashionLoader';
+import * as FileSystem from 'expo-file-system/legacy'; // Using legacy API for downloadAsync
 import { colors } from '../../constants/colors';
-import { TryOnResult, virtualTryOnService } from '../../services/virtualTryOnService';
+import { TryOnResult, TryOnVariation, virtualTryOnService } from '../../services/virtualTryOnService';
 import ModalSwipeBackHandler from '../shared/ModalSwipeBackHandler';
-import { Heading, AppText } from './Typography';
+import { AppText } from './Typography';
 import LottieLoader from '../common/LottieLoader';
 
 const { width, height } = Dimensions.get('window');
+
+type GalleryItem = {
+  key: string;
+  imageUrl: string;
+  variationType: 'base' | 'pose' | 'scene' | 'color';
+  variationValue: string | null;
+  metadata?: Record<string, any> | null;
+  createdAt: string;
+  isVideoSource?: boolean;
+};
 
 interface TryOnResultModalProps {
   visible: boolean;
   onClose: (action?: 'dismiss' | 'save' | 'shop') => void;
   tryOnResult: TryOnResult | null;
+  isLoading?: boolean;
   onSave?: () => void;
   onShopLook?: () => void;
   onVideoGenerated?: () => void; // Callback to refresh data when video is generated
+  onReturnToCanvas?: (result: TryOnResult) => void;
+  onDelete?: (result: TryOnResult) => void; // NEW: Delete try-on result
+  onNavigateToChat?: (result: TryOnResult) => void; // NEW: Navigate to chat with item context
 }
 
-export default function TryOnResultModal({ 
-  visible, 
-  onClose, 
+export default function TryOnResultModal({
+  visible,
+  onClose,
   tryOnResult,
+  isLoading = false,
   onSave,
   onShopLook,
-  onVideoGenerated
+  onVideoGenerated,
+  onReturnToCanvas,
+  onDelete,
+  onNavigateToChat
 }: TryOnResultModalProps) {
   const [isDownloading, setIsDownloading] = useState(false);
   const [showVideo, setShowVideo] = useState(false);
   const [isGeneratingVideo, setIsGeneratingVideo] = useState(false);
   const [videoGenerationProgress, setVideoGenerationProgress] = useState('');
   const [progressPercentage, setProgressPercentage] = useState(0);
+  const flatListRef = useRef<FlatList<GalleryItem>>(null);
+  const [activeIndex, setActiveIndex] = useState(0);
+
+  const sortedVariations = useMemo(() => {
+    if (!tryOnResult?.variations?.length) {
+      return [] as TryOnVariation[];
+    }
+    return [...tryOnResult.variations].sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime());
+  }, [tryOnResult?.variations]);
+
+  const galleryItems = useMemo<GalleryItem[]>(() => {
+    if (!tryOnResult) {
+      return [];
+    }
+
+    const items: GalleryItem[] = [];
+    const variationsToUse = [...sortedVariations];
+    const hasBase = variationsToUse.some(variation => variation.variation_type === 'base');
+    const baseMetadata = (tryOnResult.processing_metadata ?? {}) as Record<string, any>;
+    const videoVariationId = baseMetadata?.video_variation_id ?? null;
+    const videoImageUrl = baseMetadata?.video_variation_image_url ?? null;
+    const hasVideo = Boolean(tryOnResult.result_video_url);
+
+    if (!hasBase && tryOnResult.result_image_url) {
+      variationsToUse.unshift({
+        id: `base-${tryOnResult.id}`,
+        user_id: tryOnResult.user_id,
+        tryon_result_id: tryOnResult.id,
+        variation_type: 'base',
+        variation_value: 'Original',
+        image_url: tryOnResult.result_image_url,
+        metadata: null,
+        created_at: tryOnResult.created_at,
+      });
+    }
+
+    if (!variationsToUse.length && tryOnResult.result_image_url) {
+      variationsToUse.push({
+        id: `base-${tryOnResult.id}`,
+        user_id: tryOnResult.user_id,
+        tryon_result_id: tryOnResult.id,
+        variation_type: 'base',
+        variation_value: 'Original',
+        image_url: tryOnResult.result_image_url,
+        metadata: null,
+        created_at: tryOnResult.created_at,
+      });
+    }
+
+    variationsToUse.forEach(variation => {
+      if (!variation.image_url) {
+        return;
+      }
+
+      const matchesVideoId = Boolean(videoVariationId) && variation.id === videoVariationId;
+      const matchesVideoImage = !videoVariationId && Boolean(videoImageUrl) && variation.image_url === videoImageUrl;
+      const isDefaultBase = !videoVariationId && !videoImageUrl && variation.variation_type === 'base';
+
+      items.push({
+        key: variation.id,
+        imageUrl: variation.image_url,
+        variationType: variation.variation_type,
+        variationValue: variation.variation_value ?? null,
+        metadata: variation.metadata ?? null,
+        createdAt: variation.created_at,
+        isVideoSource: hasVideo && (matchesVideoId || matchesVideoImage || isDefaultBase),
+      });
+    });
+
+    return items.sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
+  }, [sortedVariations, tryOnResult]);
+
+  const activeItem = galleryItems.length > 0
+    ? galleryItems[Math.min(activeIndex, galleryItems.length - 1)]
+    : undefined;
+
+  const activeItemIsVideoSource = Boolean(activeItem?.isVideoSource);
+  const activeImageUrl = activeItem?.imageUrl ?? tryOnResult?.result_image_url ?? null;
+  const activeColorHex = activeItem?.variationType === 'color'
+    ? (activeItem.metadata?.colorHex ?? activeItem.variationValue ?? undefined)
+    : undefined;
+  const activeVariationId = useMemo(() => {
+    if (!tryOnResult || !activeItem) {
+      return null;
+    }
+
+    const directMatch = tryOnResult.variations?.find(variation => variation.id === activeItem.key);
+    if (directMatch) {
+      return directMatch.id;
+    }
+
+    if (activeItem.variationType === 'base') {
+      return tryOnResult.variations?.find(variation => variation.variation_type === 'base')?.id ?? null;
+    }
+
+    return null;
+  }, [activeItem, tryOnResult?.variations]);
+
+  const videoMetadata = useMemo(() => {
+    const metadata = (tryOnResult?.processing_metadata ?? {}) as Record<string, any>;
+    return {
+      variationId: metadata?.video_variation_id ?? null,
+      variationType: metadata?.video_variation_type ?? null,
+    };
+  }, [tryOnResult?.processing_metadata]);
+
+  const videoVariationId = videoMetadata.variationId;
+  const canShowVideo = Boolean(tryOnResult?.result_video_url) && (!videoVariationId || activeVariationId === videoVariationId);
+  const shouldShowBringToLifeButton = !activeItemIsVideoSource;
+
+  const getVariationLabel = (item?: GalleryItem) => {
+    if (!item) return '';
+    switch (item.variationType) {
+      case 'pose':
+        return item.variationValue ? `Pose: ${item.variationValue}` : 'Pose variation';
+      case 'scene':
+        return item.variationValue ? `Scene: ${item.variationValue}` : 'Scene variation';
+      case 'color':
+        if (item.metadata?.colorName) {
+          return `Color: ${item.metadata.colorName}`;
+        }
+        if (item.variationValue) {
+          return `Color: ${item.variationValue}`;
+        }
+        return 'Color variation';
+      default:
+        return 'Original look';
+    }
+  };
+
+  useEffect(() => {
+    setActiveIndex(0);
+    flatListRef.current?.scrollToOffset({ offset: 0, animated: false });
+  }, [tryOnResult?.id, visible]);
+
+  useEffect(() => {
+    if (!visible) {
+      setShowVideo(false);
+    }
+  }, [visible]);
+
+  useEffect(() => {
+    if (visible) {
+      setShowVideo(false);
+    }
+  }, [tryOnResult?.id, visible]);
+
+  useEffect(() => {
+    if (!canShowVideo && showVideo) {
+      setShowVideo(false);
+    }
+  }, [canShowVideo, showVideo]);
 
   const requestMediaLibraryPermission = async () => {
     const { status } = await MediaLibrary.requestPermissionsAsync();
     if (status !== 'granted') {
       Alert.alert(
         'Permission Required',
-        'Please grant media library permissions to save images.',
+        'Please grant media library permissions to save images and videos.',
         [{ text: 'OK' }]
       );
       return false;
@@ -72,46 +240,65 @@ export default function TryOnResultModal({
   };
 
   const saveToDevice = async () => {
-    if (!tryOnResult?.result_image_url) return;
+    // Determine if we're saving video or image based on current view
+    const isVideoView = showVideo && canShowVideo;
+    const mediaUrl = isVideoView ? tryOnResult?.result_video_url : activeImageUrl;
+    const mediaType = isVideoView ? 'video' : 'image';
+    const fileExtension = isVideoView ? 'mp4' : 'jpg';
+
+    if (!mediaUrl) {
+      Alert.alert('Error', `No ${mediaType} available to save.`);
+      return;
+    }
 
     const hasPermission = await requestMediaLibraryPermission();
     if (!hasPermission) return;
 
     setIsDownloading(true);
     try {
-      const fileUri = FileSystem.documentDirectory + `tryon_result_${tryOnResult.id}.jpg`;
+      const filenameSuffix = isVideoView ? 'video' : activeItem?.variationType ?? 'image';
+      const fileUri = FileSystem.documentDirectory + `tryon_result_${tryOnResult.id}_${filenameSuffix}.${fileExtension}`;
+      console.log(`💾 Downloading ${mediaType}:`, { mediaUrl, fileUri });
+
       const downloadResult = await FileSystem.downloadAsync(
-        tryOnResult.result_image_url,
+        mediaUrl,
         fileUri
       );
 
       if (downloadResult.status === 200) {
         await MediaLibrary.saveToLibraryAsync(downloadResult.uri);
-        Alert.alert('Success', 'Image saved to your photo library!');
+        Alert.alert('Success', `${mediaType === 'video' ? 'Video' : 'Image'} saved to your photo library!`);
       } else {
         throw new Error('Download failed');
       }
     } catch (error) {
-      console.error('Error saving image:', error);
-      Alert.alert('Error', 'Failed to save image. Please try again.');
+      console.error(`Error saving ${mediaType}:`, error);
+      Alert.alert('Error', `Failed to save ${mediaType}. Please try again.`);
     } finally {
       setIsDownloading(false);
     }
   };
 
   const shareImage = async () => {
-    if (!tryOnResult?.result_image_url) return;
+    const isVideoView = showVideo && canShowVideo;
+    const mediaUrl = isVideoView ? tryOnResult?.result_video_url : activeImageUrl;
+    const mediaType = isVideoView ? 'video' : 'image';
+
+    if (!mediaUrl) {
+      Alert.alert('Error', `No ${mediaType} available to share.`);
+      return;
+    }
 
     try {
       const shareOptions = {
-        message: 'Check out my virtual try-on result from Colors of Life!',
-        url: tryOnResult.result_image_url,
+        message: `Check out my virtual try-on ${mediaType} from Colors of Life!`,
+        url: mediaUrl,
       };
 
       await Share.share(shareOptions);
     } catch (error) {
-      console.error('Error sharing:', error);
-      Alert.alert('Error', 'Failed to share. Please try again.');
+      console.error(`Error sharing ${mediaType}:`, error);
+      Alert.alert('Error', `Failed to share ${mediaType}. Please try again.`);
     }
   };
 
@@ -123,12 +310,29 @@ export default function TryOnResultModal({
   const handleBringToLife = async () => {
     if (!tryOnResult?.id) return;
 
+    if (!activeImageUrl) {
+      Alert.alert('Image Unavailable', 'Select a look to bring to life.');
+      return;
+    }
+
+    const variationLabel = getVariationLabel(activeItem);
+
+    if (activeItem && activeItem.variationType !== 'base') {
+      Alert.alert('Variation Selected', `Bringing "${variationLabel}" to life.`, [{ text: 'Nice!' }]);
+    }
+
     setIsGeneratingVideo(true);
     setVideoGenerationProgress('Starting video generation...');
     setProgressPercentage(10);
 
     try {
-      const result = await virtualTryOnService.generateVideoForResult(tryOnResult.id);
+      const result = await virtualTryOnService.generateVideoForResult(tryOnResult.id, {
+        variationId: activeVariationId ?? null,
+        variationType: activeItem?.variationType,
+        variationValue: activeItem?.variationValue ?? null,
+        variationLabel,
+        imageUrl: activeImageUrl,
+      });
 
       if (!result.success) {
         if (result.error === 'VIDEO_ALREADY_EXISTS') {
@@ -153,7 +357,9 @@ export default function TryOnResultModal({
           onVideoGenerated?.();
           Alert.alert(
             'Success!',
-            'Your try-on has been brought to life! You can now view the video.',
+            variationLabel
+              ? `Your "${variationLabel}" look has been brought to life!`
+              : 'Your try-on has been brought to life! You can now view the video.',
             [{ text: 'Great!', onPress: () => onClose('dismiss') }]
           );
         }, 1000);
@@ -172,6 +378,19 @@ export default function TryOnResultModal({
       setVideoGenerationProgress('');
       setProgressPercentage(0);
     }
+  };
+
+  const handleVideoPress = () => {
+    if (!tryOnResult?.id) {
+      return;
+    }
+
+    if (activeItemIsVideoSource && tryOnResult.result_video_url) {
+      setShowVideo(prev => !prev);
+      return;
+    }
+
+    handleBringToLife();
   };
 
   const handleMore = () => {
@@ -198,12 +417,36 @@ export default function TryOnResultModal({
   });
   
   if (!tryOnResult) {
-    console.log('❌ TryOnResultModal: No tryOnResult provided, not rendering');
-    return null;
+    return (
+      <Modal
+        visible={visible}
+        animationType="slide"
+        presentationStyle="fullScreen"
+      >
+        <StatusBar hidden />
+        <ModalSwipeBackHandler enabled={true} threshold={80} edgeActivationWidth={40} onClose={onClose}>
+          <View style={styles.loadingOnlyContainer}>
+            {isLoading ? (
+              <View style={styles.inlineLoader}>
+                <ActivityIndicator size="large" color={colors.primary} />
+                <AppText style={styles.loaderText}>Loading your look...</AppText>
+              </View>
+            ) : (
+              <View style={styles.inlineLoader}>
+                <AppText style={styles.loaderText}>Try-on result unavailable.</AppText>
+                <TouchableOpacity style={styles.loaderButton} onPress={() => onClose('dismiss')}>
+                  <AppText style={styles.loaderButtonText}>Close</AppText>
+                </TouchableOpacity>
+              </View>
+            )}
+          </View>
+        </ModalSwipeBackHandler>
+      </Modal>
+    );
   }
   
-  if (!tryOnResult.result_image_url) {
-    console.log('⚠️ TryOnResultModal: tryOnResult exists but no image URL, not rendering');
+  if (!tryOnResult.result_image_url && galleryItems.length === 0) {
+    console.log('⚠️ TryOnResultModal: tryOnResult exists but no images available, not rendering');
     return null;
   }
 
@@ -214,32 +457,105 @@ export default function TryOnResultModal({
       presentationStyle="fullScreen"
     >
       <StatusBar hidden />
-      <ModalSwipeBackHandler enabled={true} threshold={80} onClose={onClose}>
+      <ModalSwipeBackHandler enabled={true} threshold={80} edgeActivationWidth={40} onClose={onClose}>
         <View style={styles.container}>
-        {/* Full Screen Content - Image or Video */}
-        {showVideo && tryOnResult.result_video_url ? (
-          <View style={{ position: 'relative' }}>
-            <AVVideo
-              source={{ uri: tryOnResult.result_video_url }}
-              style={styles.fullScreenImage}
-              useNativeControls
-              resizeMode="contain"
-              shouldPlay
-              isLooping
-            />
-            {/* Video icon badge */}
-            <View style={styles.videoIconBadge}>
-              <Play size={16} color="#fff" fill="#fff" />
+        {/* Full Screen Content - Image Carousel */}
+        <View style={styles.mediaContainer}>
+          <FlatList
+            ref={flatListRef}
+          data={galleryItems}
+          keyExtractor={(item) => item.key}
+          renderItem={({ item }) => (
+            <View style={styles.fullScreenImageWrapper}>
+              <Image
+                source={{ uri: item.imageUrl }}
+                style={styles.fullScreenImage}
+                resizeMode="contain"
+                onLoad={() => console.log('✅ TryOnResultModal: Image loaded successfully:', item.imageUrl)}
+                onError={(error) => console.error('❌ TryOnResultModal: Image failed to load:', error, 'URL:', item.imageUrl)}
+              />
+              {tryOnResult?.result_video_url && item.isVideoSource && !showVideo && (
+                <TouchableOpacity
+                  style={styles.videoPlayOverlay}
+                  activeOpacity={0.85}
+                  onPress={handleVideoPress}
+                >
+                  <View style={styles.videoPlayButton}>
+                    <Play size={32} color="#fff" fill="#fff" />
+                  </View>
+                </TouchableOpacity>
+              )}
             </View>
-          </View>
-        ) : (
-          <Image
-            source={{ uri: tryOnResult.result_image_url }}
-            style={styles.fullScreenImage}
-            resizeMode="contain"
-            onLoad={() => console.log('✅ TryOnResultModal: Image loaded successfully:', tryOnResult.result_image_url)}
-            onError={(error) => console.error('❌ TryOnResultModal: Image failed to load:', error, 'URL:', tryOnResult.result_image_url)}
+          )}
+            horizontal
+            pagingEnabled
+            snapToInterval={width}
+            decelerationRate="fast"
+            showsHorizontalScrollIndicator={false}
+            bounces={false}
+            getItemLayout={(_data, index) => ({ length: width, offset: width * index, index })}
+            onMomentumScrollEnd={(event) => {
+              const nextIndex = Math.round(event.nativeEvent.contentOffset.x / width);
+              setActiveIndex(nextIndex);
+            }}
+            style={styles.galleryList}
+            ListEmptyComponent={() => (
+              <View style={styles.emptyGalleryContainer}>
+                <AppText style={styles.emptyGalleryText}>No try-on image available.</AppText>
+              </View>
+            )}
           />
+
+          {/* Video Overlay */}
+          {showVideo && canShowVideo && (
+            <View style={styles.videoOverlay}>
+              <AVVideo
+                source={{ uri: tryOnResult.result_video_url as string }}
+                style={styles.fullScreenImage}
+                useNativeControls
+                resizeMode="contain"
+                shouldPlay
+                isLooping
+              />
+              <View style={styles.videoIconBadge}>
+                <Play size={16} color="#fff" fill="#fff" />
+              </View>
+            </View>
+          )}
+        </View>
+
+        {activeItem && (
+          <View style={styles.galleryInfoBadge}>
+            {activeColorHex && (
+              <View style={[styles.colorSwatchIndicator, { backgroundColor: activeColorHex }]} />
+            )}
+            <AppText style={styles.galleryInfoText}>{getVariationLabel(activeItem)}</AppText>
+          </View>
+        )}
+
+        {galleryItems.length > 1 && (
+          <View style={styles.galleryDots}>
+            {galleryItems.map((item, index) => (
+              <TouchableOpacity
+                key={item.key}
+                style={[
+                  styles.galleryDot,
+                  index === activeIndex && styles.galleryDotActive,
+                ]}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                onPress={() => {
+                  setShowVideo(false);
+                  try {
+                    flatListRef.current?.scrollToIndex({ index, animated: true });
+                  } catch (error) {
+                    console.error('Failed to scroll gallery to index:', index, error);
+                    flatListRef.current?.scrollToOffset({ offset: width * index, animated: true });
+                  }
+                  setActiveIndex(index);
+                }}
+              />
+            ))}
+          </View>
         )}
 
         {/* Close Button */}
@@ -253,15 +569,15 @@ export default function TryOnResultModal({
             onPress={() => setShowVideo(false)} 
             style={[styles.closeButton, { left: 80 }]}
           >
-            <Play size={28} color="white" />
+            <ImageIcon size={28} color="white" />
           </TouchableOpacity>
         )}
 
         {/* Sidebar Action Icons */}
         <View style={styles.sidebarActions}>
           {/* Save Icon */}
-          <TouchableOpacity 
-            onPress={saveToDevice} 
+          <TouchableOpacity
+            onPress={saveToDevice}
             style={styles.sidebarButton}
             disabled={isDownloading}
           >
@@ -269,33 +585,51 @@ export default function TryOnResultModal({
           </TouchableOpacity>
 
           {/* Share Icon */}
-          <TouchableOpacity 
-            onPress={shareImage} 
+          <TouchableOpacity
+            onPress={shareImage}
             style={styles.sidebarButton}
           >
             <Share2 size={24} color="white" />
           </TouchableOpacity>
 
-          {/* Try Another Outfit Icon */}
+          {/* Delete Icon - NEW */}
           <TouchableOpacity
-            onPress={() => onClose('dismiss')}
-            style={styles.sidebarButton}
+            onPress={() => {
+              if (tryOnResult && onDelete) {
+                onDelete(tryOnResult);
+              }
+            }}
+            style={[styles.sidebarButton, styles.deleteButton]}
+            disabled={!onDelete}
           >
-            <RefreshCw size={24} color="white" />
+            <Trash2 size={24} color="#EF4444" />
           </TouchableOpacity>
 
-          {/* Video/Bring to Life Icon */}
-          <TouchableOpacity 
-            onPress={tryOnResult.result_video_url ? () => setShowVideo(!showVideo) : handleBringToLife} 
+          {/* Chat Icon - CHANGED from RefreshCw */}
+          <TouchableOpacity
+            onPress={() => {
+              if (tryOnResult && onNavigateToChat) {
+                onNavigateToChat(tryOnResult);
+                onClose('dismiss');
+              }
+            }}
             style={styles.sidebarButton}
-            disabled={isGeneratingVideo}
+            disabled={!onNavigateToChat}
           >
-            {tryOnResult.result_video_url ? (
-              showVideo ? <ImageIcon size={24} color="white" /> : <Video size={24} color="white" />
-            ) : (
-              <Play size={24} color="white" />
-            )}
+            <MessageCircle size={24} color="white" />
           </TouchableOpacity>
+
+          {/* Bring to Life Icon (rendered when current variation has not been turned into a video) */}
+          {shouldShowBringToLifeButton && (
+            <TouchableOpacity
+              onPress={handleVideoPress}
+              style={styles.sidebarButton}
+              disabled={isGeneratingVideo}
+            >
+              <Play size={24} color="white" />
+            </TouchableOpacity>
+          )}
+
         </View>
 
         {/* Video Generation Loading Overlay - Consistent with Try-On Animation */}
@@ -315,14 +649,69 @@ export default function TryOnResultModal({
 }
 
 const styles = StyleSheet.create({
+  loadingOnlyContainer: {
+    flex: 1,
+    backgroundColor: colors.background.main,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 24,
+  },
+  inlineLoader: {
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  loaderText: {
+    color: colors.text.primary,
+    fontSize: 16,
+    textAlign: 'center',
+    marginTop: 16,
+  },
+  loaderButton: {
+    marginTop: 12,
+    paddingHorizontal: 18,
+    paddingVertical: 10,
+    borderRadius: 20,
+    backgroundColor: colors.primary,
+  },
+  loaderButtonText: {
+    color: '#fff',
+    fontWeight: '600',
+  },
   container: {
     flex: 1,
     backgroundColor: colors.background.main,
   },
-  fullScreenImage: {
-    width: width,
-    height: height,
+  mediaContainer: {
+    position: 'relative',
+    width,
+    height,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  fullScreenImageWrapper: {
+    width,
+    height,
+    justifyContent: 'center',
+    alignItems: 'center',
     backgroundColor: colors.background.main,
+  },
+  fullScreenImage: {
+    width,
+    height,
+    backgroundColor: colors.background.main,
+  },
+  galleryList: {
+    flexGrow: 0,
+  },
+  emptyGalleryContainer: {
+    width,
+    height,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  emptyGalleryText: {
+    color: 'rgba(255,255,255,0.65)',
+    fontSize: 16,
   },
   closeButton: {
     position: 'absolute',
@@ -344,7 +733,6 @@ const styles = StyleSheet.create({
     top: '50%',
     transform: [{ translateY: -120 }],
     alignItems: 'center',
-    gap: 32,
     zIndex: 10,
   },
   sidebarButton: {
@@ -355,6 +743,20 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     width: 50,
     height: 50,
+    marginBottom: 24,
+  },
+  deleteButton: {
+    backgroundColor: 'rgba(239, 68, 68, 0.2)', // Red tint for destructive action
+  },
+  videoOverlay: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    width,
+    height,
+    justifyContent: 'center',
+    alignItems: 'center',
+    backgroundColor: colors.background.main,
   },
   videoIconBadge: {
     position: 'absolute',
@@ -368,6 +770,24 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     zIndex: 10,
   },
+  videoPlayOverlay: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    justifyContent: 'center',
+    alignItems: 'center',
+    backgroundColor: 'rgba(0, 0, 0, 0.25)',
+  },
+  videoPlayButton: {
+    width: 72,
+    height: 72,
+    borderRadius: 36,
+    backgroundColor: 'rgba(0, 0, 0, 0.75)',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
   loadingOverlay: {
     position: 'absolute',
     top: 0,
@@ -378,6 +798,62 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     zIndex: 1000,
+  },
+  galleryInfoBadge: {
+    position: 'absolute',
+    bottom: 80,
+    left: 20,
+    right: 20,
+    borderRadius: 24,
+    backgroundColor: 'rgba(0, 0, 0, 0.55)',
+    paddingVertical: 10,
+    paddingHorizontal: 18,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 20,
+  },
+  galleryInfoText: {
+    color: '#fff',
+    fontSize: 16,
+    fontWeight: '600',
+  },
+  colorSwatchIndicator: {
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.8)',
+    marginRight: 10,
+  },
+  galleryDots: {
+    position: 'absolute',
+    bottom: 40,
+    alignSelf: 'center',
+    flexDirection: 'row',
+    zIndex: 20,
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    backgroundColor: 'rgba(0, 0, 0, 0.45)',
+    borderRadius: 24,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.25,
+    shadowRadius: 6,
+    elevation: 6,
+  },
+  galleryDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: 'rgba(255,255,255,0.15)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.45)',
+    marginHorizontal: 4,
+  },
+  galleryDotActive: {
+    backgroundColor: colors.primary,
+    borderColor: colors.primary,
   },
 });
 

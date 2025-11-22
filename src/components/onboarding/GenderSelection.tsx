@@ -134,9 +134,9 @@ export default function GenderSelection({ onGenderSelect, onBack, onSkip }: Gend
         <View style={styles.progressContainer}>
           <View style={styles.progressWrapper}>
             <View style={styles.progressBar}>
-              <View style={[styles.progressFill, { width: '33%' }]} />
+              <View style={[styles.progressFill, { width: '20%' }]} />
             </View>
-            <Text style={styles.progressText}>Step 1 of 3</Text>
+            <Text style={styles.progressText}>Step 1 of 5</Text>
           </View>
         </View>
       </View>

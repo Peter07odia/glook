@@ -28,7 +28,10 @@ export type Database = {
           privacy_settings: Json
           onboarding_completed: boolean
           is_premium: boolean
-          subscription_tier: 'free' | 'premium' | 'pro'
+          subscription_tier: 'free' | 'starter' | 'creator_pro'
+          signup_at: string
+          intro_period_expires_at: string | null
+          current_plan_started_at: string | null
           created_at: string
           updated_at: string
         }
@@ -50,7 +53,10 @@ export type Database = {
           privacy_settings?: Json
           onboarding_completed?: boolean
           is_premium?: boolean
-          subscription_tier?: 'free' | 'premium' | 'pro'
+          subscription_tier?: 'free' | 'starter' | 'creator_pro'
+          signup_at?: string
+          intro_period_expires_at?: string | null
+          current_plan_started_at?: string | null
           created_at?: string
           updated_at?: string
         }
@@ -72,7 +78,10 @@ export type Database = {
           privacy_settings?: Json
           onboarding_completed?: boolean
           is_premium?: boolean
-          subscription_tier?: 'free' | 'premium' | 'pro'
+          subscription_tier?: 'free' | 'starter' | 'creator_pro'
+          signup_at?: string
+          intro_period_expires_at?: string | null
+          current_plan_started_at?: string | null
           created_at?: string
           updated_at?: string
         }
@@ -92,6 +101,7 @@ export type Database = {
           user_id: string
           avatar_url: string
           avatar_type: 'generic' | 'custom' | 'ai_generated'
+          is_default_model: boolean
           enhancement_metadata: Json | null
           quality_score: number | null
           is_primary: boolean
@@ -107,6 +117,7 @@ export type Database = {
           user_id: string
           avatar_url: string
           avatar_type?: 'generic' | 'custom' | 'ai_generated'
+          is_default_model?: boolean
           enhancement_metadata?: Json | null
           quality_score?: number | null
           is_primary?: boolean
@@ -122,6 +133,7 @@ export type Database = {
           user_id?: string
           avatar_url?: string
           avatar_type?: 'generic' | 'custom' | 'ai_generated'
+          is_default_model?: boolean
           enhancement_metadata?: Json | null
           quality_score?: number | null
           is_primary?: boolean
@@ -213,6 +225,94 @@ export type Database = {
             columns: ["avatar_id"]
             isOneToOne: false
             referencedRelation: "user_avatars"
+            referencedColumns: ["id"]
+          }
+        ]
+      }
+      usage_balances: {
+        Row: {
+          id: string
+          user_id: string
+          tier: 'free' | 'starter' | 'creator_pro'
+          period_start: string
+          period_end: string
+          tryon_credits_total: number
+          tryon_credits_used: number
+          video_credits_total: number
+          video_credits_used: number
+          hourly_tryon_counters: Json
+          metadata: Json
+          created_at: string
+          updated_at: string
+        }
+        Insert: {
+          id?: string
+          user_id: string
+          tier: 'free' | 'starter' | 'creator_pro'
+          period_start?: string
+          period_end?: string
+          tryon_credits_total?: number
+          tryon_credits_used?: number
+          video_credits_total?: number
+          video_credits_used?: number
+          hourly_tryon_counters?: Json
+          metadata?: Json
+          created_at?: string
+          updated_at?: string
+        }
+        Update: {
+          id?: string
+          user_id?: string
+          tier?: 'free' | 'starter' | 'creator_pro'
+          period_start?: string
+          period_end?: string
+          tryon_credits_total?: number
+          tryon_credits_used?: number
+          video_credits_total?: number
+          video_credits_used?: number
+          hourly_tryon_counters?: Json
+          metadata?: Json
+          created_at?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "usage_balances_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          }
+        ]
+      }
+      promotion_usage: {
+        Row: {
+          id: string
+          user_id: string
+          promotion_code: string
+          credits_awarded: Json
+          applied_at: string
+        }
+        Insert: {
+          id?: string
+          user_id: string
+          promotion_code: string
+          credits_awarded?: Json
+          applied_at?: string
+        }
+        Update: {
+          id?: string
+          user_id?: string
+          promotion_code?: string
+          credits_awarded?: Json
+          applied_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "promotion_usage_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
             referencedColumns: ["id"]
           }
         ]
@@ -723,3 +823,11 @@ export type UserFavoriteUpdate = Database['public']['Tables']['user_favorites'][
 export type AIChatSession = Database['public']['Tables']['ai_chat_sessions']['Row']
 export type AIChatSessionInsert = Database['public']['Tables']['ai_chat_sessions']['Insert']
 export type AIChatSessionUpdate = Database['public']['Tables']['ai_chat_sessions']['Update'] 
+
+export type UsageBalance = Database['public']['Tables']['usage_balances']['Row']
+export type UsageBalanceInsert = Database['public']['Tables']['usage_balances']['Insert']
+export type UsageBalanceUpdate = Database['public']['Tables']['usage_balances']['Update']
+
+export type PromotionUsage = Database['public']['Tables']['promotion_usage']['Row']
+export type PromotionUsageInsert = Database['public']['Tables']['promotion_usage']['Insert']
+export type PromotionUsageUpdate = Database['public']['Tables']['promotion_usage']['Update']

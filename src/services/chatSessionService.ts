@@ -1,4 +1,5 @@
 import { supabase } from '../lib/supabase';
+import { ChatIntent, OutfitPlan } from '../types/chat';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 // Types for chat messages and sessions
@@ -17,6 +18,14 @@ export interface ChatSessionMessage {
     searchTerms?: string[];
     recommendations?: any[];
     stylingTips?: string[];
+    fashionSuggestions?: any[];
+    suggestionsContext?: any;
+    hasFashionSuggestions?: boolean;
+    intentSnapshot?: ChatIntent;
+    outfitPlanSnapshot?: OutfitPlan;
+    clientTimestamp?: string;
+    source?: 'user' | 'assistant';
+    contextTag?: string;
   };
 }
 
@@ -49,6 +58,7 @@ export interface UpdateSessionData {
   recommendedOutfits?: any[];
   satisfactionRating?: number;
   userContext?: any;
+  existingMessagesSnapshot?: ChatSessionMessage[];
 }
 
 class ChatSessionService {
@@ -104,8 +114,7 @@ class ChatSessionService {
       console.log('✅ Created chat session:', session.id);
       
       // Store as current session
-      this.currentSessionId = session.id;
-      await AsyncStorage.setItem(this.STORAGE_KEY, session.id);
+      await this.setCurrentSession(session.id);
 
       return { success: true, sessionId: session.id };
 
@@ -125,18 +134,6 @@ class ChatSessionService {
     try {
       console.log('📝 Updating chat session:', data.sessionId);
 
-      // First, get the current session to append to existing messages
-      const { data: currentSession, error: fetchError } = await supabase
-        .from('ai_chat_sessions')
-        .select('*')
-        .eq('id', data.sessionId)
-        .single();
-
-      if (fetchError) {
-        console.error('❌ Failed to fetch current session:', fetchError);
-        return { success: false, error: fetchError.message };
-      }
-
       // Prepare update data
       const updateData: any = {
         updated_at: new Date().toISOString()
@@ -144,7 +141,23 @@ class ChatSessionService {
 
       // Append new message if provided
       if (data.newMessage) {
-        const existingMessages = currentSession.messages || [];
+        let existingMessages = data.existingMessagesSnapshot;
+
+        if (!existingMessages) {
+          const { data: currentSession, error: fetchError } = await supabase
+            .from('ai_chat_sessions')
+            .select('messages')
+            .eq('id', data.sessionId)
+            .single();
+
+          if (fetchError) {
+            console.error('❌ Failed to fetch current session messages:', fetchError);
+            return { success: false, error: fetchError.message };
+          }
+
+          existingMessages = currentSession?.messages || [];
+        }
+
         updateData.messages = [...existingMessages, data.newMessage];
         console.log('📨 Adding new message, total messages:', updateData.messages.length);
       }
@@ -196,13 +209,29 @@ class ChatSessionService {
   }
 
   /**
+   * Persist the active session identifier
+   */
+  async setCurrentSession(sessionId: string | null): Promise<void> {
+    this.currentSessionId = sessionId;
+
+    try {
+      if (sessionId) {
+        await AsyncStorage.setItem(this.STORAGE_KEY, sessionId);
+      } else {
+        await AsyncStorage.removeItem(this.STORAGE_KEY);
+      }
+    } catch (error) {
+      console.error('❌ Failed to persist current session:', error);
+    }
+  }
+
+  /**
    * Start a new session (create and set as current)
    */
   async startNewSession(data: CreateSessionData): Promise<{ success: boolean; sessionId?: string; error?: string }> {
     const result = await this.createSession(data);
     if (result.success && result.sessionId) {
-      this.currentSessionId = result.sessionId;
-      await AsyncStorage.setItem(this.STORAGE_KEY, result.sessionId);
+      await this.setCurrentSession(result.sessionId);
     }
     return result;
   }
@@ -210,7 +239,10 @@ class ChatSessionService {
   /**
    * Add a message to the current session
    */
-  async addMessageToCurrentSession(message: ChatSessionMessage): Promise<{ success: boolean; error?: string }> {
+  async addMessageToCurrentSession(
+    message: ChatSessionMessage,
+    messagesSnapshot?: ChatSessionMessage[]
+  ): Promise<{ success: boolean; error?: string }> {
     if (!this.currentSessionId) {
       // Create a new session if none exists
       const createResult = await this.startNewSession({
@@ -223,7 +255,8 @@ class ChatSessionService {
 
     return await this.updateSession({
       sessionId: this.currentSessionId,
-      newMessage: message
+      newMessage: message,
+      existingMessagesSnapshot: messagesSnapshot
     });
   }
 
@@ -352,8 +385,7 @@ class ChatSessionService {
    */
   async clearCurrentSession(): Promise<void> {
     try {
-      this.currentSessionId = null;
-      await AsyncStorage.removeItem(this.STORAGE_KEY);
+      await this.setCurrentSession(null);
       console.log('🗑️ Cleared current session');
     } catch (error) {
       console.error('❌ Failed to clear current session:', error);

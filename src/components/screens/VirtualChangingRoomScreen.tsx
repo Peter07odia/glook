@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, useMemo } from 'react';
+import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
 import {
   View,
   Text,
@@ -13,7 +13,9 @@ import {
   Modal,
   ActivityIndicator,
   ImageStyle,
+  ImageSourcePropType,
   Platform,
+  RefreshControl,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BlurView } from 'expo-blur';
@@ -41,8 +43,10 @@ import {
   ZoomIn,
   ZoomOut,
   Upload,
+  Trash2,
 } from 'lucide-react-native';
 import * as ImagePicker from 'expo-image-picker';
+import * as FileSystem from 'expo-file-system';
 import { Camera as ExpoCamera, useCameraPermissions } from 'expo-camera';
 import * as MediaLibrary from 'expo-media-library';
 import { Video } from 'expo-av';
@@ -61,26 +65,17 @@ import { colors } from '../../constants/colors';
 import { useTryOnContext } from '../../contexts/TryOnContext';
 import { supabaseEdgeFunctionService } from '../../lib/services/supabaseEdgeFunctionService';
 import { supabase } from '../../lib/supabase';
-import { virtualTryOnService } from '../../services/virtualTryOnService';
+import { TryOnResult, TryOnVariation, virtualTryOnService } from '../../services/virtualTryOnService';
 import { BackgroundTryOnService } from '../../services/backgroundTryOnService';
 import { PhotoUploadScreen } from '../tryOn/PhotoUploadScreen';
 import LottieLoader from '../common/LottieLoader';
-import TryOnResultModal from '../ui/TryOnResultModal';
+// NEW: Gemini variation components
+import PoseSelector from '../tryOn/PoseSelector';
+import SceneSelector from '../tryOn/SceneSelector';
+import ColorPicker, { COLOR_SWATCHES, type LayerInfo } from '../tryOn/ColorPicker';
 // Removed DEFAULT_MODELS import to fix errors
 
 const { width, height } = Dimensions.get('window');
-
-// Sample avatar data - will be replaced with n8n workflow
-const sampleAvatar = {
-  id: 'user-avatar-1',
-  name: 'Your Avatar',
-  image: 'https://jiwiclemrwjojoewmcnc.supabase.co/storage/v1/object/public/fashion-items/demo/avatar-sample.png',
-  customizations: {
-    background: 'studio',
-    pose: 'standing',
-    zoom: 1,
-  },
-};
 
 // Use fashionItemService to load real database items
 // Note: wardrobeItems state moved inside component
@@ -89,7 +84,7 @@ const sampleAvatar = {
 const initialOutfitState = {
   tops: null,
   bottoms: null,
-  dresses: null,
+  dress: null,
   outerwear: null,
   shoes: null,
   accessories: []
@@ -111,49 +106,63 @@ const poseOptions = [
   { id: 'elegant', name: 'Elegant', icon: '💃' }
 ];
 
-// Model options with all 6 default models from defaultModels.ts
+// Model options with all 8 default models from defaultModels.ts
 const modelOptions = [
   {
-    id: 'default-petite',
-    name: 'Petite Model',
+    id: 'default-briana',
+    name: 'Briana',
     type: 'default' as const,
-    description: 'Perfect for petite body types and smaller clothing sizes',
-    image: require('../../../assets/default models/petite.png')
+    description: 'Tailored for petite frames and smaller sizes',
+    image: require('../../../assets/new default models/Briana.png')
   },
   {
-    id: 'default-average', 
-    name: 'Average Model',
+    id: 'default-gabriella', 
+    name: 'Gabriella',
     type: 'default' as const,
-    description: 'Ideal for standard body types and regular sizing',
-    image: require('../../../assets/default models/average.png')
+    description: 'Balanced proportions for everyday styling',
+    image: require('../../../assets/new default models/Gabriella.png')
   },
   {
-    id: 'default-athletic',
-    name: 'Athletic Model',
+    id: 'default-ocean',
+    name: 'Ocean',
     type: 'default' as const,
-    description: 'Great for athletic builds and activewear',
-    image: require('../../../assets/default models/athletic.png')
+    description: 'Ideal for athletic silhouettes and activewear',
+    image: require('../../../assets/new default models/Ocean.png')
   },
   {
-    id: 'default-curvy',
-    name: 'Curvy Model',
+    id: 'default-sabrina',
+    name: 'Sabrina',
     type: 'default' as const,
-    description: 'Perfect for curvy body types and plus-size fashion',
-    image: require('../../../assets/default models/curvy.png')
+    description: 'Designed for curvy shapes and plus sizing',
+    image: require('../../../assets/new default models/Sabrina.png')
   },
   {
-    id: 'default-medium-large',
-    name: 'Medium-Large Model', 
+    id: 'default-carl',
+    name: 'Carl', 
     type: 'default' as const,
-    description: 'Ideal for medium to large body types',
-    image: require('../../../assets/default models/medium-large.png')
+    description: 'Slim menswear fits and tailored looks',
+    image: require('../../../assets/new default models/Carl.png')
   },
   {
-    id: 'default-xl',
-    name: 'XL Model',
+    id: 'default-george',
+    name: 'George',
     type: 'default' as const,
-    description: 'Perfect for extra-large sizes and extended fit clothing',
-    image: require('../../../assets/default models/xl.png')
+    description: 'Classic menswear proportions for everyday outfits',
+    image: require('../../../assets/new default models/George.png')
+  },
+  {
+    id: 'default-jamie',
+    name: 'Jamie',
+    type: 'default' as const,
+    description: 'Athletic menswear and performance wear styling',
+    image: require('../../../assets/new default models/Jamie.png')
+  },
+  {
+    id: 'default-mathew',
+    name: 'Mathew',
+    type: 'default' as const,
+    description: 'Extended sizing with broad shoulder fit',
+    image: require('../../../assets/new default models/Mathew.png')
   }
 ];
 
@@ -186,27 +195,81 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
   // State management
   const [wardrobeItems, setWardrobeItems] = useState([]);
   const [isLeftSidebarCollapsed, setIsLeftSidebarCollapsed] = useState(true);
+  const [refreshingWardrobe, setRefreshingWardrobe] = useState(false);
   const [isRightSidebarCollapsed, setIsRightSidebarCollapsed] = useState(true); // Closed by default to show try-on screen
   const [selectedCategory, setSelectedCategory] = useState('all');
   const [showSearchModal, setShowSearchModal] = useState(false);
-  const [currentOutfit, setCurrentOutfit] = useState(initialOutfitState);
+  const [currentOutfit, setCurrentOutfit] = useState(initialOutfitState); // DEPRECATED: Use committedOutfit + pendingItem
+
+  // NEW: Sequential try-on state model (Staging vs Committed)
+  const [committedOutfit, setCommittedOutfit] = useState(initialOutfitState); // Items already tried on (on canvas)
+  const [pendingItem, setPendingItem] = useState<{
+    category: string;
+    item: any;
+    needsTryOn: boolean; // false if re-adding committed item for color change only
+  } | null>(null); // Single item in floating wardrobe (staging area)
+  const [showTryOnButton, setShowTryOnButton] = useState(false); // Explicit Try-On button visibility control
+  const [selectedColorForExpansion, setSelectedColorForExpansion] = useState<string | null>(null); // Color picker cascade state
+
   const [avatarSettings, setAvatarSettings] = useState({
-    selectedId: 'default-average', // ID of selected model or avatar - default to average model
+    selectedId: 'default-george', // ID of selected model or avatar - default to balanced menswear model
     selectedType: 'default' // 'default' for model options, 'user' for user avatars
   });
-  const [defaultModelId, setDefaultModelId] = useState('default-average'); // Store user's preferred default model
+  const [defaultModelId, setDefaultModelId] = useState('default-george'); // Store user's preferred default model
+  const [userAvatars, setUserAvatars] = useState<any[]>([]); // Store user's created avatars - moved up to fix undefined error
 
-  // Operation cancellation refs to prevent race conditions
+  // Operation timeout refs to prevent race conditions
   const initialTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const pollTimeoutRef = useRef<NodeJS.Timeout | null>(null);
-  const isOperationCancelledRef = useRef(false);
-  const processedResultsRef = useRef<Set<string>>(new Set());
   const [defaultAvatarType, setDefaultAvatarType] = useState<'default' | 'user'>('default'); // Track whether default is a model or user avatar
   const [hoveredItem, setHoveredItem] = useState<string | null>(null);
   const [showAvatarPrompt, setShowAvatarPrompt] = useState(false);
   const [showPhotoUpload, setShowPhotoUpload] = useState(false);
   const [showOutfitFloatingCard, setShowOutfitFloatingCard] = useState(false);
   const [avatarCreationStep, setAvatarCreationStep] = useState<'prompt' | 'capture' | 'processing' | 'complete'>('prompt');
+  const [canvasTryOnResult, setCanvasTryOnResult] = useState<TryOnResult | null>(null);
+
+  // NEW: Gemini variation controls
+  const [currentPose, setCurrentPose] = useState("Standing, hands on hips");
+  const [currentScene, setCurrentScene] = useState("Neutral Studio");
+  const [currentColor, setCurrentColor] = useState("#FFFFFF");
+  const [isGeneratingVariation, setIsGeneratingVariation] = useState(false);
+  const [variationStatus, setVariationStatus] = useState<string | null>(null);
+
+  // View All Avatars Modal State
+  const [showAllAvatarsModal, setShowAllAvatarsModal] = useState(false);
+  const [allUserAvatars, setAllUserAvatars] = useState<any[]>([]);
+  const [isLoadingAllAvatars, setIsLoadingAllAvatars] = useState(false);
+
+  // When selectedType is 'default', check both database (allUserAvatars) and hardcoded (modelOptions)
+  const selectedDefaultFromDB =
+    avatarSettings.selectedType === 'default'
+      ? allUserAvatars.find(avatar => avatar.id === avatarSettings.selectedId)
+      : undefined;
+  const selectedModelOption =
+    avatarSettings.selectedType === 'default'
+      ? modelOptions.find(model => model.id === avatarSettings.selectedId)
+      : undefined;
+  const selectedUserAvatar =
+    avatarSettings.selectedType === 'user'
+      ? userAvatars.find(avatar => avatar.id === avatarSettings.selectedId)
+      : undefined;
+  const selectedUserAvatarUri = selectedUserAvatar?.avatar_url || selectedUserAvatar?.original_image_url || null;
+
+  // For default avatars: first check DB, then fall back to hardcoded models
+  const selectedDefaultAvatarUri = selectedDefaultFromDB?.avatar_url || selectedDefaultFromDB?.original_image_url || null;
+  const avatarSource =
+    avatarSettings.selectedType === 'default'
+      ? (selectedDefaultAvatarUri
+          ? { uri: selectedDefaultAvatarUri }  // Database default model
+          : selectedModelOption?.image)        // Hardcoded default model
+      : selectedUserAvatarUri
+        ? { uri: selectedUserAvatarUri }
+        : undefined;
+  const displayedAvatarSource: ImageSourcePropType | undefined =
+    canvasTryOnResult?.result_image_url
+      ? { uri: canvasTryOnResult.result_image_url }
+      : avatarSource;
 
   // Helper function to infer category from item name (try-on focused)
   const inferCategoryFromName = (itemName: string): string => {
@@ -222,7 +285,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
       return 'bottoms';
     }
     if (name.includes('dress') || name.includes('gown')) {
-      return 'dresses';
+      return 'dress';
     }
     if (name.includes('jacket') || name.includes('coat') || name.includes('blazer') || 
         name.includes('cardigan') || name.includes('vest') || name.includes('hoodie')) {
@@ -245,6 +308,36 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
     return 'tops';
   };
 
+  // NEW: Helper functions for sequential try-on system
+  const getCategoryDisplayName = (category: string): string => {
+    const names: Record<string, string> = {
+      tops: 'Top',
+      bottoms: 'Bottom',
+      dress: 'Dress',
+      outerwear: 'Outerwear',
+      shoes: 'Shoes',
+      accessories: 'Accessories'
+    };
+    return names[category] || category;
+  };
+
+  const getCategoryIcon = (category: string): string => {
+    const icons: Record<string, string> = {
+      tops: '👕',
+      bottoms: '👖',
+      dress: '👗',
+      outerwear: '🧥',
+      shoes: '👟',
+      accessories: '👜'
+    };
+    return icons[category] || '📦';
+  };
+
+  const getColorName = (hex: string): string => {
+    const colorInfo = COLOR_SWATCHES.find(c => c.hex === hex);
+    return colorInfo?.name || hex;
+  };
+
   // Load wardrobe items for try-on from Supabase
   const loadWardrobeItems = async () => {
     try {
@@ -262,22 +355,57 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
         image_url: item.image_url,
         price: item.price
       })));
-      
+
       // Convert to format expected by the UI
-      const formattedItems = items.map(item => ({
-        id: item.id,
-        title: item.name,
-        name: item.name,
-        image: item.image_url,
-        price: item.price ? `$${item.price.toFixed(2)}` : '$0.00', // Ensure price format
-        brand: item.brand || 'Unknown Brand',
-        category: inferCategoryFromName(item.name) // Add category for try-on compatibility
-      }));
-      
+      const formattedItems = items.map(item => {
+        const preferredImage = item.flat_lay_url || item.image_url;
+        const categoryFromDb = mapCategoryTypeToTryOnCategory(item.category_type);
+        const resolvedCategory = categoryFromDb || inferCategoryFromName(item.name);
+
+        if (item.category_type) {
+          console.log('📂 Resolved wardrobe category', {
+            itemId: item.id,
+            itemName: item.name,
+            databaseCategory: item.category_type,
+            resolvedCategory,
+            categorySource: categoryFromDb ? 'database' : 'fallback'
+          });
+        }
+
+        return {
+          id: item.id,
+          title: item.name,
+          name: item.name,
+          image: preferredImage,
+          imageUrl: preferredImage,
+          originalImage: item.image_url,
+          flatLayUrl: item.flat_lay_url,
+          flatLayStatus: item.flat_lay_processing_status,
+          price: item.price ? `$${item.price.toFixed(2)}` : '$0.00', // Ensure price format
+          brand: item.brand || 'Unknown Brand',
+          category: resolvedCategory,
+          categoryType: resolvedCategory,
+          wardrobeCategoryType: item.category_type
+        };
+      });
+
       setWardrobeItems(formattedItems);
     } catch (error) {
       console.error('Failed to load wardrobe items from Supabase:', error);
       setWardrobeItems([]); // Fallback to empty array
+    }
+  };
+
+  // Pull-to-refresh handler for wardrobe
+  const onRefreshWardrobe = async () => {
+    setRefreshingWardrobe(true);
+    try {
+      await loadWardrobeItems();
+      console.log('✅ Wardrobe items refreshed via pull-to-refresh');
+    } catch (error) {
+      console.error('❌ Error refreshing wardrobe:', error);
+    } finally {
+      setRefreshingWardrobe(false);
     }
   };
 
@@ -298,23 +426,77 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
   const [isProcessingAvatar, setIsProcessingAvatar] = useState(false);
   const [capturedImage, setCapturedImage] = useState<string | null>(null);
   const [avatarProcessingProgress, setAvatarProcessingProgress] = useState(0);
-  const [userAvatars, setUserAvatars] = useState<any[]>([]); // Store user's created avatars
   const [imageLoadingStates, setImageLoadingStates] = useState<{[key: string]: boolean}>({}); // Track image loading states
 
   // Virtual try-on processing state (moved up to prevent hoisting issues)
   const [isProcessingTryOn, setIsProcessingTryOn] = useState(false);
-  const [tryOnResults, setTryOnResults] = useState<any>(null);
+  const [tryOnResults, setTryOnResults] = useState<TryOnResult | null>(null);
 
   // Categories for filtering
   const categories = [
     { id: 'all', label: 'All Items', icon: Package },
     { id: 'tops', label: 'Tops', icon: Shirt },
     { id: 'bottoms', label: 'Bottoms', icon: Package },
-    { id: 'dresses', label: 'Dresses', icon: Package },
+    { id: 'dress', label: 'Dress', icon: Package },
     { id: 'outerwear', label: 'Outerwear', icon: Package },
     { id: 'shoes', label: 'Shoes', icon: Package },
     { id: 'accessories', label: 'Accessories', icon: Sparkles }
   ];
+
+  const normalizeCategoryId = (category: string | undefined | null): string => {
+    if (!category) return '';
+    const normalized = category.toLowerCase();
+    switch (normalized) {
+      case 'top':
+      case 'tops':
+        return 'tops';
+      case 'bottom':
+      case 'bottoms':
+        return 'bottoms';
+      case 'dress':
+      case 'dresses':
+        return 'dress';
+      case 'footwear':
+        return 'shoes';
+      case 'outerwear':
+        return 'outerwear';
+      case 'shoe':
+      case 'shoes':
+        return 'shoes';
+      case 'accessory':
+      case 'accessories':
+        return 'accessories';
+      default:
+        return normalized;
+    }
+  };
+
+  const mapCategoryTypeToTryOnCategory = (categoryType?: string | null): string | undefined => {
+    if (!categoryType) return undefined;
+    const normalized = categoryType.toLowerCase();
+    switch (normalized) {
+      case 'tops':
+      case 'top':
+        return 'tops';
+      case 'bottoms':
+      case 'bottom':
+        return 'bottoms';
+      case 'dresses':
+      case 'dress':
+        return 'dress';
+      case 'outerwear':
+        return 'outerwear';
+      case 'footwear':
+      case 'shoes':
+      case 'shoe':
+        return 'shoes';
+      case 'accessories':
+      case 'accessory':
+        return 'accessories';
+      default:
+        return undefined;
+    }
+  };
 
   // Filter items by category using intelligent inference
   const filteredItems = selectedCategory === 'all'
@@ -323,12 +505,16 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
         // Use category inference to properly categorize items
         const itemName = item.title || item.name || '';
         const inferredCategory = inferCategoryFromName(itemName);
-        // Handle legacy 'tops' -> 'top' and 'dresses' -> 'dress' mapping
-        const normalizedCategory = selectedCategory === 'top' ? 'top' :
-                                   selectedCategory === 'dress' ? 'dress' : selectedCategory;
-        const normalizedInferred = inferredCategory === 'tops' ? 'top' :
-                                   inferredCategory === 'dresses' ? 'dress' : inferredCategory;
-        return normalizedInferred === normalizedCategory || item.category === selectedCategory;
+        const normalizedCategory = normalizeCategoryId(selectedCategory);
+        const normalizedInferred = normalizeCategoryId(inferredCategory);
+        const normalizedItemCategory = normalizeCategoryId(item.category);
+        const normalizedWardrobeCategory = normalizeCategoryId((item as any).wardrobeCategoryType);
+
+        return (
+          normalizedInferred === normalizedCategory ||
+          normalizedItemCategory === normalizedCategory ||
+          normalizedWardrobeCategory === normalizedCategory
+        );
       });
 
   // Handler for when a new item is added from photo library
@@ -355,13 +541,31 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
   // Calculate total selected items (max 3 for new workflow) - MUST be before useEffects!
   const totalSelectedItems = useMemo(() => countSelectedItems(currentOutfit), [currentOutfit]);
 
-  // Check if any clothing items are selected for try-on
-  const hasClothesForTryOn = useMemo(() =>
-    Object.values(currentOutfit).some(item =>
-      Array.isArray(item) ? item.length > 0 : item !== null
-    ), [currentOutfit]
-  );
-  
+  // NEW: Check if any clothing items are selected for try-on (updated for sequential model)
+  const hasClothesForTryOn = useMemo(() => {
+    // Check pendingItem OR committed outfit
+    const hasPending = !!pendingItem;
+    const hasCommitted = Object.values(committedOutfit).some(item => item !== null);
+    return hasPending || hasCommitted;
+  }, [pendingItem, committedOutfit]);
+
+  // NEW: Available layers from committed outfit (for cascading color picker)
+  const availableLayers = useMemo(() => {
+    // Only show tops, bottoms, dress, outerwear, shoes
+    const allowedCategories = ['tops', 'bottoms', 'outerwear', 'dress', 'shoes'];
+
+    const layers = Object.entries(committedOutfit)
+      .filter(([category, item]) => item !== null && allowedCategories.includes(category))
+      .map(([category, item]) => ({
+        category,
+        displayName: getCategoryDisplayName(category),
+        currentColor: item.selectedColor || '#FFFFFF',
+        isAlreadySelectedColor: item.selectedColor === selectedColorForExpansion
+      }));
+
+    return layers;
+  }, [committedOutfit, selectedColorForExpansion]);
+
   // Debug logging for button activation
   useEffect(() => {
     console.log('🔴 Try-on button state:', {
@@ -417,62 +621,189 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
     try {
       const { data: { session } } = await supabase.auth.getSession();
       const userId = session?.user?.id;
-      
+
       if (userId) {
         const avatars = await supabaseEdgeFunctionService.getUserAvatars(userId);
-        setUserAvatars(avatars);
+
+        // Filter out default models (exclude avatars with avatar_type 'generic' and metadata.isDefaultModel)
+        const customAvatars = avatars.filter(avatar =>
+          avatar.avatar_type !== 'generic' || !avatar.metadata?.isDefaultModel
+        );
+
+        setUserAvatars(customAvatars);
       }
     } catch (error) {
       console.error('Failed to load user avatars:', error);
     }
   };
 
-  // Handle item try-on with support for single item only
+  // Load all user avatars for the "View All" modal
+  const loadAllUserAvatars = async () => {
+    try {
+      setIsLoadingAllAvatars(true);
+      const { data: { session } } = await supabase.auth.getSession();
+      const userId = session?.user?.id;
+
+      if (userId) {
+        const avatars = await supabaseEdgeFunctionService.getAllUserAvatars(userId);
+
+        // Include ALL avatars (both custom and default models) in the modal
+        setAllUserAvatars(avatars);
+      }
+    } catch (error) {
+      console.error('Failed to load all user avatars:', error);
+      Alert.alert('Error', 'Failed to load avatars. Please try again.');
+    } finally {
+      setIsLoadingAllAvatars(false);
+    }
+  };
+
+  // Handle deleting an avatar
+  const handleDeleteAvatar = async (avatarId: string) => {
+    Alert.alert(
+      'Delete Avatar',
+      'Are you sure you want to delete this avatar? This action cannot be undone.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              const { data: { session } } = await supabase.auth.getSession();
+              const userId = session?.user?.id;
+
+              if (userId) {
+                const success = await supabaseEdgeFunctionService.deleteAvatar(userId, avatarId);
+
+                if (success) {
+                  // If the deleted avatar was the currently selected one, switch to another
+                  if (avatarSettings.selectedId === avatarId && avatarSettings.selectedType === 'user') {
+                    // Switch to default model
+                    setAvatarSettings({ selectedId: defaultModelId, selectedType: 'default' });
+                  }
+
+                  // Reload both lists
+                  await loadUserAvatars();
+                  await loadAllUserAvatars();
+
+                  Alert.alert('Success', 'Avatar deleted successfully');
+                } else {
+                  Alert.alert('Error', 'Failed to delete avatar');
+                }
+              }
+            } catch (error) {
+              console.error('Delete avatar error:', error);
+              Alert.alert('Error', 'Failed to delete avatar');
+            }
+          },
+        },
+      ]
+    );
+  };
+
+  // Handle selecting an avatar from the modal
+  const handleSelectAvatarFromModal = (avatar: any) => {
+    setCanvasTryOnResult(null); // Clear any previous try-on result
+
+    // Detect if it's a default model or user avatar
+    const isDefaultModel = avatar.avatar_type === 'generic' || avatar.metadata?.isDefaultModel || avatar.is_default_model;
+    const selectedType = isDefaultModel ? 'default' : 'user';
+
+    setAvatarSettings({ selectedId: avatar.id, selectedType: selectedType });
+    setShowAllAvatarsModal(false);
+    console.log('Selected avatar from modal:', avatar.id, 'Type:', selectedType);
+  };
+
+  // NEW: Sequential single-item staging workflow
   const handleTryOnItem = (item: any) => {
-    console.log('🎯 Demo item selected for try-on:', {
+    console.log('🎯 Item selected for sequential try-on:', {
       id: item.id,
       name: item.name,
       category: item.category,
       brand: item.brand,
-      price: item.price
+      price: item.price,
+      image: item.image
     });
 
-    // Normalize category names for outfit storage (keep legacy structure for UI)
-    const outfitCategory = item.category === 'top' ? 'tops' :
-                           item.category === 'dress' ? 'dresses' : item.category;
+    // Normalize category names
+    const category = item.category === 'top' ? 'tops' :
+                     item.category === 'dress' ? 'dress' : item.category;
 
-    // For single item mode, always clear all other items first
-    const currentCount = countSelectedItems(currentOutfit);
-    const existingItemInCategory = currentOutfit[outfitCategory];
-    const hasExistingItem = Array.isArray(existingItemInCategory) ?
-      existingItemInCategory.length > 0 : existingItemInCategory !== null;
+    // Check if this exact item is already committed to canvas
+    const isAlreadyCommitted = committedOutfit[category]?.id === item.id;
 
-    console.log('📊 Single item selection:', {
-      category: outfitCategory,
-      currentCount,
-      hasExistingItem,
-      willReplace: hasExistingItem,
-      currentOutfit: currentOutfit
+    // Simple conflict detection: dress vs tops/bottoms
+    const isDress = category === 'dress';
+    const hasDress = committedOutfit.dress !== null;
+    const hasTopsOrBottoms = committedOutfit.tops !== null || committedOutfit.bottoms !== null;
+
+    // Exception categories - always allowed with any combination
+    const isAlwaysAllowed = category === 'outerwear' || category === 'shoes' || category === 'accessories';
+
+    console.log('📊 Conflict check:', {
+      category,
+      isAlreadyCommitted,
+      isDress,
+      hasDress,
+      hasTopsOrBottoms,
+      isAlwaysAllowed
     });
 
-    // Check if selecting a new item when one already exists (not in same category)
-    if (currentCount > 0 && !hasExistingItem) {
+    // Handle exception categories - always allow with any combination
+    if (isAlwaysAllowed) {
+      // Skip conflict checks for outerwear, shoes, and accessories
+      console.log(`✅ ${category} always allowed - no conflicts`);
+      // Continue to staging logic below (will handle same-category replacement if needed)
+    }
+    // Handle dress conflicts
+    else if (isDress && hasTopsOrBottoms) {
+      // Adding dress when tops/bottoms exist - reset outfit
       Alert.alert(
-        'Replace Current Item?',
-        'You can only try on 1 item at a time. This will replace your currently selected item.',
+        'Reset Outfit?',
+        'Adding a dress will reset your outfit. Your current tops and bottoms will be removed.',
         [
           { text: 'Cancel', style: 'cancel' },
           {
-            text: 'Replace',
+            text: 'Reset & Add Dress',
+            style: 'destructive',
             onPress: () => {
-              // Clear all items and set the new one
-              setCurrentOutfit({
-                ...initialOutfitState,
-                [outfitCategory]: item
-              });
+              // Clear entire outfit
+              setCommittedOutfit(initialOutfitState);
+              setCanvasTryOnResult(null);
+
+              // Stage dress
+              setPendingItem({ category: 'dress', item, needsTryOn: true });
+              setShowTryOnButton(true);
               setShowOutfitFloatingCard(true);
-              console.log(`✅ Item replaced. New selection:`, outfitCategory);
-              console.log('📊 Total items selected: 1 / 1 (after replacement)');
+
+              console.log('✅ Outfit reset, dress staged');
+            }
+          }
+        ]
+      );
+      return;
+    }
+    else if (!isDress && hasDress && (category === 'tops' || category === 'bottoms')) {
+      // Adding tops/bottoms when dress exists - remove dress
+      Alert.alert(
+        'Remove Dress?',
+        `Adding ${getCategoryDisplayName(category).toLowerCase()} will remove your dress.`,
+        [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: 'Remove Dress & Add',
+            onPress: () => {
+              // Remove dress from outfit
+              const updatedOutfit = { ...committedOutfit, dress: null };
+              setCommittedOutfit(updatedOutfit);
+
+              // Stage new item
+              setPendingItem({ category, item, needsTryOn: true });
+              setShowTryOnButton(true);
+              setShowOutfitFloatingCard(true);
+
+              console.log(`✅ Dress removed, ${category} staged`);
             }
           }
         ]
@@ -480,40 +811,250 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
       return;
     }
 
-    // If no items selected or replacing item in same category, proceed directly
-    if (hasExistingItem) {
-      // Replacing item in same category
-      setCurrentOutfit(prev => ({
-        ...prev,
-        [outfitCategory]: item
-      }));
-    } else {
-      // No items selected, clear all and set new item
-      setCurrentOutfit({
-        ...initialOutfitState,
-        [outfitCategory]: item
-      });
+    // Handle same-category replacement in committed outfit
+    if (committedOutfit[category] && committedOutfit[category].id !== item.id) {
+      Alert.alert(
+        'Replace Item?',
+        `Replace your ${getCategoryDisplayName(category).toLowerCase()} with this item?`,
+        [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: 'Replace',
+            onPress: () => {
+              // Stage replacement item
+              setPendingItem({ category, item, needsTryOn: true });
+              setShowTryOnButton(true);
+              setShowOutfitFloatingCard(true);
+
+              console.log(`✅ Staged replacement for ${category}`);
+            }
+          }
+        ]
+      );
+      return;
     }
 
+    // Stage item in floating wardrobe
+    setPendingItem({
+      category,
+      item,
+      needsTryOn: !isAlreadyCommitted // If already committed, only for color change
+    });
+
+    // Show Try-On button for both new items AND color changes
+    // Button text will change based on needsTryOn flag
+    setShowTryOnButton(true);
     setShowOutfitFloatingCard(true);
-    console.log(`✅ Item ${hasExistingItem ? 'replaced' : 'selected'} in category:`, outfitCategory);
-    console.log('📊 Total items selected: 1 / 1 (after selection)');
+
+    console.log(`✅ Item staged in floating wardrobe:`, {
+      category,
+      itemName: item.name,
+      needsTryOn: !isAlreadyCommitted,
+      isColorChangeMode: isAlreadyCommitted,
+      showTryOnButton: true
+    });
   };
 
-  // Handle remove item from outfit
+  // NEW: Remove item with pending vs committed logic
   const handleRemoveItem = (category: string) => {
-    setCurrentOutfit(prev => ({
-      ...prev,
-      [category]: null // Always set to null when removing (consistent with initial state)
-    }));
-    
-    // Hide floating card if no items left
-    const remainingItems = Object.values({
-      ...currentOutfit,
-      [category]: null // Always set to null when removing
-    }).filter(item => Array.isArray(item) ? item.length > 0 : item !== null);
-    if (remainingItems.length === 0) {
+    console.log('🗑️ Removing item from category:', category);
+
+    // Check if removing pending item from floating wardrobe
+    if (pendingItem?.category === category) {
+      console.log('📤 Removing pending item from floating wardrobe');
+      setPendingItem(null);
+      setShowTryOnButton(false);
       setShowOutfitFloatingCard(false);
+      // Canvas preserved with committed outfit
+      return;
+    }
+
+    // Removing committed item from outfit
+    if (committedOutfit[category]) {
+      Alert.alert(
+        'Remove Item?',
+        `Remove ${committedOutfit[category].name || getCategoryDisplayName(category)} from your outfit?`,
+        [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: 'Remove',
+            onPress: () => {
+              const updatedOutfit = { ...committedOutfit, [category]: null };
+              setCommittedOutfit(updatedOutfit);
+
+              // Check remaining items
+              const remainingItems = Object.values(updatedOutfit).filter(Boolean);
+
+              console.log('📊 Remaining committed items:', remainingItems.length);
+
+              if (remainingItems.length === 0) {
+                // No items left → clear everything
+                setCanvasTryOnResult(null);
+                setPendingItem(null);
+                setShowTryOnButton(false);
+                setShowOutfitFloatingCard(false);
+                setSelectedColorForExpansion(null);
+                console.log('✅ All items removed - canvas cleared');
+              } else {
+                // Items remain → keep canvas
+                // Note: Canvas shows outdated composite until user tries on new item
+                console.log('✅ Item removed - canvas preserved with remaining items');
+              }
+            }
+          }
+        ]
+      );
+    }
+  };
+
+  // Reset all try-on state and clear canvas
+  const handleResetTryOn = () => {
+    console.log('🔄 Resetting try-on screen - clearing all state');
+
+    // Clear committed outfit
+    setCommittedOutfit(initialOutfitState);
+
+    // Clear pending item
+    setPendingItem(null);
+
+    // Clear canvas results
+    setCanvasTryOnResult(null);
+    setTryOnResults(null);
+
+    // Reset UI states
+    setShowTryOnButton(false);
+    setShowOutfitFloatingCard(false);
+    setSelectedColorForExpansion(null);
+
+    // Clear processing states
+    setIsProcessingTryOn(false);
+    setShowTryOnLoadingModal(false);
+    setTryOnStep('idle');
+
+    console.log('✅ Try-on screen reset complete');
+  };
+
+  // NEW: Handle color change for specific layer in composite outfit
+  const handleColorChangeForLayer = async (newColor: string, targetCategory: string) => {
+    console.log('🎨 Color change requested for layer:', {
+      category: targetCategory,
+      newColor,
+      colorName: getColorName(newColor)
+    });
+
+    // Validate that the target category exists in committed outfit
+    const targetItem = committedOutfit[targetCategory];
+    if (!targetItem) {
+      console.warn('⚠️ Target category not found in committed outfit:', targetCategory);
+      Alert.alert(
+        'Layer Not Found',
+        `No ${getCategoryDisplayName(targetCategory).toLowerCase()} found in your outfit.`
+      );
+      return;
+    }
+
+    // Check if item already has this color
+    if (targetItem.selectedColor === newColor) {
+      console.log('ℹ️ Item already has this color, skipping');
+      return;
+    }
+
+    // Validate canvas result exists
+    if (!canvasTryOnResult) {
+      console.warn('⚠️ No canvas result to generate variation from');
+      Alert.alert(
+        'No Outfit to Modify',
+        'Try on an outfit first before changing colors.'
+      );
+      return;
+    }
+
+    console.log('🚀 Generating scoped color variation:', {
+      baseResultId: canvasTryOnResult.id,
+      targetCategory,
+      targetItemName: targetItem.name,
+      newColor,
+      colorName: getColorName(newColor)
+    });
+
+    // Show loading state
+    setIsProcessingTryOn(true);
+    setShowTryOnLoadingModal(true);
+    setTryOnStep('processing_image');
+    setTryOnCurrentStep(`Changing ${getCategoryDisplayName(targetCategory).toLowerCase()} to ${getColorName(newColor)}...`);
+
+    try {
+      // Generate color variation with target category scope
+      const updatedResult = await virtualTryOnService.generateColorVariation(
+        canvasTryOnResult.id,
+        newColor,
+        {
+          colorName: getColorName(newColor), // Color name for display
+          targetCategory, // Scope color change to this category only
+          targetItemId: targetItem.id,
+          targetItemName: targetItem.name
+        }
+      );
+
+      if (!updatedResult || !updatedResult.result_image_url) {
+        throw new Error('Color variation generation failed - no result returned');
+      }
+
+      console.log('✅ Scoped color variation generated:', {
+        resultId: updatedResult.id,
+        hasImage: !!updatedResult.result_image_url,
+        category: targetCategory
+      });
+
+      // Update canvas with new variation
+      setCanvasTryOnResult(updatedResult);
+
+      // Update currentColor state to keep color picker in sync
+      setCurrentColor(newColor);
+
+      // Update committed outfit with new color
+      setCommittedOutfit(prev => ({
+        ...prev,
+        [targetCategory]: {
+          ...prev[targetCategory],
+          selectedColor: newColor
+        }
+      }));
+
+      // If pending item matches this category, update it too
+      if (pendingItem?.category === targetCategory) {
+        setPendingItem(prev => prev ? {
+          ...prev,
+          item: {
+            ...prev.item,
+            selectedColor: newColor
+          }
+        } : null);
+      }
+
+      // Hide loading modal
+      setIsProcessingTryOn(false);
+      setShowTryOnLoadingModal(false);
+      setTryOnStep('complete');
+
+      console.log('✅ Color change complete for layer:', {
+        category: targetCategory,
+        newColor: getColorName(newColor)
+      });
+
+    } catch (error) {
+      console.error('❌ Color variation error:', error);
+
+      // Reset loading state
+      setIsProcessingTryOn(false);
+      setShowTryOnLoadingModal(false);
+      setTryOnStep('idle');
+
+      Alert.alert(
+        'Color Change Failed',
+        `Failed to change ${getCategoryDisplayName(targetCategory).toLowerCase()} color. Please try again.`,
+        [{ text: 'OK' }]
+      );
     }
   };
 
@@ -577,6 +1118,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
 
     // Update state with results
     setTryOnResults(tryOnResult);
+    setCanvasTryOnResult(tryOnResult); // CRITICAL FIX: Also update canvas display
     setTryOnStep('complete');
     setIsProcessingTryOn(false);
     setContextIsProcessing(false);
@@ -590,6 +1132,68 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
 
     console.log('✅ Try-on result handling completed with timeout cleanup');
   };
+
+  const resolveColorName = useCallback((hex?: string | null) => {
+    if (!hex) return undefined;
+    const normalized = hex.toLowerCase();
+    const swatch = COLOR_SWATCHES.find(entry => entry.hex.toLowerCase() === normalized);
+    return swatch?.name;
+  }, []);
+
+  const appendVariation = useCallback((variation: TryOnVariation | null | undefined, options: { setAsActive?: boolean } = {}) => {
+    if (!variation) return;
+    const setAsActive = options.setAsActive ?? true;
+    const normalizedVariation: TryOnVariation = (() => {
+      if (variation.variation_type !== 'color') {
+        return variation;
+      }
+      const hexValue = (variation.metadata?.colorHex ?? variation.variation_value) as string | undefined;
+      const resolvedName = variation.metadata?.colorName ?? resolveColorName(hexValue ?? null);
+      if (resolvedName) {
+        return {
+          ...variation,
+          metadata: {
+            ...(variation.metadata ?? {}),
+            colorHex: hexValue ?? variation.metadata?.colorHex ?? null,
+            colorName: resolvedName,
+          },
+        };
+      }
+      return variation;
+    })();
+    const sortVariations = (list: TryOnVariation[]) =>
+      [...list].sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime());
+
+    setCanvasTryOnResult(prev => {
+      if (!prev) return prev;
+      const existing = prev.variations ?? [];
+      const filtered = existing.filter(entry => entry.id !== normalizedVariation.id);
+      const updatedVariations = sortVariations([...filtered, normalizedVariation]);
+
+      return {
+        ...prev,
+        result_image_url: setAsActive ? normalizedVariation.image_url : prev.result_image_url,
+        updated_at: new Date().toISOString(),
+        processing_status: 'completed',
+        variations: updatedVariations,
+      };
+    });
+
+    setTryOnResults(prev => {
+      if (!prev) return prev;
+      const existing = prev.variations ?? [];
+      const filtered = existing.filter(entry => entry.id !== normalizedVariation.id);
+      const updatedVariations = sortVariations([...filtered, normalizedVariation]);
+
+      return {
+        ...prev,
+        result_image_url: setAsActive ? normalizedVariation.image_url : prev.result_image_url,
+        updated_at: new Date().toISOString(),
+        processing_status: 'completed',
+        variations: updatedVariations,
+      };
+    });
+  }, [resolveColorName]);
 
   // Helper function to categorize errors
   const categorizeError = (error: any): string => {
@@ -636,100 +1240,209 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
     return baseMessages[errorType] || baseMessages.unknown;
   };
 
-  // Handle virtual try-on process with background processing
+  // NEW: Sequential try-on with commit logic
   const handleVirtualTryOn = async () => {
-    if (!hasClothesForTryOn) return;
+    // Guard: Only proceed if pending item exists
+    if (!pendingItem || !showTryOnButton) {
+      console.warn('⚠️ Try-on blocked - no pending item or button hidden');
+      return;
+    }
 
-    // Validate that all selected clothing items have an image
-    const selectedItems = Object.values(currentOutfit)
-      .flat()
-      .filter(Boolean);
-    const missingImageIndex = selectedItems.findIndex(item => !item.image && !item.imageUrl);
-    if (missingImageIndex !== -1) {
+    // NEW: Handle color change mode differently
+    if (!pendingItem.needsTryOn) {
+      console.log('🎨 Color change mode detected - applying color to layer:', pendingItem.category);
+
+      if (!canvasTryOnResult || !currentColor) {
+        console.warn('⚠️ Cannot apply color change - no canvas result or color selected');
+        return;
+      }
+
+      // Apply color change to the specific layer
+      await handleColorChangeForLayer(currentColor, pendingItem.category);
+
+      // Clear pending item and hide button after color change
+      setPendingItem(null);
+      setShowTryOnButton(false);
+      setShowOutfitFloatingCard(false);
+
+      console.log('✅ Color change applied');
+      return;
+    }
+
+    // Validate pending item has image
+    if (!pendingItem.item.image && !pendingItem.item.imageUrl) {
       Alert.alert(
         'Missing Image',
-        `Clothing item ${missingImageIndex + 1} has no image. Please select a valid item with an image before trying on.`
+        'This item has no image. Please select a valid item with an image before trying on.'
       );
       return;
     }
 
-    console.log('🚀 Starting background virtual try-on process');
+    console.log('🚀 Starting sequential try-on:', {
+      category: pendingItem.category,
+      itemName: pendingItem.item.name,
+      isComposite: !!canvasTryOnResult
+    });
 
-    // Show brief confirmation modal
+    // Hide Try-On button IMMEDIATELY
+    setShowTryOnButton(false);
+    setIsProcessingTryOn(true);
+
+    // Show loading modal
     setShowTryOnLoadingModal(true);
     setTryOnStep('validating_avatar');
-    setTryOnCurrentStep('Starting try-on process...');
+    setTryOnCurrentStep(`Trying on ${pendingItem.item.name}...`);
     
     try {
       // Get current user ID and avatar ID
       const { data: { session } } = await supabase.auth.getSession();
       const userId = session?.user?.id || 'anonymous-user';
-       
-       // Get currently selected avatar ID - properly handle default models
+
+       // Get currently selected avatar ID and URL
+       // If we have a canvasTryOnResult, use it as the base for composite try-on
        let avatarId: string;
-       if (avatarSettings.selectedType === 'user') {
+       let avatarUrl: string = '';
+
+       if (canvasTryOnResult && canvasTryOnResult.result_image_url) {
+         // Use the canvas try-on result as the base avatar for composite try-on
+         console.log('🎨 Using canvas try-on result as base avatar for composite try-on');
+         avatarId = canvasTryOnResult.avatar_id || avatarSettings.selectedId;
+         avatarUrl = canvasTryOnResult.result_image_url;
+       } else if (avatarSettings.selectedType === 'user') {
          avatarId = avatarSettings.selectedId;
+         const selectedAvatar = userAvatars.find(avatar => avatar.id === avatarSettings.selectedId);
+         avatarUrl = selectedAvatar?.avatar_url || selectedAvatar?.original_image_url || '';
        } else {
-         // For default models, we need to get the proper database UUID
-         console.log('🎯 Getting default model UUID for:', avatarSettings.selectedId);
-         const defaultModelAvatar = await defaultModelService.getDefaultModelById(userId, avatarSettings.selectedId);
-         
-         if (!defaultModelAvatar) {
-           throw new Error(`Failed to create or get default model: ${avatarSettings.selectedId}`);
+         // For default models, first check database (allUserAvatars), then fall back to service
+         console.log('🎯 Looking for default model:', avatarSettings.selectedId);
+         const defaultFromDB = allUserAvatars.find(avatar => avatar.id === avatarSettings.selectedId);
+
+         if (defaultFromDB) {
+           // Found in database
+           avatarId = defaultFromDB.id;
+           avatarUrl = defaultFromDB.avatar_url || defaultFromDB.original_image_url || '';
+           console.log('✅ Found default model in database:', avatarId);
+         } else {
+           // Fall back to service for hardcoded models
+           console.log('🔄 Fetching default model from service...');
+           const defaultModelAvatar = await defaultModelService.getDefaultModelById(userId, avatarSettings.selectedId);
+
+           if (!defaultModelAvatar) {
+             throw new Error(`Failed to create or get default model: ${avatarSettings.selectedId}`);
+           }
+
+           avatarId = defaultModelAvatar.id;
+           avatarUrl = ''; // Backend will handle default model URL
+           console.log('✅ Got default model from service:', avatarId);
          }
-         
-         avatarId = defaultModelAvatar.id;
-         console.log('✅ Got default model UUID:', avatarId);
        }
        
-       // Get selected clothing item (single item only)
-       const selectedItems = [];
-       
-       Object.entries(currentOutfit).forEach(([category, item]) => {
-         if (item !== null && item.image) { // Only add items that have an image
-           // Add single item (no accessories array support in single-item mode)
-           selectedItems.push({
-             category,
-             imageUrl: item.image,
-             name: item.name || item.title,
-             itemId: item.id,
-             price: item.price,
-             brand: item.brand || 'Unknown Brand'
-           });
-         }
-       });
-       
-       console.log('🎬 Selected item for try-on (single item):', selectedItems.length, selectedItems);
+      // NEW: Build selected items array from single pending item
+      const originalImageForConversion = pendingItem.item.originalImage || pendingItem.item.image || pendingItem.item.imageUrl || null;
+      let tryOnImageUrl = pendingItem.item.flatLayUrl || pendingItem.item.image || pendingItem.item.imageUrl || null;
 
-       // Validate that we have at least one item with an image
-       if (selectedItems.length === 0) {
-         Alert.alert(
-           'No Valid Items',
-           'Please select clothing items with images before trying on.'
-         );
-         return;
-       }
+      console.log('🔍 Processing pending item for try-on:', {
+        name: pendingItem.item.name || pendingItem.item.title,
+        category: pendingItem.category,
+        hasImage: !!tryOnImageUrl,
+        selectedImageUrl: tryOnImageUrl,
+        originalImageForConversion
+      });
 
-        // Get avatar URL from selected avatar
-        let avatarUrl = '';
-        if (avatarSettings.selectedType === 'user') {
-          const selectedAvatar = userAvatars.find(avatar => avatar.id === avatarSettings.selectedId);
-          avatarUrl = selectedAvatar?.avatar_url || selectedAvatar?.original_image_url || '';
-        } else {
-          // For default models, we'll let the backend handle the URL
-          avatarUrl = '';
+      if (pendingItem.item.id) {
+        try {
+          const conversionResult = await searchItemToWardrobeService.requestFlatLayConversionIfNeeded(
+            pendingItem.item.id,
+            originalImageForConversion,
+            { force: true }
+          );
+
+          if (conversionResult.flatLayUrl) {
+            tryOnImageUrl = conversionResult.flatLayUrl;
+
+            // Update pending item with the new flat lay for future tries
+            setPendingItem(prev => prev ? {
+              ...prev,
+              item: {
+                ...prev.item,
+                flatLayUrl: conversionResult.flatLayUrl,
+                image: conversionResult.flatLayUrl,
+                imageUrl: conversionResult.flatLayUrl
+              }
+            } : prev);
+
+            // Sync wardrobe state so the item now references the flat lay image
+            setWardrobeItems(prev => prev.map(wardrobeItem => {
+              if (wardrobeItem.id !== pendingItem.item.id) {
+                return wardrobeItem;
+              }
+
+              const newFlatLayUrl = conversionResult.flatLayUrl || wardrobeItem.flatLayUrl;
+              const updatedStatus = conversionResult.flatLayUrl
+                ? 'completed'
+                : conversionResult.status === 'processing'
+                  ? 'processing'
+                  : wardrobeItem.flatLayStatus;
+
+              return {
+                ...wardrobeItem,
+                image: newFlatLayUrl || wardrobeItem.image,
+                imageUrl: newFlatLayUrl || wardrobeItem.imageUrl,
+                flatLayUrl: newFlatLayUrl,
+                flatLayStatus: updatedStatus
+              };
+            }));
+          }
+        } catch (conversionError) {
+          console.warn('⚠️ Flat lay conversion request failed (non-blocking):', conversionError);
         }
+      }
+
+      if (!tryOnImageUrl) {
+        throw new Error('No garment image available for try-on');
+      }
+
+      const selectedItems = [{
+        category: pendingItem.category,
+        imageUrl: tryOnImageUrl,
+        name: pendingItem.item.name || pendingItem.item.title,
+        itemId: pendingItem.item.id,
+        price: pendingItem.item.price,
+        brand: pendingItem.item.brand || 'Unknown Brand'
+      }];
+
+      console.log('🎬 Pending item prepared for sequential try-on:', selectedItems);
+
+      console.log('🎯 Try-on configuration:', {
+        avatarId,
+        avatarUrl: avatarUrl || '(backend will provide)',
+        isComposite: !!canvasTryOnResult,
+         baseTryOnResultId: canvasTryOnResult?.id,
+         canvasResultUrl: canvasTryOnResult?.result_image_url?.substring(0, 100),
+         itemsCount: selectedItems.length
+       });
 
       // Start virtual try-on using the main service (with feature flag logic)
+      const categoryTypeMap: Record<string, string> = {
+        tops: 'tops',
+        bottoms: 'bottoms',
+        dress: 'dresses',
+        outerwear: 'outerwear',
+        shoes: 'shoes',
+        accessories: 'accessories'
+      };
+
       const result = await virtualTryOnService.startVirtualTryOn({
         avatarId,
+        avatarUrl, // Pass avatar URL for composite try-ons (uses canvas result if present)
+        baseTryOnResultId: canvasTryOnResult?.id, // Track layer chain for composite try-ons
         clothingItems: selectedItems.map(item => ({
           id: item.itemId,
           image: item.imageUrl, // Required by ClothingItem type
           imageUrl: item.imageUrl,
           name: item.name,
           category: item.category,
-          categoryType: item.category as any
+          categoryType: (categoryTypeMap[item.category] || item.category) as any
         })),
         tryOnMode: 'single'
       });
@@ -740,233 +1453,79 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
 
       console.log('🎯 Try-on request submitted successfully:', result.tryonResultId);
 
-      // Show "Processing started" message for 3 seconds
-      setTryOnCurrentStep('Processing started! Check your profile in 20 seconds for results.');
+      // NEW: Fetch result immediately from database (no polling)
+      setTryOnCurrentStep('Fetching result from database...');
 
-      setTimeout(() => {
-        // Hide loading modal and reset UI to normal state
+      try {
+        // Fetch the try-on result directly from database
+        console.log('📥 Fetching try-on result from database:', result.tryonResultId);
+        const dbResult = await virtualTryOnService.getTryOnResult(result.tryonResultId);
+
+        if (dbResult && dbResult.result_image_url) {
+          console.log('✅ Found result in database:', {
+            id: dbResult.id,
+            hasImage: !!dbResult.result_image_url,
+            hasVideo: !!dbResult.result_video_url,
+            status: dbResult.processing_status,
+            variationsCount: dbResult.variations?.length ?? 0,
+          });
+
+          handleTryOnResult({
+            ...dbResult,
+            clothing_item_data: dbResult.clothing_item_data || selectedItems,
+          });
+
+          // NEW: COMMIT pending item to outfit after successful try-on
+          console.log('✅ Committing pending item to outfit:', {
+            category: pendingItem.category,
+            itemName: pendingItem.item.name
+          });
+
+          setCommittedOutfit(prev => ({
+            ...prev,
+            [pendingItem.category]: pendingItem.item
+          }));
+
+          // Keep in floating wardrobe but mark as committed (no longer needs try-on)
+          setPendingItem(prev => prev ? { ...prev, needsTryOn: false } : null);
+
+          // Button stays hidden (already set to false at function start)
+          console.log('✅ Try-on result displayed on canvas + item committed to outfit');
+        } else {
+          // No result found - show error and restore button for retry
+          console.error('❌ No result found in database for ID:', result.tryonResultId);
+          setIsProcessingTryOn(false);
+          setContextIsProcessing(false);
+          setShowTryOnLoadingModal(false);
+          setIsLoadingModalMinimized(false);
+
+          // RESTORE Try-On button for retry
+          setShowTryOnButton(true);
+          console.log('🔄 Try-On button restored for retry');
+
+          Alert.alert(
+            'Try-On Error',
+            'Unable to retrieve try-on result. Please try again.',
+            [{ text: 'OK' }]
+          );
+        }
+      } catch (error) {
+        console.error('❌ Error fetching try-on result from database:', error);
+        setIsProcessingTryOn(false);
+        setContextIsProcessing(false);
         setShowTryOnLoadingModal(false);
         setIsLoadingModalMinimized(false);
 
-        console.log('✅ UI returned to normal - user can continue using app');
-      }, 3000);
+        // RESTORE Try-On button for retry
+        setShowTryOnButton(true);
+        console.log('🔄 Try-On button restored after database fetch error');
 
-      // Start background processing with notification
-      const jobId = startBackgroundProcessing({
-        userId,
-        resultId: result.tryonResultId
-      });
-
-      // Start background polling for the result
-      BackgroundTryOnService.startPolling(
-        {
-          id: jobId,
-          userId,
-          resultId: result.tryonResultId,
-          startTime: Date.now(),
-          status: 'processing'
-        },
-        // On completion
-        (tryOnResult) => {
-          console.log('✅ Background try-on completed:', tryOnResult.id);
-          completeBackgroundJob(jobId, tryOnResult);
-        },
-        // On failure
-        (error) => {
-          console.log('❌ Background try-on failed:', error);
-          failBackgroundJob(jobId);
-        }
-      );
-
-      console.log('🚀 Background processing started - user can continue using the app');
-
-        
-        // First timeout: Check for results after 20 seconds
-        initialTimeoutRef.current = setTimeout(async () => {
-          console.log('⏰ Initial 20-second check - looking for results...');
-
-          // Check if operation was cancelled
-          if (isOperationCancelledRef.current) {
-            console.log('🚫 Initial timeout cancelled - operation aborted');
-            return;
-          }
-
-          try {
-            // Try to get the try-on result directly from the database
-            const dbResult = await virtualTryOnService.getTryOnResult(result.tryonResultId);
-            
-            if (dbResult && (dbResult.result_image_url || dbResult.processing_status === 'completed')) {
-              console.log('✅ Found result after 20 seconds:', dbResult);
-              
-              // Create the try-on result object
-              const tryOnResult = {
-                id: dbResult.id,
-                user_id: dbResult.user_id,
-                avatar_id: dbResult.avatar_id,
-                result_image_url: dbResult.result_image_url,
-                result_video_url: dbResult.result_video_url,
-                processing_time_seconds: dbResult.processing_time_seconds,
-                processing_status: 'completed' as const,
-                created_at: dbResult.created_at,
-                updated_at: dbResult.updated_at,
-                clothing_item_data: dbResult.clothing_item_data || selectedItems
-              };
-              
-              // Show the results using enhanced result handler
-              handleTryOnResult(tryOnResult);
-              console.log('🎯 Results handled after 20-second check');
-              return; // Exit early, we found the results
-            }
-            
-            // If no results yet, continue with extended polling
-            initialCheckCompleteRef.current = true;
-            console.log('⏳ No results after 20 seconds, continuing with extended polling...');
-            
-            // Extended timeout for remaining polling (9 minutes 40 seconds)
-            pollTimeoutRef.current = setTimeout(() => {
-              console.log('⏰ Try-on polling timeout after 10 minutes total');
-              if (!isOperationCancelledRef.current) {
-                setIsProcessingTryOn(false);
-                setContextIsProcessing(false);
-                setShowTryOnLoadingModal(false);
-                setIsLoadingModalMinimized(false);
-                setTryOnStep('idle');
-                Alert.alert('Timeout', 'Try-on is taking longer than expected. Please try again.');
-              }
-            }, 9 * 60 * 1000 + 40 * 1000); // Remaining time: 9 minutes 40 seconds
-            
-          } catch (error) {
-            console.error('❌ Error during 20-second result check:', error);
-            // Continue with normal polling if direct check fails
-            initialCheckCompleteRef.current = true;
-          }
-        }, 20 * 1000); // 20 seconds
-        
-        // Skip edge function polling when using local service
-        if (process.env.EXPO_PUBLIC_ENABLE_LOCAL_VIRTUAL_TRYON === 'true') {
-          console.log('🎯 Using local service - skipping edge function polling');
-        } else {
-          supabaseEdgeFunctionService.pollProcessingStatus(
-           'tryon',
-           result.tryonResultId,
-         (status) => {
-           console.log('🎬 Try-on progress update:', status);
-           
-           // Progress percentage disabled - no numbers shown
-
-           if (status?.currentStep) {
-             setTryOnCurrentStep(status.currentStep);
-             // Map detailed steps to UI steps
-             switch (status.currentStep) {
-               case 'validating_avatar':
-                 setTryOnStep('validating_avatar');
-                 break;
-               case 'processing_image':
-                 setTryOnStep('processing_image');
-                 break;
-               case 'generating_video':
-                 setTryOnStep('generating_video');
-                 break;
-               case 'completed':
-                 setTryOnStep('complete');
-                 break;
-               default:
-                 setTryOnStep('processing_image');
-             }
-           }
-           
-           if (status?.status === 'completed') {
-             if (initialTimeoutRef.current) {
-               clearTimeout(initialTimeoutRef.current);
-               initialTimeoutRef.current = null;
-             }
-             if (pollTimeoutRef.current) {
-               clearTimeout(pollTimeoutRef.current);
-               pollTimeoutRef.current = null;
-             }
-             setTryOnStep('complete');
-             
-             // 🔍 COMPREHENSIVE DEBUGGING - Check all status fields
-             console.log('🔍 DEBUGGING: Raw status object:', JSON.stringify(status, null, 2));
-             console.log('🔍 DEBUGGING: Image URL validation:', {
-               hasImageUrl: !!status.resultImageUrl,
-               imageUrlValue: status.resultImageUrl,
-               isValidUrl: status.resultImageUrl && status.resultImageUrl.startsWith('http')
-             });
-             
-             // ⚠️ VALIDATION - Don't proceed without valid image URL
-             if (!status.resultImageUrl || !status.resultImageUrl.startsWith('http')) {
-               console.error('❌ CRITICAL ERROR: Try-on completed but no valid result image URL');
-               console.error('Status object:', status);
-               
-               // Reset states and show error
-               setIsProcessingTryOn(false);
-               setContextIsProcessing(false);
-               setShowTryOnLoadingModal(false);
-               setIsLoadingModalMinimized(false);
-               
-               Alert.alert(
-                 'Try-On Error', 
-                 'The virtual try-on completed processing but no result image was generated. This may be a temporary issue with our AI service. Please try again.',
-                 [{ text: 'OK', onPress: () => console.log('User acknowledged missing image error') }]
-               );
-               return;
-             }
-             
-             // Create proper TryOnResult object compatible with TryOnResultModal
-             const tryOnResult = {
-               id: status.tryOnId || `temp-${Date.now()}`,
-               user_id: userId,
-               avatar_id: avatarId,
-               result_image_url: status.resultImageUrl,
-               result_video_url: status.resultVideoUrl,
-               processing_time_seconds: status.processingTime,
-               processing_status: 'completed' as const,
-               created_at: new Date().toISOString(),
-               updated_at: new Date().toISOString(),
-               clothing_item_data: selectedItems
-             };
-             
-             // 🔍 DEBUGGING - Validate result object before setting state
-             console.log('🔍 DEBUGGING: Final tryOnResult object:', JSON.stringify(tryOnResult, null, 2));
-             console.log('🔍 DEBUGGING: Modal visibility check:', {
-               hasResult: !!tryOnResult,
-               hasImageUrl: !!tryOnResult.result_image_url,
-               modalWillShow: !!tryOnResult
-             });
-             
-             // Display results using enhanced result handler
-             handleTryOnResult(tryOnResult);
-             console.log('✅ Try-on completed successfully:', tryOnResult);
-             console.log('🖼️ Result image URL:', tryOnResult.result_image_url);
-             console.log('🎬 Result video URL:', tryOnResult.result_video_url);
-             console.log('🎭 Modal should now be visible with result:', !!tryOnResult.result_image_url);
-             console.log('🔄 Processing states reset - button should reappear after modal closes');
-           } else if (status?.status === 'failed') {
-             if (initialTimeoutRef.current) {
-               clearTimeout(initialTimeoutRef.current);
-               initialTimeoutRef.current = null;
-             }
-             if (pollTimeoutRef.current) {
-               clearTimeout(pollTimeoutRef.current);
-               pollTimeoutRef.current = null;
-             }
-             // Immediately reset all states
-             setIsProcessingTryOn(false);
-             setContextIsProcessing(false);
-             setTryOnStep('idle');
-             setShowTryOnLoadingModal(false);
-             setIsLoadingModalMinimized(false);
-             const errorMessage = status.errorMessage || 'Virtual try-on processing failed. Please try again.';
-             Alert.alert('Try-On Failed', errorMessage);
-             console.log('❌ Try-on failed:', status);
-             console.log('🔄 States reset after failure - button should be visible again');
-           } else if (!status) {
-             console.log('⚠️ Received null status in try-on polling');
-           }
-         }
-       );
-        } // End of else block for local service check
+        Alert.alert(
+          'Try-On Error',
+          'Failed to retrieve try-on result. Please try again.',
+          [{ text: 'OK' }]
+        );
+      }
 
      } catch (error) {
       console.error('Virtual try-on error:', error);
@@ -991,6 +1550,10 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
       setTryOnStep('idle');
       setShowTryOnLoadingModal(false);
       setIsLoadingModalMinimized(false);
+
+      // RESTORE Try-On button for retry
+      setShowTryOnButton(true);
+      console.log('🔄 Try-On button restored after error for retry');
 
       // Clean up any failed database records that might have been created
       try {
@@ -1026,6 +1589,159 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
       });
 
       console.log('🔄 States reset after error - button should be visible again');
+    }
+  };
+
+  // NEW: Handle pose variation with Gemini
+  const handlePoseChange = async (newPose: string) => {
+    if (!canvasTryOnResult?.result_image_url || isGeneratingVariation) return;
+
+    const previousPose = currentPose;
+    setIsGeneratingVariation(true);
+    setVariationStatus('Changing pose...');
+    setIsLeftSidebarCollapsed(true);
+    setIsRightSidebarCollapsed(true);
+
+    try {
+      console.log('🎭 Generating pose variation:', newPose);
+      const result = await virtualTryOnService.generatePoseVariation(
+        canvasTryOnResult.id,
+        newPose
+      );
+
+      if (result.success && result.variationImageUrl) {
+        if (result.baseVariation) {
+          appendVariation(result.baseVariation, { setAsActive: false });
+        }
+        if (result.variation) {
+          appendVariation(result.variation, { setAsActive: true });
+        } else {
+          appendVariation({
+            id: `pose-${Date.now()}`,
+            tryon_result_id: canvasTryOnResult.id,
+            user_id: canvasTryOnResult.user_id,
+            variation_type: 'pose',
+            variation_value: newPose,
+            image_url: result.variationImageUrl,
+            metadata: { pose: newPose },
+            created_at: new Date().toISOString(),
+          }, { setAsActive: true });
+        }
+        setCurrentPose(newPose);
+        console.log('✅ Pose variation applied successfully');
+      } else {
+        throw new Error(result.error || 'Failed to generate pose variation');
+      }
+    } catch (error) {
+      console.error('❌ Pose variation failed:', error);
+      Alert.alert('Error', 'Failed to generate pose variation. Please try again.');
+      setCurrentPose(previousPose);
+    } finally {
+      setIsGeneratingVariation(false);
+      setVariationStatus(null);
+    }
+  };
+
+  // NEW: Handle scene variation with Gemini
+  const handleSceneChange = async (newScene: string) => {
+    if (!canvasTryOnResult?.result_image_url || isGeneratingVariation) return;
+
+    const previousScene = currentScene;
+    setIsGeneratingVariation(true);
+    setVariationStatus('Switching scene...');
+    setIsLeftSidebarCollapsed(true);
+    setIsRightSidebarCollapsed(true);
+
+    try {
+      console.log('🎬 Generating scene variation:', newScene);
+      const result = await virtualTryOnService.generateSceneVariation(
+        canvasTryOnResult.id,
+        newScene
+      );
+
+      if (result.success && result.variationImageUrl) {
+        if (result.baseVariation) {
+          appendVariation(result.baseVariation, { setAsActive: false });
+        }
+        if (result.variation) {
+          appendVariation(result.variation, { setAsActive: true });
+        } else {
+          appendVariation({
+            id: `scene-${Date.now()}`,
+            tryon_result_id: canvasTryOnResult.id,
+            user_id: canvasTryOnResult.user_id,
+            variation_type: 'scene',
+            variation_value: newScene,
+            image_url: result.variationImageUrl,
+            metadata: { scene: newScene },
+            created_at: new Date().toISOString(),
+          }, { setAsActive: true });
+        }
+        setCurrentScene(newScene);
+        console.log('✅ Scene variation applied successfully');
+      } else {
+        throw new Error(result.error || 'Failed to generate scene variation');
+      }
+    } catch (error) {
+      console.error('❌ Scene variation failed:', error);
+      Alert.alert('Error', 'Failed to generate scene variation. Please try again.');
+      setCurrentScene(previousScene);
+    } finally {
+      setIsGeneratingVariation(false);
+      setVariationStatus(null);
+    }
+  };
+
+  // NEW: Handle color variation with Gemini
+  const handleColorChange = async (newColor: string) => {
+    if (!canvasTryOnResult?.result_image_url || isGeneratingVariation) return;
+
+    const previousColor = currentColor;
+    setIsGeneratingVariation(true);
+    setVariationStatus('Updating colors...');
+    setIsLeftSidebarCollapsed(true);
+    setIsRightSidebarCollapsed(true);
+
+    const colorInfo = COLOR_SWATCHES.find(option => option.hex === newColor);
+
+    try {
+      console.log('🎨 Generating color variation:', newColor);
+      const result = await virtualTryOnService.generateColorVariation(
+        canvasTryOnResult.id,
+        newColor,
+        { colorName: colorInfo?.name }
+      );
+
+      if (result.success && result.variationImageUrl) {
+        if (result.baseVariation) {
+          appendVariation(result.baseVariation, { setAsActive: false });
+        }
+        if (result.variation) {
+          appendVariation(result.variation, { setAsActive: true });
+        } else {
+          appendVariation({
+            id: `color-${Date.now()}`,
+            tryon_result_id: canvasTryOnResult.id,
+            user_id: canvasTryOnResult.user_id,
+            variation_type: 'color',
+            variation_value: newColor,
+            image_url: result.variationImageUrl,
+            metadata: { colorHex: newColor, colorName: colorInfo?.name ?? undefined },
+            created_at: new Date().toISOString(),
+          }, { setAsActive: true });
+        }
+        setCurrentColor(newColor);
+        console.log('✅ Color variation applied successfully');
+      } else {
+        throw new Error(result.error || 'Failed to generate color variation');
+      }
+    } catch (error) {
+      console.error('❌ Color variation failed:', error);
+      Alert.alert('Error', 'Failed to generate color variation. Please try again.');
+      setCurrentColor(previousColor);
+    } finally {
+      setIsGeneratingVariation(false);
+      setVariationStatus(null);
     }
   };
 
@@ -1099,38 +1815,30 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
          const userId = session?.user?.id || 'anonymous-user-' + Date.now();
          
          console.log('Processing avatar for user:', userId);
-         
-         // Start avatar creation
-          const result = await supabaseEdgeFunctionService.createAvatar({
-            imageUri,
-            userId: userId
+
+         // Let the service handle everything (like try-on does)
+         const result = await virtualTryOnService.createAvatar({
+            imageUri: imageUri,
+            avatarType: 'custom',
+            gender: 'female'
           });
-  
-          // Poll for completion
-          supabaseEdgeFunctionService.pollProcessingStatus(
-           'avatar',
-           result.avatarId,
-           (status) => {
-             // Update progress based on status
-             console.log('📊 Avatar polling status update:', status);
-             if (status?.status === 'processing') {
-               setAvatarProcessingProgress(70);
-             } else if (status?.status === 'completed') {
-               setAvatarProcessingProgress(100);
-               setAvatarCreationStep('complete');
-               setIsProcessingAvatar(false);
-               console.log('Avatar creation completed:', status);
-               // Reload avatars to show the new one
-               loadUserAvatars();
-             } else if (status?.status === 'failed' || status?.status === 'timeout') {
-               setIsProcessingAvatar(false);
-               Alert.alert('Error', status?.message || 'Avatar processing failed. Please try again.');
-               setAvatarCreationStep('prompt');
-             } else if (!status) {
-               console.log('⚠️ Received null status in polling callback');
-             }
-           }
-         );
+
+          // Handle Gemini result directly (no polling needed)
+          console.log('✅ Gemini avatar creation result:', result);
+
+          if (result.success && result.avatarId) {
+            setAvatarProcessingProgress(100);
+            setAvatarCreationStep('complete');
+            setIsProcessingAvatar(false);
+            console.log('🎉 Avatar created successfully with Gemini:', result.avatarId);
+            // Reload BOTH avatar lists so new avatar appears in modal AND canvas
+            await loadUserAvatars();
+            await loadAllUserAvatars();
+          } else {
+            setIsProcessingAvatar(false);
+            Alert.alert('Error', result.error || 'Avatar creation failed. Please try again.');
+            setAvatarCreationStep('prompt');
+          }
          
        } catch (error) {
          console.error('Avatar processing error:', error);
@@ -1187,20 +1895,14 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
 
             {avatarCreationStep === 'processing' && (
               <>
-                <LottieLoader 
+                <LottieLoader
                   size={80}
-                  text="Creating Your Avatar..."
                   progress={avatarProcessingProgress / 100}
+                  showProgress={false}
                 />
                 <Text style={styles.processingText}>
                   Processing your photo with AI magic...
                 </Text>
-                <View style={styles.progressContainer}>
-                  <View style={styles.progressBarBackground}>
-                    <View style={[styles.progressBarFill, { width: `${avatarProcessingProgress}%` }]} />
-                  </View>
-                  <Text style={styles.progressText}>{avatarProcessingProgress}%</Text>
-                </View>
                 {capturedImage ? (
                   <Image
                     source={{ uri: capturedImage }}
@@ -1275,46 +1977,34 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
 
       console.log('Processing avatar with photos for user:', userId, 'Gender:', gender);
 
-      // Start avatar creation with gender-specific prompt
-      const result = await supabaseEdgeFunctionService.createAvatar({
-        imageUri: frontImage,
-        userId: userId,
-        gender: gender
+      // NEW: Start Gemini-based avatar creation with gender-specific prompt
+      const result = await virtualTryOnService.createAvatar({
+        imageUri: frontImage, // Service will upload to Storage and send URL to edge function
+        avatarType: 'custom',
+        gender
       });
 
-      // Poll for completion with progress updates
-      supabaseEdgeFunctionService.pollProcessingStatus(
-        'avatar',
-        result.avatarId,
-        (status) => {
-          // Update progress based on status
-          if (status.status === 'processing') {
-            if (status.step === 'background_removal') {
-              setAvatarProcessingProgress(25);
-            } else if (status.step === 'enhancement') {
-              setAvatarProcessingProgress(50);
-            } else if (status.step === 'generation') {
-              setAvatarProcessingProgress(75);
-            }
-          } else if (status.status === 'completed') {
-            setAvatarProcessingProgress(100);
-            setAvatarCreationStep('complete');
-            setIsProcessingAvatar(false);
-            console.log('Avatar creation completed:', status);
-            // Reload avatars to show the new one
-            loadUserAvatars();
-            
-            // Optionally close the avatar drawer after a delay
-            setTimeout(() => {
-              setIsRightSidebarCollapsed(true);
-            }, 2000);
-          } else if (status.status === 'failed') {
-            setIsProcessingAvatar(false);
-            setAvatarCreationStep('prompt');
-            Alert.alert('Error', 'Avatar processing failed. Please try again.');
-          }
-        }
-      );
+      // NEW: Handle Gemini result directly (no polling needed)
+      console.log('✅ Gemini avatar creation result:', result);
+
+      if (result.success && result.avatarId) {
+        setAvatarProcessingProgress(100);
+        setAvatarCreationStep('complete');
+        setIsProcessingAvatar(false);
+        console.log('🎉 Avatar created successfully with Gemini:', result.avatarId);
+        // Reload BOTH avatar lists so new avatar appears in modal AND canvas
+        await loadUserAvatars();
+        await loadAllUserAvatars();
+
+        // Optionally close the avatar drawer after a delay
+        setTimeout(() => {
+          setIsRightSidebarCollapsed(true);
+        }, 2000);
+      } else {
+        setIsProcessingAvatar(false);
+        setAvatarCreationStep('prompt');
+        Alert.alert('Error', result.error || 'Avatar creation failed. Please try again.');
+      }
       
     } catch (error) {
       console.error('Avatar processing error:', error);
@@ -1386,7 +2076,18 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
             </View>
 
             {/* Wardrobe Items */}
-            <ScrollView style={styles.wardrobeItemsContainer} showsVerticalScrollIndicator={false}>
+            <ScrollView
+              style={styles.wardrobeItemsContainer}
+              showsVerticalScrollIndicator={false}
+              refreshControl={
+                <RefreshControl
+                  refreshing={refreshingWardrobe}
+                  onRefresh={onRefreshWardrobe}
+                  tintColor={colors.primary}
+                  colors={[colors.primary]}
+                />
+              }
+            >
               <View style={styles.wardrobeGrid}>
                 {/* Add Item Card - Always shows as first item */}
                 <AddItemCard
@@ -1416,10 +2117,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
                       )}
                       <Image
                         source={
-                          // Prefer flat lay image if available and processing completed
-                          item.flatLayImage && item.flatLayProcessingStatus === 'completed'
-                            ? { uri: item.flatLayImage }
-                            : item.image
+                          item.image
                               ? (typeof item.image === 'string'
                                   ? { uri: item.image }
                                   : item.image)
@@ -1470,20 +2168,25 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
               }}
               activeOpacity={0.9}
             >
-              <Image
-                source={
-                  avatarSettings.selectedType === 'default'
-                    ? (modelOptions.find(model => model.id === avatarSettings.selectedId)?.image || sampleAvatar.image)
-                    : (
-                        userAvatars.find(avatar => avatar.id === avatarSettings.selectedId)?.avatar_url ||
-                        userAvatars.find(avatar => avatar.id === avatarSettings.selectedId)?.original_image_url
-                      )
-                      ? { uri: userAvatars.find(avatar => avatar.id === avatarSettings.selectedId)?.avatar_url || userAvatars.find(avatar => avatar.id === avatarSettings.selectedId)?.original_image_url }
-                      : sampleAvatar.image
-                }
-                style={styles.avatarImage as ImageStyle}
-                resizeMode="contain"
-              />
+              {displayedAvatarSource ? (
+                <Image
+                  source={displayedAvatarSource as ImageSourcePropType}
+                  style={styles.avatarImage as ImageStyle}
+                  resizeMode="contain"
+                />
+              ) : (
+                <View style={styles.emptyAvatarPlaceholder} />
+              )}
+              {(isGeneratingVariation || variationStatus) && (
+                <View style={styles.canvasLoadingOverlay}>
+                  <BlurView intensity={85} style={styles.canvasLoadingBlur}>
+                    <ActivityIndicator size="large" color={colors.primary} />
+                    {variationStatus && (
+                      <Text style={styles.canvasLoadingText}>{variationStatus}</Text>
+                    )}
+                  </BlurView>
+                </View>
+              )}
             </TouchableOpacity>
 
             {/* Floating Control Icons - Top Left and Right - Only show when respective drawers are closed */}
@@ -1500,7 +2203,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
             )}
 
             {isRightSidebarCollapsed && isLeftSidebarCollapsed && (
-              <TouchableOpacity 
+              <TouchableOpacity
                 style={[styles.floatingIcon, styles.floatingIconRight]}
                 onPress={() => {
                   setIsRightSidebarCollapsed(false);
@@ -1510,50 +2213,65 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
                                   <User size={24} color={colors.text.primary} />
               </TouchableOpacity>
             )}
+
+            {/* Reset Button - Show only when try-on completes */}
+            {canvasTryOnResult?.result_image_url && isLeftSidebarCollapsed && isRightSidebarCollapsed && (
+              <TouchableOpacity
+                style={[styles.floatingIcon, styles.resetFloatingButton]}
+                onPress={handleResetTryOn}
+                activeOpacity={0.7}
+              >
+                <RotateCcw size={20} color={colors.text.primary} />
+              </TouchableOpacity>
+            )}
           </View>
 
-          {/* Individual Square Floating Cards for Selected Items - Hide when avatar drawer is open */}
-          {isRightSidebarCollapsed && (
+          {/* NEW: Single Floating Card for Pending Item - Hide when avatar drawer is open */}
+          {isRightSidebarCollapsed && pendingItem && (
             <View style={styles.selectedItemsContainer}>
-              {Object.entries(currentOutfit).map(([category, item], index) => (
-                (Array.isArray(item) ? item.length > 0 : item !== null) && (
-                  <View 
-                    key={category} 
-                    style={[
-                      styles.squareFloatingCard,
-                      {
-                        transform: [
-                          { rotate: `${-3 + (index % 3) * 2}deg` },
-                          { translateY: 5 + (index % 2) * 3 }
-                        ]
-                      }
-                    ]}
-                  >
-                    <Image 
-                      source={
-                        Array.isArray(item)
-                          ? (typeof item[0]?.image === 'string' ? { uri: item[0].image } : item[0]?.image)
-                          : (typeof item.image === 'string' ? { uri: item.image } : item.image)
-                      }
-                      style={styles.squareItemImage as ImageStyle}
-                    />
-                    <TouchableOpacity 
-                      style={styles.removeItemButtonSquare}
-                      onPress={() => handleRemoveItem(category)}
-                    >
-                      <X size={14} color="#fff" />
-                    </TouchableOpacity>
-                    <View style={styles.categoryLabelContainer}>
-                      <Text style={styles.categoryLabel}>{category}</Text>
-                    </View>
+              <View
+                style={[
+                  styles.squareFloatingCard,
+                  {
+                    transform: [
+                      { rotate: '-2deg' },
+                      { translateY: 5 }
+                    ]
+                  },
+                  pendingItem.needsTryOn && styles.squareFloatingCardPending // Visual highlight for pending try-on
+                ]}
+              >
+                <Image
+                  source={
+                    typeof pendingItem.item.image === 'string'
+                      ? { uri: pendingItem.item.image }
+                      : pendingItem.item.image
+                  }
+                  style={styles.squareItemImage as ImageStyle}
+                />
+                <TouchableOpacity
+                  style={styles.removeItemButtonSquare}
+                  onPress={() => handleRemoveItem(pendingItem.category)}
+                >
+                  <X size={14} color="#fff" />
+                </TouchableOpacity>
+                <View style={styles.categoryLabelContainer}>
+                  <Text style={styles.categoryLabel}>
+                    {getCategoryDisplayName(pendingItem.category)}
+                  </Text>
+                </View>
+                {/* NEW: Visual indicator for pending try-on vs color-change-only */}
+                {pendingItem.needsTryOn && (
+                  <View style={styles.pendingBadge}>
+                    <Text style={styles.pendingBadgeText}>New</Text>
                   </View>
-                )
-              ))}
+                )}
+              </View>
             </View>
           )}
 
-          {/* Floating Try-On Action Button with Item Count - Show when clothes selected and not processing */}
-          {hasClothesForTryOn && !isProcessingTryOn && (
+          {/* NEW: Floating Try-On Action Button - Show based on showTryOnButton state */}
+          {showTryOnButton && !isProcessingTryOn && (
             <TouchableOpacity
               style={styles.floatingTryOnButton}
               onPress={handleVirtualTryOn}
@@ -1562,7 +2280,9 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
               <View style={styles.tryOnButtonGlow} />
               <PlayCircle size={24} color="#fff" />
               <View style={styles.tryOnButtonContent}>
-                <Text style={styles.floatingTryOnButtonText}>Try On</Text>
+                <Text style={styles.floatingTryOnButtonText}>
+                  {pendingItem?.needsTryOn ? 'Try On' : 'Update Color'}
+                </Text>
               </View>
             </TouchableOpacity>
           )}
@@ -1599,19 +2319,23 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
             </View>
 
             {/* Avatar Controls */}
-            <ScrollView style={styles.avatarControlsContainer} showsVerticalScrollIndicator={false}>
-              
-              {/* Avatar Selection */}
+            <ScrollView
+              style={styles.avatarControlsContainer}
+              contentContainerStyle={styles.avatarControlsContent}
+              showsVerticalScrollIndicator={false}
+            >
+
+              {/* NEW: Unified Avatar Selection - Personal Avatars + Models merged */}
               <View style={styles.controlSection}>
-                <Text style={styles.controlSectionTitle}>Personal Avatar</Text>
-                <ScrollView 
-                  horizontal 
+                <Text style={styles.controlSectionTitle}>Choose Avatar</Text>
+                <ScrollView
+                  horizontal
                   showsHorizontalScrollIndicator={false}
                   style={styles.horizontalScrollContainer}
                   contentContainerStyle={styles.horizontalScrollContent}
                 >
-                  {/* Add/Create Avatar */}
-                  <TouchableOpacity 
+                  {/* Add/Create Avatar - Always first */}
+                  <TouchableOpacity
                     style={styles.avatarOptionContainer}
                     onPress={() => setShowPhotoUpload(true)}
                     disabled={isProcessingAvatar}
@@ -1621,156 +2345,151 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
                       <Text style={styles.addAvatarText}>Add</Text>
                     </View>
                   </TouchableOpacity>
-                  
+
                   {/* Processing Avatar - Show when creating new avatar */}
                   {isProcessingAvatar && (
                     <View style={[styles.avatarOptionContainer, styles.processingAvatarContainer]}>
                       <View style={styles.processingAvatarBox}>
-                        <LottieLoader 
+                        <LottieLoader
                           size={50}
-                          text={`${avatarProcessingProgress}%`}
                           progress={avatarProcessingProgress / 100}
+                          showProgress={false}
                         />
                       </View>
                     </View>
                   )}
-                  
-                  {/* User's Created Avatars */}
-                  {userAvatars.map((avatar, index) => (
-                    <TouchableOpacity 
-                      key={avatar.id}
-                      style={[
-                        styles.avatarOptionContainer, 
-                        avatarSettings.selectedType === 'user' && avatarSettings.selectedId === avatar.id && styles.selectedAvatarContainer
-                      ]}
-                      onPress={() => {
-                        setAvatarSettings({ selectedId: avatar.id, selectedType: 'user' });
-                        console.log('Selected user avatar:', avatar.id);
-                      }}
-                    >
-                      <Image
-                        source={{ uri: avatar.avatar_url || avatar.original_image_url }}
-                        style={styles.avatarOptionImage as ImageStyle}
-                        resizeMode="contain"
-                      />
-                      {avatarSettings.selectedType === 'user' && avatarSettings.selectedId === avatar.id && (
-                        <View style={styles.primaryAvatarBadge}>
-                          <Text style={styles.primaryAvatarBadgeText}>Selected</Text>
-                        </View>
-                      )}
-                      {defaultAvatarType === 'user' && defaultModelId === avatar.id && (
-                        <TouchableOpacity 
-                          style={styles.defaultStarBadge}
-                          onPress={() => {
-                            console.log('Default personal avatar:', avatar.id);
-                          }}
-                        >
-                          <Star size={12} color="#FFD700" fill="#FFD700" />
-                        </TouchableOpacity>
-                      )}
-                      {!(defaultAvatarType === 'user' && defaultModelId === avatar.id) && (
-                        <TouchableOpacity 
-                          style={styles.setDefaultButton}
-                          onPress={() => {
-                            setDefaultModelId(avatar.id);
-                            setDefaultAvatarType('user');
-                            console.log('Set as default personal avatar:', avatar.id);
-                          }}
-                        >
-                          <Star size={12} color="#ccc" />
-                        </TouchableOpacity>
-                      )}
-                    </TouchableOpacity>
-                  ))}
-                  
-                  {/* Show current sample avatar if no user avatars exist */}
-                  {userAvatars.length === 0 && (
-                    <TouchableOpacity style={[styles.avatarOptionContainer, styles.selectedAvatarContainer]}>
-                      <Image
-                        source={{ uri: sampleAvatar.image }}
-                        style={styles.avatarOptionImage as ImageStyle}
-                        resizeMode="cover"
-                      />
-                    </TouchableOpacity>
-                  )}
-                  
-                  {/* Placeholder for additional avatars */}
-                  <TouchableOpacity style={styles.avatarOptionContainer}>
-                    <View style={styles.placeholderAvatarBox}>
-                      <User size={20} color={colors.text.secondary} />
+
+                  {/* Display first 4 avatars (mix of user avatars and models) */}
+                  {(() => {
+                    // Combine user avatars and models into one array
+                    const combinedAvatars = [
+                      ...userAvatars.map(avatar => ({ ...avatar, type: 'user' as const })),
+                      ...modelOptions.map(model => ({ ...model, type: 'default' as const }))
+                    ];
+
+                    // Show first 4 items
+                    const displayedAvatars = combinedAvatars.slice(0, 4);
+                    const hasMore = combinedAvatars.length > 4;
+
+                    return (
+                      <>
+                        {displayedAvatars.map((item) => {
+                          const isUserAvatar = item.type === 'user';
+                          const isSelected = avatarSettings.selectedType === item.type && avatarSettings.selectedId === item.id;
+                          const isDefault = defaultAvatarType === item.type && defaultModelId === item.id;
+
+                          return (
+                            <TouchableOpacity
+                              key={`${item.type}-${item.id}`}
+                              style={[
+                                styles.avatarOptionContainer,
+                                isSelected && styles.selectedAvatarContainer
+                              ]}
+                              onPress={() => {
+                                setCanvasTryOnResult(null); // Clear any previous try-on result
+                                setAvatarSettings({ selectedId: item.id, selectedType: item.type });
+                                console.log(`Selected ${item.type} avatar:`, item.id);
+                              }}
+                            >
+                              <Image
+                                source={
+                                  isUserAvatar
+                                    ? { uri: (item as any).avatar_url || (item as any).original_image_url }
+                                    : (item as any).image
+                                }
+                                style={styles.avatarOptionImage as ImageStyle}
+                                resizeMode="contain"
+                              />
+                              {isSelected && (
+                                <View style={styles.primaryAvatarBadge}>
+                                  <Text style={styles.primaryAvatarBadgeText}>Selected</Text>
+                                </View>
+                              )}
+                              {isDefault && (
+                                <TouchableOpacity
+                                  style={styles.defaultStarBadge}
+                                  onPress={() => {
+                                    console.log('Default avatar:', item.id);
+                                  }}
+                                >
+                                  <Star size={12} color="#FFD700" fill="#FFD700" />
+                                </TouchableOpacity>
+                              )}
+                              {!isDefault && (
+                                <TouchableOpacity
+                                  style={styles.setDefaultButton}
+                                  onPress={() => {
+                                    setDefaultModelId(item.id);
+                                    setDefaultAvatarType(item.type);
+                                    console.log('Set as default:', item.id);
+                                  }}
+                                >
+                                  <Star size={12} color="#ccc" />
+                                </TouchableOpacity>
+                              )}
+                            </TouchableOpacity>
+                          );
+                        })}
+
+                        {/* View All Button - Show if more than 4 total avatars */}
+                        {hasMore && (
+                          <TouchableOpacity
+                            style={styles.avatarOptionContainer}
+                            onPress={() => {
+                              loadAllUserAvatars();
+                              setShowAllAvatarsModal(true);
+                            }}
+                          >
+                            <View style={styles.viewAllAvatarBox}>
+                              <User size={24} color={colors.primary} />
+                              <Text style={styles.viewAllAvatarText}>View All</Text>
+                            </View>
+                          </TouchableOpacity>
+                        )}
+                      </>
+                    );
+                  })()}
+
+                  {/* Show empty state if no avatars at all */}
+                  {userAvatars.length === 0 && modelOptions.length === 0 && (
+                    <View style={[styles.avatarOptionContainer, styles.selectedAvatarContainer]}>
+                      <View style={styles.emptyPersonalAvatarSlot} />
                     </View>
-                  </TouchableOpacity>
+                  )}
                 </ScrollView>
               </View>
 
-
-              {/* Models Controls */}
+              {/* NEW: Scene Selector - below unified avatar section */}
               <View style={styles.controlSection}>
-                <Text style={styles.controlSectionTitle}>Models</Text>
-                <ScrollView 
-                  horizontal 
-                  showsHorizontalScrollIndicator={false}
-                  style={styles.horizontalScrollContainer}
-                  contentContainerStyle={styles.horizontalScrollContent}
-                >
-                  {modelOptions.map((model) => (
-                    <TouchableOpacity
-                      key={model.id}
-                      style={[
-                        styles.modelOptionContainer,
-                        avatarSettings.selectedType === 'default' && avatarSettings.selectedId === model.id && styles.selectedModelContainer
-                      ]}
-                      onPress={() => setAvatarSettings({ selectedId: model.id, selectedType: 'default' })}
-                    >
-                      <View style={[
-                        styles.modelImageContainer,
-                        avatarSettings.selectedType === 'default' && avatarSettings.selectedId === model.id && styles.selectedModelImageContainer
-                      ]}>
-                        {imageLoadingStates[`model-${model.id}`] && (
-                          <View style={styles.imageLoadingOverlay}>
-                            <ActivityIndicator size="small" color={colors.primary} />
-                          </View>
-                        )}
-                        <Image
-                          source={model.image}
-                          style={styles.modelImage as ImageStyle}
-                          resizeMode="contain"
-                          onLoadStart={() => setImageLoadingStates(prev => ({ ...prev, [`model-${model.id}`]: true }))}
-                          onLoad={() => setImageLoadingStates(prev => ({ ...prev, [`model-${model.id}`]: false }))}
-                          onError={() => setImageLoadingStates(prev => ({ ...prev, [`model-${model.id}`]: false }))}
-                        />
-                        {avatarSettings.selectedType === 'default' && avatarSettings.selectedId === model.id && (
-                          <View style={styles.modelSelectionBadge}>
-                            <Text style={styles.modelSelectionBadgeText}>Selected</Text>
-                          </View>
-                        )}
-                        {defaultAvatarType === 'default' && defaultModelId === model.id && (
-                          <TouchableOpacity 
-                            style={styles.defaultStarBadge}
-                            onPress={() => {
-                              // Toggle default - if already default, don't remove (always have a default)
-                              console.log('Default model:', model.name);
-                            }}
-                          >
-                            <Star size={12} color="#FFD700" fill="#FFD700" />
-                          </TouchableOpacity>
-                        )}
-                        {!(defaultAvatarType === 'default' && defaultModelId === model.id) && (
-                          <TouchableOpacity 
-                            style={styles.setDefaultButton}
-                            onPress={() => {
-                              setDefaultModelId(model.id);
-                              setDefaultAvatarType('default');
-                              console.log('Set as default:', model.name);
-                            }}
-                          >
-                            <Star size={12} color="#ccc" />
-                          </TouchableOpacity>
-                        )}
-                      </View>
-                    </TouchableOpacity>
-                  ))}
-                </ScrollView>
+                <SceneSelector
+                  currentScene={currentScene}
+                  onSelectScene={handleSceneChange}
+                  isLoading={isGeneratingVariation}
+                />
+              </View>
+
+              {/* Color variations - NEW: Cascading layer selection */}
+              <View style={styles.controlSection}>
+                <ColorPicker
+                  currentColor={currentColor}
+                  onSelectColor={handleColorChange} // Legacy fallback for direct color change
+                  onLayerSelect={handleColorChangeForLayer} // NEW: Scoped color change for layers
+                  isLoading={isGeneratingVariation}
+                  visible={!!canvasTryOnResult} // Show when there's a result to modify
+                  availableLayers={availableLayers} // NEW: Pass computed layers for scoped changes
+                  expandedColor={selectedColorForExpansion} // NEW: Pass expansion state
+                  onColorTap={(color) => setSelectedColorForExpansion(prev => prev === color ? null : color)}
+                />
+              </View>
+
+              {/* Pose variations */}
+              <View style={styles.controlSection}>
+                <PoseSelector
+                  currentPose={currentPose}
+                  onSelectPose={handlePoseChange}
+                  isLoading={isGeneratingVariation}
+                  visible={hasClothesForTryOn && !!canvasTryOnResult}
+                />
               </View>
             </ScrollView>
           </View>
@@ -1804,70 +2523,110 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
         </Modal>
       )}
 
-      {/* Try-On Results Modal - Using dedicated component */}
-      <TryOnResultModal
-        visible={!!tryOnResults}
-        onClose={(action = 'dismiss') => {
-          console.log('🚪 Closing try-on result modal with action:', action);
+      {/* View All Avatars Modal */}
+      <Modal
+        visible={showAllAvatarsModal}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowAllAvatarsModal(false)}
+      >
+        <View style={styles.modalOverlayFullScreen}>
+          <BlurView intensity={95} style={styles.modalBlurView}>
+            <View style={styles.allAvatarsModalContainer}>
+              {/* Header */}
+              <View style={styles.allAvatarsModalHeader}>
+                <Heading style={styles.allAvatarsModalTitle}>Your Avatars</Heading>
+                <TouchableOpacity
+                  style={styles.allAvatarsCloseButton}
+                  onPress={() => setShowAllAvatarsModal(false)}
+                >
+                  <X size={24} color={colors.text.secondary} />
+                </TouchableOpacity>
+              </View>
 
-          // Cancel any pending operations to prevent race conditions
-          isOperationCancelledRef.current = true;
+              {/* Avatar Grid */}
+              {isLoadingAllAvatars ? (
+                <View style={styles.allAvatarsLoadingContainer}>
+                  <ActivityIndicator size="large" color={colors.primary} />
+                  <Text style={styles.allAvatarsLoadingText}>Loading avatars...</Text>
+                </View>
+              ) : allUserAvatars.length === 0 ? (
+                <View style={styles.allAvatarsEmptyContainer}>
+                  <User size={48} color={colors.text.secondary} />
+                  <Text style={styles.allAvatarsEmptyTitle}>No Avatars Found</Text>
+                  <Text style={styles.allAvatarsEmptyText}>
+                    Create your first avatar to get started!
+                  </Text>
+                </View>
+              ) : (
+                <ScrollView
+                  style={styles.allAvatarsScrollView}
+                  contentContainerStyle={styles.allAvatarsScrollContent}
+                  showsVerticalScrollIndicator={true}
+                >
+                  <View style={styles.allAvatarsGrid}>
+                    {allUserAvatars.map((avatar) => {
+                      // Detect if this is a default model
+                      const isDefaultModel = avatar.avatar_type === 'generic' || avatar.metadata?.isDefaultModel || avatar.is_default_model;
+                      const avatarType = isDefaultModel ? 'default' : 'user';
+                      const isSelected = avatarSettings.selectedId === avatar.id && avatarSettings.selectedType === avatarType;
 
-          // Clear all timeouts
-          if (initialTimeoutRef.current) {
-            clearTimeout(initialTimeoutRef.current);
-            initialTimeoutRef.current = null;
-          }
-          if (pollTimeoutRef.current) {
-            clearTimeout(pollTimeoutRef.current);
-            pollTimeoutRef.current = null;
-          }
+                      return (
+                        <TouchableOpacity
+                          key={avatar.id}
+                          style={[
+                            styles.allAvatarItem,
+                            isSelected && styles.allAvatarItemSelected,
+                          ]}
+                          onPress={() => handleSelectAvatarFromModal(avatar)}
+                        >
+                          {/* Avatar Image */}
+                          <Image
+                            source={{ uri: avatar.avatar_url || avatar.original_image_url }}
+                            style={styles.allAvatarImage as ImageStyle}
+                            resizeMode="cover"
+                          />
 
-          // Handle different close actions
-          if (action === 'dismiss' && tryOnResults) {
-            console.log('📝 User dismissed result:', tryOnResults.id);
-            // Note: Dismiss action is handled in UI only - no database tracking needed
-          }
+                          {/* Selected Indicator */}
+                          {isSelected && (
+                            <View style={styles.allAvatarSelectedBadge}>
+                              <Text style={styles.allAvatarSelectedText}>Selected</Text>
+                            </View>
+                          )}
 
-          // Reset UI states
-          setTryOnResults(null);
-          setTryOnStep('idle');
-          setIsProcessingTryOn(false);
-          setContextIsProcessing(false);
-          setShowTryOnLoadingModal(false);
-          setIsLoadingModalMinimized(false);
+                        {/* Delete Button - only show for user avatars, not default models */}
+                        {!isDefaultModel && (
+                          <TouchableOpacity
+                            style={styles.allAvatarDeleteButton}
+                            onPress={(e) => {
+                              e.stopPropagation();
+                              handleDeleteAvatar(avatar.id);
+                            }}
+                          >
+                            <Trash2 size={16} color="#fff" />
+                          </TouchableOpacity>
+                        )}
 
-          console.log('🔄 Post-modal state:', {
-            isProcessingTryOn: false,
-            contextIsProcessing: false,
-            hasClothesForTryOn,
-            tryOnResults: null,
-            operationCancelled: isOperationCancelledRef.current
-          });
-
-          // Reset cancellation flag for next operation
-          setTimeout(() => {
-            isOperationCancelledRef.current = false;
-            processedResultsRef.current.clear();
-            console.log('🎯 Ready for next try-on operation');
-          }, 100);
-        }}
-        tryOnResult={tryOnResults}
-        onSave={() => {
-          // Handle saving the result
-          console.log('💾 Save try-on result:', tryOnResults?.id);
-          Alert.alert('Saved!', 'Your try-on result has been saved to your wardrobe.');
-        }}
-        onShopLook={() => {
-          // Handle shopping this look
-          console.log('🛍️ Shop this look:', tryOnResults?.clothing_item_data);
-          Alert.alert('Shop Look', 'Redirecting to shopping options...');
-        }}
-        onVideoGenerated={() => {
-          // Refresh data when video is generated
-          console.log('🎥 Video generated for result:', tryOnResults?.id);
-        }}
-      />
+                        {/* Avatar Info */}
+                        <View style={styles.allAvatarInfo}>
+                          <Text style={styles.allAvatarDate} numberOfLines={1}>
+                            {new Date(avatar.created_at).toLocaleDateString('en-US', {
+                              month: 'short',
+                              day: 'numeric',
+                              year: 'numeric',
+                            })}
+                          </Text>
+                        </View>
+                      </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                </ScrollView>
+              )}
+            </View>
+          </BlurView>
+        </View>
+      </Modal>
 
       {/* Search Modal */}
       <Modal
@@ -2121,12 +2880,46 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingTop: -50, // Move avatar position higher
   },
-  
+
+  canvasLoadingOverlay: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+
+  canvasLoadingBlur: {
+    width: '100%',
+    height: '100%',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 24,
+  },
+
+  canvasLoadingText: {
+    marginTop: 8,
+    fontSize: 16,
+    fontWeight: '600',
+    color: colors.text.primary,
+    textAlign: 'center',
+  },
   avatarImage: {
     width: '90%',
     height: '85%',
     borderRadius: 60, // Very dramatic rounded corners - almost pill-shaped
   } as ImageStyle,
+
+  emptyAvatarPlaceholder: {
+    width: '90%',
+    height: '85%',
+    borderRadius: 60,
+    borderWidth: 1,
+    borderColor: colors.border.light,
+    backgroundColor: colors.background.off,
+  },
   
   // Floating Control Icons
   floatingIcon: {
@@ -2156,7 +2949,14 @@ const styles = StyleSheet.create({
   floatingIconRight: {
     right: 15, // Move wider apart from center
   },
-  
+
+  resetFloatingButton: {
+    right: 75, // Position to the left of the right icon
+    backgroundColor: '#f5f5f5',
+    borderWidth: 1,
+    borderColor: '#e0e0e0',
+  },
+
   avatarInfoOverlay: {
     position: 'absolute',
     bottom: 16,
@@ -2206,7 +3006,32 @@ const styles = StyleSheet.create({
     shadowRadius: 12,
     elevation: 8,
   },
-  
+
+  // NEW: Highlight for pending try-on items
+  squareFloatingCardPending: {
+    borderWidth: 2,
+    borderColor: '#10B981',
+    shadowColor: '#10B981',
+    shadowOpacity: 0.3,
+  },
+
+  // NEW: Badge for new/pending items
+  pendingBadge: {
+    position: 'absolute',
+    top: 4,
+    left: 4,
+    backgroundColor: '#10B981',
+    borderRadius: 6,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+  },
+
+  pendingBadgeText: {
+    fontSize: 10,
+    fontWeight: '600',
+    color: '#fff',
+  },
+
   squareItemImage: {
     width: '100%',
     height: '70%',
@@ -2594,6 +3419,10 @@ const styles = StyleSheet.create({
   avatarControlsContainer: {
     flex: 1,
     padding: 16,
+  },
+
+  avatarControlsContent: {
+    paddingBottom: Platform.OS === 'ios' ? 160 : 120,
   },
   
   controlSection: {
@@ -3027,6 +3856,185 @@ const styles = StyleSheet.create({
     backgroundColor: colors.background.off,
     justifyContent: 'center',
     alignItems: 'center',
+  },
+
+  emptyPersonalAvatarSlot: {
+    flex: 1,
+    backgroundColor: colors.background.off,
+  },
+
+  viewAllAvatarBox: {
+    flex: 1,
+    backgroundColor: colors.background.off,
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: 4,
+  },
+
+  viewAllAvatarText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: colors.primary,
+    textAlign: 'center',
+  },
+
+  // All Avatars Modal Styles
+  modalOverlayFullScreen: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.5)',
+  },
+
+  modalBlurView: {
+    flex: 1,
+  },
+
+  allAvatarsModalContainer: {
+    flex: 1,
+    backgroundColor: colors.background.main,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    marginTop: 80,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: -4 },
+    shadowOpacity: 0.2,
+    shadowRadius: 12,
+    elevation: 10,
+  },
+
+  allAvatarsModalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 20,
+    paddingVertical: 16,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border.light,
+  },
+
+  allAvatarsModalTitle: {
+    fontSize: 20,
+    fontWeight: '700',
+    color: colors.text.primary,
+  },
+
+  allAvatarsCloseButton: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: colors.background.off,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+
+  allAvatarsLoadingContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 40,
+  },
+
+  allAvatarsLoadingText: {
+    marginTop: 16,
+    fontSize: 16,
+    color: colors.text.secondary,
+  },
+
+  allAvatarsEmptyContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 40,
+  },
+
+  allAvatarsEmptyTitle: {
+    fontSize: 18,
+    fontWeight: '600',
+    color: colors.text.primary,
+    marginTop: 16,
+    marginBottom: 8,
+  },
+
+  allAvatarsEmptyText: {
+    fontSize: 14,
+    color: colors.text.secondary,
+    textAlign: 'center',
+  },
+
+  allAvatarsScrollView: {
+    flex: 1,
+  },
+
+  allAvatarsScrollContent: {
+    padding: 16,
+  },
+
+  allAvatarsGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 12,
+  },
+
+  allAvatarItem: {
+    width: (Dimensions.get('window').width - 56) / 3,
+    aspectRatio: 0.75,
+    borderRadius: 12,
+    borderWidth: 2,
+    borderColor: colors.border.light,
+    overflow: 'hidden',
+    backgroundColor: colors.background.off,
+  },
+
+  allAvatarItemSelected: {
+    borderColor: colors.primary,
+    borderWidth: 3,
+  },
+
+  allAvatarImage: {
+    width: '100%',
+    height: '100%',
+  },
+
+  allAvatarSelectedBadge: {
+    position: 'absolute',
+    top: 4,
+    left: 4,
+    backgroundColor: colors.primary,
+    borderRadius: 12,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+  },
+
+  allAvatarSelectedText: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: '#fff',
+  },
+
+  allAvatarDeleteButton: {
+    position: 'absolute',
+    top: 4,
+    right: 4,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: 'rgba(0, 0, 0, 0.5)',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+
+  allAvatarInfo: {
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
+    backgroundColor: 'rgba(0, 0, 0, 0.7)',
+    padding: 4,
+  },
+
+  allAvatarDate: {
+    fontSize: 9,
+    color: '#fff',
+    textAlign: 'center',
   },
 
   primaryAvatarBadge: {

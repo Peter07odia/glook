@@ -35,13 +35,99 @@ interface FlatLayConversionRequest {
   userId?: string; // Optional for anonymous requests
 }
 
-interface FalAiResponse {
-  images?: Array<{ url: string }>;
-  image?: { url: string } | string;
-  output?: { url: string } | string;
-  seed?: number;
-  inference_steps?: number;
-  guidance_scale?: number;
+async function urlToBase64(url: string): Promise<string> {
+  const response = await fetch(url);
+  if (!response.ok) {
+    throw new Error(`Failed to download source image: ${response.status} ${response.statusText}`);
+  }
+
+  const arrayBuffer = await response.arrayBuffer();
+  const bytes = new Uint8Array(arrayBuffer);
+
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const chunk = bytes.subarray(i, Math.min(i + chunkSize, bytes.length));
+    binary += String.fromCharCode(...chunk);
+  }
+
+  return btoa(binary);
+}
+
+function parseDataUrl(dataUrl: string): { mimeType: string; data: string } {
+  const parts = dataUrl.split(',');
+  if (parts.length < 2) {
+    throw new Error('Invalid data URL');
+  }
+
+  const match = parts[0].match(/:(.*?);/);
+  if (!match || !match[1]) {
+    throw new Error('Unable to determine MIME type from data URL');
+  }
+
+  return { mimeType: match[1], data: parts[1] };
+}
+
+function createImagePart(base64Data: string, mimeType = 'image/jpeg') {
+  if (base64Data.startsWith('data:')) {
+    const parsed = parseDataUrl(base64Data);
+    return {
+      inlineData: {
+        mimeType: parsed.mimeType,
+        data: parsed.data,
+      },
+    };
+  }
+
+  return {
+    inlineData: {
+      mimeType,
+      data: base64Data,
+    },
+  };
+}
+
+async function callGeminiAPI(parts: any[], apiKey: string, model: string) {
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+
+  const response = await fetch(endpoint, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      contents: [{ role: 'user', parts }],
+      generationConfig: {
+        responseModalities: ['IMAGE'],
+        candidateCount: 1,
+        temperature: 0.4,
+      },
+    }),
+  });
+
+  const json = await response.json();
+
+  if (!response.ok) {
+    console.error('❌ Gemini API error:', json);
+    throw new Error(json.error?.message || `Gemini API error: ${response.status}`);
+  }
+
+  return json;
+}
+
+function extractImageFromResponse(response: any): { dataUrl: string; mimeType: string } {
+  const candidate = response.candidates?.[0];
+  const imagePart = candidate?.content?.parts?.find((part: any) => part.inlineData);
+
+  if (!imagePart?.inlineData) {
+    throw new Error('Gemini response did not contain an image');
+  }
+
+  const { mimeType, data } = imagePart.inlineData;
+  return {
+    dataUrl: `data:${mimeType};base64,${data}`,
+    mimeType,
+  };
 }
 
 serve(async (req) => {
@@ -53,6 +139,8 @@ serve(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders })
   }
+
+  let requestData: FlatLayConversionRequest | null = null
 
   try {
     // Handle both authenticated and anonymous users (same pattern as avatar/try-on)
@@ -92,7 +180,8 @@ serve(async (req) => {
     // For anonymous users (or failed auth), use service role client
     if (isAnonymous) {
       console.log('🔧 Using service role for anonymous user')
-      const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
+      // Service role key is automatically injected by Supabase as SERVICE_ROLE_KEY
+      const serviceRoleKey = Deno.env.get('SERVICE_ROLE_KEY') || Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
       if (!serviceRoleKey) {
         return new Response(
           JSON.stringify({
@@ -115,7 +204,7 @@ serve(async (req) => {
     }
 
     // Parse request body
-    const requestData: FlatLayConversionRequest = await req.json()
+    requestData = await req.json()
 
     // Validate required fields
     if (!requestData.fashionItemId || !requestData.originalImageUrl) {
@@ -141,114 +230,39 @@ serve(async (req) => {
       })
       .eq('id', requestData.fashionItemId)
 
-    // Step 2: Process with fal.ai nano-banana/edit API
-    console.log('🎯 Processing with fal.ai nano-banana for flat lay conversion...')
+    // Step 2: Process with Google Gemini 2.5 Flash for flat lay conversion
+    console.log('🎯 Processing with Google Gemini 2.5 Flash for flat lay conversion...')
 
-    const falApiKey = Deno.env.get('FAL_API_KEY')
-    if (!falApiKey) {
-      throw new Error('FAL_API_KEY not configured')
+    const geminiApiKey = Deno.env.get('GEMINI_API_KEY') || Deno.env.get('EXPO_PUBLIC_GOOGLE_GEMINI_API_KEY')
+    if (!geminiApiKey) {
+      throw new Error('GEMINI_API_KEY not configured')
     }
 
-    // Flat lay conversion prompt - optimized for virtual try-on
-    const flatLayPrompt = "turn the item into a flat lay item, i want to use it for try on the item must look exactly thesame, and on a white background"
+    const model = 'gemini-2.5-flash-image'
 
-    const falResponse = await fetch('https://fal.run/fal-ai/nano-banana/edit', {
-      method: 'POST',
-      headers: {
-        'Authorization': `Key ${falApiKey}`,
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({
-        image_urls: [requestData.originalImageUrl], // Single image for flat lay conversion
-        prompt: flatLayPrompt,
-        num_images: 1,
-        output_format: 'png',
-        guidance_scale: 7.5,
-        inference_steps: 50,
-        seed: 42
-      })
-    })
+    const sourceBase64 = await urlToBase64(requestData.originalImageUrl)
+    const sourceImagePart = createImagePart(sourceBase64)
 
-    if (!falResponse.ok) {
-      const errorText = await falResponse.text()
-      console.error('❌ fal.ai API error:', errorText)
+    const flatLayPrompt = `You are an expert fashion product photographer. Transform this garment photo into a clean studio flat lay for virtual try-on.
 
-      // Update database with failure
-      await supabaseClient
-        .from('fashion_items')
-        .update({
-          flat_lay_processing_status: 'failed',
-          flat_lay_metadata: {
-            error_message: `fal.ai error: ${errorText}`,
-            failed_at: new Date().toISOString(),
-            original_image_url: requestData.originalImageUrl
-          },
-          updated_at: new Date().toISOString()
-        })
-        .eq('id', requestData.fashionItemId)
+REQUIREMENTS:
+- Preserve the garment's exact design, colors, textures, and proportions
+- Remove any models, mannequins, hangers, backgrounds, shadows, or props
+- Lay the item flat on a bright white (#ffffff) background with soft even lighting
+- Show the entire item within frame with natural positioning (no warping)
+- Avoid adding accessories or text; return only the final edited image`
 
-      return new Response(
-        JSON.stringify({
-          success: false,
-          error: `fal.ai API error: ${errorText}`
-        }),
-        { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 500 }
-      )
-    }
+    const geminiResponse = await callGeminiAPI([sourceImagePart, { text: flatLayPrompt }], geminiApiKey, model)
+    console.log('✅ Gemini response received for flat lay conversion')
 
-    const falData: FalAiResponse = await falResponse.json()
-    console.log('✅ fal.ai response received for flat lay conversion')
+    const { dataUrl: flatLayDataUrl, mimeType } = extractImageFromResponse(geminiResponse)
 
-    // Step 3: Extract flat lay image URL from response
-    let flatLayImageUrl: string | null = null
-
-    if (falData.images && falData.images.length > 0) {
-      // Standard format with images array
-      flatLayImageUrl = falData.images[0].url || (falData.images[0] as string)
-    } else if (falData.image) {
-      // Single image format
-      flatLayImageUrl = typeof falData.image === 'string' ? falData.image : falData.image.url
-    } else if (falData.output) {
-      // Output format
-      flatLayImageUrl = typeof falData.output === 'string' ? falData.output : falData.output.url
-    } else {
-      console.error('❌ No images found in fal.ai response:', falData)
-
-      // Update database with failure
-      await supabaseClient
-        .from('fashion_items')
-        .update({
-          flat_lay_processing_status: 'failed',
-          flat_lay_metadata: {
-            error_message: 'No images found in fal.ai response',
-            failed_at: new Date().toISOString(),
-            fal_response: falData
-          },
-          updated_at: new Date().toISOString()
-        })
-        .eq('id', requestData.fashionItemId)
-
-      return new Response(
-        JSON.stringify({
-          success: false,
-          error: 'No images found in fal.ai response'
-        }),
-        { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 500 }
-      )
-    }
-
-    // Step 4: Upload flat lay image to Supabase storage
+    // Step 3: Upload flat lay image to Supabase storage
     console.log('📤 Uploading flat lay image to Supabase storage...')
 
     try {
-      // Download the flat lay image
-      const imageResponse = await fetch(flatLayImageUrl)
-      if (!imageResponse.ok) {
-        throw new Error(`Failed to download flat lay image: ${imageResponse.statusText}`)
-      }
-
-      const imageBuffer = await imageResponse.arrayBuffer()
-      const uint8Array = new Uint8Array(imageBuffer)
+      const parsed = parseDataUrl(flatLayDataUrl)
+      const binary = Uint8Array.from(atob(parsed.data), (c) => c.charCodeAt(0))
 
       // Generate unique filename for flat lay
       const fileName = `flat-lay-${requestData.fashionItemId}-${Date.now()}.png`
@@ -256,8 +270,8 @@ serve(async (req) => {
       // Upload to flat-lay-items bucket
       const { data: uploadData, error: uploadError } = await supabaseClient.storage
         .from('flat-lay-items')
-        .upload(fileName, uint8Array, {
-          contentType: 'image/png',
+        .upload(fileName, binary, {
+          contentType: mimeType || 'image/png',
           cacheControl: '3600',
           upsert: false
         })
@@ -284,11 +298,8 @@ serve(async (req) => {
           flat_lay_url: finalFlatLayUrl,
           flat_lay_processing_status: 'completed',
           flat_lay_metadata: {
-            model: 'fal-ai/nano-banana/edit',
+            model: model,
             prompt_used: flatLayPrompt,
-            seed: falData.seed || 42,
-            inference_steps: falData.inference_steps || 50,
-            guidance_scale: falData.guidance_scale || 7.5,
             processing_time_ms: processingTime,
             original_image_url: requestData.originalImageUrl,
             completed_at: new Date().toISOString()
@@ -317,7 +328,7 @@ serve(async (req) => {
           },
           metadata: {
             processingTime: new Date().toISOString(),
-            model: 'fal-ai/nano-banana/edit',
+            model,
             prompt: flatLayPrompt
           },
           executionId: `flat_lay_${requestData.fashionItemId}_${Date.now()}`
@@ -336,7 +347,8 @@ serve(async (req) => {
           flat_lay_metadata: {
             error_message: `Storage error: ${storageError.message}`,
             failed_at: new Date().toISOString(),
-            flat_lay_image_url: flatLayImageUrl // Store the fal.ai URL for debugging
+            generated_model: model,
+            generated_but_upload_failed: true
           },
           updated_at: new Date().toISOString()
         })
@@ -354,6 +366,25 @@ serve(async (req) => {
   } catch (error) {
     console.error('❌ Flat lay conversion error:', error)
     console.error('❌ Error stack:', error.stack)
+
+    if (supabaseClient && requestData?.fashionItemId) {
+      try {
+        await supabaseClient
+          .from('fashion_items')
+          .update({
+            flat_lay_processing_status: 'failed',
+            flat_lay_metadata: {
+              error_message: error.message || 'Unknown error',
+              failed_at: new Date().toISOString(),
+              original_image_url: requestData.originalImageUrl
+            },
+            updated_at: new Date().toISOString()
+          })
+          .eq('id', requestData.fashionItemId)
+      } catch (updateError) {
+        console.error('⚠️ Failed to update flat lay status after error:', updateError)
+      }
+    }
 
     return new Response(
       JSON.stringify({

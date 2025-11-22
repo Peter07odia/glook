@@ -8,7 +8,7 @@ import {
   Package,
   Shirt,
   User,
-  Compass
+  // Compass // TEMPORARILY HIDDEN - Discovery tab disabled
 } from 'lucide-react-native';
 
 import { RootTabParamList } from '../types/navigation';
@@ -16,7 +16,7 @@ import { colors } from '../constants/colors';
 import { useTryOnContext } from '../contexts/TryOnContext';
 
 // Import screens
-import DiscoverScreen from '../components/screens/DiscoverScreen';
+// import DiscoverScreen from '../components/screens/DiscoverScreen'; // TEMPORARILY HIDDEN - Discovery tab disabled
 import VirtualChangingRoomScreen from '../components/screens/VirtualChangingRoomScreen';
 import AIChatStylistScreen from '../components/screens/AIChatStylistScreen';
 import WardrobeScreen from '../components/screens/WardrobeScreen';
@@ -93,88 +93,63 @@ const ProfileIconWithBadge = ({ color, size, focused }: { color: string; size: n
   );
 };
 
-// Header Right Component with CreditBadge
-const HeaderRightComponent = () => {
-  const [showSubscriptionModal, setShowSubscriptionModal] = useState(false);
-
-  return (
-    <>
-      <View style={{ marginRight: 12 }}>
-        <CreditBadge
-          compact
-          onPress={() => setShowSubscriptionModal(true)}
-        />
-      </View>
-      {showSubscriptionModal && (
-        <SubscriptionModal
-          visible={showSubscriptionModal}
-          onClose={() => setShowSubscriptionModal(false)}
-        />
-      )}
-    </>
-  );
-};
-
 export function TabNavigator() {
   const insets = useSafeAreaInsets();
   
   return (
     <Tab.Navigator
-      screenOptions={({ route }) => {
-        const isDiscoverScreen = route.name === 'Discover';
-        
-        return {
-          tabBarActiveTintColor: '#7928CA',
-          tabBarInactiveTintColor: isDiscoverScreen ? '#8E8E93' : '#8E8E93',
-          tabBarStyle: {
-            backgroundColor: isDiscoverScreen ? 'rgba(0, 0, 0, 0.9)' : 'rgba(255, 255, 255, 0.95)',
-            borderTopWidth: isDiscoverScreen ? 0 : 1,
-            borderTopColor: isDiscoverScreen ? 'transparent' : 'rgba(0, 0, 0, 0.1)',
-            paddingTop: 6,
-            paddingBottom: Math.max(insets.bottom, 2),
-            height: 60 + Math.max(insets.bottom, 2),
-            position: 'absolute',
-            shadowColor: '#000',
-            shadowOffset: {
-              width: 0,
-              height: -2,
-            },
-            shadowOpacity: isDiscoverScreen ? 0 : 0.1,
-            shadowRadius: 4,
-            elevation: isDiscoverScreen ? 0 : 5,
+      screenOptions={{
+        tabBarActiveTintColor: '#7928CA',
+        tabBarInactiveTintColor: '#8E8E93',
+        tabBarStyle: {
+          backgroundColor: 'rgba(255, 255, 255, 0.95)',
+          borderTopWidth: 1,
+          borderTopColor: 'rgba(0, 0, 0, 0.1)',
+          paddingTop: 6,
+          paddingBottom: Math.max(insets.bottom, 2),
+          height: 60 + Math.max(insets.bottom, 2),
+          position: 'absolute',
+          shadowColor: '#000',
+          shadowOffset: {
+            width: 0,
+            height: -2,
           },
-          tabBarLabelStyle: {
-            fontSize: 11,
-            fontWeight: '600',
-            marginTop: 4,
-          },
-          headerStyle: {
-            backgroundColor: colors.background.main,
-            borderBottomWidth: 1,
-            borderBottomColor: colors.background.off,
-          },
-          headerTitleStyle: {
-            color: colors.text.primary,
-            fontSize: 18,
-            fontWeight: '600',
-          },
-        };
+          shadowOpacity: 0.1,
+          shadowRadius: 4,
+          elevation: 5,
+        },
+        tabBarLabelStyle: {
+          fontSize: 11,
+          fontWeight: '600',
+          marginTop: 4,
+        },
+        headerStyle: {
+          backgroundColor: colors.background.main,
+          borderTopWidth: 1,
+          borderBottomColor: colors.background.off,
+        },
+        headerTitleStyle: {
+          color: colors.text.primary,
+          fontSize: 18,
+          fontWeight: '600',
+        },
       }}
     >
-      <Tab.Screen
+      {/* TEMPORARILY HIDDEN - Discovery tab disabled due to missing product links */}
+      {/* <Tab.Screen
         name="Discover"
         component={DiscoverScreen}
         options={{
           tabBarIcon: ({ color, size, focused }) => (
-            <Compass 
-              color={focused ? '#7928CA' : '#8E8E93'} 
-              size={focused ? 26 : 24} 
+            <Compass
+              color={focused ? '#7928CA' : '#8E8E93'}
+              size={focused ? 26 : 24}
               fill={focused ? '#7928CA' : 'transparent'}
             />
           ),
           headerShown: false,
         }}
-      />
+      /> */}
       <Tab.Screen
         name="Search"
         component={AIChatStylistScreen}
@@ -185,9 +160,7 @@ export function TabNavigator() {
               size={focused ? 26 : 24}
             />
           ),
-          headerShown: true,
-          headerTitle: 'Emma AI Stylist',
-          headerRight: () => <HeaderRightComponent />,
+          headerShown: false,
           tabBarLabel: 'Chat',
         }}
       />
@@ -199,9 +172,8 @@ export function TabNavigator() {
             <AnimatedTryOnIcon color={color} size={size} focused={focused} />
           ),
           headerTitle: 'Virtual Try-On',
-          headerShown: true,
-          headerRight: () => <HeaderRightComponent />,
           tabBarLabel: 'Try On',
+          headerShown: false,
         }}
       />
       <Tab.Screen

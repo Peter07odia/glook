@@ -454,7 +454,7 @@ class EnhancedVirtualTryOnService {
   }
 
   /**
-   * Get user's avatar list
+   * Get user's avatar list (excludes default models)
    */
   async getUserAvatars(): Promise<any[]> {
     try {
@@ -466,6 +466,8 @@ class EnhancedVirtualTryOnService {
         .select('*')
         .eq('user_id', user.id)
         .eq('processing_status', 'completed')
+        // Include avatars where is_default_model is false or was never set (null)
+        .or('is_default_model.eq.false,is_default_model.is.null')
         .order('created_at', { ascending: false });
 
       if (error) throw error;

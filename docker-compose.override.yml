@@ -1,5 +1,3 @@
-version: '3.8'
-
 services:
   # Enhanced n8n configuration with better data persistence
   n8n:

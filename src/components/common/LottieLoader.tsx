@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, StyleSheet, Text } from 'react-native';
+import { View, StyleSheet, Text, ActivityIndicator } from 'react-native';
 import LottieView from 'lottie-react-native';
 
 interface LottieLoaderProps {
@@ -19,21 +19,24 @@ const LottieLoader: React.FC<LottieLoaderProps> = ({
   style,
   showProgress = true
 }) => {
-  const defaultAnimation = require('../../../landing-page-v2/Loading loop animation.json');
 
   return (
     <View style={[styles.container, style]}>
-      <View style={[styles.animationContainer, { width: size, height: size }]}>
-        <LottieView
-          source={animationData || defaultAnimation}
-          autoPlay
-          loop
-          style={{
-            width: size,
-            height: size,
-          }}
-          progress={progress}
-        />
+      <View style={[styles.animationContainer, { width: size, height: size }]}> 
+        {animationData ? (
+          <LottieView
+            source={animationData}
+            autoPlay
+            loop
+            style={{
+              width: size,
+              height: size,
+            }}
+            progress={progress}
+          />
+        ) : (
+          <ActivityIndicator size="large" color="#E11D48" />
+        )}
       </View>
       
       {text && (

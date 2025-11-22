@@ -324,6 +324,63 @@ export class AIDataService {
     metadata?: Record<string, any>
   ): Promise<string> {
     try {
+      if (type === 'video_generation' && metadata?.tryOnResultId) {
+        const tryOnResultId = metadata.tryOnResultId as string;
+
+        if (!tryOnResultId) {
+          throw new AIDataServiceError(
+            'Missing try-on result ID for video generation processing record',
+            null,
+            'virtual_tryon_results'
+          );
+        }
+
+        const sanitizedMetadata = { ...metadata } as Record<string, any>;
+        delete sanitizedMetadata.tryOnResultId;
+
+        const { data: existing, error: fetchError } = await supabase
+          .from('virtual_tryon_results')
+          .select('processing_metadata')
+          .eq('id', tryOnResultId)
+          .eq('user_id', userId)
+          .maybeSingle();
+
+        if (fetchError) {
+          throw new AIDataServiceError(
+            `Unable to prepare try-on result for video generation: ${fetchError.message}`,
+            fetchError,
+            'virtual_tryon_results'
+          );
+        }
+
+        const existingMetadata = (existing?.processing_metadata ?? {}) as Record<string, any>;
+        const mergedMetadata = {
+          ...existingMetadata,
+          ...sanitizedMetadata,
+          video_generation_status: 'processing',
+          video_generation_last_started_at: new Date().toISOString(),
+        };
+
+        const { error: updateError } = await supabase
+          .from('virtual_tryon_results')
+          .update({
+            processing_metadata: mergedMetadata,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', tryOnResultId)
+          .eq('user_id', userId);
+
+        if (updateError) {
+          throw new AIDataServiceError(
+            `Failed to mark try-on result for video generation: ${updateError.message}`,
+            updateError,
+            'virtual_tryon_results'
+          );
+        }
+
+        return tryOnResultId;
+      }
+
       const tableName = type === 'avatar_creation' ? 'user_avatars' : 'virtual_tryon_results';
 
       const insertData = {
@@ -367,6 +424,80 @@ export class AIDataService {
     result?: Record<string, any>
   ): Promise<void> {
     try {
+      if (type === 'video_generation') {
+        const { data: existing, error: fetchError } = await supabase
+          .from('virtual_tryon_results')
+          .select('processing_metadata')
+          .eq('id', recordId)
+          .maybeSingle();
+
+        if (fetchError) {
+          throw new AIDataServiceError(
+            `Failed to load existing metadata for video generation: ${fetchError.message}`,
+            fetchError,
+            'virtual_tryon_results'
+          );
+        }
+
+        const existingMetadata = (existing?.processing_metadata ?? {}) as Record<string, any>;
+        const mergedMetadata = result?.processing_metadata && typeof result.processing_metadata === 'object'
+          ? { ...existingMetadata, ...result.processing_metadata }
+          : { ...existingMetadata };
+
+        const statusMetadata = { ...mergedMetadata } as Record<string, any>;
+        if (status) {
+          statusMetadata.video_generation_status = status;
+          if (status === 'completed') {
+            statusMetadata.video_generation_last_completed_at = new Date().toISOString();
+          }
+          if (status === 'failed') {
+            statusMetadata.video_generation_last_failed_at = new Date().toISOString();
+          }
+        }
+
+        const updateData: Record<string, any> = {
+          updated_at: new Date().toISOString()
+        };
+
+        if (status) {
+          updateData.processing_status = status;
+        }
+
+        if (result) {
+          if (result.result_video_url !== undefined) {
+            updateData.result_video_url = result.result_video_url;
+          }
+
+          if (result.result_image_url !== undefined) {
+            updateData.result_image_url = result.result_image_url;
+          }
+
+          if (result.quality_score !== undefined) {
+            updateData.quality_score = result.quality_score;
+          }
+        }
+
+        if (Object.keys(statusMetadata).length > 0) {
+          updateData.processing_metadata = statusMetadata;
+        }
+
+        const { error: updateError } = await supabase
+          .from('virtual_tryon_results')
+          .update(updateData)
+          .eq('id', recordId);
+
+        if (updateError) {
+          throw new AIDataServiceError(
+            `Failed to update video generation status: ${updateError.message}`,
+            updateError,
+            'virtual_tryon_results'
+          );
+        }
+
+        console.log(`✅ Video generation status updated: ${recordId} -> ${status}`);
+        return;
+      }
+
       const tableName = type === 'avatar_creation' ? 'user_avatars' : 'virtual_tryon_results';
       const statusField = type === 'avatar_creation' ? 'status' : 'processing_status';
 

@@ -104,7 +104,7 @@ const StartupLandingScreen: React.FC = () => {
         'Social Media Templates',
         'Investor Pitch Decks',
       ],
-      image: require('../../../assets/style folder/model-2.png'),
+      image: require('../../../assets/styles/casual-attire-female.png'),
       color: '#FF0080',
     },
     {
@@ -119,7 +119,7 @@ const StartupLandingScreen: React.FC = () => {
         'Trend Forecast Content',
         'AR Fashion Filters',
       ],
-      image: require('../../../assets/style folder/model-3.png'),
+      image: require('../../../assets/styles/glamorous-style-female.png'),
       color: '#00D4AA',
     },
     {
@@ -134,7 +134,7 @@ const StartupLandingScreen: React.FC = () => {
         'Analytics Dashboards',
         'Cloud Infrastructure',
       ],
-      image: require('../../../assets/style folder/model-4.png'),
+      image: require('../../../assets/styles/professional-style-female.png'),
       color: '#6366F1',
     },
   ];

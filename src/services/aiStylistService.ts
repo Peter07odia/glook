@@ -4,11 +4,27 @@
 import { LocalEmmaService } from './ai';
 import { AIServiceConfig } from './ai/base';
 import { fashionSuggestionsService, FashionSuggestion } from './fashionSuggestionsService';
+import { VisionAnalysisResult, ComplementarySuggestion } from '../types/vision';
 
 export interface ChatMessage {
   message: string;
   userId: string;
   conversationId?: string;
+  visionContext?: VisionAnalysisResult;
+  requestType?: 'general' | 'item_search' | 'complementary_suggestions';
+  imageUrl?: string;
+  contextSummary?: string;
+  metadata?: {
+    intentSnapshot?: any;
+    outfitPlanSnapshot?: any;
+    likedItems?: Array<{
+      title: string;
+      brand?: string;
+      category?: string;
+      timestamp: string;
+    }>;
+    [key: string]: any;
+  };
 }
 
 export interface ChatResponse {
@@ -16,9 +32,12 @@ export interface ChatResponse {
   recommendations?: ProductRecommendation[];
   stylingTips?: string[];
   fashionSuggestions?: FashionSuggestion[];
+  complementarySuggestions?: ComplementarySuggestion[];
+  visionAnalysis?: VisionAnalysisResult;
   confidence: number;
   success?: boolean;
   error?: string;
+  conversationId?: string;
   metadata?: {
     searchTriggered?: boolean;
     responseType?: string;
@@ -26,6 +45,8 @@ export interface ChatResponse {
     hasEnhancedResults?: boolean;
     hasFashionSuggestions?: boolean;
     suggestionsContext?: any;
+    hasVisionContext?: boolean;
+    visionConfidence?: number;
   };
 }
 
@@ -125,14 +146,26 @@ class AIStylistService {
         conversationId: request.conversationId
       });
 
+      // Enhance message with vision context if available
+      let enhancedMessage = sanitizedMessage;
+      if (request.visionContext) {
+        const visionDescription = this.formatVisionContextForEmma(request.visionContext);
+        enhancedMessage = `${visionDescription}\n\nUser's message: ${sanitizedMessage}`;
+      }
+
       const emmaRequest = {
         userId: request.userId,
-        message: sanitizedMessage,
+        message: enhancedMessage,
         conversationId: request.conversationId || this.generateConversationId(request.userId),
         includeSearchResults: true,
+        contextSummary: request.contextSummary,
         metadata: {
           timestamp: new Date().toISOString(),
-          source: 'mobile_app'
+          source: 'mobile_app',
+          hasVisionContext: !!request.visionContext,
+          visionCategory: request.visionContext?.category,
+          requestType: request.requestType,
+          ...request.metadata
         }
       };
 
@@ -148,10 +181,16 @@ class AIStylistService {
 
       // Generate fashion suggestions based on Emma's response
       try {
+        const suggestionIds = [];
+        if (request.conversationId) suggestionIds.push(request.conversationId);
+        if (result.conversationId && result.conversationId !== request.conversationId) {
+          suggestionIds.push(result.conversationId);
+        }
+
         const suggestionsResponse = await fashionSuggestionsService.generateSuggestions(
           sanitizedMessage,
           result.response || '',
-          request.conversationId ? [request.conversationId] : []
+          suggestionIds
         );
 
         fashionSuggestions = suggestionsResponse.suggestions;
@@ -188,15 +227,20 @@ class AIStylistService {
         message: result.response || 'I received your message but had trouble formatting my response. How can I help with your fashion needs?',
         recommendations,
         fashionSuggestions,
+        complementarySuggestions: [],
+        visionAnalysis: request.visionContext,
         stylingTips: result.searchCoordination?.followUpQuestions || [],
         confidence: 0.95,
         success: true,
+        conversationId: result.conversationId,
         metadata: {
           searchTriggered: result.requiresSearch || false,
           responseType: result.requiresSearch ? 'search_coordinated' : 'conversation',
           searchMetadata: result.searchCoordination,
           hasEnhancedResults: recommendations.length > 0,
           hasFashionSuggestions: fashionSuggestions.length > 0,
+          hasVisionContext: !!request.visionContext,
+          visionConfidence: request.visionContext?.confidence,
           suggestionsContext: fashionSuggestions.length > 0 ? {
             suggestionsCount: fashionSuggestions.length,
             categories: [...new Set(fashionSuggestions.map(s => s.category))]
@@ -355,9 +399,12 @@ class AIStylistService {
         message: message,
         recommendations: recommendations,
         fashionSuggestions,
+        complementarySuggestions: [],
+        visionAnalysis: undefined,
         stylingTips: data.stylingTips || data.suggestions?.related || [],
         confidence: hasSearchResults ? 0.95 : 0.9,
         success: true,
+        conversationId: request.conversationId,
         // Pass through n8n metadata for debugging
         metadata: {
           searchTriggered,
@@ -405,11 +452,51 @@ class AIStylistService {
     return {
       message: errorMessage,
       recommendations: [],
+      fashionSuggestions: [],
+      complementarySuggestions: [],
       stylingTips: [],
       confidence: 0,
       success: false,
       error: error instanceof Error ? error.message : 'Unknown error'
     };
+  }
+
+  private formatVisionContextForEmma(vision: VisionAnalysisResult): string {
+    const parts: string[] = [];
+
+    parts.push('[VISION ANALYSIS]');
+    parts.push(`I'm analyzing a ${vision.category} that the user attached.`);
+
+    if (vision.description) {
+      parts.push(`Description: ${vision.description}`);
+    }
+
+    if (vision.colors) {
+      const colorDesc = [vision.colors.primary];
+      if (vision.colors.secondary) colorDesc.push(vision.colors.secondary);
+      if (vision.colors.accents?.length) colorDesc.push(...vision.colors.accents);
+      parts.push(`Colors: ${colorDesc.join(', ')}`);
+    }
+
+    if (vision.styles?.length) {
+      parts.push(`Style: ${vision.styles.join(', ')}`);
+    }
+
+    if (vision.materials?.length) {
+      parts.push(`Materials: ${vision.materials.join(', ')}`);
+    }
+
+    if (vision.patterns?.length) {
+      parts.push(`Patterns: ${vision.patterns.join(', ')}`);
+    }
+
+    if (vision.occasions?.length) {
+      parts.push(`Suitable for: ${vision.occasions.join(', ')}`);
+    }
+
+    parts.push('[END VISION ANALYSIS]\n');
+
+    return parts.join('\n');
   }
 
   /**

@@ -2,6 +2,7 @@ export const colors = {
   primary: '#7928CA',
   primaryLight: '#F5F0FF',
   primaryDark: '#5E17EB',
+  secondary: '#FF6F61',
   text: {
     primary: '#1C1C1E',
     secondary: '#8E8E93',
@@ -14,6 +15,8 @@ export const colors = {
     light: '#FFFFFF',
     card: '#FFFFFF',
   },
+  surface: '#FFFFFF',
+  surfaceVariant: '#F5F0FF',
   border: {
     light: '#E5E5E7',
   },

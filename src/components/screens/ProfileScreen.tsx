@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import {
   View,
   ScrollView,
@@ -9,7 +9,9 @@ import {
   Dimensions,
   Alert,
   Image,
-  ActivityIndicator
+  ActivityIndicator,
+  RefreshControl,
+  Linking
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
@@ -25,11 +27,10 @@ import {
   Video,
   Play,
   Clock,
+  Crown,
 } from 'lucide-react-native';
 
-import { Card, CardContent } from '../ui/Card';
-import { Heading, AppText } from '../ui/Typography';
-import { Button } from '../ui/Button';
+import { AppText } from '../ui/Typography';
 import { colors } from '../../constants/colors';
 import { ImagePlaceholder } from '../ui/ImagePlaceholder';
 import { useAuth } from '../../contexts/AuthContext';
@@ -41,10 +42,15 @@ import { TryOnResultModal } from '../ui/TryOnResultModal';
 import { SettingsModal } from '../ui/SettingsModal';
 import { AuthModal } from '../ui/AuthModal';
 import { EmailSignInModal } from '../ui/EmailSignInModal';
+import { CreditDropdown } from '../ui/CreditDropdown';
 // EditProfileModal import removed - now integrated within SettingsModal
 import { useNavigation } from '@react-navigation/native';
 import { StackNavigationProp } from '@react-navigation/stack';
 import { RootStackParamList } from '../../types/navigation';
+import { favoritesService } from '../../services/favoritesService';
+import ProductDetailsModal from '../ui/ProductDetailsModal';
+import { SUBSCRIPTION_TIERS, SubscriptionTierKey, getTierIntroTryOnCredits } from '../../constants/subscriptions';
+import { UsageBalance } from '../../types/database.types';
 
 const { width: screenWidth } = Dimensions.get('window');
 const itemWidth = (screenWidth - 20) / 3; // 3 columns with minimal padding for TikTok-style
@@ -69,12 +75,21 @@ export default function ProfileScreen() {
   const [loadingTryOns, setLoadingTryOns] = useState(false);
   const [selectedTryOnResult, setSelectedTryOnResult] = useState<TryOnResult | null>(null);
   const [showTryOnModal, setShowTryOnModal] = useState(false);
+  const [isTryOnModalLoading, setIsTryOnModalLoading] = useState(false);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [showEmailModal, setShowEmailModal] = useState(false);
   // showEditProfileModal removed - now integrated within SettingsModal
   const [profileData, setProfileData] = useState<any>(null);
   const [loadingProfile, setLoadingProfile] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [likedItems, setLikedItems] = useState<any[]>([]);
+  const [loadingLiked, setLoadingLiked] = useState(false);
+  const [selectedLikedItem, setSelectedLikedItem] = useState<any>(null);
+  const [showLikedItemModal, setShowLikedItemModal] = useState(false);
+  const [usageSummary, setUsageSummary] = useState<UsageBalance | null>(null);
+  const [subscriptionEntryRequest, setSubscriptionEntryRequest] = useState(0);
+  const [showCreditDropdown, setShowCreditDropdown] = useState(false);
 
   // Get authentication state
   const { user: authUser, isAuthenticated, signIn, signOut, getProfile, updateProfile, deleteAccount } = useAuth();
@@ -99,12 +114,46 @@ export default function ProfileScreen() {
     }
   }, [isAuthenticated, getProfile]);
 
+  const loadUsageSummary = useCallback(async () => {
+    if (!isAuthenticated || !authUser?.id) {
+      setUsageSummary(null);
+      return;
+    }
+
+    try {
+      const nowIso = new Date().toISOString();
+      const { data, error } = await supabase
+        .from('usage_balances')
+        .select('*')
+        .eq('user_id', authUser.id)
+        .lte('period_start', nowIso)
+        .gt('period_end', nowIso)
+        .maybeSingle();
+
+      if (error) {
+        console.error('Error loading usage summary:', error);
+      }
+
+      setUsageSummary(data ?? null);
+    } catch (error) {
+      console.error('Error loading usage summary:', error);
+    }
+  }, [isAuthenticated, authUser?.id]);
+
   // Load profile data when user is authenticated
   useEffect(() => {
     if (isAuthenticated) {
       loadProfileData();
     }
   }, [isAuthenticated, loadProfileData]);
+
+  useEffect(() => {
+    if (isAuthenticated) {
+      loadUsageSummary();
+    } else {
+      setUsageSummary(null);
+    }
+  }, [isAuthenticated, loadUsageSummary, setShowSettingsModal, setShowAuthModal]);
 
   const user = {
     username: profileData?.username ? `@${profileData.username}` : (authUser?.email ? `@${authUser.email.split('@')[0]}` : '@guest'),
@@ -114,11 +163,58 @@ export default function ProfileScreen() {
     following: 0,
   };
 
+  const subscriptionTier = (profileData?.subscription_tier ?? 'free') as SubscriptionTierKey;
+
+  const introPeriodActive = useMemo(() => {
+    if (subscriptionTier !== 'free') {
+      return false;
+    }
+    if (!profileData?.intro_period_expires_at) {
+      return false;
+    }
+    return new Date(profileData.intro_period_expires_at) > new Date();
+  }, [subscriptionTier, profileData?.intro_period_expires_at]);
+
+  const tierConfig = SUBSCRIPTION_TIERS[subscriptionTier];
+
+  const tryOnCreditsTotal = useMemo(() => {
+    if (usageSummary?.tryon_credits_total && usageSummary.tryon_credits_total > 0) {
+      return usageSummary.tryon_credits_total;
+    }
+    return getTierIntroTryOnCredits(subscriptionTier, introPeriodActive);
+  }, [usageSummary?.tryon_credits_total, subscriptionTier, introPeriodActive]);
+
+  const tryOnCreditsUsed = usageSummary?.tryon_credits_used ?? 0;
+  const tryOnCreditsRemaining = Math.max(tryOnCreditsTotal - tryOnCreditsUsed, 0);
+  const tryOnUsagePercent = tryOnCreditsTotal > 0 ? tryOnCreditsUsed / tryOnCreditsTotal : 0;
+
+  const videoCreditsTotal = usageSummary?.video_credits_total && usageSummary.video_credits_total > 0
+    ? usageSummary.video_credits_total
+    : tierConfig.monthlyVideoCredits;
+  const videoCreditsUsed = usageSummary?.video_credits_used ?? 0;
+  const videoCreditsRemaining = Math.max(videoCreditsTotal - videoCreditsUsed, 0);
+
+  const usageResetDate = useMemo(() => {
+    if (!usageSummary?.period_end) {
+      return null;
+    }
+    try {
+      return new Date(usageSummary.period_end);
+    } catch (error) {
+    console.warn('Unable to parse usage reset date:', error);
+      return null;
+    }
+  }, [usageSummary?.period_end]);
+
+  const usageResetLabel = usageResetDate
+    ? usageResetDate.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+    : null;
+
   // Enhanced deduplication utility function with dismissed result filtering
   const deduplicateAndFilterResults = useCallback((results: TryOnResult[]): TryOnResult[] => {
     const seen = new Set<string>();
-    const imageUrlsSeen = new Set<string>();
     const uniqueResults: TryOnResult[] = [];
+    const imageMap = new Map<string, number>();
     let staleRecordsFiltered = 0;
     let dismissedResultsFiltered = 0;
     let emptyResultsFiltered = 0;
@@ -194,25 +290,61 @@ export default function ProfileScreen() {
         continue;
       }
 
-      // Enhanced duplicate detection by ID and image URL
       const isDuplicateById = seen.has(result.id);
-      const isDuplicateByImage = result.result_image_url && imageUrlsSeen.has(result.result_image_url);
-
-      if (isDuplicateById || isDuplicateByImage) {
-        console.log('🚫 Filtering duplicate result:', {
-          id: result.id,
-          duplicateById: isDuplicateById,
-          duplicateByImage: isDuplicateByImage
-        });
+      if (isDuplicateById) {
+        console.log('🚫 Filtering duplicate by ID:', result.id);
         continue;
       }
 
-      // Mark as seen
-      seen.add(result.id);
-      if (result.result_image_url) {
-        imageUrlsSeen.add(result.result_image_url);
+      const imageKey = result.result_image_url || `__no_image__${result.id}`;
+      const existingIndex = imageMap.get(imageKey);
+
+      if (existingIndex !== undefined) {
+        const existingResult = uniqueResults[existingIndex];
+
+        const getVariationCount = (item: TryOnResult | undefined) =>
+          Array.isArray(item?.variations) ? item!.variations.length : 0;
+
+        const shouldPreferIncoming = (() => {
+          const incomingVariations = getVariationCount(result);
+          const existingVariations = getVariationCount(existingResult);
+
+          if (incomingVariations !== existingVariations) {
+            return incomingVariations > existingVariations;
+          }
+
+          const incomingVideo = Boolean(result.result_video_url);
+          const existingVideo = Boolean(existingResult.result_video_url);
+
+          if (incomingVideo !== existingVideo) {
+            return incomingVideo && !existingVideo;
+          }
+
+          const incomingCreated = new Date(result.created_at).getTime();
+          const existingCreated = new Date(existingResult.created_at).getTime();
+          return incomingCreated > existingCreated;
+        })();
+
+        if (shouldPreferIncoming) {
+          console.log('🔁 Replacing duplicate with richer result:', {
+            incomingId: result.id,
+            replacedId: existingResult.id,
+            variations: result.variations?.length ?? 0
+          });
+          uniqueResults[existingIndex] = result;
+        } else {
+          console.log('🚫 Keeping existing result for image and skipping incoming duplicate:', {
+            incomingId: result.id,
+            keptId: existingResult.id
+          });
+          continue;
+        }
+      } else {
+        imageMap.set(imageKey, uniqueResults.length);
+        uniqueResults.push(result);
       }
-      uniqueResults.push(result);
+
+      seen.add(result.id);
     }
 
     console.log('📋 Enhanced deduplication results:', {
@@ -465,6 +597,41 @@ export default function ProfileScreen() {
     }
   }, [deduplicateAndFilterResults, cleanupTryOnDatabase]);
 
+  // Load liked items from favorites
+  const loadLikedItems = useCallback(async () => {
+    if (!authUser?.id) {
+      console.log('⚠️ No user ID, skipping liked items load');
+      return;
+    }
+
+    console.log('💖 Loading liked items for user:', authUser.id);
+    setLoadingLiked(true);
+
+    try {
+      const result = await favoritesService.getUserFavorites(authUser.id, 'discovery');
+
+      if (result.success) {
+        console.log('✅ Loaded liked items:', result.favorites.length);
+        setLikedItems(result.favorites);
+      } else {
+        console.error('❌ Error loading liked items:', result.error);
+        setLikedItems([]);
+      }
+    } catch (error) {
+      console.error('❌ Exception loading liked items:', error);
+      setLikedItems([]);
+    } finally {
+      setLoadingLiked(false);
+    }
+  }, [authUser?.id]);
+
+  // Load liked items when liked tab is active
+  useEffect(() => {
+    if (isAuthenticated && activeTab === 'liked') {
+      loadLikedItems();
+    }
+  }, [isAuthenticated, activeTab, loadLikedItems]);
+
   // Consolidated useEffect - eliminates race conditions between multiple effects
   useEffect(() => {
     const shouldLoad = isAuthenticated && activeTab === 'tryOn';
@@ -547,9 +714,21 @@ export default function ProfileScreen() {
   }, [isAuthenticated, activeTab, cleanupTryOnDatabase, deduplicateAndFilterResults]);
 
   // Enhanced video results filter with proper uniqueness
-  const videoResults = tryOnResults.filter(result =>
-    result.result_video_url || result.processing_status === 'processing'
-  );
+  const imageTryOnResults = useMemo(() => {
+    return tryOnResults.filter(result => {
+      if (!result) return false;
+      if (result.result_image_url) {
+        return true;
+      }
+      return Array.isArray(result.variations) && result.variations.length > 0;
+    });
+  }, [tryOnResults]);
+
+  const videoResults = useMemo(() => {
+    return tryOnResults.filter(result =>
+      result.result_video_url || result.processing_status === 'processing'
+    );
+  }, [tryOnResults]);
 
   // Mock data for different tabs (empty for now)
   const contentData: Record<TabType, ContentItem[]> = {
@@ -567,6 +746,25 @@ export default function ProfileScreen() {
   const handleSettings = () => {
     setShowSettingsModal(true);
   };
+
+  const handleUpgradePress = useCallback(() => {
+    if (!isAuthenticated) {
+      setShowAuthModal(true);
+      return;
+    }
+
+    setShowSettingsModal(true);
+    setSubscriptionEntryRequest((prev) => prev + 1);
+  }, [isAuthenticated]);
+
+  // Toggle credit dropdown
+  const handleCrownPress = useCallback(() => {
+    if (!isAuthenticated) {
+      setShowAuthModal(true);
+      return;
+    }
+    setShowCreditDropdown((prev) => !prev);
+  }, [isAuthenticated]);
 
   const handleEditProfile = () => {
     console.log('🔥 handleEditProfile called - integrated within SettingsModal');
@@ -589,33 +787,98 @@ export default function ProfileScreen() {
   };
 
   // Settings modal handlers
-  const handleNotifications = () => {
-    Alert.alert('Notifications', 'Notification settings coming soon!');
-  };
+  const handleNotifications = useCallback(() => {
+    const rawPercentage = getOnboardingCompletionPercentage();
+    const completionPercentage = Math.max(0, Math.min(100, rawPercentage));
+    const isComplete = completionPercentage === 100;
 
-  const handleSubscription = () => {
-    Alert.alert('My Subscription', 'Subscription management coming soon!');
-  };
+    Alert.alert(
+      'Onboarding Status',
+      isComplete
+        ? '✅ Your profile setup is complete!\n\nYou can update your preferences in Edit Profile > Style & Preferences.'
+        : `⚠️ Your profile setup is ${completionPercentage}% complete.\n\nComplete your preferences in Edit Profile for better recommendations.`,
+      [{ text: 'OK' }]
+    );
+  }, [getOnboardingCompletionPercentage]);
 
-  const handleSupport = () => {
-    Alert.alert('Support', 'Support center coming soon!');
-  };
+  const handleSubscription = useCallback(async () => {
+    if (!isAuthenticated) {
+      setShowSettingsModal(false);
+      setTimeout(() => {
+        setShowAuthModal(true);
+      }, 400);
+      return false;
+    }
 
-  const handleAbout = () => {
-    Alert.alert('About', 'About Colors of Life coming soon!');
-  };
+    await loadUsageSummary();
+    return true;
+  }, [isAuthenticated, loadUsageSummary]);
 
-  const handleReport = () => {
-    Alert.alert('Report a problem', 'Problem reporting coming soon!');
-  };
+  const openExternalLink = useCallback(
+    async (url: string, title: string, fallbackMessage: string) => {
+      try {
+        const supported = await Linking.canOpenURL(url);
+        if (supported) {
+          await Linking.openURL(url);
+        } else {
+          Alert.alert(title, fallbackMessage);
+        }
+      } catch (error) {
+        console.error(`Error opening ${title} link:`, error);
+        Alert.alert(title, fallbackMessage);
+      }
+    },
+    []
+  );
 
-  const handlePrivacy = () => {
-    Alert.alert('Privacy Policy', 'Privacy policy coming soon!');
-  };
+  const handleSupport = useCallback(() => {
+    void openExternalLink(
+      'https://colorsoflife.store/contact.html',
+      'Support',
+      'Please email support@colorsoflife.store for help.'
+    );
+  }, [openExternalLink]);
 
-  const handleTerms = () => {
-    Alert.alert('Terms of Use', 'Terms of use coming soon!');
-  };
+  const handleAbout = useCallback(() => {
+    void openExternalLink(
+      'https://colorsoflife.store/',
+      'About Colors of Life',
+      'Visit https://colorsoflife.store to learn more about us.'
+    );
+  }, [openExternalLink]);
+
+  const handlePlanSelection = useCallback((targetTier: SubscriptionTierKey) => {
+    const planUrl = `https://colorsoflife.store/pricing?plan=${targetTier}`;
+    void openExternalLink(
+      planUrl,
+      'Manage subscription',
+      'Visit https://colorsoflife.store/pricing to manage your plan.'
+    );
+  }, [openExternalLink]);
+
+  const handleReport = useCallback(() => {
+    void openExternalLink(
+      'https://colorsoflife.store/contact.html',
+      'Report a Problem',
+      'Please email support@colorsoflife.store with the details.'
+    );
+  }, [openExternalLink]);
+
+  const handlePrivacy = useCallback(() => {
+    void openExternalLink(
+      'https://colorsoflife.store/privacy.html',
+      'Privacy Policy',
+      'Visit https://colorsoflife.store/privacy.html to review our policy.'
+    );
+  }, [openExternalLink]);
+
+  const handleTerms = useCallback(() => {
+    void openExternalLink(
+      'https://colorsoflife.store/terms.html',
+      'Terms of Use',
+      'Visit https://colorsoflife.store/terms.html to review our terms.'
+    );
+  }, [openExternalLink]);
 
   const handleSignIn = () => {
     // First close the settings modal, then show auth modal
@@ -875,9 +1138,79 @@ export default function ProfileScreen() {
     </TouchableOpacity>
   );
 
-  const handleTryOnItemPress = (item: TryOnResult) => {
+  const handleTryOnItemPress = useCallback(async (item: TryOnResult) => {
+    // Show modal immediately with cached data - no loading state
     setSelectedTryOnResult(item);
     setShowTryOnModal(true);
+    setIsTryOnModalLoading(false); // Show content immediately
+
+    // Refresh data in background to get latest updates (video, variations, etc.)
+    try {
+      const latestResult = await virtualTryOnService.getTryOnResult(item.id);
+      if (latestResult) {
+        setSelectedTryOnResult(latestResult);
+      }
+    } catch (error) {
+      console.error('❌ Failed to refresh try-on result in background:', error);
+      // Keep showing cached data even if refresh fails
+    }
+  }, []);
+
+  // Render liked item
+  const renderLikedItem = ({ item }: { item: any }) => {
+    const fashionItem = item.fashion_items;
+    if (!fashionItem) return null;
+
+    // Get primary image
+    const imageUrl = fashionItem.images?.[0] || fashionItem.image_url;
+
+    return (
+      <TouchableOpacity
+        style={styles.tryOnItem}
+        onPress={() => handleLikedItemPress(item)}
+      >
+        <View style={styles.tryOnImageContainer}>
+          {imageUrl ? (
+            <Image
+              source={{ uri: imageUrl }}
+              style={styles.tryOnImage}
+              resizeMode="cover"
+            />
+          ) : (
+            <ImagePlaceholder
+              style={styles.tryOnImage}
+              showIcon={false}
+            />
+          )}
+
+          {/* Heart badge to indicate it's liked */}
+          <View style={styles.likedBadge}>
+            <Heart size={14} color="#FF3040" fill="#FF3040" />
+          </View>
+        </View>
+      </TouchableOpacity>
+    );
+  };
+
+  const handleLikedItemPress = (item: any) => {
+    const fashionItem = item.fashion_items;
+    setSelectedLikedItem({
+      id: fashionItem.id,
+      title: fashionItem.name,
+      brand: fashionItem.brands?.name,
+      price: fashionItem.price,
+      currency: fashionItem.currency,
+      originalPrice: fashionItem.original_price,
+      image: fashionItem.images?.[0] || fashionItem.image_url,
+      url: fashionItem.url,
+      discount: fashionItem.discount_percentage,
+    });
+    setShowLikedItemModal(true);
+  };
+
+  const handleCloseLikedItemModal = () => {
+    setShowLikedItemModal(false);
+    setSelectedLikedItem(null);
   };
 
   const handleCloseTryOnModal = () => {
@@ -886,10 +1219,44 @@ export default function ProfileScreen() {
   };
 
   // Enhanced video generation callback with deduplication
-  const handleVideoGenerated = useCallback(() => {
+  const handleVideoGenerated = useCallback(async () => {
     console.log('🎬 Video generated callback - refreshing try-on results');
-    loadTryOnResults();
-  }, [loadTryOnResults]);
+    await loadTryOnResults();
+
+    if (selectedTryOnResult?.id) {
+      try {
+        const refreshed = await virtualTryOnService.getTryOnResult(selectedTryOnResult.id);
+        if (refreshed) {
+          setSelectedTryOnResult(refreshed);
+        }
+      } catch (error) {
+        console.error('❌ Failed to refresh selected try-on result after video generation:', error);
+      }
+    }
+  }, [loadTryOnResults, selectedTryOnResult?.id]);
+
+  // Pull-to-refresh handler
+  const onRefresh = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      // Reload profile data and current tab data in parallel
+      const promises = [loadProfileData()];
+      promises.push(loadUsageSummary());
+
+      if (activeTab === 'tryOn') {
+        promises.push(loadTryOnResults());
+      } else if (activeTab === 'liked') {
+        promises.push(loadLikedItems());
+      }
+
+      await Promise.all(promises);
+      console.log('✅ Profile data refreshed via pull-to-refresh');
+    } catch (error) {
+      console.error('❌ Error refreshing profile:', error);
+    } finally {
+      setRefreshing(false);
+    }
+  }, [loadProfileData, loadUsageSummary, loadTryOnResults, loadLikedItems, activeTab]);
 
 
   const handleSaveTryOnResult = async () => {
@@ -913,6 +1280,128 @@ export default function ProfileScreen() {
     console.log('Shopping the look for try-on result:', selectedTryOnResult.id);
     Alert.alert('Shop the Look', 'This would open the shop with similar items!');
   };
+
+  // Delete try-on result handler
+  const handleDeleteTryOnResult = useCallback((result: TryOnResult) => {
+    Alert.alert(
+      'Delete Try-On',
+      'Are you sure you want to delete this try-on result? This action cannot be undone.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              console.log('🗑️ Starting deletion for try-on result:', result.id);
+
+              // Show loading state
+              setLoadingTryOns(true);
+
+              const deleteResult = await virtualTryOnService.deleteTryOnResult(result.id);
+
+              if (deleteResult.success) {
+                console.log('✅ Delete successful, updating UI immediately');
+
+                // IMMEDIATELY update local state by filtering out the deleted item
+                // This provides instant UI feedback without waiting for database refetch
+                setTryOnResults(prev => {
+                  const updated = prev.filter(item => item.id !== result.id);
+                  console.log('📋 Updated tryOnResults:', {
+                    before: prev.length,
+                    after: updated.length,
+                    deletedId: result.id
+                  });
+                  return updated;
+                });
+
+                // Close modal AFTER state update
+                setShowTryOnModal(false);
+                setSelectedTryOnResult(null);
+
+                // Show success message
+                Alert.alert('Success', 'Try-on result deleted successfully');
+
+                // Verify deletion by reloading from database after a short delay
+                setTimeout(async () => {
+                  console.log('🔄 Verifying deletion by reloading from database...');
+                  try {
+                    const updatedResults = await virtualTryOnService.getTryOnResults();
+                    const stillExists = updatedResults.some(item => item.id === result.id);
+
+                    if (stillExists) {
+                      console.error('🚨 CRITICAL: Item still exists in database after deletion!');
+                      console.error('🚨 This indicates an RLS policy or permission issue');
+                      // Reload the full list to show the item is back
+                      await loadTryOnResults();
+                      Alert.alert(
+                        'Deletion Failed',
+                        'The item was not permanently deleted. This may be a permissions issue. Please contact support.',
+                        [{ text: 'OK' }]
+                      );
+                    } else {
+                      console.log('✅ Deletion verified - item does not exist in database');
+                    }
+                  } catch (verifyError) {
+                    console.error('❌ Error verifying deletion:', verifyError);
+                  }
+                }, 1000);
+
+              } else {
+                console.error('❌ Delete failed:', deleteResult.error);
+
+                // Show specific error message to user
+                const errorMessage = deleteResult.error || 'Failed to delete try-on result. Please try again.';
+
+                // Check for RLS-specific error
+                if (errorMessage.includes('RLS') || errorMessage.includes('Permission denied')) {
+                  Alert.alert(
+                    'Permission Error',
+                    'Unable to delete this item due to security restrictions. Please contact support.\n\nTechnical details: ' + errorMessage,
+                    [{ text: 'OK' }]
+                  );
+                } else {
+                  Alert.alert(
+                    'Deletion Failed',
+                    errorMessage,
+                    [{ text: 'OK' }]
+                  );
+                }
+              }
+            } catch (error: any) {
+              console.error('❌ Unexpected error deleting try-on result:', error);
+              Alert.alert(
+                'Error',
+                error?.message || 'An unexpected error occurred while deleting. Please try again.',
+                [{ text: 'OK' }]
+              );
+            } finally {
+              setLoadingTryOns(false);
+            }
+          }
+        }
+      ]
+    );
+  }, [loadTryOnResults]);
+
+  // Navigate to chat with try-on context handler
+  const handleChatWithItem = useCallback((result: TryOnResult) => {
+    console.log('🗨️ Navigating to chat with try-on context:', {
+      id: result.id,
+      imageUrl: result.result_image_url?.substring(0, 50) + '...',
+      hasClothingData: !!result.clothing_item_data
+    });
+
+    // Close the modal first
+    setShowTryOnModal(false);
+    setSelectedTryOnResult(null);
+
+    // Navigate to the Search tab with try-on context
+    // The AIChatStylistScreen will receive this via route params
+    navigation.navigate('Search', { tryOnContext: result });
+
+    console.log('✅ Navigation triggered with try-on context');
+  }, [navigation]);
 
   const renderTabButton = (tab: TabType, label: string, icon: React.ReactNode) => (
     <TouchableOpacity
@@ -940,13 +1429,43 @@ export default function ProfileScreen() {
   return (
     <SafeAreaView style={styles.container}>
 
-      <ScrollView style={styles.scrollView} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        style={styles.scrollView}
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={onRefresh}
+            tintColor={colors.primary}
+            colors={[colors.primary]}
+          />
+        }
+      >
 
         {/* Simplified Profile Header */}
         <View style={styles.profileHeader}>
+          <TouchableOpacity
+            style={[styles.headerActionButton, styles.premiumActionButton, styles.premiumActionFloating]}
+            onPress={handleCrownPress}
+            activeOpacity={0.8}
+          >
+            <Crown color={colors.primary} size={20} />
+          </TouchableOpacity>
+
+          {/* Credit Dropdown */}
+          <CreditDropdown
+            visible={showCreditDropdown}
+            onClose={() => setShowCreditDropdown(false)}
+            onViewDetails={handleUpgradePress}
+            tier={subscriptionTier}
+            tierName={tierConfig.name}
+            creditsRemaining={tryOnCreditsRemaining}
+            creditsTotal={tryOnCreditsTotal}
+            resetDate={usageResetLabel}
+            position={{ top: 60, left: 20 }}
+          />
           {/* Header Actions - Top Right */}
           <View style={styles.headerActions}>
-            {/* Settings Icon */}
             <TouchableOpacity style={styles.headerActionButton} onPress={handleSettings}>
               <Settings color={colors.text.primary} size={24} />
             </TouchableOpacity>
@@ -967,12 +1486,12 @@ export default function ProfileScreen() {
             )}
           </View>
 
-          {/* Centered User Name */}
-          <AppText variant="large" style={styles.userName}>
-            {user.name}
-          </AppText>
+        {/* Centered User Name */}
+        <AppText variant="large" style={styles.userName}>
+          {user.name}
+        </AppText>
 
-        </View>
+      </View>
 
         {/* Tabs */}
         <View style={styles.tabsContainer}>
@@ -1014,7 +1533,7 @@ export default function ProfileScreen() {
               <>
 
                 <FlatList
-                  data={tryOnResults}
+                  data={imageTryOnResults}
                   renderItem={renderTryOnItem}
                   keyExtractor={keyExtractor}
                   numColumns={3}
@@ -1055,6 +1574,34 @@ export default function ProfileScreen() {
                   </View>
                 }
               />
+            ) : activeTab === 'liked' ? (
+              loadingLiked ? (
+                <View style={styles.loadingContainer}>
+                  <ActivityIndicator size="large" color={colors.primary} />
+                  <AppText style={styles.loadingText}>Loading your favorites...</AppText>
+                </View>
+              ) : (
+                <FlatList
+                  data={likedItems}
+                  renderItem={renderLikedItem}
+                  keyExtractor={(item) => item.id}
+                  numColumns={3}
+                  scrollEnabled={false}
+                  contentContainerStyle={styles.gridContainer}
+                  columnWrapperStyle={styles.gridRow}
+                  ItemSeparatorComponent={() => <View style={styles.gridSeparator} />}
+                  showsVerticalScrollIndicator={false}
+                  ListEmptyComponent={
+                    <View style={styles.emptyContainer}>
+                      <Heart size={48} color={colors.text.secondary} />
+                      <AppText style={styles.emptyText}>No liked items yet</AppText>
+                      <AppText variant="small" style={styles.emptySubtext}>
+                        Like items from the Discovery feed to see them here!
+                      </AppText>
+                    </View>
+                  }
+                />
+              )
             ) : (
               <FlatList
                 data={contentData[activeTab]}
@@ -1081,9 +1628,12 @@ export default function ProfileScreen() {
         visible={showTryOnModal}
         onClose={handleCloseTryOnModal}
         tryOnResult={selectedTryOnResult}
+        isLoading={isTryOnModalLoading}
         onSave={handleSaveTryOnResult}
         onShopLook={handleShopTheLook}
         onVideoGenerated={handleVideoGenerated} // Uses enhanced callback with deduplication
+        onDelete={handleDeleteTryOnResult}
+        onNavigateToChat={handleChatWithItem}
       />
 
       {/* Settings Modal */}
@@ -1106,6 +1656,19 @@ export default function ProfileScreen() {
         user={authUser}
         getProfile={getProfile}
         updateProfile={updateProfile}
+        subscriptionTier={subscriptionTier}
+        subscriptionIntroActive={introPeriodActive}
+        subscriptionUsage={{
+          tryOnCreditsTotal,
+          tryOnCreditsUsed,
+          tryOnCreditsRemaining,
+          videoCreditsTotal,
+          videoCreditsUsed,
+          videoCreditsRemaining,
+          usageResetLabel,
+        }}
+        onSelectSubscriptionPlan={handlePlanSelection}
+        subscriptionEntryRequest={subscriptionEntryRequest}
       />
 
       {/* Auth Modal */}
@@ -1123,6 +1686,15 @@ export default function ProfileScreen() {
         onBack={handleEmailModalBack}
         onSignIn={handleEmailPasswordSignIn}
       />
+
+      {/* Liked Item Details Modal */}
+      {selectedLikedItem && (
+        <ProductDetailsModal
+          visible={showLikedItemModal}
+          onClose={handleCloseLikedItemModal}
+          product={selectedLikedItem}
+        />
+      )}
 
       {/* Edit Profile Modal removed - now integrated within SettingsModal */}
     </SafeAreaView>
@@ -1160,6 +1732,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     borderRadius: 16,
     backgroundColor: colors.background.off,
+  },
+  premiumActionButton: {
+    backgroundColor: colors.primaryLight,
+  },
+  premiumActionFloating: {
+    position: 'absolute',
+    top: 20,
+    left: 20,
   },
   profileImageContainer: {
     marginTop: 20,
@@ -1275,6 +1855,19 @@ const styles = StyleSheet.create({
     top: 8,
     right: 8,
     backgroundColor: 'rgba(0, 0, 0, 0.7)',
+    borderRadius: 12,
+    paddingHorizontal: 6,
+    paddingVertical: 4,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+
+  likedBadge: {
+    position: 'absolute',
+    top: 8,
+    right: 8,
+    backgroundColor: 'rgba(255, 255, 255, 0.9)',
     borderRadius: 12,
     paddingHorizontal: 6,
     paddingVertical: 4,

@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, StyleSheet, TouchableOpacity } from 'react-native';
+import { View, StyleSheet, TouchableOpacity, Image } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Search } from 'lucide-react-native';
 import { useNavigation } from '@react-navigation/native';
@@ -20,7 +20,15 @@ export default function DiscoverScreen() {
     <View style={styles.container}>
       <SafeAreaView style={styles.safeArea}>
         <View style={styles.header}>
-          <TouchableOpacity 
+          {/* Logo on the left */}
+          <Image
+            source={require('../../../assets/colors-of-life-logo.png')}
+            style={styles.logo}
+            resizeMode="contain"
+          />
+
+          {/* Search button on the right */}
+          <TouchableOpacity
             style={styles.searchButton}
             onPress={handleSearchPress}
           >
@@ -47,10 +55,15 @@ const styles = StyleSheet.create({
   },
   header: {
     flexDirection: 'row',
-    justifyContent: 'flex-end',
+    justifyContent: 'space-between',
     alignItems: 'center',
     paddingHorizontal: 16,
     paddingVertical: 12,
+  },
+  logo: {
+    width: 180,
+    height: 60,
+    marginLeft: -50,
   },
   searchButton: {
     padding: 8,

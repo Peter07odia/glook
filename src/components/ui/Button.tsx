@@ -1,24 +1,26 @@
 import React from 'react';
-import { 
-  TouchableOpacity, 
-  Text, 
-  View, 
+import {
+  TouchableOpacity,
+  Text,
+  View,
   ActivityIndicator,
   ViewStyle,
   TextStyle,
-  StyleSheet 
+  StyleSheet,
+  StyleProp,
 } from 'react-native';
 import { colors } from '../../constants/colors';
 
 interface ButtonProps {
-  title: string;
+  title?: string;
   onPress: () => void;
   variant?: 'primary' | 'secondary' | 'outline' | 'text';
   size?: 'sm' | 'md' | 'lg';
   isLoading?: boolean;
   disabled?: boolean;
-  style?: ViewStyle;
-  textStyle?: TextStyle;
+  style?: StyleProp<ViewStyle>;
+  textStyle?: StyleProp<TextStyle>;
+  children?: React.ReactNode;
 }
 
 export const Button: React.FC<ButtonProps> = ({
@@ -30,8 +32,9 @@ export const Button: React.FC<ButtonProps> = ({
   disabled = false,
   style,
   textStyle,
+  children,
 }) => {
-  const buttonStyle = [
+  const buttonStyle: StyleProp<ViewStyle> = [
     styles.base,
     styles[`size_${size}`],
     styles[`variant_${variant}`],
@@ -44,6 +47,18 @@ export const Button: React.FC<ButtonProps> = ({
     : variant === 'outline' || variant === 'text'
             ? colors.primary
         : colors.primary;
+  const content = children ?? (
+    <Text
+      style={[
+        styles.text,
+        styles[`textSize_${size}`],
+        { color: textColor },
+        textStyle,
+      ]}
+    >
+      {title ?? ''}
+    </Text>
+  );
 
   return (
     <TouchableOpacity
@@ -60,16 +75,7 @@ export const Button: React.FC<ButtonProps> = ({
             style={styles.loading}
           />
         )}
-        <Text 
-          style={[
-            styles.text,
-            styles[`textSize_${size}`],
-            { color: textColor },
-            textStyle,
-          ]}
-        >
-          {title}
-        </Text>
+        {content}
       </View>
     </TouchableOpacity>
   );

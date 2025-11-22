@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, Text, StyleSheet } from 'react-native';
+import { View, Text, StyleSheet, StyleProp, ViewStyle } from 'react-native';
 import Animated, {
   useSharedValue,
   withRepeat,
@@ -14,7 +14,7 @@ interface PulseLoaderProps {
   shape?: 'circle' | 'square' | 'diamond' | 'heart' | 'hexagon' | 'star';
   colors?: [string, string];
   text?: string;
-  className?: string;
+  style?: StyleProp<ViewStyle>;
 }
 
 const PulseLoader: React.FC<PulseLoaderProps> = ({
@@ -22,7 +22,7 @@ const PulseLoader: React.FC<PulseLoaderProps> = ({
   shape = 'circle',
   colors = ['#E11D48', '#F97316'],
   text = 'Loading...',
-  className = ''
+  style,
 }) => {
   const scale = useSharedValue(0.8);
   const opacity = useSharedValue(0.3);
@@ -187,7 +187,7 @@ const PulseLoader: React.FC<PulseLoaderProps> = ({
   };
 
   return (
-    <View style={[styles.container, { className }]}>
+    <View style={[styles.container, style]}>
       <View style={styles.loaderContainer}>
         {renderShape()}
       </View>

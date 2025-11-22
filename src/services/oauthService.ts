@@ -329,14 +329,32 @@ export class OAuthService {
         };
       }
 
+      // Generate a cryptographically secure nonce for Apple OAuth flow
+      // Apple will embed the hashed nonce in the identity token for validation
+      const rawNonce = await Crypto.getRandomBytesAsync(16)
+        .then(bytes => Array.from(bytes).map(b => b.toString(16).padStart(2, '0')).join(''));
+
+      const hashedNonce = await Crypto.digestStringAsync(
+        Crypto.CryptoDigestAlgorithm.SHA256,
+        rawNonce
+      );
+
+      console.log('🔐 Apple Sign-In nonce generated:', {
+        rawNonceLength: rawNonce.length,
+        hashedNonceLength: hashedNonce.length,
+        rawNoncePreview: rawNonce.substring(0, 8) + '...',
+      });
+
       console.log('🚀 Opening Apple Sign-In dialog...');
 
-      // Perform Apple Sign-In
+      // Perform Apple Sign-In with the hashed nonce
+      // Apple will embed this hashed nonce in the identity token
       const credential = await AppleAuthentication.signInAsync({
         requestedScopes: [
           AppleAuthentication.AppleAuthenticationScope.FULL_NAME,
           AppleAuthentication.AppleAuthenticationScope.EMAIL,
         ],
+        nonce: hashedNonce, // Apple expects the hashed nonce
       });
 
       console.log('✅ Apple Sign-In successful:', {
@@ -356,24 +374,23 @@ export class OAuthService {
         };
       }
 
-      // Generate a nonce for additional security
-      const rawNonce = Math.random().toString(36).substring(2, 10);
-      const hashedNonce = await Crypto.digestStringAsync(
-        Crypto.CryptoDigestAlgorithm.SHA256,
-        rawNonce
-      );
-
       console.log('🔐 Signing in to Supabase with Apple identity token...');
 
-      // Sign in to Supabase using the identity token
+      // Sign in to Supabase using the identity token and RAW nonce
+      // Supabase will hash the raw nonce and compare it with the hashed nonce in the token
       const { data, error } = await supabase.auth.signInWithIdToken({
         provider: 'apple',
         token: identityToken,
-        nonce: hashedNonce,
+        nonce: rawNonce, // ✅ FIX: Pass raw nonce, not hashed nonce
       });
 
       if (error) {
-        console.error('❌ Supabase signInWithIdToken error:', error);
+        console.error('❌ Supabase signInWithIdToken error:', {
+          errorMessage: error.message,
+          errorName: error.name,
+          errorStatus: error.status,
+          nonceType: 'raw', // Confirming we're using raw nonce
+        });
         return { error };
       }
 

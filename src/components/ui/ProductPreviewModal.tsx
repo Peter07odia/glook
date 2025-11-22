@@ -9,6 +9,7 @@ import {
   StyleSheet,
   Share,
   Linking,
+  Alert,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { 
@@ -51,6 +52,7 @@ interface ProductPreviewModalProps {
     fashionRelevance?: number;
     qualityScore?: number;
     aiFiltered?: boolean;
+    category?: string; // NEW: For building similar search terms
     // Enriched data fields
     enriched?: boolean;
     enrichedData?: {
@@ -76,6 +78,7 @@ interface ProductPreviewModalProps {
   onTryOn?: () => void;
   onAddToWardrobe?: () => void;
   onShare?: () => void;
+  onViewMoreLikeThis?: (searchTerm: string) => void; // NEW: Trigger similar item search
 }
 
 export default function ProductPreviewModal({
@@ -87,6 +90,7 @@ export default function ProductPreviewModal({
   onTryOn,
   onAddToWardrobe,
   onShare,
+  onViewMoreLikeThis, // NEW: View More Like This callback
 }: ProductPreviewModalProps) {
   const [imageError, setImageError] = useState(false);
   const [loadingUrl, setLoadingUrl] = useState(false);
@@ -100,16 +104,19 @@ export default function ProductPreviewModal({
   // Trigger on-demand enrichment when modal opens
   useEffect(() => {
     const enrichProduct = async () => {
-      if (!visible || !product.url || product.enriched || isEnriching) {
+      if (!visible || !product.url || isEnriching) {
         return;
       }
 
-      // Skip MCP enrichment - use Google data directly
-      console.log('✅ Using Google search data directly (skipping additional enrichment):', product.title);
-      return;
-      
-      // The code below is disabled to prevent MCP calls
-      /*
+      if (enrichedProduct && enrichedProduct.url === product.url) {
+        return;
+      }
+
+      if (!productEnrichmentService.isAvailable()) {
+        console.log('ℹ️ Product enrichment unavailable, using base product data');
+        return;
+      }
+
       console.log('🔧 Starting on-demand product enrichment for:', product.title);
       setIsEnriching(true);
       setEnrichmentError(null);
@@ -120,14 +127,9 @@ export default function ProductPreviewModal({
           title: product.title,
           brand: product.brand,
           price: product.price,
-          originalPrice: product.originalPrice,
           image: product.image,
-          url: product.url,
-          description: product.description,
+          url: product.url!,
           source: product.source || 'web',
-          discount: product.discount,
-          isVideo: false,
-          relevanceScore: 0.8
         });
 
         if (enrichedResult.enriched && enrichedResult.enrichedData) {
@@ -135,6 +137,7 @@ export default function ProductPreviewModal({
           setEnrichedProduct(enrichedResult);
         } else {
           console.log('ℹ️ Product enrichment completed but no additional data found');
+          setEnrichedProduct(enrichedResult);
         }
       } catch (error) {
         console.error('❌ Product enrichment failed:', error);
@@ -142,11 +145,20 @@ export default function ProductPreviewModal({
       } finally {
         setIsEnriching(false);
       }
-      */
     };
 
     enrichProduct();
-  }, [visible, product.id, product.url, product.enriched]);
+  }, [
+    visible,
+    product.id,
+    product.url,
+    product.brand,
+    product.price,
+    product.image,
+    product.title,
+    isEnriching,
+    enrichedProduct
+  ]);
 
   // Reset state when modal closes
   useEffect(() => {
@@ -177,30 +189,66 @@ export default function ProductPreviewModal({
   const handleOpenWebsite = async () => {
     if (!product.url) {
       console.log('No URL available for product');
+      Alert.alert(
+        'No Purchase Link',
+        "This product doesn't have a purchase link available.",
+        [{ text: 'OK' }]
+      );
       return;
     }
-    
+
     setLoadingUrl(true);
-    
+
     try {
       console.log('🔍 Resolving product URL for:', product.title);
-      
+
       const resolution = await smartUrlService.resolveProductUrl(
         product.url,
         product.title,
         product.description
       );
-      
+
       console.log('✅ URL resolution result:', resolution);
-      
+
       if (resolution.success && resolution.url) {
+        // Check if URL can be opened
+        const canOpen = await Linking.canOpenURL(resolution.url);
+
+        if (!canOpen) {
+          console.log('⚠️ Cannot open resolved URL:', resolution.url);
+          Alert.alert(
+            'Cannot Open Link',
+            'Unable to open this product link. Please try again later.',
+            [{ text: 'OK' }]
+          );
+          return;
+        }
+
         await Linking.openURL(resolution.url);
         console.log(`🛍️ Opened ${resolution.method} URL: ${resolution.url}`);
       } else {
         console.error('❌ Failed to resolve product URL:', resolution.error);
         // Fallback to original URL if available
         if (product.url) {
+          const canOpen = await Linking.canOpenURL(product.url);
+
+          if (!canOpen) {
+            console.log('⚠️ Cannot open original URL:', product.url);
+            Alert.alert(
+              'Cannot Open Link',
+              'Unable to open this product link. Please try again later.',
+              [{ text: 'OK' }]
+            );
+            return;
+          }
+
           await Linking.openURL(product.url);
+        } else {
+          Alert.alert(
+            'Error',
+            'Failed to open product link. No valid URL available.',
+            [{ text: 'OK' }]
+          );
         }
       }
     } catch (error) {
@@ -208,14 +256,52 @@ export default function ProductPreviewModal({
       // Last resort: try opening original URL
       try {
         if (product.url) {
+          const canOpen = await Linking.canOpenURL(product.url);
+
+          if (!canOpen) {
+            console.log('⚠️ Cannot open fallback URL:', product.url);
+            Alert.alert(
+              'Cannot Open Link',
+              'Unable to open this product link. Please try again later.',
+              [{ text: 'OK' }]
+            );
+            return;
+          }
+
           await Linking.openURL(product.url);
+        } else {
+          Alert.alert(
+            'Error',
+            'Failed to open product link. Please try again.',
+            [{ text: 'OK' }]
+          );
         }
       } catch (fallbackError) {
         console.error('❌ Even fallback URL failed:', fallbackError);
+        Alert.alert(
+          'Error',
+          'Failed to open product link. Please try again.',
+          [{ text: 'OK' }]
+        );
       }
     } finally {
       setLoadingUrl(false);
     }
+  };
+
+  const handleViewMoreLikeThis = () => {
+    // Build search term from product details
+    const category = product.category || 'fashion';
+    const brand = product.brand || '';
+    const searchTerm = `${category} ${brand} similar style`.trim();
+
+    console.log('🔍 View More Like This triggered:', searchTerm);
+
+    // Trigger callback to Emma chat screen
+    onViewMoreLikeThis?.(searchTerm);
+
+    // Close modal
+    onClose();
   };
 
   const renderImageSection = () => {
@@ -561,6 +647,20 @@ export default function ProductPreviewModal({
           Add to Wardrobe
         </AppText>
       </TouchableOpacity>
+
+      {/* View More Like This Button - NEW */}
+      {onViewMoreLikeThis && (
+        <TouchableOpacity
+          style={styles.viewMoreButton}
+          onPress={handleViewMoreLikeThis}
+          activeOpacity={0.8}
+        >
+          <Eye size={18} color={colors.text.primary} />
+          <AppText style={styles.viewMoreText}>
+            View More Like This
+          </AppText>
+        </TouchableOpacity>
+      )}
     </View>
   );
 
@@ -899,7 +999,23 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '600',
   },
-  
+  viewMoreButton: {
+    backgroundColor: colors.background.off,
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 14,
+    borderRadius: 8,
+    gap: 8,
+  },
+  viewMoreText: {
+    color: colors.text.primary,
+    fontSize: 15,
+    fontWeight: '600',
+  },
+
   // Legacy styles (keeping for compatibility)
   container: {
     flex: 1,

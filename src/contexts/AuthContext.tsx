@@ -1,6 +1,11 @@
 import React, { createContext, useContext, useEffect, useState, ReactNode } from 'react';
 import { Session, User, AuthError } from '@supabase/supabase-js';
-import { supabase, getUserProfile } from '../lib/supabase';
+import { supabase } from '../lib/supabase';
+import {
+  fetchProfile as fetchProfileRecord,
+  upsertProfile,
+  ProfilePartialUpdate,
+} from '../services/profileService';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as FileSystem from 'expo-file-system/legacy';
 import { Platform } from 'react-native';
@@ -9,6 +14,15 @@ import * as Linking from 'expo-linking';
 import { OAuthService, OAuthProvider } from '../services/oauthService';
 import { validateEnvironment, logValidationResults } from '../lib/validateEnvironment';
 import { AccountDeletionService, AccountDeletionResult } from '../services/accountDeletionService';
+
+const AVATAR_MIME_TYPES: Record<string, string> = {
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  png: 'image/png',
+  heic: 'image/heic',
+  heif: 'image/heif',
+  webp: 'image/webp'
+};
 
 // Note: Using simplified Supabase OAuth only - no native Google Sign-In needed
 
@@ -382,11 +396,14 @@ export function AuthProvider({ children }: AuthProviderProps) {
         console.log('📸 Uploading avatar image...');
 
         try {
-          const fileExtension = updates.avatar_url.split('.').pop() || 'jpg';
-          const fileName = `avatar-${user.id}-${Date.now()}.${fileExtension}`;
           const fileUri = updates.avatar_url;
+          const sanitizedUri = fileUri.split('?')[0];
+          const rawExtension = sanitizedUri.split('.').pop()?.toLowerCase();
+          const fileExtension = rawExtension && rawExtension.length <= 5 ? rawExtension : 'jpg';
+          const fileName = `avatar-${user.id}-${Date.now()}.${fileExtension}`;
+          const contentType = AVATAR_MIME_TYPES[fileExtension] ?? 'image/jpeg';
 
-          console.log('📸 Avatar upload details:', { fileName, fileExtension, fileUri });
+          console.log('📸 Avatar upload details:', { fileName, fileExtension, contentType, fileUri });
 
           // Read file using legacy FileSystem API for base64 encoding
           console.log('📄 Reading file using legacy FileSystem API...');
@@ -411,7 +428,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
           const { data: uploadData, error: uploadError } = await supabase.storage
             .from('avatars')
             .upload(fileName, uint8Array, {
-              contentType: `image/${fileExtension}`,
+              contentType,
               cacheControl: '3600',
               upsert: true,
             });
@@ -435,19 +452,101 @@ export function AuthProvider({ children }: AuthProviderProps) {
         }
       }
 
-      // Update profile in database
-      const { error } = await supabase
-        .from('profiles')
-        .update({
-          ...finalUpdates,
-          updated_at: new Date().toISOString(),
-        })
-        .eq('id', user.id);
+      const partial: ProfilePartialUpdate = {};
 
-      if (error) {
-        console.error('Profile update error:', error);
-        return { error: new Error(error.message) };
+      const assignStyle = () => {
+        if (!partial.stylePreferences) {
+          partial.stylePreferences = {};
+        }
+        return partial.stylePreferences!;
+      };
+
+      if (finalUpdates.gender !== undefined) {
+        partial.gender = finalUpdates.gender;
       }
+
+      if (finalUpdates.full_name !== undefined) {
+        partial.full_name = finalUpdates.full_name;
+      }
+
+      if (finalUpdates.username !== undefined) {
+        partial.username = finalUpdates.username;
+      }
+
+      if (finalUpdates.phone_number !== undefined) {
+        partial.phone_number = finalUpdates.phone_number;
+      }
+
+      if (finalUpdates.date_of_birth !== undefined) {
+        partial.date_of_birth = finalUpdates.date_of_birth;
+      }
+
+      if (finalUpdates.avatar_url !== undefined) {
+        partial.avatar_url = finalUpdates.avatar_url;
+      }
+
+      if (finalUpdates.stylePreferences) {
+        partial.stylePreferences = {
+          ...(partial.stylePreferences ?? {}),
+          ...finalUpdates.stylePreferences,
+        };
+      }
+
+      if (Array.isArray(finalUpdates.styles)) {
+        assignStyle().styles = finalUpdates.styles;
+      }
+
+      if (finalUpdates.fitPreference !== undefined) {
+        assignStyle().fitPreference = finalUpdates.fitPreference;
+      }
+
+      if (finalUpdates.budgetRange !== undefined) {
+        assignStyle().budgetRange = finalUpdates.budgetRange;
+      }
+
+      if (finalUpdates.clothingSizes) {
+        partial.clothingSizes = finalUpdates.clothingSizes;
+      }
+
+      if (finalUpdates.sizes) {
+        partial.clothingSizes = {
+          ...(partial.clothingSizes ?? {}),
+          ...finalUpdates.sizes,
+        };
+      }
+
+      if (finalUpdates.bodyMeasurements) {
+        partial.bodyMeasurements = finalUpdates.bodyMeasurements;
+      }
+
+      if (finalUpdates.measurements) {
+        partial.bodyMeasurements = {
+          ...(partial.bodyMeasurements ?? {}),
+          ...finalUpdates.measurements,
+        };
+      }
+
+      if (finalUpdates.preferredBrands) {
+        partial.preferredBrands = finalUpdates.preferredBrands;
+      }
+
+      if (finalUpdates.brands) {
+        partial.preferredBrands = finalUpdates.brands;
+      }
+
+      if (finalUpdates.preferred_brands) {
+        partial.preferredBrands = finalUpdates.preferred_brands;
+      }
+
+      if (finalUpdates.onboardingCompleted !== undefined) {
+        partial.onboardingCompleted = finalUpdates.onboardingCompleted;
+      }
+
+      if (finalUpdates.onboarding_completed !== undefined) {
+        partial.onboardingCompleted = finalUpdates.onboarding_completed;
+      }
+
+      await upsertProfile(user.id, user.email, partial);
 
       console.log('✅ Profile updated successfully');
       return {};
@@ -464,7 +563,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
     }
 
     try {
-      return await getUserProfile(user.id);
+      return await fetchProfileRecord(user.id);
     } catch (error) {
       console.error('Get profile error:', error);
       return null;

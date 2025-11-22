@@ -30,7 +30,8 @@ class FashionSuggestionsService {
   private readonly confidenceThreshold = 0.6;
 
   /**
-   * Generate contextual fashion suggestions based on conversation
+   * Generate fashion suggestions ONLY when Emma provides explicit recommendations
+   * No proactive generation - suggestions must be structured (bullets/lists)
    */
   async generateSuggestions(
     userQuery: string,
@@ -38,72 +39,135 @@ class FashionSuggestionsService {
     conversationHistory: string[] = []
   ): Promise<FashionSuggestionsResponse> {
     try {
-      console.log('Generating fashion suggestions for:', userQuery);
+      console.log('Analyzing Emma response for explicit recommendations');
 
-      // Early exit: Check if this is a conversational/non-shopping query
+      // Early exit 1: Check if user query is conversational
       if (this.isConversationalQuery(userQuery)) {
-        console.log('Conversational query detected, skipping suggestion generation');
-        return {
-          suggestions: [],
-          context: {
-            userQuery,
-            conversationHistory,
-            detectedKeywords: [],
-            suggestedCategory: 'conversation',
-            confidenceScore: 0
-          },
-          fallbackToStatic: false
-        };
+        console.log('User query is conversational, no suggestions needed');
+        return this.emptyResponse(userQuery, conversationHistory, 'conversation');
       }
 
-      // Analyze the context
-      const context = this.analyzeContext(userQuery, emmaResponse, conversationHistory);
-
-      // Generate suggestions based on context
-      const suggestions = this.createContextualSuggestions(context, emmaResponse);
-
-      // If we don't have enough good suggestions, use context-aware fallback
-      const fallbackToStatic = suggestions.length < 3 || context.confidenceScore < this.confidenceThreshold;
-
-      if (fallbackToStatic) {
-        console.log('Low confidence suggestions, using context-aware fallback');
-        // Only provide fallback if there's clear shopping intent
-        if (this.hasShoppingIntent(userQuery)) {
-          const contextAwareSuggestions = this.getContextAwareFallback(
-            userQuery,
-            emmaResponse,
-            context.detectedKeywords
-          );
-          suggestions.push(...contextAwareSuggestions);
-        } else {
-          console.log('No shopping intent detected, skipping fallback suggestions');
-        }
+      // Early exit 2: Check if Emma's response is conversational (no product focus)
+      if (this.isEmmaResponseConversational(emmaResponse)) {
+        console.log('Emma response is conversational, no suggestions needed');
+        return this.emptyResponse(userQuery, conversationHistory, 'conversation');
       }
 
+      // Early exit 3: Check if Emma is asking permission (suggestions should wait)
+      if (this.isAskingPermission(emmaResponse)) {
+        console.log('Emma is asking permission, waiting for user confirmation');
+        return this.emptyResponse(userQuery, conversationHistory, 'awaiting_permission');
+      }
+
+      // Only proceed if Emma provides explicit structured recommendations
+      const suggestions = this.parseEmmaSuggestions(emmaResponse);
+
+      if (suggestions.length === 0) {
+        console.log('No explicit structured recommendations found in Emma response');
+        return this.emptyResponse(userQuery, conversationHistory, 'no_recommendations');
+      }
+
+      // Return the explicit recommendations
       const result: FashionSuggestionsResponse = {
         suggestions: suggestions.slice(0, this.maxSuggestions),
-        context,
-        fallbackToStatic
+        context: {
+          userQuery,
+          conversationHistory,
+          detectedKeywords: this.extractFashionKeywords(emmaResponse.toLowerCase()),
+          suggestedCategory: 'item',
+          confidenceScore: 1.0 // High confidence for explicit recommendations
+        },
+        fallbackToStatic: false
       };
 
-      console.log(`Generated ${result.suggestions.length} fashion suggestions`);
+      console.log(`Generated ${result.suggestions.length} explicit Emma recommendations`);
       return result;
 
     } catch (error) {
       console.error('Failed to generate fashion suggestions:', error);
-      return this.getFallbackSuggestions(userQuery);
+      return this.emptyResponse(userQuery, conversationHistory, 'error');
     }
   }
 
   /**
-   * Parse Emma's response for bullet-point suggestions (n8n style)
+   * Helper to create empty response
+   */
+  private emptyResponse(
+    userQuery: string,
+    conversationHistory: string[],
+    reason: string
+  ): FashionSuggestionsResponse {
+    return {
+      suggestions: [],
+      context: {
+        userQuery,
+        conversationHistory,
+        detectedKeywords: [],
+        suggestedCategory: reason,
+        confidenceScore: 0
+      },
+      fallbackToStatic: false
+    };
+  }
+
+  /**
+   * Check if Emma's response is conversational (not product-focused)
+   */
+  private isEmmaResponseConversational(emmaResponse: string): boolean {
+    // Short responses are likely conversational
+    if (emmaResponse.length < 50) {
+      return true;
+    }
+
+    const lowerResponse = emmaResponse.toLowerCase();
+
+    // Check for conversational patterns
+    const conversationalPatterns = [
+      /^(hi|hello|hey|welcome)/i,
+      /how can I (?:help|assist)/i,
+      /nice to (?:meet|chat)/i,
+      /you're welcome/i,
+      /thank you/i,
+      /sounds? (?:good|great|perfect)/i,
+      /that's (?:great|wonderful|perfect)/i,
+      /i understand/i,
+      /got it/i,
+      /what (?:kind|type|style) of/i, // Questions about preferences
+      /tell me more about/i,
+      /what's the occasion/i,
+      /any specific/i,
+    ];
+
+    // If Emma is asking questions, it's conversational
+    const questionCount = (emmaResponse.match(/\?/g) || []).length;
+    if (questionCount >= 2) {
+      return true;
+    }
+
+    // Check if response matches conversational patterns
+    if (conversationalPatterns.some(pattern => pattern.test(lowerResponse))) {
+      return true;
+    }
+
+    // Check if response has NO fashion product mentions (likely just chat)
+    const hasFashionMentions = this.looksLikeProductRecommendation(emmaResponse);
+    if (!hasFashionMentions) {
+      return true;
+    }
+
+    return false;
+  }
+
+  /**
+   * Parse Emma's response for EXPLICIT bullet-point or numbered list suggestions ONLY
+   * No natural language parsing fallback - suggestions must be structured
    */
   parseEmmaSuggestions(emmaResponse: string): FashionSuggestion[] {
-    console.log('Parsing Emma response for bullet suggestions');
+    console.log('Parsing Emma response for explicit structured suggestions');
 
     const suggestions: FashionSuggestion[] = [];
 
-    // Look for bullet points in Emma's response
+    // Look for bullet points or numbered lists in Emma's response
     const bulletPatterns = [
       /^[•\-\*]\s*(.+)$/gm,
       /^\d+\.\s*(.+)$/gm,
@@ -114,14 +178,15 @@ class FashionSuggestionsService {
       if (matches && matches.length > 0) {
         matches.forEach((match, index) => {
           const text = match.replace(/^[•\-\*\d\.\s]+/, '').trim();
-          if (text && text.length > 5) {
+          // Only include if it's substantial and looks like a product recommendation
+          if (text && text.length > 5 && this.looksLikeProductRecommendation(text)) {
             suggestions.push({
               id: `emma_${Date.now()}_${index}`,
               text,
               category: this.detectCategory(text),
               priority: index + 1,
               searchTerm: this.optimizeSearchTerm(text),
-              context: 'Generated by Emma AI'
+              context: 'Explicit Emma recommendation'
             });
           }
         });
@@ -129,113 +194,47 @@ class FashionSuggestionsService {
       }
     }
 
-    console.log(`Found ${suggestions.length} Emma bullet suggestions`);
-
-    // If no bullets found, try natural language parsing as fallback
-    if (suggestions.length === 0) {
-      console.log('No bullets found, attempting natural language parsing');
-      const naturalSuggestions = this.parseNaturalLanguageSuggestions(emmaResponse);
-      suggestions.push(...naturalSuggestions);
-    }
-
+    console.log(`Found ${suggestions.length} explicit structured suggestions from Emma`);
     return suggestions;
   }
 
   /**
-   * Extract fashion suggestions from Emma's natural language response
-   * Fallback when Emma doesn't use bullet points - IMPROVED with flexible parsing
+   * Check if text looks like a product recommendation (contains fashion items)
    */
-  private parseNaturalLanguageSuggestions(emmaResponse: string): FashionSuggestion[] {
-    console.log('Parsing natural language suggestions from Emma');
-    const suggestions: FashionSuggestion[] = [];
-
-    // Expanded fashion item patterns - more flexible and comprehensive
-    const itemPatterns = [
-      // "try a midi dress" or "I'd suggest a black dress"
-      /(?:try|suggest|recommend|look for|find|consider|go for|check out|explore|love)\s+(?:a\s+|an\s+|some\s+)?([a-z\s]+(?:dress|top|blouse|pants|jeans|skirt|shoes|bag|jacket|coat|sweater|boots|heels|sneakers|accessories|jewelry))/gi,
-      // "a little black dress would be perfect"
-      /(?:a|an|the)\s+([a-z\s]+(?:dress|top|blouse|pants|jeans|skirt|shoes|bag|jacket|coat|sweater|boots|heels|sneakers|accessories|jewelry))\s+(?:would|could|might|will|can)\s+(?:be|look|work|suit)/gi,
-      // "black heels for evening" or "midi dress with elegant details"
-      /([a-z\s]+(?:dress|top|blouse|pants|jeans|skirt|shoes|bag|jacket|coat|sweater|boots|heels|sneakers|accessories|jewelry))\s+(?:for|with|in|featuring)/gi,
-      // "you'd look amazing in a [item]"
-      /(?:look|feel|be)\s+(?:amazing|great|beautiful|stunning|perfect|gorgeous)\s+in\s+(?:a|an|some)\s+([a-z\s]+(?:dress|top|blouse|pants|jeans|skirt|shoes|bag|jacket|coat|sweater|boots|heels|sneakers))/gi,
-      // Direct mentions: "floral dress", "leather jacket", "white sneakers"
-      /\b([a-z]+\s+(?:dress|top|blouse|pants|jeans|skirt|shoes|bag|jacket|coat|sweater|boots|heels|sneakers))\b/gi,
+  private looksLikeProductRecommendation(text: string): boolean {
+    const lowerText = text.toLowerCase();
+    const fashionTerms = [
+      'dress', 'top', 'blouse', 'shirt', 'pants', 'jeans', 'skirt',
+      'shoes', 'heels', 'boots', 'sneakers', 'sandals',
+      'jacket', 'coat', 'sweater', 'cardigan',
+      'bag', 'purse', 'clutch', 'tote',
+      'accessories', 'jewelry', 'necklace', 'earrings', 'bracelet',
+      'belt', 'scarf', 'hat', 'sunglasses'
     ];
 
-    const foundItems = new Set<string>();
-
-    for (const pattern of itemPatterns) {
-      const matches = [...emmaResponse.matchAll(pattern)];
-      for (const match of matches) {
-        let item = match[1].trim();
-
-        // Clean up the item text
-        item = item.replace(/\s+/g, ' ').trim();
-
-        // Remove common filler words that don't add value
-        item = item.replace(/\b(really|very|super|quite|pretty|so)\s+/gi, '');
-
-        // Filter out noise and validate - now more lenient
-        if (item && item.length >= 4 && item.length <= 60 && !foundItems.has(item.toLowerCase())) {
-          foundItems.add(item.toLowerCase());
-
-          suggestions.push({
-            id: `natural_${Date.now()}_${suggestions.length}`,
-            text: this.capitalizeFirst(item),
-            category: this.detectCategory(item),
-            priority: suggestions.length + 1,
-            searchTerm: item,
-            context: 'Extracted from Emma\'s recommendation'
-          });
-
-          // Limit to avoid overwhelming the user
-          if (suggestions.length >= 5) break;
-        }
-      }
-      if (suggestions.length >= 5) break;
-    }
-
-    console.log(`Extracted ${suggestions.length} natural language suggestions`);
-    return suggestions;
+    return fashionTerms.some(term => lowerText.includes(term));
   }
 
   /**
-   * Capitalize first letter of string
+   * Check if Emma is asking permission to show suggestions
+   * Patterns like "Would you like to see...", "Shall I show you...", etc.
    */
-  private capitalizeFirst(text: string): string {
-    return text.charAt(0).toUpperCase() + text.slice(1);
-  }
-
-  /**
-   * Analyze conversation context to understand user needs
-   */
-  private analyzeContext(
-    userQuery: string,
-    emmaResponse: string,
-    conversationHistory: string[]
-  ): SuggestionContext {
-    const lowerQuery = userQuery.toLowerCase();
+  isAskingPermission(emmaResponse: string): boolean {
     const lowerResponse = emmaResponse.toLowerCase();
-    const allText = [userQuery, emmaResponse, ...conversationHistory].join(' ').toLowerCase();
+    const permissionPatterns = [
+      /would you like (?:to see|me to show)/i,
+      /shall I show you/i,
+      /want (?:to see|me to show)/i,
+      /interested in seeing/i,
+      /can I (?:show|suggest)/i,
+      /let me (?:show|suggest)/i,
+      /ready to (?:see|explore)/i,
+    ];
 
-    // Detect fashion keywords
-    const keywords = this.extractFashionKeywords(allText);
-
-    // Determine category based on context
-    const category = this.determineCategory(keywords, lowerQuery);
-
-    // Calculate confidence based on context richness
-    const confidence = this.calculateConfidence(keywords, lowerQuery, lowerResponse);
-
-    return {
-      userQuery,
-      conversationHistory,
-      detectedKeywords: keywords,
-      suggestedCategory: category,
-      confidenceScore: confidence
-    };
+    return permissionPatterns.some(pattern => pattern.test(lowerResponse));
   }
+
+
 
   /**
    * Extract fashion-related keywords from text
@@ -261,246 +260,6 @@ class FashionSuggestionsService {
     return [...new Set(found)]; // Remove duplicates
   }
 
-  /**
-   * Determine the primary category of the fashion query
-   */
-  private determineCategory(keywords: string[], query: string): string {
-    const categoryScores = {
-      occasion: 0,
-      item: 0,
-      style: 0,
-      color: 0,
-      season: 0
-    };
-
-    // Occasion indicators
-    if (query.includes('for ') || keywords.some(k => ['date', 'work', 'party', 'wedding'].includes(k))) {
-      categoryScores.occasion = 3;
-    }
-
-    // Item indicators
-    if (keywords.some(k => ['dress', 'shirt', 'pants', 'shoes', 'bag'].includes(k))) {
-      categoryScores.item = 2;
-    }
-
-    // Style indicators
-    if (keywords.some(k => ['boho', 'classic', 'trendy', 'chic'].includes(k))) {
-      categoryScores.style = 2;
-    }
-
-    // Color indicators
-    if (keywords.some(k => ['black', 'white', 'blue', 'red'].includes(k))) {
-      categoryScores.color = 1;
-    }
-
-    // Season indicators
-    if (keywords.some(k => ['summer', 'winter', 'spring', 'fall'].includes(k))) {
-      categoryScores.season = 1;
-    }
-
-    // Return category with highest score
-    const topCategory = Object.entries(categoryScores).reduce((a, b) =>
-      categoryScores[a[0] as keyof typeof categoryScores] > categoryScores[b[0] as keyof typeof categoryScores] ? a : b
-    );
-
-    return topCategory[0];
-  }
-
-  /**
-   * Calculate confidence score for suggestions
-   */
-  private calculateConfidence(keywords: string[], query: string, response: string): number {
-    let confidence = 0.3; // Base confidence
-
-    // More keywords = higher confidence
-    confidence += Math.min(keywords.length * 0.1, 0.3);
-
-    // Longer query = better context
-    confidence += Math.min(query.length / 100, 0.2);
-
-    // Emma response contains specific items = higher confidence
-    if (response.includes('•') || response.includes('dress') || response.includes('style')) {
-      confidence += 0.2;
-    }
-
-    return Math.min(confidence, 1.0);
-  }
-
-  /**
-   * Create contextual suggestions based on analysis
-   */
-  private createContextualSuggestions(context: SuggestionContext, emmaResponse: string): FashionSuggestion[] {
-    const suggestions: FashionSuggestion[] = [];
-
-    // First, try to extract Emma's bullet points
-    const emmaSuggestions = this.parseEmmaSuggestions(emmaResponse);
-    suggestions.push(...emmaSuggestions);
-
-    // If we have few Emma suggestions, generate contextual ones
-    if (suggestions.length < 3) {
-      const contextualSuggestions = this.generateContextualSuggestions(context);
-      suggestions.push(...contextualSuggestions);
-    }
-
-    return suggestions.slice(0, this.maxSuggestions);
-  }
-
-  /**
-   * Generate suggestions based on detected context
-   */
-  private generateContextualSuggestions(context: SuggestionContext): FashionSuggestion[] {
-    const suggestions: FashionSuggestion[] = [];
-    const { detectedKeywords, suggestedCategory } = context;
-
-    switch (suggestedCategory) {
-      case 'occasion':
-        suggestions.push(...this.getOccasionSuggestions(detectedKeywords));
-        break;
-      case 'item':
-        suggestions.push(...this.getItemSuggestions(detectedKeywords));
-        break;
-      case 'style':
-        suggestions.push(...this.getStyleSuggestions(detectedKeywords));
-        break;
-      default:
-        suggestions.push(...this.getGeneralSuggestions(detectedKeywords));
-    }
-
-    return suggestions;
-  }
-
-  /**
-   * Get occasion-based suggestions
-   */
-  private getOccasionSuggestions(keywords: string[]): FashionSuggestion[] {
-    const occasionMap: Record<string, string[]> = {
-      'date': ['Little black dress', 'Cute midi dress', 'Stylish blouse and jeans', 'Elegant wrap dress'],
-      'work': ['Professional blazer', 'Business casual dress', 'Classic button-down shirt', 'Tailored trousers'],
-      'party': ['Sequin dress', 'Statement earrings', 'Bold red dress', 'Chic cocktail dress'],
-      'wedding': ['Wedding guest dress', 'Floral midi dress', 'Pastel outfit', 'Elegant heels']
-    };
-
-    const suggestions: FashionSuggestion[] = [];
-    let index = 0;
-
-    for (const keyword of keywords) {
-      if (occasionMap[keyword]) {
-        occasionMap[keyword].forEach(item => {
-          suggestions.push({
-            id: `occasion_${Date.now()}_${index++}`,
-            text: item,
-            category: 'occasion',
-            priority: index,
-            searchTerm: item,
-            context: `Perfect for ${keyword}`
-          });
-        });
-        break; // Use first matching occasion
-      }
-    }
-
-    return suggestions.slice(0, 4);
-  }
-
-  /**
-   * Get item-based suggestions
-   */
-  private getItemSuggestions(keywords: string[]): FashionSuggestion[] {
-    const itemVariations: Record<string, string[]> = {
-      'dress': ['Midi dress', 'Maxi dress', 'A-line dress', 'Wrap dress'],
-      'shirt': ['White button-down', 'Silk blouse', 'Cotton shirt', 'Denim shirt'],
-      'blouse': ['Silk blouse', 'Ruffled blouse', 'Classic white blouse', 'Patterned blouse'],
-      'top': ['Crop top', 'Tank top', 'Fitted top', 'Flowy top'],
-      'pants': ['Wide leg pants', 'Skinny jeans', 'High waisted jeans', 'Dress pants'],
-      'jeans': ['High waisted jeans', 'Skinny jeans', 'Straight leg jeans', 'Wide leg jeans'],
-      'shoes': ['Comfortable heels', 'White sneakers', 'Ankle boots', 'Flats'],
-      'heels': ['Block heels', 'Stiletto heels', 'Wedge heels', 'Kitten heels'],
-      'boots': ['Ankle boots', 'Knee high boots', 'Chelsea boots', 'Combat boots'],
-      'sneakers': ['White sneakers', 'Running sneakers', 'High-top sneakers', 'Slip-on sneakers'],
-      'sweater': ['Cozy knit sweater', 'Cashmere sweater', 'Oversized sweater', 'Turtleneck sweater'],
-      'jacket': ['Leather jacket', 'Denim jacket', 'Blazer jacket', 'Bomber jacket'],
-      'coat': ['Trench coat', 'Wool coat', 'Puffer coat', 'Peacoat'],
-      'skirt': ['Midi skirt', 'Mini skirt', 'Maxi skirt', 'A-line skirt'],
-      'bag': ['Crossbody bag', 'Tote bag', 'Clutch bag', 'Shoulder bag'],
-      'accessories': ['Statement earrings', 'Gold necklace', 'Silk scarf', 'Leather belt']
-    };
-
-    const suggestions: FashionSuggestion[] = [];
-    let index = 0;
-
-    for (const keyword of keywords) {
-      if (itemVariations[keyword]) {
-        itemVariations[keyword].forEach(variation => {
-          suggestions.push({
-            id: `item_${Date.now()}_${index++}`,
-            text: variation,
-            category: 'item',
-            priority: index,
-            searchTerm: variation,
-            context: `${keyword} variation`
-          });
-        });
-        break;
-      }
-    }
-
-    return suggestions.slice(0, 4);
-  }
-
-  /**
-   * Get style-based suggestions
-   */
-  private getStyleSuggestions(keywords: string[]): FashionSuggestion[] {
-    const styleMap: Record<string, string[]> = {
-      'boho': ['Boho maxi dress', 'Flowy peasant top', 'Fringe bag', 'Bohemian jewelry'],
-      'classic': ['Trench coat', 'Little black dress', 'White button-down', 'Pearl necklace'],
-      'trendy': ['Oversized blazer', 'Crop top', 'High waisted jeans', 'Chunky sneakers'],
-      'casual': ['Comfortable jeans', 'Basic t-shirt', 'Cozy sweater', 'Canvas sneakers']
-    };
-
-    const suggestions: FashionSuggestion[] = [];
-    let index = 0;
-
-    for (const keyword of keywords) {
-      if (styleMap[keyword]) {
-        styleMap[keyword].forEach(item => {
-          suggestions.push({
-            id: `style_${Date.now()}_${index++}`,
-            text: item,
-            category: 'style',
-            priority: index,
-            searchTerm: item,
-            context: `${keyword} style`
-          });
-        });
-        break;
-      }
-    }
-
-    return suggestions.slice(0, 4);
-  }
-
-  /**
-   * Get general fashion suggestions
-   */
-  private getGeneralSuggestions(keywords: string[]): FashionSuggestion[] {
-    const generalSuggestions = [
-      'Versatile black dress',
-      'Comfortable jeans',
-      'Classic white shirt',
-      'Statement accessories',
-      'Seasonal must-haves'
-    ];
-
-    return generalSuggestions.map((text, index) => ({
-      id: `general_${Date.now()}_${index}`,
-      text,
-      category: 'item' as const,
-      priority: index + 1,
-      searchTerm: text,
-      context: 'Versatile fashion item'
-    }));
-  }
 
   /**
    * Detect if query is conversational (not shopping-related)
@@ -556,109 +315,6 @@ class FashionSuggestionsService {
     return allPatterns.some(pattern => pattern.test(lowerQuery));
   }
 
-  /**
-   * Detect if user query has shopping intent
-   */
-  private hasShoppingIntent(query: string): boolean {
-    const lowerQuery = query.toLowerCase();
-
-    // First check if it's conversational - if so, NO shopping intent
-    if (this.isConversationalQuery(query)) {
-      return false;
-    }
-
-    const shoppingKeywords = [
-      'need', 'want', 'looking for', 'shopping', 'buy', 'purchase',
-      'find', 'where', 'outfit', 'dress', 'shoes', 'wear', 'get',
-      'show me', 'suggest', 'recommend', 'help me', 'search'
-    ];
-
-    const hasKeyword = shoppingKeywords.some(keyword =>
-      lowerQuery.includes(keyword)
-    );
-
-    // Also check for occasion-based requests
-    const occasions = ['date', 'work', 'party', 'wedding', 'interview', 'dinner', 'event'];
-    const hasOccasion = occasions.some(occasion => lowerQuery.includes(occasion));
-
-    return hasKeyword || hasOccasion;
-  }
-
-  /**
-   * Get context-aware fallback suggestions (not generic static ones)
-   */
-  private getContextAwareFallback(
-    userQuery: string,
-    emmaResponse: string,
-    keywords: string[]
-  ): FashionSuggestion[] {
-    console.log('Generating context-aware fallback suggestions');
-
-    // Determine primary intent from query
-    const lowerQuery = userQuery.toLowerCase();
-
-    // Occasion-based suggestions
-    if (lowerQuery.includes('date') || lowerQuery.includes('dinner')) {
-      return this.getOccasionSuggestions(['date']);
-    }
-    if (lowerQuery.includes('work') || lowerQuery.includes('office') || lowerQuery.includes('professional')) {
-      return this.getOccasionSuggestions(['work']);
-    }
-    if (lowerQuery.includes('party') || lowerQuery.includes('celebration')) {
-      return this.getOccasionSuggestions(['party']);
-    }
-    if (lowerQuery.includes('wedding')) {
-      return this.getOccasionSuggestions(['wedding']);
-    }
-
-    // Item-based suggestions - check for specific fashion items in keywords
-    const fashionItems = [
-      'dress', 'shirt', 'blouse', 'top', 'pants', 'jeans',
-      'shoes', 'heels', 'boots', 'sneakers',
-      'sweater', 'jacket', 'coat', 'skirt', 'bag', 'accessories'
-    ];
-
-    for (const item of fashionItems) {
-      if (keywords.includes(item) || lowerQuery.includes(item)) {
-        return this.getItemSuggestions([item]);
-      }
-    }
-
-    // Style-based suggestions
-    if (keywords.includes('casual')) {
-      return this.getStyleSuggestions(['casual']);
-    }
-    if (keywords.includes('formal') || keywords.includes('elegant')) {
-      return this.getStyleSuggestions(['classic']);
-    }
-
-    // General versatile suggestions as last resort
-    return this.getGeneralSuggestions(keywords);
-  }
-
-  /**
-   * Get static fallback suggestions (DEPRECATED - use getContextAwareFallback)
-   */
-  private getStaticSuggestions(keywords: string[]): FashionSuggestion[] {
-    console.warn('Using deprecated static suggestions - should use context-aware fallback');
-
-    const staticSuggestions = [
-      'Summer dresses',
-      'Casual sneakers',
-      'Office wear',
-      'Date night outfit',
-      'Weekend style'
-    ];
-
-    return staticSuggestions.map((text, index) => ({
-      id: `static_${Date.now()}_${index}`,
-      text,
-      category: 'item' as const,
-      priority: index + 1,
-      searchTerm: text,
-      context: 'Personalized suggestion'
-    }));
-  }
 
   /**
    * Detect category from suggestion text
@@ -703,52 +359,8 @@ class FashionSuggestionsService {
     return optimized;
   }
 
-  /**
-   * Fallback suggestions when generation fails
-   */
-  private getFallbackSuggestions(userQuery: string): FashionSuggestionsResponse {
-    console.log('Using fallback suggestions');
-
-    const fallbackSuggestions: FashionSuggestion[] = [
-      {
-        id: 'fallback_1',
-        text: 'Popular dresses',
-        category: 'item',
-        priority: 1,
-        searchTerm: 'popular dresses buy',
-        context: 'Context-aware suggestion'
-      },
-      {
-        id: 'fallback_2',
-        text: 'Trending shoes',
-        category: 'item',
-        priority: 2,
-        searchTerm: 'trending shoes buy',
-        context: 'Context-aware suggestion'
-      },
-      {
-        id: 'fallback_3',
-        text: 'Stylish bags',
-        category: 'item',
-        priority: 3,
-        searchTerm: 'stylish bags buy',
-        context: 'Context-aware suggestion'
-      }
-    ];
-
-    return {
-      suggestions: fallbackSuggestions,
-      context: {
-        userQuery,
-        conversationHistory: [],
-        detectedKeywords: [],
-        suggestedCategory: 'item',
-        confidenceScore: 0.3
-      },
-      fallbackToStatic: true
-    };
-  }
 }
+
 
 export const fashionSuggestionsService = new FashionSuggestionsService();
 export default fashionSuggestionsService;

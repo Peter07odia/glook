@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts"
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import { consumeTryOnCredit, refundTryOnCredit, TryOnCreditReservation } from '../_shared/subscription.ts'
 
 // Secure CORS configuration - only allow specific origins
 const ALLOWED_ORIGINS = [
@@ -65,77 +66,90 @@ serve(async (req) => {
     return new Response('ok', { headers: corsHeaders })
   }
 
+  let supabaseClient: any = null
+  let finalUserId: string | null = null
+  let creditReservation: TryOnCreditReservation | null = null
+
   try {
-    // Handle both authenticated and anonymous users
     const authHeader = req.headers.get('Authorization')
-    let supabaseClient
-    let finalUserId
-    let isAnonymous = false
 
-    if (authHeader && authHeader !== 'Bearer null' && authHeader !== 'Bearer undefined') {
-      // Authenticated user - use normal client
-      console.log('🔐 Authenticated request detected')
-      supabaseClient = createClient(
-        Deno.env.get('SUPABASE_URL') ?? '',
-        Deno.env.get('SUPABASE_ANON_KEY') ?? '',
-        {
-          global: {
-            headers: { Authorization: authHeader },
-          },
-        }
+    if (!authHeader || authHeader === 'Bearer null' || authHeader === 'Bearer undefined') {
+      return new Response(
+        JSON.stringify({
+          success: false,
+          error: 'Authentication required to perform try-ons'
+        }),
+        { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 401 }
       )
-
-      // Get user info from JWT
-      const { data: { user }, error: userError } = await supabaseClient.auth.getUser()
-      if (userError || !user) {
-        console.log('⚠️ Auth header invalid, falling back to anonymous mode')
-        isAnonymous = true
-      } else {
-        finalUserId = user.id
-        console.log('✅ Authenticated user:', finalUserId)
-      }
-    } else {
-      // Anonymous user - use service role client for database operations
-      console.log('👤 Anonymous request detected')
-      isAnonymous = true
     }
 
-    // For anonymous users (or failed auth), use service role client
-    if (isAnonymous) {
-      console.log('🔧 Using service role for anonymous user')
-      const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
-      if (!serviceRoleKey) {
-        return new Response(
-          JSON.stringify({
-            success: false,
-            error: 'SUPABASE_SERVICE_ROLE_KEY not configured'
-          }),
-          { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 500 }
-        )
-      }
-      supabaseClient = createClient(
-        Deno.env.get('SUPABASE_URL') ?? '',
-        serviceRoleKey,
-        {
-          auth: {
-            autoRefreshToken: false,
-            persistSession: false
-          }
-        }
+    const supabaseUrl = Deno.env.get('SUPABASE_URL') ?? ''
+    const supabaseAnonKey = Deno.env.get('SUPABASE_ANON_KEY') ?? ''
+
+    if (!supabaseUrl || !supabaseAnonKey) {
+      return new Response(
+        JSON.stringify({
+          success: false,
+          error: 'Supabase configuration missing'
+        }),
+        { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 500 }
       )
-      if (!finalUserId) {
-        finalUserId = 'anonymous-user-' + Date.now()
-      }
-      console.log('✅ Service role client created for user:', finalUserId)
     }
+
+    const authClient = createClient(
+      supabaseUrl,
+      supabaseAnonKey,
+      {
+        global: {
+          headers: { Authorization: authHeader },
+        },
+        auth: {
+          persistSession: false,
+          autoRefreshToken: false,
+        },
+      }
+    )
+
+    const { data: { user }, error: userError } = await authClient.auth.getUser()
+    if (userError || !user) {
+      console.log('⚠️ Invalid or expired auth token:', userError?.message)
+      return new Response(
+        JSON.stringify({
+          success: false,
+          error: 'Authentication invalid or expired'
+        }),
+        { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 401 }
+      )
+    }
+
+    finalUserId = user.id
+    console.log('✅ Authenticated user:', finalUserId)
+
+    const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
+    if (!serviceRoleKey) {
+      return new Response(
+        JSON.stringify({
+          success: false,
+          error: 'SUPABASE_SERVICE_ROLE_KEY not configured'
+        }),
+        { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 500 }
+      )
+    }
+
+    supabaseClient = createClient(
+      supabaseUrl,
+      serviceRoleKey,
+      {
+        auth: {
+          autoRefreshToken: false,
+          persistSession: false
+        }
+      }
+    )
 
     // Parse request body
     const requestData: VirtualTryOnRequest = await req.json()
-
-    // Use authenticated user ID or provided user ID for anonymous requests
-    if (!isAnonymous) {
-      requestData.userId = finalUserId
-    }
+    requestData.userId = finalUserId
 
     // Validate required fields
     if (!requestData.userId || !requestData.clothingItems || requestData.clothingItems.length === 0) {
@@ -148,7 +162,7 @@ serve(async (req) => {
       )
     }
 
-    console.log('🚀 Starting virtual try-on for user:', requestData.userId, isAnonymous ? '(anonymous)' : '(authenticated)')
+    console.log('🚀 Starting virtual try-on for user:', requestData.userId)
     console.log('📋 Request details:', {
       userId: requestData.userId,
       avatarId: requestData.avatarId,
@@ -254,6 +268,37 @@ serve(async (req) => {
       avatarUrl: avatarUrl?.substring(0, 50) + '...'
     })
 
+    try {
+      creditReservation = await consumeTryOnCredit(supabaseClient, finalUserId)
+      console.log('✅ Reserved try-on credit for user:', finalUserId, 'remaining credits:', creditReservation.remainingCredits)
+    } catch (creditError) {
+      const errorMessage = creditError instanceof Error ? creditError.message : 'TRYON_CREDIT_ERROR'
+      console.warn('⚠️ Failed to reserve try-on credit:', errorMessage)
+
+      let status = 500
+      let userFacingMessage = 'Unable to reserve try-on credit. Please try again later.'
+
+      if (errorMessage === 'TRYON_LIMIT_EXCEEDED') {
+        status = 402
+        userFacingMessage = 'You have reached your monthly try-on limit. Upgrade to unlock more credits.'
+      } else if (errorMessage === 'TRYON_HOURLY_RATE_LIMIT') {
+        status = 429
+        userFacingMessage = 'You are moving too fast. Please wait a bit before starting another try-on.'
+      } else if (errorMessage === 'TRYON_DAILY_RATE_LIMIT') {
+        status = 429
+        userFacingMessage = 'You have reached today\'s try-on limit. Come back tomorrow or upgrade your plan.'
+      }
+
+      return new Response(
+        JSON.stringify({
+          success: false,
+          error: userFacingMessage,
+          code: errorMessage
+        }),
+        { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status }
+      )
+    }
+
     // Step 4: Call fal.ai nano-banana/edit API - exactly matching n8n parameters
     const falApiKey = Deno.env.get('FAL_API_KEY')
     if (!falApiKey) {
@@ -280,6 +325,10 @@ serve(async (req) => {
     if (!falResponse.ok) {
       const errorText = await falResponse.text()
       console.error('❌ fal.ai API error:', errorText)
+      if (creditReservation) {
+        await refundTryOnCredit(supabaseClient, creditReservation)
+        creditReservation = null
+      }
       return new Response(
         JSON.stringify({
           success: false,
@@ -306,6 +355,10 @@ serve(async (req) => {
       tryonImageUrl = typeof falData.output === 'string' ? falData.output : falData.output.url
     } else {
       console.error('❌ No images found in fal.ai response:', falData)
+      if (creditReservation) {
+        await refundTryOnCredit(supabaseClient, creditReservation)
+        creditReservation = null
+      }
       return new Response(
         JSON.stringify({
           success: false,
@@ -368,6 +421,10 @@ serve(async (req) => {
 
     if (saveError) {
       console.error('❌ Error saving to database:', saveError)
+      if (creditReservation) {
+        await refundTryOnCredit(supabaseClient, creditReservation)
+        creditReservation = null
+      }
       return new Response(
         JSON.stringify({
           success: false,
@@ -380,28 +437,49 @@ serve(async (req) => {
     console.log('✅ Virtual try-on completed successfully:', tryOnResult.id)
 
     // Step 7: Return success response
+    const usageSummary = creditReservation
+      ? {
+          tier: creditReservation.tier,
+          remainingTryOns: creditReservation.remainingCredits,
+          introPeriodActive: creditReservation.introPeriodActive,
+        }
+      : undefined
+
+    const responsePayload: Record<string, unknown> = {
+      success: true,
+      message: 'Virtual try-on completed successfully',
+      tryonResultId: tryOnResult.id,
+      results: {
+        imageUrl: tryonImageUrl,
+        qualityScore: 85
+      },
+      metadata: {
+        processingTime: new Date().toISOString(),
+        outputFormat: 'image',
+        avatarUsed: avatarUrl
+      },
+      executionId: `tryon_direct_${requestData.userId}_${Date.now()}`
+    }
+
+    if (usageSummary) {
+      responsePayload.usageSummary = usageSummary
+    }
+
+    creditReservation = null
+
     return new Response(
-      JSON.stringify({
-        success: true,
-        message: 'Virtual try-on completed successfully',
-        tryonResultId: tryOnResult.id,
-        results: {
-          imageUrl: tryonImageUrl,
-          qualityScore: 85
-        },
-        metadata: {
-          processingTime: new Date().toISOString(),
-          outputFormat: 'image',
-          avatarUsed: avatarUrl
-        },
-        executionId: `tryon_direct_${requestData.userId}_${Date.now()}`
-      }),
+      JSON.stringify(responsePayload),
       { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     )
 
   } catch (error) {
     console.error('❌ Virtual try-on error:', error)
     console.error('❌ Error stack:', error.stack)
+
+    if (creditReservation && supabaseClient) {
+      await refundTryOnCredit(supabaseClient, creditReservation)
+      creditReservation = null
+    }
 
     return new Response(
       JSON.stringify({

@@ -209,40 +209,34 @@ class SupabaseEdgeFunctionService {
   }
 
   /**
-   * Create avatar by calling Supabase Edge Function with authentication
+   * Create avatar using Google Gemini 2.5 Flash (Imagen 3) via Supabase Edge Function
    */
   async createAvatar(params: AvatarCreationParams): Promise<AvatarCreationResult> {
     try {
       const startTime = Date.now();
 
-      console.log('🚀 Creating avatar via direct Edge Function (avatar-creation-direct)');
+      console.log('🚀 Creating avatar via Gemini Edge Function (gemini-virtual-tryon)');
 
       // Get current session for authentication
       const { data: { session }, error: sessionError } = await supabase.auth.getSession();
 
-      // Convert image to base64 for upload using React Native/Expo API
-      console.log('📸 Converting image to base64...');
-      const base64Data = await FileSystem.readAsStringAsync(params.imageUri, {
-        encoding: FileSystem.EncodingType.Base64,
-      });
+      // Upload image to Storage first and get public URL (like try-on does)
+      console.log('📤 Uploading image to Storage...');
+      const fileName = `avatar-source-${params.userId}-${Date.now()}.jpg`;
+      const publicUrl = await this.uploadImageToSupabase(params.imageUri, fileName);
+      console.log('✅ Image uploaded to Storage:', publicUrl);
 
-      // Add data URL prefix for proper base64 formatting
-      const dataUrl = `data:image/png;base64,${base64Data}`;
+      console.log('🚻 Avatar gender for Gemini:', params.gender || 'female (default)');
 
-      console.log('✅ Image converted to base64 (length:', dataUrl.length, ')');
-
-      // Payload for direct edge function
+      // Payload for Gemini edge function
       const edgeFunctionPayload = {
+        operation: 'create_avatar',
         userId: params.userId,
-        imageData: dataUrl, // Send as base64 data URL
-        gender: params.gender || 'female', // Default to female if not specified
-        processingSettings: {
-          qualityLevel: 'high',
-          outputFormat: 'png'
-        }
+        userPhotoUrl: publicUrl, // Send Storage URL (NOT base64)
+        gender: params.gender || 'female'
       };
 
-      console.log('📤 Calling avatar-creation-direct Edge Function');
+      console.log('📤 Calling gemini-virtual-tryon Edge Function');
 
       // Prepare headers with authentication if available
       const headers: Record<string, string> = {
@@ -257,40 +251,43 @@ class SupabaseEdgeFunctionService {
         console.log('⚠️ No session available, making unauthenticated request (anonymous mode)');
       }
 
-      // Call new direct edge function
-      const response = await fetch(`${process.env.EXPO_PUBLIC_SUPABASE_URL}/functions/v1/avatar-creation-direct`, {
+      // Call Gemini edge function
+      const response = await fetch(`${process.env.EXPO_PUBLIC_SUPABASE_URL}/functions/v1/gemini-virtual-tryon`, {
         method: 'POST',
         headers,
         body: JSON.stringify(edgeFunctionPayload)
       });
 
-      console.log('📊 Avatar Creation Direct Response Status:', response.status);
+      console.log('📊 Gemini Avatar Response Status:', response.status);
 
       if (!response.ok) {
         const errorText = await response.text();
-        console.error('❌ Avatar Creation Direct Error:', errorText);
-        throw new Error(`Avatar creation failed: ${response.status} ${response.statusText}`);
+        console.error('❌ Gemini Avatar Error:', errorText);
+        throw new Error(`Gemini avatar creation failed: ${response.status} ${response.statusText} - ${errorText}`);
       }
 
       const result = await response.json();
-      console.log('✅ Avatar Creation Direct Success:', result);
+      console.log('✅ Gemini Avatar Success:', result);
 
       if (!result.success) {
-        throw new Error(result.error || 'Avatar creation failed');
+        throw new Error(result.error || result.data?.error || 'Gemini avatar creation failed');
       }
 
       const processingTime = Date.now() - startTime;
+      const resultData = result.data || {};
+      const avatarId = resultData.avatarId || result.avatarId;
+      const avatarUrl = resultData.avatarUrl || result.avatarUrl;
 
       return {
-        avatarId: result.avatarId,
-        avatarUrl: result.results.avatarUrl,
-        backgroundRemovedUrl: result.results.avatarUrl, // Same for single-step processing
-        processingTime: result.results.processingTime || processingTime,
+        avatarId,
+        avatarUrl,
+        backgroundRemovedUrl: avatarUrl, // Gemini returns final avatar URL
+        processingTime: result.processingTime || resultData.processingTime || processingTime,
         status: 'completed'
       };
 
     } catch (error) {
-      console.error('❌ Avatar creation failed:', error);
+      console.error('❌ Gemini avatar creation failed:', error);
       throw error;
     }
   }
@@ -633,7 +630,7 @@ class SupabaseEdgeFunctionService {
   }
 
   /**
-   * Get user's avatars from Supabase
+   * Get user's avatars from Supabase (excludes default models)
    */
   async getUserAvatars(userId: string): Promise<any[]> {
     try {
@@ -642,6 +639,9 @@ class SupabaseEdgeFunctionService {
         .select('*')
         .eq('user_id', userId)
         .eq('processing_status', 'completed')  // Only show completed avatars
+        // Some legacy avatars were created before is_default_model defaulted to false
+        // so include rows where the flag is either false or null.
+        .or('is_default_model.eq.false,is_default_model.is.null')  // Exclude only actual default models
         .order('created_at', { ascending: false })
         .limit(4);  // Limit to last 4 created
 
@@ -652,6 +652,30 @@ class SupabaseEdgeFunctionService {
       return avatars || [];
     } catch (error) {
       console.error('Failed to get user avatars:', error);
+      return [];
+    }
+  }
+
+  /**
+   * Get ALL user's avatars from Supabase (no limit)
+   * Used for "View All Avatars" modal to show complete history
+   */
+  async getAllUserAvatars(userId: string): Promise<any[]> {
+    try {
+      const { data: avatars, error } = await supabase
+        .from('user_avatars')
+        .select('*')
+        .eq('user_id', userId)
+        .eq('processing_status', 'completed')  // Only show completed avatars
+        .order('created_at', { ascending: false });  // No limit - get all avatars
+
+      if (error) {
+        throw error;
+      }
+
+      return avatars || [];
+    } catch (error) {
+      console.error('Failed to get all user avatars:', error);
       return [];
     }
   }

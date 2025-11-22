@@ -9,6 +9,9 @@ export interface EnvironmentConfig {
   openai: {
     apiKey: string;
   };
+  gemini: {
+    apiKey: string;
+  };
   n8n: {
     webhookUrl: string;
   };
@@ -63,14 +66,27 @@ export function validateEnvironment(): ValidationResult {
     errors.push('EXPO_PUBLIC_SUPABASE_ANON_KEY appears to be invalid (should start with eyJ)');
   }
 
-  // OpenAI validation
+  // Gemini validation (primary chat engine)
+  const geminiKey =
+    process.env.EXPO_PUBLIC_GEMINI_API_KEY ||
+    process.env.EXPO_PUBLIC_GOOGLE_GENAI_API_KEY ||
+    process.env.EXPO_PUBLIC_GOOGLE_GEMINI_API_KEY;
+  if (!geminiKey) {
+    errors.push('Missing Gemini API key (set EXPO_PUBLIC_GEMINI_API_KEY or EXPO_PUBLIC_GOOGLE_GEMINI_API_KEY) - AI stylist chat will not work');
+  } else if (geminiKey.includes('XXXXX') || geminiKey.length < 30) {
+    errors.push('EXPO_PUBLIC_GEMINI_API_KEY appears to be a placeholder');
+  } else if (!geminiKey.startsWith('AI') && !geminiKey.startsWith('AIza')) {
+    warnings.push('Gemini API key format is unusual; expected to start with AI... or AIza...');
+  }
+
+  // OpenAI validation (legacy features)
   const openaiKey = process.env.EXPO_PUBLIC_OPENAI_API_KEY;
   if (!openaiKey) {
-    errors.push('Missing EXPO_PUBLIC_OPENAI_API_KEY - Emma AI will not work');
+    warnings.push('EXPO_PUBLIC_OPENAI_API_KEY not configured - legacy OpenAI features will be disabled');
   } else if (!openaiKey.startsWith('sk-')) {
-    errors.push('EXPO_PUBLIC_OPENAI_API_KEY appears to be invalid (should start with sk-)');
+    warnings.push('EXPO_PUBLIC_OPENAI_API_KEY appears to be invalid (should start with sk-)');
   } else if (openaiKey.includes('XXXXX') || openaiKey.length < 40) {
-    errors.push('EXPO_PUBLIC_OPENAI_API_KEY appears to be a placeholder');
+    warnings.push('EXPO_PUBLIC_OPENAI_API_KEY appears to be a placeholder');
   }
 
   // N8N validation (optional if local processing is enabled)
@@ -171,6 +187,13 @@ export function validateEnvironment(): ValidationResult {
     openai: {
       apiKey: openaiKey || '',
     },
+    gemini: {
+      apiKey:
+        process.env.EXPO_PUBLIC_GEMINI_API_KEY ||
+        process.env.EXPO_PUBLIC_GOOGLE_GENAI_API_KEY ||
+        process.env.EXPO_PUBLIC_GOOGLE_GEMINI_API_KEY ||
+        '',
+    },
     n8n: {
       webhookUrl: n8nUrl || '',
     },
@@ -227,7 +250,8 @@ export function logValidationResults(result: ValidationResult): void {
 
   console.log('\n📊 Configuration Summary:');
   console.log(`  Supabase: ${result.config.supabase?.url ? '✅' : '❌'}`);
-  console.log(`  OpenAI: ${result.config.openai?.apiKey ? '✅' : '❌'}`);
+  console.log(`  Gemini: ${result.config.gemini?.apiKey ? '✅' : '❌'}`);
+  console.log(`  OpenAI: ${result.config.openai?.apiKey ? '✅' : '⚠️'}`);
   const localEmmaEnabled = process.env.EXPO_PUBLIC_ENABLE_LOCAL_EMMA_CHAT === 'true';
   const localTryOnEnabled = process.env.EXPO_PUBLIC_ENABLE_LOCAL_VIRTUAL_TRYON === 'true';
   const n8nStatus = result.config.n8n?.webhookUrl ? '✅' : (localEmmaEnabled && localTryOnEnabled ? '⚠️ (local)' : '❌');
@@ -264,6 +288,8 @@ export function validateService(service: keyof EnvironmentConfig): boolean {
   const serviceConfig = result.config[service];
 
   switch (service) {
+    case 'gemini':
+      return !!(serviceConfig as any)?.apiKey;
     case 'openai':
       return !!(serviceConfig as any)?.apiKey?.startsWith('sk-');
     case 'google':

@@ -23,29 +23,41 @@ export default function CustomSplashScreen({ onFinish }: SplashScreenProps) {
   }, []);
 
   useEffect(() => {
-    if (!isReady || !imageLoaded) return;
+    console.log('🔍 SplashScreen: Timer effect triggered', { isReady, imageLoaded });
+
+    if (!isReady || !imageLoaded) {
+      console.log('⏳ SplashScreen: Not ready yet, waiting...', { isReady, imageLoaded });
+      return;
+    }
 
     console.log('✅ SplashScreen: Ready to proceed, starting timer...');
-    
-    // Auto-hide splash screen after 4 seconds (reduced from 6)
+
+    // Auto-hide splash screen after 2 seconds (reduced for faster debugging)
     const timer = setTimeout(async () => {
-      console.log('✅ SplashScreen: Timer triggered after 4 seconds');
-      
-      // Don't try to hide native splash here - App.tsx handles it
+      console.log('✅ SplashScreen: Timer triggered after 2 seconds');
       console.log('✅ SplashScreen: Calling onFinish callback...');
-      onFinish();
-    }, 4000);
+      try {
+        onFinish();
+        console.log('✅ SplashScreen: onFinish called successfully');
+      } catch (error) {
+        console.error('❌ SplashScreen: Error calling onFinish:', error);
+      }
+    }, 2000);
 
     // Emergency timeout - CRITICAL for production builds
     const emergencyTimer = setTimeout(() => {
-      console.warn('⚠️ SplashScreen: Emergency timeout after 10 seconds - forcing progression');
-      onFinish();
-    }, 10000);
+      console.warn('⚠️ SplashScreen: Emergency timeout after 8 seconds - forcing progression');
+      try {
+        onFinish();
+      } catch (error) {
+        console.error('❌ SplashScreen: Error in emergency timeout:', error);
+      }
+    }, 8000);
 
-    console.log('✅ SplashScreen: Timer set, waiting 4 seconds...');
+    console.log('✅ SplashScreen: Timers set (2s normal, 8s emergency)');
 
     return () => {
-      console.log('✅ SplashScreen: Component unmounting, clearing timers');
+      console.log('🧹 SplashScreen: Component unmounting, clearing timers');
       clearTimeout(timer);
       clearTimeout(emergencyTimer);
     };

@@ -1,3 +1,11 @@
+import { supabase } from '../lib/supabase';
+import { Database } from '../types/database.types';
+
+// Type for fashion items from database
+type DatabaseFashionItem = Database['public']['Tables']['fashion_items']['Row'];
+type DatabaseBrand = Database['public']['Tables']['brands']['Row'];
+type DatabaseCategory = Database['public']['Tables']['categories']['Row'];
+
 export interface FashionPost {
   id: string;
   imageUrl: string;
@@ -15,9 +23,137 @@ export interface FashionPost {
   };
   tags: string[];
   category: 'outfit' | 'style' | 'trend' | 'lookbook' | 'accessories';
+  // Additional fields from database
+  price?: number;
+  originalPrice?: number;
+  currency?: string;
+  discountPercentage?: number;
+  brand?: string;
+  brandVerified?: boolean;
+  itemId?: string; // Reference to fashion_items table
 }
 
-// Fashion content data inspired by TikTok and fashion platforms
+// Cache for feed data (5-minute TTL)
+interface CacheEntry {
+  data: FashionPost[];
+  timestamp: number;
+  page?: number;
+}
+
+const CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
+const feedCache: Map<string, CacheEntry> = new Map();
+
+// Demo user avatars for variety
+const demoAvatars = [
+  'https://images.unsplash.com/photo-1494790108755-2616b612b47c?w=100&h=100&fit=crop&crop=face',
+  'https://images.unsplash.com/photo-1438761681033-6461ffad8d80?w=100&h=100&fit=crop&crop=face',
+  'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=100&h=100&fit=crop&crop=face',
+  'https://images.unsplash.com/photo-1544005313-94ddf0286df2?w=100&h=100&fit=crop&crop=face',
+  'https://images.unsplash.com/photo-1489424731084-a5d8b219a5bb?w=100&h=100&fit=crop&crop=face',
+  'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=100&h=100&fit=crop&crop=face',
+  'https://images.unsplash.com/photo-1517841905240-472988babdf9?w=100&h=100&fit=crop&crop=face',
+  'https://images.unsplash.com/photo-1524504388940-b1c1722653e1?w=100&h=100&fit=crop&crop=face',
+  'https://images.unsplash.com/photo-1531123897727-8f129e1688ce?w=100&h=100&fit=crop&crop=face',
+  'https://images.unsplash.com/photo-1506277886164-e25aa3f4ef7f?w=100&h=100&fit=crop&crop=face',
+];
+
+/**
+ * Generate realistic social engagement metrics based on item popularity
+ */
+const generateSocialMetrics = (popularityScore: number = 0.5) => {
+  // Base metrics on popularity score (0-1 range)
+  const baseMultiplier = Math.max(0.1, popularityScore);
+
+  return {
+    likes: Math.floor((5000 + Math.random() * 15000) * baseMultiplier),
+    comments: Math.floor((100 + Math.random() * 400) * baseMultiplier),
+    shares: Math.floor((30 + Math.random() * 150) * baseMultiplier),
+  };
+};
+
+/**
+ * Map category names to FashionPost category types
+ */
+const mapCategoryToPostCategory = (categoryName?: string): FashionPost['category'] => {
+  if (!categoryName) return 'outfit';
+
+  const name = categoryName.toLowerCase();
+  if (name.includes('accessory') || name.includes('accessories')) return 'accessories';
+  if (name.includes('style')) return 'style';
+  if (name.includes('trend')) return 'trend';
+  if (name.includes('lookbook') || name.includes('collection')) return 'lookbook';
+
+  return 'outfit';
+};
+
+/**
+ * Convert database FashionItem to FashionPost for feed display
+ */
+const fashionItemToPost = (
+  item: DatabaseFashionItem,
+  brand?: DatabaseBrand | null,
+  category?: DatabaseCategory | null
+): FashionPost | null => {
+  try {
+    // Parse images JSON
+    const images = Array.isArray(item.images) ? item.images : [];
+    if (images.length === 0) {
+      console.warn(`Item ${item.id} has no images, skipping`);
+      return null;
+    }
+
+    // Parse tags
+    const tags = Array.isArray(item.tags) ? item.tags as string[] : [];
+
+    // Generate social metrics based on popularity
+    const metrics = generateSocialMetrics(item.popularity_score);
+
+    // Create a pseudo-user from brand or use generic
+    const brandName = brand?.name || 'Fashion Store';
+    const userId = brand?.id || 'default';
+    const isVerified = brand?.is_verified ?? false;
+    const avatar = brand?.logo_url || demoAvatars[Math.floor(Math.random() * demoAvatars.length)];
+
+    // Create title and description
+    const title = item.name;
+    const description = item.description || `Check out this amazing ${categoryName || 'fashion item'}! ${tags.slice(0, 3).map(tag => `#${tag}`).join(' ')}`;
+
+    // Category mapping
+    const categoryName = category?.name;
+    const postCategory = mapCategoryToPostCategory(categoryName);
+
+    return {
+      id: item.id,
+      itemId: item.id, // Store reference to original item
+      imageUrl: images[0], // Primary image
+      videoUrl: item.video_url || undefined,
+      title,
+      description,
+      likes: metrics.likes,
+      comments: metrics.comments,
+      shares: metrics.shares,
+      user: {
+        id: userId,
+        username: brandName.toLowerCase().replace(/\s+/g, '_'),
+        avatar,
+        verified: isVerified,
+      },
+      tags,
+      category: postCategory,
+      price: item.price || undefined,
+      originalPrice: item.original_price || undefined,
+      currency: item.currency,
+      discountPercentage: item.discount_percentage,
+      brand: brandName,
+      brandVerified: isVerified,
+    };
+  } catch (error) {
+    console.error('Error converting item to post:', error);
+    return null;
+  }
+};
+
+// Fashion content data inspired by TikTok and fashion platforms (DEMO/FALLBACK DATA)
 export const fashionPosts: FashionPost[] = [
   {
     id: '1',
@@ -191,27 +327,373 @@ export const fashionPosts: FashionPost[] = [
   }
 ];
 
-export const getFashionPosts = (): Promise<FashionPost[]> => {
-  return new Promise((resolve) => {
-    // Simulate API call delay
-    setTimeout(() => {
-      resolve(fashionPosts);
-    }, 1000);
-  });
+/**
+ * Check if cached data is still valid
+ */
+const isCacheValid = (cacheEntry?: CacheEntry): boolean => {
+  if (!cacheEntry) return false;
+  const age = Date.now() - cacheEntry.timestamp;
+  return age < CACHE_TTL_MS;
 };
 
-export const getMoreFashionPosts = (page: number): Promise<FashionPost[]> => {
-  return new Promise((resolve) => {
-    setTimeout(() => {
-      // Generate more posts by cycling through existing ones with different IDs
-      const morePosts = fashionPosts.map((post, index) => ({
-        ...post,
-        id: `${page}_${index + 1}`,
-        likes: post.likes + Math.floor(Math.random() * 1000),
-        comments: post.comments + Math.floor(Math.random() * 50),
-        shares: post.shares + Math.floor(Math.random() * 20),
-      }));
-      resolve(morePosts);
-    }, 1000);
-  });
+/**
+ * Get fashion posts from database with caching
+ * @param limit - Number of posts to fetch (default: 10)
+ * @param categoryId - Optional category filter
+ * @param useCache - Whether to use cached data (default: true)
+ */
+export const getFashionPosts = async (
+  limit: number = 10,
+  categoryId?: string,
+  useCache: boolean = true
+): Promise<FashionPost[]> => {
+  try {
+    // Check cache first
+    const cacheKey = `feed_${limit}_${categoryId || 'all'}`;
+    const cached = feedCache.get(cacheKey);
+
+    if (useCache && isCacheValid(cached)) {
+      console.log('📦 Using cached fashion posts');
+      return cached!.data;
+    }
+
+    console.log('🔍 Fetching fashion posts from database...');
+
+    // Build query with brand and category joins
+    let query = supabase
+      .from('fashion_items')
+      .select(`
+        *,
+        brands (*),
+        categories (*)
+      `)
+      .eq('is_active', true)
+      .order('popularity_score', { ascending: false })
+      .limit(limit);
+
+    // Apply category filter if provided
+    if (categoryId) {
+      query = query.eq('category_id', categoryId);
+    }
+
+    const { data, error } = await query;
+
+    if (error) {
+      console.error('❌ Error fetching fashion posts:', error);
+      throw error;
+    }
+
+    if (!data || data.length === 0) {
+      console.log('ℹ️ No fashion items in database, using demo posts');
+      return fashionPosts;
+    }
+
+    // Convert database items to posts
+    const posts: FashionPost[] = data
+      .map((item: any) =>
+        fashionItemToPost(item, item.brands, item.categories)
+      )
+      .filter((post): post is FashionPost => post !== null);
+
+    console.log(`✅ Fetched ${posts.length} fashion posts from database`);
+
+    // Cache the results
+    feedCache.set(cacheKey, {
+      data: posts,
+      timestamp: Date.now(),
+    });
+
+    // If we got fewer items than expected, supplement with demo items
+    if (posts.length < limit && posts.length < fashionPosts.length) {
+      const supplementalPosts = fashionPosts.slice(0, limit - posts.length);
+      return [...posts, ...supplementalPosts];
+    }
+
+    return posts;
+  } catch (error) {
+    console.error('❌ Failed to get fashion posts:', error);
+    // Fallback to demo data on error
+    console.log('ℹ️ Falling back to demo posts');
+    return fashionPosts;
+  }
+};
+
+/**
+ * Get more fashion posts with pagination
+ * @param page - Page number (0-indexed)
+ * @param limit - Posts per page (default: 10)
+ * @param categoryId - Optional category filter
+ */
+export const getMoreFashionPosts = async (
+  page: number,
+  limit: number = 10,
+  categoryId?: string
+): Promise<FashionPost[]> => {
+  try {
+    const offset = page * limit;
+
+    console.log(`🔍 Fetching page ${page} (offset: ${offset}, limit: ${limit})`);
+
+    // Build query with pagination
+    let query = supabase
+      .from('fashion_items')
+      .select(`
+        *,
+        brands (*),
+        categories (*)
+      `)
+      .eq('is_active', true)
+      .order('popularity_score', { ascending: false })
+      .range(offset, offset + limit - 1);
+
+    // Apply category filter if provided
+    if (categoryId) {
+      query = query.eq('category_id', categoryId);
+    }
+
+    const { data, error } = await query;
+
+    if (error) {
+      console.error('❌ Error fetching more posts:', error);
+      throw error;
+    }
+
+    if (!data || data.length === 0) {
+      console.log('ℹ️ No more items in database');
+      return []; // Return empty array when no more items
+    }
+
+    // Convert database items to posts
+    const posts: FashionPost[] = data
+      .map((item: any) =>
+        fashionItemToPost(item, item.brands, item.categories)
+      )
+      .filter((post): post is FashionPost => post !== null);
+
+    console.log(`✅ Fetched ${posts.length} more posts (page ${page})`);
+
+    return posts;
+  } catch (error) {
+    console.error('❌ Failed to get more posts:', error);
+
+    // Fallback: cycle through demo posts with modified IDs
+    console.log('ℹ️ Falling back to demo posts for pagination');
+    const morePosts = fashionPosts.map((post, index) => ({
+      ...post,
+      id: `${page}_${index + 1}`,
+      likes: post.likes + Math.floor(Math.random() * 1000),
+      comments: post.comments + Math.floor(Math.random() * 50),
+      shares: post.shares + Math.floor(Math.random() * 20),
+    }));
+
+    return morePosts;
+  }
+};
+
+/**
+ * Get fashion posts filtered by category name
+ * @param categoryName - Category name (e.g., 'tops', 'dresses', 'accessories')
+ * @param limit - Number of posts to fetch
+ */
+export const getFashionPostsByCategory = async (
+  categoryName: string,
+  limit: number = 10
+): Promise<FashionPost[]> => {
+  try {
+    console.log(`🔍 Fetching posts for category: ${categoryName}`);
+
+    const { data, error } = await supabase
+      .from('fashion_items')
+      .select(`
+        *,
+        brands (*),
+        categories!inner (*)
+      `)
+      .eq('is_active', true)
+      .eq('categories.name', categoryName)
+      .eq('categories.is_active', true)
+      .order('popularity_score', { ascending: false })
+      .limit(limit);
+
+    if (error) {
+      console.error('❌ Error fetching posts by category:', error);
+      throw error;
+    }
+
+    if (!data || data.length === 0) {
+      console.log(`ℹ️ No items found for category: ${categoryName}`);
+      return [];
+    }
+
+    const posts: FashionPost[] = data
+      .map((item: any) =>
+        fashionItemToPost(item, item.brands, item.categories)
+      )
+      .filter((post): post is FashionPost => post !== null);
+
+    console.log(`✅ Fetched ${posts.length} posts for category: ${categoryName}`);
+
+    return posts;
+  } catch (error) {
+    console.error('❌ Failed to get posts by category:', error);
+    return [];
+  }
+};
+
+/**
+ * Get fashion posts filtered by tags
+ * @param tags - Array of tags to filter by
+ * @param limit - Number of posts to fetch
+ */
+export const getFashionPostsByTags = async (
+  tags: string[],
+  limit: number = 10
+): Promise<FashionPost[]> => {
+  try {
+    console.log(`🔍 Fetching posts with tags: ${tags.join(', ')}`);
+
+    const { data, error } = await supabase
+      .from('fashion_items')
+      .select(`
+        *,
+        brands (*),
+        categories (*)
+      `)
+      .eq('is_active', true)
+      .contains('tags', tags)
+      .order('popularity_score', { ascending: false })
+      .limit(limit);
+
+    if (error) {
+      console.error('❌ Error fetching posts by tags:', error);
+      throw error;
+    }
+
+    if (!data || data.length === 0) {
+      console.log(`ℹ️ No items found with tags: ${tags.join(', ')}`);
+      return [];
+    }
+
+    const posts: FashionPost[] = data
+      .map((item: any) =>
+        fashionItemToPost(item, item.brands, item.categories)
+      )
+      .filter((post): post is FashionPost => post !== null);
+
+    console.log(`✅ Fetched ${posts.length} posts with matching tags`);
+
+    return posts;
+  } catch (error) {
+    console.error('❌ Failed to get posts by tags:', error);
+    return [];
+  }
+};
+
+/**
+ * Get personalized fashion posts based on user preferences
+ * @param userPreferences - User style preferences, favorite colors, etc.
+ * @param limit - Number of posts to fetch
+ */
+export const getPersonalizedFashionPosts = async (
+  userPreferences: {
+    stylePreferences?: string[];
+    favoriteColors?: string[];
+    preferredBrands?: string[];
+    budgetMax?: number;
+  },
+  limit: number = 10
+): Promise<FashionPost[]> => {
+  try {
+    console.log('🔍 Fetching personalized posts...');
+
+    // Start with base query
+    let query = supabase
+      .from('fashion_items')
+      .select(`
+        *,
+        brands (*),
+        categories (*)
+      `)
+      .eq('is_active', true)
+      .order('popularity_score', { ascending: false });
+
+    // Apply budget filter if specified
+    if (userPreferences.budgetMax) {
+      query = query.lte('price', userPreferences.budgetMax);
+    }
+
+    // Apply brand filter if specified
+    if (userPreferences.preferredBrands && userPreferences.preferredBrands.length > 0) {
+      // This would need a join with brands table to filter by brand names
+      // For now, we'll filter in-memory after fetching
+    }
+
+    query = query.limit(limit * 2); // Fetch more to filter by preferences
+
+    const { data, error } = await query;
+
+    if (error) {
+      console.error('❌ Error fetching personalized posts:', error);
+      throw error;
+    }
+
+    if (!data || data.length === 0) {
+      console.log('ℹ️ No items found for personalization');
+      return await getFashionPosts(limit);
+    }
+
+    // Filter by colors and style preferences
+    let filteredData = data;
+
+    if (userPreferences.favoriteColors && userPreferences.favoriteColors.length > 0) {
+      filteredData = filteredData.filter((item: any) => {
+        const colors = Array.isArray(item.colors) ? item.colors : [];
+        return userPreferences.favoriteColors!.some(favColor =>
+          colors.some((color: string) =>
+            color.toLowerCase().includes(favColor.toLowerCase())
+          )
+        );
+      });
+    }
+
+    if (userPreferences.stylePreferences && userPreferences.stylePreferences.length > 0) {
+      filteredData = filteredData.filter((item: any) => {
+        const tags = Array.isArray(item.tags) ? item.tags : [];
+        return userPreferences.stylePreferences!.some(style =>
+          tags.some((tag: string) =>
+            tag.toLowerCase().includes(style.toLowerCase())
+          )
+        );
+      });
+    }
+
+    // Convert to posts
+    const posts: FashionPost[] = filteredData
+      .slice(0, limit)
+      .map((item: any) =>
+        fashionItemToPost(item, item.brands, item.categories)
+      )
+      .filter((post): post is FashionPost => post !== null);
+
+    console.log(`✅ Fetched ${posts.length} personalized posts`);
+
+    // If not enough personalized results, supplement with popular items
+    if (posts.length < limit) {
+      const supplemental = await getFashionPosts(limit - posts.length);
+      return [...posts, ...supplemental.filter(p => !posts.find(ep => ep.id === p.id))];
+    }
+
+    return posts;
+  } catch (error) {
+    console.error('❌ Failed to get personalized posts:', error);
+    return await getFashionPosts(limit);
+  }
+};
+
+/**
+ * Clear the feed cache (use after pull-to-refresh)
+ */
+export const clearFeedCache = (): void => {
+  feedCache.clear();
+  console.log('🗑️ Feed cache cleared');
 }; 

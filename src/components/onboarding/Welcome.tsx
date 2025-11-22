@@ -4,14 +4,14 @@ import {
   Text,
   TouchableOpacity,
   StyleSheet,
-  Dimensions,
   SafeAreaView,
   Animated,
   Image,
+  Dimensions,
 } from 'react-native';
-import { LinearGradient } from 'expo-linear-gradient';
+import { Video, ResizeMode } from 'expo-av';
 
-const { width, height } = Dimensions.get('window');
+const { height } = Dimensions.get('window');
 
 interface WelcomeProps {
   gender: string;
@@ -23,6 +23,7 @@ interface WelcomeProps {
 export default function Welcome({ gender, selectedStyles, selectedBrands = [], onComplete }: WelcomeProps) {
   const [fadeAnim] = useState(new Animated.Value(0));
   const [slideAnim] = useState(new Animated.Value(50));
+  const [showFallbackImage, setShowFallbackImage] = useState(true);
 
   useEffect(() => {
     Animated.parallel([
@@ -46,13 +47,51 @@ export default function Welcome({ gender, selectedStyles, selectedBrands = [], o
 
   return (
     <SafeAreaView style={styles.container}>
-      {/* Full Screen Welcome Image */}
+      {/* Blurred cover to hide letterboxing */}
       <Image
-        source={require('../../../assets/welcome screen.png')}
-        style={styles.welcomeImage}
-        resizeMode="stretch"
+        source={require('../../../assets/welcome-screen.png')}
+        style={styles.backgroundCover}
+        resizeMode="cover"
+        blurRadius={20}
       />
+
+      {/* Full Screen Welcome Video */}
+      <Video
+        source={require('../../../assets/welcome-video.mp4')}
+        style={styles.backgroundVideo}
+        resizeMode={ResizeMode.CONTAIN}
+        shouldPlay
+        isLooping
+        isMuted
+        onReadyForDisplay={() => setShowFallbackImage(false)}
+        onError={error => {
+          console.error('Error loading welcome video', error);
+          setShowFallbackImage(true);
+        }}
+      />
+
+      {/* Fallback Image while video loads or if it fails */}
+      {showFallbackImage && (
+        <Image
+          source={require('../../../assets/welcome-screen.png')}
+          style={styles.backgroundImage}
+          resizeMode="contain"
+        />
+      )}
       
+      {/* Top Welcome Text */}
+      <Animated.View
+        style={[
+          styles.headingOverlay,
+          {
+            opacity: fadeAnim,
+          },
+        ]}
+      >
+        <Text style={styles.welcomeHeading}>Welcome to</Text>
+        <Text style={styles.welcomeBrand}>COLORS OF LIFE</Text>
+      </Animated.View>
+
       {/* Overlay Content */}
       <Animated.View 
         style={[
@@ -70,14 +109,6 @@ export default function Welcome({ gender, selectedStyles, selectedBrands = [], o
             <Text style={styles.buttonEmoji}>✨</Text>
           </View>
         </TouchableOpacity>
-
-        {/* Progress */}
-        <View style={styles.progressContainer}>
-          <View style={styles.progressBar}>
-            <View style={[styles.progressFill, { width: '100%' }]} />
-          </View>
-          <Text style={styles.progressText}>Step 4 of 4 - Complete!</Text>
-        </View>
       </Animated.View>
     </SafeAreaView>
   );
@@ -86,14 +117,19 @@ export default function Welcome({ gender, selectedStyles, selectedBrands = [], o
 const styles = StyleSheet.create({
   container: {
     flex: 1,
+    backgroundColor: '#000',
   },
-  welcomeImage: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    width: width,
-    height: height,
+  backgroundCover: {
+    ...StyleSheet.absoluteFillObject,
+    zIndex: 0,
+  },
+  backgroundVideo: {
+    ...StyleSheet.absoluteFillObject,
     zIndex: 1,
+  },
+  backgroundImage: {
+    ...StyleSheet.absoluteFillObject,
+    zIndex: 2,
   },
   overlay: {
     position: 'absolute',
@@ -101,15 +137,39 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     paddingHorizontal: 24,
-    paddingBottom: 40,
-    zIndex: 2,
+    paddingBottom: 48,
+    zIndex: 3,
     justifyContent: 'flex-end',
   },
   buttonContainer: {
-    marginBottom: 40,
+    width: '100%',
+    marginBottom: 0,
+  },
+  headingOverlay: {
+    position: 'absolute',
+    top: height * 0.2,
+    left: 0,
+    right: 0,
+    alignItems: 'center',
+    zIndex: 3,
+    paddingHorizontal: 24,
+  },
+  welcomeHeading: {
+    fontSize: 20,
+    color: '#FFFFFF',
+    fontWeight: '600',
+    letterSpacing: 1,
+    },
+  welcomeBrand: {
+    fontSize: 32,
+    color: '#FFFFFF',
+    fontWeight: 'bold',
+    letterSpacing: 4,
+    marginTop: 4,
   },
   button: {
     backgroundColor: '#FFFFFF',
+    width: '100%',
     borderRadius: 16,
     paddingVertical: 18,
     paddingHorizontal: 32,
@@ -130,25 +190,5 @@ const styles = StyleSheet.create({
   },
   buttonEmoji: {
     fontSize: 18,
-  },
-  progressContainer: {
-    alignItems: 'center',
-  },
-  progressBar: {
-    width: '100%',
-    height: 4,
-    backgroundColor: 'rgba(255, 255, 255, 0.3)',
-    borderRadius: 2,
-    marginBottom: 12,
-  },
-  progressFill: {
-    height: '100%',
-    backgroundColor: '#FFFFFF',
-    borderRadius: 2,
-  },
-  progressText: {
-    fontSize: 14,
-    color: '#FFFFFF',
-    opacity: 0.9,
   },
 }); 

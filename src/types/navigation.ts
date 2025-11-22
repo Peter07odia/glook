@@ -1,7 +1,21 @@
+import { TryOnResult } from '../services/virtualTryOnService';
+
 export type RootTabParamList = {
   Discover: undefined;
   TryOn: undefined;
-  Search: undefined; // Now AI Chat Stylist
+  Search: {
+    tryOnContext?: TryOnResult;
+    productContext?: {
+      id: string;
+      name: string;
+      image: string;
+      price?: number;
+      currency?: string;
+      brand?: string;
+      url?: string;
+      source?: string;
+    };
+  } | undefined; // AI Chat Stylist with optional try-on context or product context
   Wardrobe: undefined;
   Profile: undefined;
 };

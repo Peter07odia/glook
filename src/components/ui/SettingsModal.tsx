@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   View,
   Modal,
@@ -28,14 +28,27 @@ import {
   Upload,
   X,
   Trash2,
+  CheckCircle,
+  Circle,
+  RotateCcw,
 } from 'lucide-react-native';
 import * as ImagePicker from 'expo-image-picker';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import { Heading, AppText } from './Typography';
 import { Button } from './Button';
+import { SubscriptionPlansContent, UsageSnapshot } from './SubscriptionModal';
+import { SubscriptionTierKey } from '../../constants/subscriptions';
 import { colors } from '../../constants/colors';
+import { useUserStore } from '../../lib/store/userStore';
+import {
+  extractStylePreferences,
+  extractClothingSizes,
+  extractPreferredBrands,
+  hasCompletedOnboarding,
+} from '../../services/profileService';
 
-type SettingsScreen = 'main' | 'editProfile';
+type SettingsScreen = 'main' | 'editProfile' | 'preferences' | 'subscription';
 
 interface ProfileData {
   full_name: string | null;
@@ -47,7 +60,7 @@ interface SettingsModalProps {
   onClose: () => void;
   onEditProfile: () => void;
   onEditProfileSave?: () => void;
-  onSubscription: () => void;
+  onSubscription: () => Promise<boolean>;
   onNotifications: () => void;
   onSupport: () => void;
   onAbout: () => void;
@@ -62,6 +75,11 @@ interface SettingsModalProps {
   user?: any;
   getProfile?: () => Promise<any>;
   updateProfile?: (data: any) => Promise<{ error?: Error }>;
+  subscriptionTier: SubscriptionTierKey;
+  subscriptionIntroActive: boolean;
+  subscriptionUsage: UsageSnapshot;
+  onSelectSubscriptionPlan: (tier: SubscriptionTierKey) => void;
+  subscriptionEntryRequest: number;
 }
 
 interface SettingItemProps {
@@ -129,6 +147,58 @@ const Section: React.FC<SectionProps> = ({ title, children, isLast = false }) =>
   </View>
 );
 
+type PreferenceStepId = 'gender' | 'sizes' | 'styles' | 'budget' | 'brands';
+
+interface PreferenceSectionItem {
+  id: PreferenceStepId;
+  title: string;
+  description: string;
+  optional?: boolean;
+}
+
+const preferenceSections: Array<{ title: string; items: PreferenceSectionItem[] }> = [
+  {
+    title: 'Basic Info',
+    items: [
+      {
+        id: 'gender',
+        title: 'Gender',
+        description: 'Used to personalize recommendations and avatars.',
+      },
+      {
+        id: 'sizes',
+        title: 'Size & Fit',
+        description: 'Top, bottom, shoe, and fit preferences.',
+      },
+    ],
+  },
+  {
+    title: 'Style Preferences',
+    items: [
+      {
+        id: 'styles',
+        title: 'Style Categories',
+        description: 'Pick the looks that feel most like you.',
+      },
+      {
+        id: 'brands',
+        title: 'Brands',
+        description: 'Choose labels you already love.',
+      },
+    ],
+  },
+  {
+    title: 'Shopping Preferences',
+    items: [
+      {
+        id: 'budget',
+        title: 'Budget Range',
+        description: 'Keep results inside your comfort zone.',
+      },
+    ],
+  },
+];
+
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   visible,
   onClose,
@@ -148,10 +218,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   user,
   getProfile,
   updateProfile,
+  subscriptionTier,
+  subscriptionIntroActive,
+  subscriptionUsage,
+  onSelectSubscriptionPlan,
+  subscriptionEntryRequest,
 }) => {
   const [currentScreen, setCurrentScreen] = useState<SettingsScreen>('main');
   const [slideAnim] = useState(new Animated.Value(0));
   const screenWidth = Dimensions.get('window').width;
+  const completionPercentage = useUserStore((state) => state.getOnboardingCompletionPercentage());
+  const updateOnboardingProgressStore = useUserStore((state) => state.updateOnboardingProgress);
+  const resetOnboardingProgress = useUserStore((state) => state.resetOnboardingProgress);
+  const totalPreferenceSteps = preferenceSections.reduce((sum, section) => sum + section.items.length, 0);
 
   // Profile editing state
   const [loading, setLoading] = useState(false);
@@ -164,14 +243,56 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     avatar_url: null,
   });
   const [imagePickerLoading, setImagePickerLoading] = useState(false);
+  const [preferencesLoading, setPreferencesLoading] = useState(false);
+  const [preferenceStatus, setPreferenceStatus] = useState<Record<PreferenceStepId, boolean>>({
+    gender: false,
+    sizes: false,
+    styles: false,
+    budget: false,
+    brands: false,
+  });
+  const [completedPreferences, setCompletedPreferences] = useState(0);
+  const [subscriptionLoading, setSubscriptionLoading] = useState(false);
+  const [pendingSubscriptionNav, setPendingSubscriptionNav] = useState(false);
+  const subscriptionTriggerRef = useRef(subscriptionEntryRequest);
+  const screenPositions: Record<SettingsScreen, number> = {
+    main: 0,
+    editProfile: 1,
+    preferences: 2,
+    subscription: 3,
+  };
 
   // Reset to main screen when modal closes
   useEffect(() => {
     if (!visible) {
       setCurrentScreen('main');
       slideAnim.setValue(0);
+      setSubscriptionLoading(false);
+      setPendingSubscriptionNav(false);
     }
   }, [visible]);
+
+  useEffect(() => {
+    if (subscriptionEntryRequest === subscriptionTriggerRef.current) {
+      return;
+    }
+
+    subscriptionTriggerRef.current = subscriptionEntryRequest;
+
+    if (!visible) {
+      setPendingSubscriptionNav(true);
+      return;
+    }
+
+    void handleSubscriptionPress();
+  }, [subscriptionEntryRequest, visible, handleSubscriptionPress]);
+
+  useEffect(() => {
+    if (visible && pendingSubscriptionNav) {
+      setPendingSubscriptionNav(false);
+      void handleSubscriptionPress();
+    }
+  }, [visible, pendingSubscriptionNav, handleSubscriptionPress]);
 
   // Load profile data when entering edit profile screen
   useEffect(() => {
@@ -180,6 +301,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       loadProfileData();
     }
   }, [currentScreen, user]);
+
+  useEffect(() => {
+    if (currentScreen === 'preferences') {
+      loadPreferencesSummary();
+    }
+  }, [currentScreen, loadPreferencesSummary]);
 
   const loadProfileData = async () => {
     if (!getProfile) {
@@ -209,26 +336,78 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
   };
 
-  const animateToScreen = (screen: SettingsScreen) => {
-    if (screen === 'editProfile') {
-      setCurrentScreen(screen);
-      Animated.timing(slideAnim, {
-        toValue: 1, // Slide to show edit profile
-        duration: 300,
-        useNativeDriver: true,
-      }).start();
-    } else {
-      Animated.timing(slideAnim, {
-        toValue: 0, // Slide back to show main settings
-        duration: 300,
-        useNativeDriver: true,
-      }).start(() => {
-        if (screen === 'main') {
-          // Keep current screen during animation for smooth transition
-        }
-      });
+  const loadPreferencesSummary = useCallback(async () => {
+    if (!getProfile) {
+      return;
     }
-  };
+
+    setPreferencesLoading(true);
+    try {
+      const profile = await getProfile();
+
+      if (!profile) {
+        resetOnboardingProgress();
+        setPreferenceStatus({
+          gender: false,
+          sizes: false,
+          styles: false,
+          budget: false,
+          brands: false,
+        });
+        setCompletedPreferences(0);
+        updateOnboardingProgressStore({
+          gender: false,
+          sizes: false,
+          styles: false,
+          budget: false,
+          brands: false,
+          welcome: false,
+          completed: false,
+        });
+        return;
+      }
+
+      const stylePrefs = extractStylePreferences(profile);
+      const sizes = extractClothingSizes(profile);
+      const brands = extractPreferredBrands(profile);
+
+      const status: Record<PreferenceStepId, boolean> = {
+        gender: Boolean(profile.gender && profile.gender !== 'prefer-not-to-say'),
+        sizes: Boolean(
+          (sizes.tops || sizes.bottoms || sizes.shoes) &&
+          stylePrefs.fitPreference
+        ),
+        styles: Array.isArray(stylePrefs.styles) && stylePrefs.styles.length > 0,
+        budget: Boolean(stylePrefs.budgetRange),
+        brands: brands.length > 0,
+      };
+
+      setPreferenceStatus(status);
+      const completedCount = Object.values(status).filter(Boolean).length;
+      setCompletedPreferences(completedCount);
+
+      const completedFlag = hasCompletedOnboarding(profile);
+      updateOnboardingProgressStore({
+        ...status,
+        welcome: completedFlag,
+        completed: completedFlag,
+      });
+    } catch (error) {
+      console.error('Error loading preferences summary:', error);
+    } finally {
+      setPreferencesLoading(false);
+    }
+  }, [getProfile, resetOnboardingProgress, updateOnboardingProgressStore]);
+
+  const animateToScreen = useCallback((screen: SettingsScreen) => {
+    const targetValue = screenPositions[screen];
+    setCurrentScreen(screen);
+    Animated.timing(slideAnim, {
+      toValue: targetValue,
+      duration: 300,
+      useNativeDriver: true,
+    }).start();
+  }, [slideAnim]);
 
   const handleEditProfilePress = () => {
     console.log('🔥 Edit profile pressed - animating to edit screen');
@@ -241,6 +420,110 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const handleBackToSettings = () => {
     animateToScreen('main');
   };
+
+  const handlePreferencesPress = () => {
+    loadPreferencesSummary();
+    animateToScreen('preferences');
+  };
+
+  const handleBackToEditProfile = () => {
+    animateToScreen('editProfile');
+  };
+
+  const handleBackToMainFromSubscription = () => {
+    setSubscriptionLoading(false);
+    animateToScreen('main');
+  };
+
+  const handleSubscriptionPress = useCallback(async () => {
+    if (subscriptionLoading) {
+      return;
+    }
+
+    try {
+      setSubscriptionLoading(true);
+      const result = await onSubscription();
+      if (result !== false) {
+        animateToScreen('subscription');
+      }
+    } catch (error) {
+      console.error('Error opening subscription screen:', error);
+    } finally {
+      setSubscriptionLoading(false);
+    }
+  }, [animateToScreen, onSubscription, subscriptionLoading]);
+
+  const handlePreferenceRowPress = (item: PreferenceSectionItem, isComplete: boolean) => {
+    const message = isComplete
+      ? 'Updating preferences from this screen is coming soon. For now you can revisit onboarding steps to make changes.'
+      : 'We will guide you through completing this preference soon. For now you can restart onboarding to fill it in.';
+    Alert.alert(item.title, message, [{ text: 'OK' }]);
+  };
+
+  const handleResetPreferences = () => {
+    Alert.alert(
+      'Reset preferences',
+      'This will clear your onboarding selections so you can start fresh. You can redo onboarding later from the home screen.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Reset',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              if (updateProfile) {
+                const result = await updateProfile({
+                  gender: null,
+                  stylePreferences: {
+                    styles: [],
+                    fitPreference: null,
+                    budgetRange: null,
+                  },
+                  clothingSizes: {
+                    tops: null,
+                    bottoms: null,
+                    shoes: null,
+                  },
+                  bodyMeasurements: {
+                    bust: null,
+                    waist: null,
+                    hips: null,
+                  },
+                  preferredBrands: [],
+                  onboardingCompleted: false,
+                });
+
+                if (result?.error) {
+                  throw result.error;
+                }
+              }
+
+              await AsyncStorage.removeItem('userPreferences');
+              await AsyncStorage.setItem('hasCompletedOnboarding', 'false');
+
+              resetOnboardingProgress();
+              setPreferenceStatus({
+                gender: false,
+                sizes: false,
+                styles: false,
+                budget: false,
+                brands: false,
+              });
+              setCompletedPreferences(0);
+              await loadPreferencesSummary();
+              Alert.alert('Preferences reset', 'All onboarding preferences have been cleared.');
+            } catch (error) {
+              console.error('Error resetting preferences:', error);
+              Alert.alert('Error', 'We could not reset your preferences. Please try again.');
+            }
+          },
+        },
+      ]
+    );
+  };
+
+  const clampedCompletion = Math.max(0, Math.min(100, completionPercentage));
+  const completionSummary = `${completedPreferences} of ${totalPreferenceSteps} preferences set`;
 
   const handleImagePicker = async () => {
     Alert.alert(
@@ -366,8 +649,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               {
                 transform: [{
                   translateX: slideAnim.interpolate({
-                    inputRange: [0, 1],
-                    outputRange: [0, -screenWidth], // Slide main screen to the left
+                    inputRange: [0, 1, 2, 3],
+                    outputRange: [0, -screenWidth, -screenWidth * 2, -screenWidth * 3],
                   })
                 }]
               }
@@ -407,7 +690,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <SettingItem
                   icon={<CreditCard size={20} color={colors.text.secondary} />}
                   title="My subscription"
-                  onPress={onSubscription}
+                  onPress={handleSubscriptionPress}
                 />
                 <SettingItem
                   icon={<Bell size={20} color={colors.text.secondary} />}
@@ -499,8 +782,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               {
                 transform: [{
                   translateX: slideAnim.interpolate({
-                    inputRange: [0, 1],
-                    outputRange: [screenWidth, 0], // Slide edit screen from right to center
+                    inputRange: [0, 1, 2, 3],
+                    outputRange: [screenWidth, 0, -screenWidth, -screenWidth * 2], // Slide edit screen between screens
                   })
                 }]
               }
@@ -576,6 +859,27 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     />
                   </View>
 
+                  {/* Preferences Shortcut */}
+                  <View style={styles.preferencesSection}>
+                    <TouchableOpacity
+                      style={styles.preferenceButton}
+                      activeOpacity={0.8}
+                      onPress={handlePreferencesPress}
+                    >
+                      <View style={styles.preferenceButtonLeft}>
+                        <AppText style={styles.preferenceButtonText}>Style & Preferences</AppText>
+                        <AppText style={styles.preferenceButtonSubtext}>
+                          {completionPercentage}% complete
+                        </AppText>
+                      </View>
+                      <ChevronLeft
+                        size={16}
+                        color={colors.text.tertiary}
+                        style={styles.chevronRight}
+                      />
+                    </TouchableOpacity>
+                  </View>
+
                   {/* Save Button */}
                   <View style={styles.buttonContainer}>
                     <Button
@@ -588,6 +892,162 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </View>
               )}
             </ScrollView>
+          </Animated.View>
+
+          <Animated.View
+            style={[
+              styles.screen,
+              styles.preferencesScreen,
+              {
+                transform: [{
+                  translateX: slideAnim.interpolate({
+                    inputRange: [0, 1, 2, 3],
+                    outputRange: [screenWidth * 2, screenWidth, 0, -screenWidth],
+                  })
+                }],
+              },
+            ]}
+          >
+            <View style={styles.editHeader}>
+              <TouchableOpacity
+                style={styles.backButton}
+                onPress={handleBackToEditProfile}
+                activeOpacity={0.7}
+              >
+                <ChevronLeft size={28} color={colors.text.primary} strokeWidth={2} />
+              </TouchableOpacity>
+
+              <View style={styles.headerCenter}>
+                <Heading level={4} style={styles.headerTitle}>
+                  Style & Preferences
+                </Heading>
+              </View>
+
+              <View style={styles.headerRight} />
+            </View>
+
+            <ScrollView style={styles.preferencesScroll} showsVerticalScrollIndicator={false}>
+              {preferencesLoading ? (
+                <View style={styles.loadingContainer}>
+                  <ActivityIndicator size="large" color={colors.primary} />
+                  <AppText style={styles.loadingText}>Checking preferences...</AppText>
+                </View>
+              ) : (
+                <View style={styles.preferencesContent}>
+                  <View style={styles.preferencesCard}>
+                    <AppText style={styles.preferencesCardTitle}>Onboarding progress</AppText>
+                    <AppText style={styles.preferencesCardSubtitle}>{completionSummary}</AppText>
+                    <View style={styles.preferencesProgressBar}>
+                      <View style={[styles.preferencesProgressFill, { width: `${clampedCompletion}%` }]} />
+                    </View>
+                    <AppText style={styles.preferencesCardPercentage}>{clampedCompletion}% complete</AppText>
+                  </View>
+
+                  {preferenceSections.map((section) => (
+                    <View key={section.title} style={styles.preferenceCategory}>
+                      <AppText style={styles.preferenceCategoryTitle}>{section.title}</AppText>
+                      <View style={styles.preferenceList}>
+                        {section.items.map((item) => {
+                          const isComplete = preferenceStatus[item.id];
+                          return (
+                            <TouchableOpacity
+                              key={item.id}
+                              style={styles.preferenceRow}
+                              onPress={() => handlePreferenceRowPress(item, isComplete)}
+                              activeOpacity={0.8}
+                            >
+                              <View style={styles.preferenceRowLeft}>
+                                <View style={styles.preferenceStatusIcon}>
+                                  {isComplete ? (
+                                    <CheckCircle size={20} color={colors.success} />
+                                  ) : (
+                                    <Circle size={20} color={colors.text.tertiary} />
+                                  )}
+                                </View>
+                                <View style={styles.preferenceTextWrap}>
+                                  <AppText style={styles.preferenceRowTitle}>{item.title}</AppText>
+                                  <AppText
+                                    style={styles.preferenceRowSubtitle}
+                                    numberOfLines={2}
+                                  >
+                                    {isComplete ? 'Complete' : item.description}
+                                  </AppText>
+                                </View>
+                              </View>
+                              <ChevronLeft
+                                size={16}
+                                color={colors.text.tertiary}
+                                style={styles.chevronRight}
+                              />
+                            </TouchableOpacity>
+                          );
+                        })}
+                      </View>
+                    </View>
+                  ))}
+
+                  <TouchableOpacity
+                    style={styles.resetButton}
+                    onPress={handleResetPreferences}
+                    activeOpacity={0.8}
+                  >
+                    <View style={styles.resetIcon}>
+                      <RotateCcw size={18} color={colors.error} />
+                    </View>
+                    <AppText style={styles.resetButtonText}>Reset all preferences</AppText>
+                  </TouchableOpacity>
+                </View>
+              )}
+            </ScrollView>
+          </Animated.View>
+
+          <Animated.View
+            style={[
+              styles.screen,
+              styles.subscriptionScreen,
+              {
+                transform: [{
+                  translateX: slideAnim.interpolate({
+                    inputRange: [0, 1, 2, 3],
+                    outputRange: [screenWidth * 3, screenWidth * 2, screenWidth, 0],
+                  })
+                }],
+              },
+            ]}
+          >
+            <View style={styles.editHeader}>
+              <TouchableOpacity
+                style={styles.backButton}
+                onPress={handleBackToMainFromSubscription}
+                activeOpacity={0.7}
+              >
+                <ChevronLeft size={28} color={colors.text.primary} strokeWidth={2} />
+              </TouchableOpacity>
+
+              <View style={styles.headerCenter}>
+                <Heading level={4} style={styles.headerTitle}>
+                  My subscription
+                </Heading>
+              </View>
+
+              <View style={styles.headerRight} />
+            </View>
+
+            {subscriptionLoading ? (
+              <View style={styles.loadingContainer}>
+                <ActivityIndicator size="large" color={colors.primary} />
+                <AppText style={styles.loadingText}>Loading plans…</AppText>
+              </View>
+            ) : (
+              <SubscriptionPlansContent
+                variant="embedded"
+                currentTier={subscriptionTier}
+                introPeriodActive={subscriptionIntroActive}
+                usage={subscriptionUsage}
+                onSelectPlan={onSelectSubscriptionPlan}
+                onDismiss={handleBackToMainFromSubscription}
+              />
+            )}
           </Animated.View>
         </View>
       </View>
@@ -811,5 +1271,150 @@ const styles = StyleSheet.create({
   },
   saveButton: {
     marginTop: 8,
+  },
+  preferencesSection: {
+    marginBottom: 24,
+  },
+  preferenceButton: {
+    backgroundColor: colors.background.card,
+    borderRadius: 12,
+    paddingVertical: 16,
+    paddingHorizontal: 18,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    borderWidth: 1,
+    borderColor: colors.border.light,
+  },
+  preferenceButtonLeft: {
+    flex: 1,
+  },
+  preferenceButtonText: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: colors.text.primary,
+  },
+  preferenceButtonSubtext: {
+    marginTop: 4,
+    fontSize: 14,
+    color: colors.text.secondary,
+  },
+  preferencesScreen: {
+    // Additional styling handled by animated transforms
+  },
+  subscriptionScreen: {
+    // Additional styling handled by animated transforms
+  },
+  preferencesScroll: {
+    flex: 1,
+    paddingVertical: 24,
+  },
+  preferencesContent: {
+    paddingHorizontal: 20,
+    paddingBottom: 40,
+  },
+  preferencesCard: {
+    backgroundColor: colors.background.card,
+    borderRadius: 16,
+    padding: 20,
+    borderWidth: 1,
+    borderColor: colors.border.light,
+    marginBottom: 24,
+  },
+  preferencesCardTitle: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: colors.text.secondary,
+    marginBottom: 4,
+  },
+  preferencesCardSubtitle: {
+    fontSize: 16,
+    color: colors.text.primary,
+    marginBottom: 16,
+  },
+  preferencesProgressBar: {
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: colors.border.light,
+    overflow: 'hidden',
+    marginBottom: 12,
+  },
+  preferencesProgressFill: {
+    height: '100%',
+    backgroundColor: colors.primary,
+  },
+  preferencesCardPercentage: {
+    fontSize: 14,
+    color: colors.text.secondary,
+  },
+  preferenceCategory: {
+    backgroundColor: colors.background.card,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: colors.border.light,
+    overflow: 'hidden',
+    marginBottom: 20,
+  },
+  preferenceCategoryTitle: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: colors.text.secondary,
+    paddingHorizontal: 20,
+    paddingTop: 16,
+    paddingBottom: 8,
+    letterSpacing: 0.4,
+  },
+  preferenceList: {
+    paddingHorizontal: 12,
+    paddingBottom: 12,
+  },
+  preferenceRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 12,
+    paddingHorizontal: 8,
+    borderBottomWidth: 1,
+    borderColor: colors.border.light,
+  },
+  preferenceRowLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flex: 1,
+  },
+  preferenceTextWrap: {
+    flex: 1,
+  },
+  preferenceRowTitle: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: colors.text.primary,
+  },
+  preferenceRowSubtitle: {
+    fontSize: 13,
+    color: colors.text.secondary,
+    marginTop: 4,
+  },
+  resetButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 14,
+    paddingHorizontal: 16,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: colors.error,
+    backgroundColor: 'rgba(255, 59, 48, 0.05)',
+  },
+  resetButtonText: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: colors.error,
+  },
+  preferenceStatusIcon: {
+    marginRight: 12,
+  },
+  resetIcon: {
+    marginRight: 8,
   },
 });

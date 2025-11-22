@@ -213,20 +213,93 @@ class SavedItemsService {
       }
 
       // Validate item structure
-      const validItems = items.filter(item => 
+      const validItems = items.filter(item =>
         item && typeof item === 'object' && item.id && item.title
       );
 
       await AsyncStorage.setItem(SAVED_ITEMS_KEY, JSON.stringify(validItems));
-      
+
       // Rebuild cache
       this.savedItemsCache = new Set(validItems.map(item => item.id));
-      
+
       logger.info('Saved items imported successfully', { count: validItems.length }, 'saved-items');
       return true;
     } catch (error) {
       logger.error('Failed to import saved items', error, 'saved-items');
       return false;
+    }
+  }
+
+  /**
+   * Update liked items metadata for user profile and conversation context
+   * This helps Emma understand user preferences over time
+   */
+  async updateLikedItemsMetadata(params: {
+    userId: string;
+    likedItem: {
+      title: string;
+      brand?: string;
+      category?: string;
+      timestamp: string;
+    };
+    conversationId?: string;
+  }): Promise<boolean> {
+    try {
+      // Store liked items metadata in AsyncStorage for quick access
+      const LIKED_ITEMS_METADATA_KEY = `liked_items_metadata_${params.userId}`;
+
+      // Get existing metadata
+      const existingMetadata = await AsyncStorage.getItem(LIKED_ITEMS_METADATA_KEY);
+      let metadata = existingMetadata ? JSON.parse(existingMetadata) : { items: [], lastUpdated: null };
+
+      // Add new liked item to metadata
+      metadata.items.push(params.likedItem);
+      metadata.lastUpdated = new Date().toISOString();
+
+      // Keep only last 50 liked items to prevent storage bloat
+      if (metadata.items.length > 50) {
+        metadata.items = metadata.items.slice(-50);
+      }
+
+      // Store updated metadata
+      await AsyncStorage.setItem(LIKED_ITEMS_METADATA_KEY, JSON.stringify(metadata));
+
+      logger.info('Liked items metadata updated', {
+        userId: params.userId,
+        totalLiked: metadata.items.length
+      }, 'saved-items');
+
+      return true;
+    } catch (error) {
+      logger.error('Failed to update liked items metadata', error, 'saved-items');
+      return false;
+    }
+  }
+
+  /**
+   * Get liked items metadata for conversation context
+   * Returns recent liked items to help Emma make better recommendations
+   */
+  async getLikedItemsMetadata(userId: string, limit: number = 10): Promise<{
+    title: string;
+    brand?: string;
+    category?: string;
+    timestamp: string;
+  }[]> {
+    try {
+      const LIKED_ITEMS_METADATA_KEY = `liked_items_metadata_${userId}`;
+      const existingMetadata = await AsyncStorage.getItem(LIKED_ITEMS_METADATA_KEY);
+
+      if (!existingMetadata) {
+        return [];
+      }
+
+      const metadata = JSON.parse(existingMetadata);
+      // Return most recent liked items
+      return (metadata.items || []).slice(-limit).reverse();
+    } catch (error) {
+      logger.error('Failed to get liked items metadata', error, 'saved-items');
+      return [];
     }
   }
 }

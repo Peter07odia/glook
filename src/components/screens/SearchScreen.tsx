@@ -1,13 +1,14 @@
 // src/components/screens/SearchScreen.tsx
 import React, { useState, useEffect, useRef } from 'react';
-import { 
-  View, 
-  ScrollView, 
-  StyleSheet, 
+import {
+  View,
+  ScrollView,
+  StyleSheet,
   TextInput,
   Dimensions,
   TouchableOpacity,
   FlatList,
+  RefreshControl,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Search as SearchIcon, Image as ImageIcon, Filter, ArrowLeft } from 'lucide-react-native';
@@ -19,6 +20,7 @@ import ProductPreviewModal from '../ui/ProductPreviewModal';
 import { SearchEmptyState, NoResultsEmptyState } from '../ui/EmptyStates';
 import { FashionLoader, LoadingOverlay } from '../ui/FashionLoader';
 import Toast from '../ui/Toast';
+import { SearchProviderSettings } from '../settings/SearchProviderSettings';
 
 // Services and State
 import { colors } from '../../constants/colors';
@@ -50,8 +52,9 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
   
   const [savedItemIds, setSavedItemIds] = useState<Set<string>>(new Set());
   const [isSearchInputFocused, setIsSearchInputFocused] = useState(false);
-  
-  
+  const [refreshing, setRefreshing] = useState(false);
+
+
   // Toast state
   const [toastVisible, setToastVisible] = useState(false);
   const [toastMessage, setToastMessage] = useState('');
@@ -334,7 +337,26 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
       onLike={() => handleItemSave(item)}
     />
   );
-  
+
+  // Pull-to-refresh handler
+  const onRefresh = async () => {
+    if (!hasSearched || !searchQuery.trim()) {
+      // If no search has been performed, just reset state
+      setRefreshing(false);
+      return;
+    }
+
+    setRefreshing(true);
+    try {
+      await handleSearch(searchQuery);
+      console.log('✅ Search results refreshed via pull-to-refresh');
+    } catch (error) {
+      console.error('❌ Error refreshing search:', error);
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
   // ... [Rest of the UI rendering logic]
 
   return (
@@ -357,13 +379,7 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
             returnKeyType="search"
           />
           <View style={styles.searchActionsContainer}>
-            <TouchableOpacity
-              style={styles.searchActionButton}
-              onPress={() => handleSearch(searchQuery)}
-              disabled={isSearching}
-            >
-              <SearchIcon size={20} color={isSearching ? colors.text.tertiary : colors.primary} />
-            </TouchableOpacity>
+            <SearchProviderSettings />
           </View>
         </View>
       </View>
@@ -386,6 +402,14 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
           numColumns={2}
           style={styles.resultsGrid}
           contentContainerStyle={styles.resultsGridContent}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={onRefresh}
+              tintColor={colors.primary}
+              colors={[colors.primary]}
+            />
+          }
           ListFooterComponent={() => (
             <View style={styles.loadMoreContainer}>
               {hasMoreResults && !isLoadingMore && (

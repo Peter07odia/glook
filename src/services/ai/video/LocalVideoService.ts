@@ -9,9 +9,11 @@ export interface VideoGenerationRequest {
   userId: string;
   tryOnResultId?: string; // If not provided, will use latest try-on result
   imageUrl?: string; // Alternative to tryOnResultId
+  originalImageUrl?: string | null;
   duration?: number; // Video duration in seconds
   qualityLevel?: 'standard' | 'high' | 'ultra';
   motionType?: 'gentle' | 'dynamic' | 'fashion_show';
+  prompt?: string;
   metadata?: Record<string, any>;
 }
 
@@ -26,6 +28,7 @@ export interface VideoGenerationResponse {
   qualityScore?: number;
   processingTime?: number;
   executionId?: string;
+  prompt?: string;
   error?: string;
 }
 
@@ -34,6 +37,7 @@ export interface VideoProcessingParams {
   duration: number;
   qualityLevel: 'standard' | 'high' | 'ultra';
   motionType: 'gentle' | 'dynamic' | 'fashion_show';
+  prompt?: string;
   progressCallback?: (progress: number) => void;
 }
 
@@ -88,13 +92,17 @@ export class LocalVideoService {
         userId: request.userId,
         tryOnResultId: request.tryOnResultId,
         executionId,
-        motionType: request.motionType || 'gentle'
+        motionType: request.motionType || 'gentle',
+        promptPreview: request.prompt ? `${request.prompt.substring(0, 80)}${request.prompt.length > 80 ? '...' : ''}` : null,
+        targetGender: request.metadata?.videoTargetGender ?? null,
+        scene: request.metadata?.videoSceneDescription ?? null,
       });
 
       // Step 1: Retrieve source image (0% → 20%)
       await progressSession.update(5, 'Retrieving source image...');
 
       const sourceImageUrl = await this.retrieveSourceImage(request.userId, request.tryOnResultId, request.imageUrl);
+      const originalImageUrl = request.originalImageUrl ?? request.metadata?.originalImageUrl ?? sourceImageUrl;
 
       await progressSession.update(15, 'Source image retrieved successfully');
 
@@ -105,10 +113,14 @@ export class LocalVideoService {
         {
           executionId,
           sourceImageUrl,
+          originalImageUrl,
           tryOnResultId: request.tryOnResultId,
           duration: request.duration || 5,
           qualityLevel: request.qualityLevel || 'high',
-          motionType: request.motionType || 'gentle'
+          motionType: request.motionType || 'gentle',
+          videoPrompt: request.prompt ?? null,
+          videoSceneDescription: request.metadata?.videoSceneDescription ?? null,
+          videoTargetGender: request.metadata?.videoTargetGender ?? null,
         }
       );
 
@@ -120,6 +132,7 @@ export class LocalVideoService {
         duration: request.duration || 5,
         qualityLevel: request.qualityLevel || 'high',
         motionType: request.motionType || 'gentle',
+        prompt: request.prompt,
         progressCallback: (progress) => {
           const adjustedProgress = 20 + (progress * 0.7); // 20% to 90%
           progressSession?.update(adjustedProgress, 'AI video generation in progress...');
@@ -135,13 +148,18 @@ export class LocalVideoService {
         'completed',
         {
           result_video_url: videoResult.videoUrl,
-          result_image_url: sourceImageUrl,
+          result_image_url: originalImageUrl,
           processing_metadata: {
             ...videoResult.metadata,
             executionId,
             processingTime: videoResult.processingTime,
             duration: request.duration || 5,
-            motionType: request.motionType || 'gentle'
+            motionType: request.motionType || 'gentle',
+            sourceImageUrl,
+            originalImageUrl,
+            videoPrompt: request.prompt ?? null,
+            videoSceneDescription: request.metadata?.videoSceneDescription ?? null,
+            videoTargetGender: request.metadata?.videoTargetGender ?? null
           },
           quality_score: videoResult.qualityMetrics.score
         }
@@ -164,7 +182,8 @@ export class LocalVideoService {
         duration: request.duration || 5,
         qualityScore: videoResult.qualityMetrics.score,
         processingTime: videoResult.processingTime,
-        executionId
+        executionId,
+        prompt: request.prompt,
       };
 
       console.log('✅ Local Video Generation Completed:', {
@@ -273,8 +292,8 @@ export class LocalVideoService {
    */
   private async processWithKlingVideo(params: VideoProcessingParams): Promise<ProcessingResult> {
     try {
-      // Build motion prompt based on type
-      const motionPrompt = this.buildMotionPrompt(params.motionType);
+      // Build motion prompt based on type or provided prompt override
+      const motionPrompt = params.prompt ?? this.buildMotionPrompt(params.motionType);
 
       // Get quality settings
       const settings = this.getQualitySettings(params.qualityLevel);
@@ -283,7 +302,8 @@ export class LocalVideoService {
         imageUrl: params.imageUrl.substring(0, 50) + '...',
         duration: params.duration,
         motionType: params.motionType,
-        settings
+        settings,
+        promptPreview: `${motionPrompt.substring(0, 80)}${motionPrompt.length > 80 ? '...' : ''}`
       });
 
       const result = await this.falService.submitRequest({

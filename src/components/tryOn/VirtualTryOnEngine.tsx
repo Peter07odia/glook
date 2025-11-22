@@ -22,7 +22,7 @@ import {
 import { Button } from '../ui/Button';
 import { Heading, AppText } from '../ui/Typography';
 import { colors } from '../../constants/colors';
-import { enhancedVirtualTryOnService } from '../../services/enhancedVirtualTryOnService';
+import { virtualTryOnService } from '../../services/virtualTryOnService';
 
 interface VirtualTryOnEngineProps {
   avatarId: string;
@@ -103,29 +103,40 @@ export function VirtualTryOnEngine({
       // For now, handle single clothing item (can be extended for multiple items)
       const clothingItem = clothingItems[0];
 
-      const result = await enhancedVirtualTryOnService.enhancedVirtualTryOn(
-        avatarId,
-        clothingItem,
-        (status: string, progress?: number) => {
-          setProcessingStatus(status);
-          if (progress !== undefined) {
-            setProcessingProgress(progress);
-          } else {
-            // Simulate progress based on status
-            if (status.includes('Starting')) setProcessingProgress(10);
-            else if (status.includes('Analyzing')) setProcessingProgress(25);
-            else if (status.includes('Generating')) setProcessingProgress(50);
-            else if (status.includes('Enhancing')) setProcessingProgress(75);
-            else if (status.includes('Finalizing')) setProcessingProgress(90);
-            else if (status.includes('completed')) setProcessingProgress(100);
-          }
-        }
-      );
+      // Update progress messages
+      setProcessingStatus('🎨 Preparing virtual try-on...');
+      setProcessingProgress(10);
 
-      if (result.success) {
-        setTryOnResult(result);
-        setStep('result');
-        onComplete(result);
+      const result = await virtualTryOnService.startVirtualTryOn({
+        avatarId,
+        clothingItems,
+        tryOnMode: 'single'
+      });
+
+      setProcessingStatus('🔄 Processing with Gemini AI...');
+      setProcessingProgress(50);
+
+      if (result.success && result.tryonResultId) {
+        setProcessingStatus('✨ Fetching your result...');
+        setProcessingProgress(75);
+
+        // CRITICAL FIX: Fetch the actual result from database to get the image URL
+        const tryOnResult = await virtualTryOnService.getTryOnResult(result.tryonResultId);
+
+        console.log('🎨 Try-on result fetched:', tryOnResult);
+
+        if (tryOnResult?.result_image_url) {
+          setProcessingProgress(100);
+          setTryOnResult({
+            success: true,
+            imageUrl: tryOnResult.result_image_url,
+            videoUrl: tryOnResult.result_video_url,
+          });
+          setStep('result');
+          onComplete({ ...result, imageUrl: tryOnResult.result_image_url });
+        } else {
+          throw new Error('No result image found');
+        }
       } else {
         throw new Error(result.message || 'Virtual try-on failed');
       }

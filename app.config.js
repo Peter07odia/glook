@@ -9,14 +9,22 @@ module.exports = ({ config }) => {
     'EXPO_PUBLIC_SUPABASE_ANON_KEY',
   ];
 
-  // Only validate when NOT in EAS Build (EAS Build uses eas.json env section)
-  if (!process.env.EAS_BUILD) {
+  const defaultScheme = 'colorsoflife';
+  const stripeMerchantId =
+    process.env.EXPO_PUBLIC_STRIPE_MERCHANT_ID || 'merchant.com.colorsoflife';
+  const stripeMerchantCountryCode =
+    process.env.EXPO_PUBLIC_STRIPE_MERCHANT_COUNTRY_CODE || 'US';
+  const appScheme = process.env.EXPO_PUBLIC_APP_SCHEME || defaultScheme;
+
+  // Only validate when NOT in EAS Build/Submit (EAS uses eas.json env section)
+  // Skip validation during eas submit which doesn't need env vars
+  if (!process.env.EAS_BUILD && !process.env.CI) {
     const missing = requiredEnvVars.filter(key => !process.env[key]);
     if (missing.length > 0) {
-      throw new Error(
-        `❌ Missing required environment variables: ${missing.join(', ')}\n` +
-        '📝 Please copy .env.example to .env and fill in your API keys.\n' +
-        '📚 See .env.example for required configuration.'
+      // Only warn, don't throw - allow submission to proceed
+      console.warn(
+        `⚠️  Missing environment variables: ${missing.join(', ')}\n` +
+        '📝 These are required for local development but not for submission.\n'
       );
     }
   }
@@ -30,7 +38,7 @@ module.exports = ({ config }) => {
       icon: "./assets/icon.png",
       userInterfaceStyle: "light",
       newArchEnabled: true,
-      scheme: "colorsoflife",
+      scheme: appScheme,
       splash: {
         image: "./assets/splash.png",
         resizeMode: "contain",
@@ -45,6 +53,7 @@ module.exports = ({ config }) => {
         infoPlist: {
           NSCameraUsageDescription: "This app uses the camera for virtual try-on features to help you see how clothes look on you.",
           NSPhotoLibraryUsageDescription: "This app needs access to photo library to save your virtual try-on photos.",
+          NSMicrophoneUsageDescription: "This app uses the microphone so you can talk to your AI stylist hands-free.",
           CFBundleURLTypes: [
             {
               CFBundleURLName: "google-signin",
@@ -118,7 +127,8 @@ module.exports = ({ config }) => {
                 NSExceptionAllowsInsecureHTTPLoads: false
               }
             }
-          }
+          },
+          LSApplicationQueriesSchemes: ["http", "https"]
         }
       },
       android: {
@@ -133,10 +143,19 @@ module.exports = ({ config }) => {
           "android.permission.INTERNET",
           "android.permission.ACCESS_NETWORK_STATE",
           "android.permission.READ_EXTERNAL_STORAGE",
-          "android.permission.ACCESS_MEDIA_LOCATION"
+          "android.permission.ACCESS_MEDIA_LOCATION",
+          "android.permission.RECORD_AUDIO"
         ]
       },
       plugins: [
+        [
+          '@stripe/stripe-react-native',
+          {
+            merchantIdentifier: stripeMerchantId,
+            merchantCountryCode: stripeMerchantCountryCode,
+            enableGooglePay: true,
+          },
+        ],
         [
           "expo-camera",
           {
@@ -184,7 +203,13 @@ module.exports = ({ config }) => {
         googleAndroidClientId: process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID,
 
         // App Configuration
-        appScheme: process.env.EXPO_PUBLIC_APP_SCHEME,
+        appScheme,
+
+        // Stripe configuration for PaymentSheet / Apple Pay
+        stripePublishableKey: process.env.EXPO_PUBLIC_STRIPE_PUBLISHABLE_KEY,
+        stripeMerchantIdentifier: stripeMerchantId,
+        stripeMerchantCountryCode,
+        stripeUrlScheme: appScheme,
 
         // n8n Workflow Integration
         n8nWebhookUrl: process.env.EXPO_PUBLIC_N8N_WEBHOOK_URL,

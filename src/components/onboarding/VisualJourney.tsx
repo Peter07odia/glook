@@ -26,8 +26,8 @@ const allStyleCategories = [
     label: 'Casual',
     description: 'Everyday comfort with a relaxed vibe',
     gradient: ['#FF6B9D', '#FF8E9B'],
-    maleImage: require('../../../assets/style folder/Casual Attire male.png'),
-    femaleImage: require('../../../assets/style folder/Casual attire female.png'),
+    maleImage: require('../../../assets/styles/casual-attire-male.png'),
+    femaleImage: require('../../../assets/styles/casual-attire-female.png'),
     gender: 'both',
   },
   {
@@ -35,8 +35,8 @@ const allStyleCategories = [
     label: 'Professional',
     description: 'Polished looks for the workplace',
     gradient: ['#6C5CE7', '#A29BFE'],
-    maleImage: require('../../../assets/style folder/Professional Portrait male.png'),
-    femaleImage: require('../../../assets/style folder/Professional Portrait female.png'),
+    maleImage: require('../../../assets/styles/professional-style-male.png'),
+    femaleImage: require('../../../assets/styles/professional-style-female.png'),
     gender: 'both',
   },
   {
@@ -44,8 +44,8 @@ const allStyleCategories = [
     label: 'Bohemian',
     description: 'Free-spirited with artistic flair',
     gradient: ['#00B894', '#55A3FF'],
-    maleImage: require('../../../assets/style folder/Bohemian Style male.png'),
-    femaleImage: require('../../../assets/style folder/Bohemian Style female.png'),
+    maleImage: require('../../../assets/styles/bohemian-style-male.png'),
+    femaleImage: require('../../../assets/styles/bohemian-style-female.png'),
     gender: 'both',
   },
   {
@@ -53,8 +53,8 @@ const allStyleCategories = [
     label: 'Minimalist',
     description: 'Clean lines and understated elegance',
     gradient: ['#636E72', '#B2BEC3'],
-    maleImage: require('../../../assets/style folder/Minimalist Outfit Style male.png'),
-    femaleImage: require('../../../assets/style folder/Minimalist Fashion Style female.png'),
+    maleImage: require('../../../assets/styles/minimalist-style-male.png'),
+    femaleImage: require('../../../assets/styles/minimalist-style-female.png'),
     gender: 'both',
   },
   {
@@ -62,8 +62,8 @@ const allStyleCategories = [
     label: 'Vintage',
     description: 'Timeless styles from the past',
     gradient: ['#FDCB6E', '#E17055'],
-    maleImage: require('../../../assets/style folder/Vintage Style Portrait male.png'),
-    femaleImage: require('../../../assets/style folder/Vintage Style Portrait female.png'),
+    maleImage: require('../../../assets/styles/vintage-style-male.png'),
+    femaleImage: require('../../../assets/styles/vintage-style-female.png'),
     gender: 'both',
   },
   {
@@ -71,8 +71,8 @@ const allStyleCategories = [
     label: 'Glamorous',
     description: 'Bold, eye-catching statement pieces',
     gradient: ['#FD79A8', '#E84393'],
-    maleImage: require('../../../assets/style folder/glamorous style male.png'),
-    femaleImage: require('../../../assets/style folder/Glamorous Style Portrait female.png'),
+    maleImage: require('../../../assets/styles/glamorous-style-male.png'),
+    femaleImage: require('../../../assets/styles/glamorous-style-female.png'),
     gender: 'both',
   },
   {
@@ -80,8 +80,8 @@ const allStyleCategories = [
     label: 'Athleisure',
     description: 'Athletic meets leisure for active lifestyles',
     gradient: ['#74B9FF', '#0984E3'],
-    maleImage: require('../../../assets/style folder/athleisure male.png'),
-    femaleImage: require('../../../assets/style folder/athleisure female.png'),
+    maleImage: require('../../../assets/styles/athleisure-style-male.png'),
+    femaleImage: require('../../../assets/styles/athleisure-style-female.png'),
     gender: 'both',
   },
   {
@@ -89,8 +89,8 @@ const allStyleCategories = [
     label: 'Streetwear',
     description: 'Urban-inspired casual coolness',
     gradient: ['#2D3436', '#636E72'],
-    maleImage: require('../../../assets/style folder/Streetwear Style Portrait male.png'),
-    femaleImage: require('../../../assets/style folder/Streetwear Style Portrait female.png'),
+    maleImage: require('../../../assets/styles/streetwear-style-male.png'),
+    femaleImage: require('../../../assets/styles/streetwear-style-female.png'),
     gender: 'both',
   },
 ];
@@ -272,7 +272,7 @@ export default function VisualJourney({ gender, onStylesSelect, onBack, onSkip }
         {/* Progress for overall onboarding */}
         <View style={styles.overallProgress}>
           <View style={styles.progressBar}>
-            <View style={[styles.progressFill, { width: '66%' }]} />
+            <View style={[styles.progressFill, { width: '60%' }]} />
           </View>
         </View>
       </View>

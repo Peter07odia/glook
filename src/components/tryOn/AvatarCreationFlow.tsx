@@ -2,7 +2,7 @@ import React, { useState, useRef, useCallback } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, Image, Alert, ActivityIndicator } from 'react-native';
 import { Camera, CameraType } from 'expo-camera';
 import * as ImagePicker from 'expo-image-picker';
-import * as ImageManipulator from 'expo-image-manipulator';
+import * as FileSystem from 'expo-file-system/legacy';
 import { BlurView } from 'expo-blur';
 import {
   Camera as CameraIcon,
@@ -60,24 +60,17 @@ export function AvatarCreationFlow({ onAvatarCreated, onCancel, userId }: Avatar
         skipProcessing: false,
       });
 
-      // Optimize image for avatar creation
-      const optimizedImage = await ImageManipulator.manipulateAsync(
-        photo.uri,
-        [
-          { resize: { width: 1024, height: 1024 } },
-        ],
-        {
-          compress: 0.8,
-          format: ImageManipulator.SaveFormat.JPEG,
-          base64: true,
-        }
-      );
-
-      if (optimizedImage.base64) {
-        setCapturedImage(optimizedImage.base64);
+      if (photo.base64) {
+        setCapturedImage(photo.base64);
+        setStep('preview');
+      } else if (photo.uri) {
+        const base64 = await FileSystem.readAsStringAsync(photo.uri, {
+          encoding: FileSystem.EncodingType.Base64,
+        });
+        setCapturedImage(base64);
         setStep('preview');
       } else {
-        throw new Error('Failed to convert captured photo to base64');
+        throw new Error('Failed to capture photo data');
       }
     } catch (error) {
       Alert.alert('Error', 'Failed to capture photo. Please try again.');
@@ -99,28 +92,16 @@ export function AvatarCreationFlow({ onAvatarCreated, onCancel, userId }: Avatar
       if (!result.canceled && result.assets[0]) {
         const asset = result.assets[0];
 
-        // Check if base64 is available, if not, use ImageManipulator to get it
+        // Check if base64 is available, otherwise read the asset from disk
         if (asset.base64) {
           setCapturedImage(asset.base64);
           setStep('preview');
         } else if (asset.uri) {
-          // Fallback: use ImageManipulator to get base64 from URI
-          const optimizedImage = await ImageManipulator.manipulateAsync(
-            asset.uri,
-            [{ resize: { width: 1024, height: 1024 } }],
-            {
-              compress: 0.8,
-              format: ImageManipulator.SaveFormat.JPEG,
-              base64: true,
-            }
-          );
-
-          if (optimizedImage.base64) {
-            setCapturedImage(optimizedImage.base64);
-            setStep('preview');
-          } else {
-            throw new Error('Failed to convert image to base64');
-          }
+          const base64 = await FileSystem.readAsStringAsync(asset.uri, {
+            encoding: FileSystem.EncodingType.Base64,
+          });
+          setCapturedImage(base64);
+          setStep('preview');
         } else {
           throw new Error('No image data available');
         }

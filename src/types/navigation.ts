@@ -1,4 +1,5 @@
 import { TryOnResult } from '../services/virtualTryOnService';
+import { NavigatorScreenParams } from '@react-navigation/native';
 
 export type RootTabParamList = {
   Discover: undefined;
@@ -21,7 +22,7 @@ export type RootTabParamList = {
 };
 
 export type RootStackParamList = {
-  Main: undefined;
+  Main: NavigatorScreenParams<RootTabParamList> | undefined;
   Onboarding: undefined;
   ProductDetail: { productId: string };
   TryOnResult: { imageUri: string; productId: string };

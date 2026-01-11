@@ -1,11 +1,11 @@
 import React from 'react';
-import { Text, TextStyle, StyleSheet } from 'react-native';
+import { Text, TextStyle, StyleSheet, StyleProp } from 'react-native';
 import { colors } from '../../constants/colors';
 
 interface HeadingProps {
   children: React.ReactNode;
   level?: 1 | 2 | 3 | 4 | 5 | 6;
-  style?: TextStyle;
+  style?: StyleProp<TextStyle>;
   color?: keyof typeof colors.text;
 }
 
@@ -15,9 +15,9 @@ export const Heading: React.FC<HeadingProps> = ({
   style,
   color = 'primary'
 }) => {
-  const headingStyle = [
+  const headingStyle: StyleProp<TextStyle> = [
     styles.base,
-    styles[`h${level}`],
+    styles[`h${level}` as keyof typeof styles],
     { color: colors.text[color] },
     style,
   ];
@@ -28,7 +28,7 @@ export const Heading: React.FC<HeadingProps> = ({
 interface TextProps {
   children: React.ReactNode;
   variant?: 'large' | 'body' | 'small' | 'muted';
-  style?: TextStyle;
+  style?: StyleProp<TextStyle>;
   color?: keyof typeof colors.text;
   numberOfLines?: number;
 }
@@ -40,7 +40,7 @@ export const AppText: React.FC<TextProps> = ({
   color = 'primary',
   numberOfLines,
 }) => {
-  const textStyle = [
+  const textStyle: StyleProp<TextStyle> = [
     styles.base,
     styles[variant],
     { color: colors.text[color] },

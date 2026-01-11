@@ -1,6 +1,6 @@
 import React, { useState, useRef, useCallback } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, Image, Alert, ActivityIndicator } from 'react-native';
-import { Camera, CameraType } from 'expo-camera';
+import { CameraView, useCameraPermissions } from 'expo-camera';
 import * as ImagePicker from 'expo-image-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import { BlurView } from 'expo-blur';
@@ -30,24 +30,17 @@ interface AvatarCreationFlowProps {
 export function AvatarCreationFlow({ onAvatarCreated, onCancel, userId }: AvatarCreationFlowProps) {
   // State management
   const [step, setStep] = useState<'instructions' | 'capture' | 'preview' | 'processing' | 'complete'>('instructions');
-  const [cameraType, setCameraType] = useState(CameraType.front);
+  const [cameraFacing, setCameraFacing] = useState<'front' | 'back'>('front');
   const [capturedImage, setCapturedImage] = useState<string | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
   const [processingStatus, setProcessingStatus] = useState('');
   const [processingProgress, setProcessingProgress] = useState(0);
   const [avatarResult, setAvatarResult] = useState<any>(null);
-  const [hasPermission, setHasPermission] = useState<boolean | null>(null);
   const [selectedGender, setSelectedGender] = useState<'male' | 'female'>('female');
 
-  const cameraRef = useRef<Camera>(null);
-
-  // Request camera permissions
-  React.useEffect(() => {
-    (async () => {
-      const { status } = await Camera.requestCameraPermissionsAsync();
-      setHasPermission(status === 'granted');
-    })();
-  }, []);
+  const cameraRef = useRef<CameraView>(null);
+  const [permission, requestPermission] = useCameraPermissions();
+  const hasPermission = permission?.granted ?? null;
 
   // Capture photo from camera
   const capturePhoto = useCallback(async () => {
@@ -200,7 +193,7 @@ export function AvatarCreationFlow({ onAvatarCreated, onCancel, userId }: Avatar
             style={[styles.genderButton, selectedGender === 'female' && styles.genderButtonActive]}
             onPress={() => setSelectedGender('female')}
           >
-            <AppText style={[styles.genderButtonText, selectedGender === 'female' && styles.genderButtonTextActive]}>
+            <AppText style={StyleSheet.flatten([styles.genderButtonText, selectedGender === 'female' && styles.genderButtonTextActive])}>
               Female
             </AppText>
           </TouchableOpacity>
@@ -208,7 +201,7 @@ export function AvatarCreationFlow({ onAvatarCreated, onCancel, userId }: Avatar
             style={[styles.genderButton, selectedGender === 'male' && styles.genderButtonActive]}
             onPress={() => setSelectedGender('male')}
           >
-            <AppText style={[styles.genderButtonText, selectedGender === 'male' && styles.genderButtonTextActive]}>
+            <AppText style={StyleSheet.flatten([styles.genderButtonText, selectedGender === 'male' && styles.genderButtonTextActive])}>
               Male
             </AppText>
           </TouchableOpacity>
@@ -237,7 +230,7 @@ export function AvatarCreationFlow({ onAvatarCreated, onCancel, userId }: Avatar
           onPress={pickImage}
         >
           <Upload size={20} color={colors.primary} />
-          <AppText style={[styles.buttonText, { color: colors.primary }]}>Choose from Gallery</AppText>
+          <AppText style={StyleSheet.flatten([styles.buttonText, { color: colors.primary }])}>Choose from Gallery</AppText>
         </Button>
       </View>
     </View>
@@ -254,11 +247,10 @@ export function AvatarCreationFlow({ onAvatarCreated, onCancel, userId }: Avatar
 
     return (
       <View style={styles.cameraContainer}>
-        <Camera
+        <CameraView
           ref={cameraRef}
           style={styles.camera}
-          type={cameraType}
-          ratio="1:1"
+          facing={cameraFacing}
         >
           {/* Camera overlay with guidelines */}
           <View style={styles.cameraOverlay}>
@@ -273,7 +265,7 @@ export function AvatarCreationFlow({ onAvatarCreated, onCancel, userId }: Avatar
               Position your face within the guide
             </AppText>
           </View>
-        </Camera>
+        </CameraView>
 
         <View style={styles.cameraControls}>
           <TouchableOpacity
@@ -292,8 +284,8 @@ export function AvatarCreationFlow({ onAvatarCreated, onCancel, userId }: Avatar
 
           <TouchableOpacity
             style={styles.controlButton}
-            onPress={() => setCameraType(
-              cameraType === CameraType.back ? CameraType.front : CameraType.back
+            onPress={() => setCameraFacing(
+              cameraFacing === 'back' ? 'front' : 'back'
             )}
           >
             <RotateCcw size={24} color="#fff" />
@@ -337,7 +329,7 @@ export function AvatarCreationFlow({ onAvatarCreated, onCancel, userId }: Avatar
             setStep('instructions');
           }}
         >
-          <AppText style={[styles.buttonText, { color: colors.primary }]}>Retake Photo</AppText>
+          <AppText style={StyleSheet.flatten([styles.buttonText, { color: colors.primary }])}>Retake Photo</AppText>
         </Button>
       </View>
     </View>

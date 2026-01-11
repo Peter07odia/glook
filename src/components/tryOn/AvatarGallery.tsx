@@ -104,7 +104,7 @@ export function AvatarGallery({
       if (!selectedAvatar) {
         if (defaultModelsData.length > 0) {
           // Try to find user's primary avatar first
-          const primaryAvatar = [...defaultModelsData, ...customAvatars].find(avatar => avatar.is_primary);
+          const primaryAvatar = [...defaultModelsData, ...userAvatars].find(avatar => avatar.is_primary);
           if (primaryAvatar) {
             setSelectedAvatar(primaryAvatar.id);
           } else {
@@ -112,8 +112,8 @@ export function AvatarGallery({
             const recommended = await defaultModelService.getRecommendedDefaultModel(userId);
             setSelectedAvatar(recommended?.id || defaultModelsData[1]?.id || defaultModelsData[0]?.id);
           }
-        } else if (customAvatars.length > 0) {
-          setSelectedAvatar(customAvatars[0].id);
+        } else if (userAvatars.length > 0) {
+          setSelectedAvatar(userAvatars[0].id);
         }
       }
     } catch (error) {
@@ -226,7 +226,7 @@ export function AvatarGallery({
     >
       {/* Avatar Image */}
       <View style={styles.avatarImageContainer}>
-        <Image source={{ uri: avatar.avatar_url }} style={styles.avatarImage} />
+        <Image source={{ uri: avatar.avatar_url }} style={styles.avatarImage as any} />
         
         {/* Selection Indicator */}
         {selectedAvatar === avatar.id && (
@@ -339,7 +339,7 @@ export function AvatarGallery({
               style={[styles.tab, activeTab === 'default' && styles.activeTab]}
               onPress={() => setActiveTab('default')}
             >
-              <AppText style={[styles.tabText, activeTab === 'default' && styles.activeTabText]}>
+              <AppText style={StyleSheet.flatten([styles.tabText, activeTab === 'default' && styles.activeTabText])}>
                 Default Models ({defaultModels.length})
               </AppText>
             </TouchableOpacity>
@@ -347,7 +347,7 @@ export function AvatarGallery({
               style={[styles.tab, activeTab === 'custom' && styles.activeTab]}
               onPress={() => setActiveTab('custom')}
             >
-              <AppText style={[styles.tabText, activeTab === 'custom' && styles.activeTabText]}>
+              <AppText style={StyleSheet.flatten([styles.tabText, activeTab === 'custom' && styles.activeTabText])}>
                 Your Avatars ({avatars.length})
               </AppText>
             </TouchableOpacity>
@@ -429,7 +429,7 @@ export function AvatarGallery({
                 onPress={() => setShowAvatarCreation(true)}
               >
                 <Plus size={20} color={colors.primary} />
-                <AppText style={[styles.buttonText, { color: colors.primary }]}>
+                <AppText style={StyleSheet.flatten([styles.buttonText, { color: colors.primary }])}>
                   Create New Avatar
                 </AppText>
               </Button>
@@ -443,7 +443,7 @@ export function AvatarGallery({
                 style={[styles.actionButton, styles.secondaryButton]}
                 onPress={onClose}
               >
-                <AppText style={[styles.buttonText, { color: colors.primary }]}>
+                <AppText style={StyleSheet.flatten([styles.buttonText, { color: colors.primary }])}>
                   Cancel
                 </AppText>
               </Button>
@@ -523,7 +523,7 @@ const styles = StyleSheet.create({
   },
   tabContainer: {
     flexDirection: 'row',
-    backgroundColor: colors.background,
+    backgroundColor: colors.background.main,
     borderRadius: 12,
     padding: 4,
     marginBottom: 16,

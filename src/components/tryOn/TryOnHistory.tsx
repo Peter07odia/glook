@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { View, StyleSheet, FlatList, TouchableOpacity, Image, RefreshControl, Alert } from 'react-native';
+import { View, StyleSheet, FlatList, TouchableOpacity, Image, RefreshControl, Alert, TextInput } from 'react-native';
 import { BlurView } from 'expo-blur';
 import {
   Clock,
@@ -284,10 +284,10 @@ export function TryOnHistory({ onClose, onSelectResult }: TryOnHistoryProps) {
           onPress={() => setSelectedFilter(filter)}
         >
           <AppText
-            style={[
+            style={StyleSheet.flatten([
               styles.filterChipText,
               selectedFilter === filter && styles.filterChipTextActive,
-            ]}
+            ])}
           >
             {filter.charAt(0).toUpperCase() + filter.slice(1)}
           </AppText>
@@ -323,9 +323,10 @@ export function TryOnHistory({ onClose, onSelectResult }: TryOnHistoryProps) {
           <View style={styles.searchContainer}>
             <View style={styles.searchInput}>
               <Search size={16} color={colors.textSecondary} />
-              <AppText
+              <TextInput
                 style={styles.searchText}
                 placeholder="Search try-ons..."
+                placeholderTextColor={colors.textSecondary}
                 value={searchQuery}
                 onChangeText={setSearchQuery}
               />

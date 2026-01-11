@@ -149,10 +149,10 @@ export default function TryOnCanvas({
                 }}
               >
                 <AppText
-                  style={[
+                  style={StyleSheet.flatten([
                     styles.menuItemText,
                     currentPose === pose && styles.menuItemTextActive
-                  ]}
+                  ])}
                 >
                   {pose}
                 </AppText>
@@ -186,10 +186,10 @@ export default function TryOnCanvas({
                 }}
               >
                 <AppText
-                  style={[
+                  style={StyleSheet.flatten([
                     styles.menuItemText,
                     currentScene === scene && styles.menuItemTextActive
-                  ]}
+                  ])}
                 >
                   {scene}
                 </AppText>
@@ -249,7 +249,7 @@ const styles = StyleSheet.create({
     height: Math.min(screenHeight * 0.7, 600),
     backgroundColor: colors.background.off,
     borderWidth: 1,
-    borderColor: colors.background.border,
+    borderColor: colors.border.light,
     borderRadius: 12,
     justifyContent: 'center',
     alignItems: 'center',

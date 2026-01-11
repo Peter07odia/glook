@@ -535,8 +535,8 @@ export default function ProfileScreen() {
 
       for (const item of itemsToFix) {
         try {
-          const { error } = await supabase
-            .from('virtual_tryon_results')
+          const { error } = await (supabase
+            .from('virtual_tryon_results') as any)
             .update({
               processing_status: 'completed',
               updated_at: new Date().toISOString()
@@ -1398,7 +1398,10 @@ export default function ProfileScreen() {
 
     // Navigate to the Search tab with try-on context
     // The AIChatStylistScreen will receive this via route params
-    navigation.navigate('Search', { tryOnContext: result });
+    navigation.navigate('Main', { 
+      screen: 'Search', 
+      params: { tryOnContext: result } 
+    });
 
     console.log('✅ Navigation triggered with try-on context');
   }, [navigation]);

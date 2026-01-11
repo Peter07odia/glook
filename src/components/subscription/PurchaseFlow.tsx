@@ -4,7 +4,7 @@ import { View, Text, Alert, StyleSheet } from 'react-native';
 import { useAuth } from '@/contexts/AuthContext';
 import { useStripePaymentSheet } from '@/hooks/useStripePaymentSheet';
 import { SUBSCRIPTION_TIERS } from '@/constants/subscriptions';
-import type { SubscriptionTierKey } from '@/constants/stripeProducts';
+import type { SubscriptionTierKey } from '@/constants/subscriptions';
 import { useUserStore } from '@/lib/store/userStore';
 import { Button } from '../ui/Button';
 

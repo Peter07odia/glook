@@ -1,6 +1,6 @@
 import React, { useState, useRef, useCallback, useEffect } from 'react';
 import { View, StyleSheet, Image, TouchableOpacity, Alert, ActivityIndicator, Animated } from 'react-native';
-import { Video } from 'expo-av';
+import { Video, ResizeMode } from 'expo-av';
 import { BlurView } from 'expo-blur';
 import {
   Play,
@@ -250,10 +250,10 @@ export function VirtualTryOnEngine({
                   onPress={() => setQualityLevel(level)}
                 >
                   <AppText
-                    style={[
+                    style={StyleSheet.flatten([
                       styles.settingOptionText,
                       qualityLevel === level && styles.settingOptionTextActive,
-                    ]}
+                    ])}
                   >
                     {level.charAt(0).toUpperCase() + level.slice(1)}
                   </AppText>
@@ -275,10 +275,10 @@ export function VirtualTryOnEngine({
                   onPress={() => setOutputFormat(format)}
                 >
                   <AppText
-                    style={[
+                    style={StyleSheet.flatten([
                       styles.settingOptionText,
                       outputFormat === format && styles.settingOptionTextActive,
-                    ]}
+                    ])}
                   >
                     {format.charAt(0).toUpperCase() + format.slice(1)}
                   </AppText>
@@ -355,7 +355,7 @@ export function VirtualTryOnEngine({
               style={styles.resultVideo}
               shouldPlay={false}
               isLooping
-              resizeMode="contain"
+              resizeMode={ResizeMode.CONTAIN}
               onPlaybackStatusUpdate={(status) => {
                 if ('isPlaying' in status) {
                   setIsVideoPlaying(status.isPlaying || false);
@@ -448,7 +448,7 @@ export function VirtualTryOnEngine({
           style={[styles.actionButton, styles.secondaryButton]}
           onPress={onCancel}
         >
-          <AppText style={[styles.buttonText, { color: colors.primary }]}>Cancel</AppText>
+          <AppText style={StyleSheet.flatten([styles.buttonText, { color: colors.primary }])}>Cancel</AppText>
         </Button>
       </View>
     </View>

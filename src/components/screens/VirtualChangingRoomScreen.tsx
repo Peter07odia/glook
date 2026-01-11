@@ -1712,28 +1712,23 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
         { colorName: colorInfo?.name }
       );
 
-      if (result.success && result.variationImageUrl) {
-        if (result.baseVariation) {
-          appendVariation(result.baseVariation, { setAsActive: false });
-        }
-        if (result.variation) {
-          appendVariation(result.variation, { setAsActive: true });
-        } else {
-          appendVariation({
-            id: `color-${Date.now()}`,
-            tryon_result_id: canvasTryOnResult.id,
-            user_id: canvasTryOnResult.user_id,
-            variation_type: 'color',
-            variation_value: newColor,
-            image_url: result.variationImageUrl,
-            metadata: { colorHex: newColor, colorName: colorInfo?.name ?? undefined },
-            created_at: new Date().toISOString(),
-          }, { setAsActive: true });
-        }
+      if (result && result.result_image_url) {
+        // Create a variation record for the new color
+        appendVariation({
+          id: `color-${Date.now()}`,
+          tryon_result_id: canvasTryOnResult.id,
+          user_id: canvasTryOnResult.user_id,
+          variation_type: 'color',
+          variation_value: newColor,
+          image_url: result.result_image_url,
+          metadata: { colorHex: newColor, colorName: colorInfo?.name ?? undefined },
+          created_at: new Date().toISOString(),
+        }, { setAsActive: true });
+        
         setCurrentColor(newColor);
         console.log('✅ Color variation applied successfully');
       } else {
-        throw new Error(result.error || 'Failed to generate color variation');
+        throw new Error('Failed to generate color variation');
       }
     } catch (error) {
       console.error('❌ Color variation failed:', error);

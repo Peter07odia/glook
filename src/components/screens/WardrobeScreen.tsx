@@ -7,11 +7,13 @@ import {
   ScrollView,
   TouchableOpacity,
   Image,
+  ActivityIndicator,
   RefreshControl,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
 import { LinearGradient } from 'expo-linear-gradient';
+import { BlurView } from 'expo-blur';
 import {
   Heart,
 } from 'lucide-react-native';
@@ -188,7 +190,11 @@ export default function WardrobeScreen() {
       
       // Convert to format expected by the UI
       const formattedItems = items.map(item => {
+        const sourceType = (item as any).style_attributes?.source_type;
         const preferredImage = item.flat_lay_url || item.image_url;
+        const flatLayStatus = item.flat_lay_processing_status
+          || (sourceType === 'user_upload' && !item.flat_lay_url ? 'processing' : undefined);
+
         const formatted = {
           id: item.id,
           title: item.name,
@@ -196,7 +202,7 @@ export default function WardrobeScreen() {
           image: preferredImage,
           originalImage: item.image_url,
           flatLayImage: item.flat_lay_url,
-          flatLayStatus: item.flat_lay_processing_status,
+          flatLayStatus,
           price: item.price ? `$${item.price.toFixed(2)}` : 'Price N/A',
           brand: item.brand || 'Unknown Brand',
           category_type: item.category_type, // Include the actual category from database
@@ -602,13 +608,20 @@ export default function WardrobeScreen() {
                         <Text style={styles.itemBrand} numberOfLines={1}>
                           {getItemBrand(item)}
                         </Text>
-                        {item.flatLayStatus === 'processing' && (
-                          <Text style={styles.itemBrand} numberOfLines={1}>
-                            Flat lay processing...
-                          </Text>
-                        )}
                       </View>
                     </LinearGradient>
+
+                    {item.flatLayStatus === 'processing' && (
+                      <BlurView
+                        intensity={22}
+                        tint="light"
+                        style={styles.processingOverlay}
+                        pointerEvents="none"
+                      >
+                        <ActivityIndicator color={colors.primary} />
+                        <Text style={styles.processingText}>Creating flat lay...</Text>
+                      </BlurView>
+                    )}
                   </View>
                 </TouchableOpacity>
               );
@@ -789,6 +802,24 @@ const styles = StyleSheet.create({
     color: 'rgba(255, 255, 255, 0.8)',
     marginBottom: 4,
   },
+  processingOverlay: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    justifyContent: 'center',
+    alignItems: 'center',
+    zIndex: 2,
+    paddingHorizontal: 8,
+  },
+  processingText: {
+    marginTop: 6,
+    color: colors.text.primary,
+    fontSize: 12,
+    fontWeight: '600',
+    textAlign: 'center',
+  },
 
   // Loading and empty states
   loadingContainer: {
@@ -841,4 +872,4 @@ const styles = StyleSheet.create({
     marginBottom: 12,
     paddingHorizontal: 4,
   },
-}); 
+});

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   View,
   Text,
@@ -7,59 +7,13 @@ import {
   Dimensions,
   SafeAreaView,
   TextInput,
-  ActivityIndicator,
-  Image,
   ScrollView,
+  Animated,
+  Easing,
 } from 'react-native';
-import { Search, ChevronLeft, AlertCircle } from 'lucide-react-native';
-import { fetchBrands, Brand } from '../../lib/services/brandsService';
+import { Search, ChevronLeft } from 'lucide-react-native';
 
 const { width, height } = Dimensions.get('window');
-
-// 12 Featured brands - EXACT brands from mockup
-const FEATURED_BRANDS = [
-  'The North Face',
-  'Lululemon',
-  'Balmain',
-  'New Balance',
-  'Gucci',
-  'Aritzia',
-  'Stüssy',
-  'Nike',
-  'Diesel',
-  'Burberry',
-  'Tory Burch',
-  'Zara',
-];
-
-// Exact positions - Maximum right edge utilization
-const BRAND_POSITIONS: { [key: string]: { x: number; y: number; size: number } } = {
-  // Row 1 - Top (more space below search bar)
-  'The North Face': { x: 85, y: 65, size: 78 },
-  'Lululemon': { x: 188, y: 75, size: 85 },
-  'Balmain': { x: 328, y: 80, size: 95 },
-
-  // Row 2
-  'New Balance': { x: 78, y: 190, size: 72 },
-  'Gucci': { x: 188, y: 200, size: 125 },  // Large center piece
-  'Aritzia': { x: 333, y: 220, size: 68 },
-
-  // Row 3
-  'Stüssy': { x: 75, y: 355, size: 88 },
-  'Nike': { x: 188, y: 365, size: 72 },
-  'Diesel': { x: 331, y: 375, size: 75 },
-
-  // Row 4 - Bottom
-  'Burberry': { x: 80, y: 510, size: 72 },
-  'Tory Burch': { x: 188, y: 530, size: 82 },
-  'Zara': { x: 331, y: 545, size: 75 },
-};
-
-interface BrandWithPosition extends Brand {
-  size: number;
-  x: number;
-  y: number;
-}
 
 interface BrandSelectionProps {
   onBrandsSelect: (brands: string[]) => void;
@@ -67,81 +21,123 @@ interface BrandSelectionProps {
   onSkip?: () => void;
 }
 
-export default function BrandSelection({
-  onBrandsSelect,
-  onBack,
-  onSkip,
-}: BrandSelectionProps) {
+// Popular fashion brands with their positions for floating animation
+// Positions are calculated as percentages of screen width/height for responsiveness
+const popularBrands = [
+  { id: 'nike', name: 'Nike', category: 'Athletic', size: 60, x: 0.12, y: 0.1 },
+  { id: 'adidas', name: 'Adidas', category: 'Athletic', size: 65, x: 0.5, y: 0.18 },
+  { id: 'zara', name: 'Zara', category: 'Fashion', size: 55, x: 0.8, y: 0.12 },
+  { id: 'hm', name: 'H&M', category: 'Fast Fashion', size: 50, x: 0.2, y: 0.28 },
+  { id: 'uniqlo', name: 'Uniqlo', category: 'Basics', size: 58, x: 0.7, y: 0.32 },
+  { id: 'gucci', name: 'Gucci', category: 'Luxury', size: 70, x: 0.38, y: 0.42 },
+  { id: 'prada', name: 'Prada', category: 'Luxury', size: 62, x: 0.1, y: 0.48 },
+  { id: 'louis-vuitton', name: 'LV', category: 'Luxury', size: 68, x: 0.63, y: 0.52 },
+  { id: 'chanel', name: 'Chanel', category: 'Luxury', size: 64, x: 0.8, y: 0.42 },
+  { id: 'versace', name: 'Versace', category: 'Luxury', size: 56, x: 0.25, y: 0.58 },
+  { id: 'balenciaga', name: 'Balenciaga', category: 'Designer', size: 60, x: 0.75, y: 0.62 },
+  { id: 'off-white', name: 'Off-White', category: 'Streetwear', size: 54, x: 0.45, y: 0.65 },
+  { id: 'supreme', name: 'Supreme', category: 'Streetwear', size: 52, x: 0.15, y: 0.68 },
+  { id: 'stone-island', name: 'Stone Island', category: 'Streetwear', size: 58, x: 0.65, y: 0.72 },
+  { id: 'ralph-lauren', name: 'Ralph Lauren', category: 'Classic', size: 62, x: 0.35, y: 0.75 },
+  { id: 'tommy-hilfiger', name: 'Tommy', category: 'Classic', size: 56, x: 0.8, y: 0.78 },
+  { id: 'calvin-klein', name: 'CK', category: 'Modern', size: 54, x: 0.2, y: 0.82 },
+  { id: 'levi', name: "Levi's", category: 'Denim', size: 58, x: 0.55, y: 0.85 },
+];
+
+export default function BrandSelection({ onBrandsSelect, onBack, onSkip }: BrandSelectionProps) {
   const [selectedBrands, setSelectedBrands] = useState<string[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
-  const [allBrands, setAllBrands] = useState<BrandWithPosition[]>([]);
-  const [displayBrands, setDisplayBrands] = useState<BrandWithPosition[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [failedImageUrls, setFailedImageUrls] = useState<Set<string>>(new Set());
-  const [pressedBrandId, setPressedBrandId] = useState<string | null>(null);
+  const [filteredBrands, setFilteredBrands] = useState(popularBrands);
 
+  // Animation refs for each brand bubble
+  const floatingAnimations = useRef(
+    popularBrands.map(() => new Animated.Value(0))
+  ).current;
+
+  const burstAnimations = useRef(
+    popularBrands.map(() => ({
+      scale: new Animated.Value(1),
+      opacity: new Animated.Value(0.8),
+    }))
+  ).current;
+
+  // Start floating animations
   useEffect(() => {
-    loadBrands();
-  }, []);
-
-  const loadBrands = async () => {
-    try {
-      setLoading(true);
-      setError(null);
-
-      const fetchedBrands = await fetchBrands();
-
-      if (fetchedBrands.length === 0) {
-        setError('No brands available');
-        setLoading(false);
-        return;
-      }
-
-      // Add positions to brands
-      const positionedBrands = fetchedBrands.map(brand => {
-        const brandName = brand['Brand Name'] ?? '';
-        const pos = BRAND_POSITIONS[brandName] || { x: 0.5, y: 0.5, size: 65 };
-        return { ...brand, ...pos };
-      });
-
-      setAllBrands(positionedBrands);
-
-      // Initially show only featured brands
-      const featured = positionedBrands.filter(b =>
-        FEATURED_BRANDS.includes(b['Brand Name'] ?? '')
+    const animations = floatingAnimations.map((anim, index) => {
+      return Animated.loop(
+        Animated.sequence([
+          Animated.timing(anim, {
+            toValue: 1,
+            duration: 3000 + (index * 200), // Stagger the animations
+            easing: Easing.inOut(Easing.sin),
+            useNativeDriver: true,
+          }),
+          Animated.timing(anim, {
+            toValue: 0,
+            duration: 3000 + (index * 200),
+            easing: Easing.inOut(Easing.sin),
+            useNativeDriver: true,
+          }),
+        ])
       );
-      setDisplayBrands(featured);
-      setLoading(false);
-    } catch (err: any) {
-      console.error('Error loading brands:', err);
-      setError(err.message || 'Failed to load brands');
-      setLoading(false);
-    }
-  };
+    });
+
+    animations.forEach(animation => animation.start());
+
+    return () => {
+      animations.forEach(animation => animation.stop());
+    };
+  }, [floatingAnimations]);
 
   useEffect(() => {
+    let filtered = popularBrands;
+
+    // Filter by search query
     if (searchQuery.trim()) {
-      const searchLower = searchQuery.toLowerCase();
-      const matched = allBrands.filter(brand =>
-        (brand['Brand Name']?.toLowerCase() ?? '').includes(searchLower) ||
-        brand.category?.toLowerCase().includes(searchLower)
+      filtered = filtered.filter(brand =>
+        brand.name.toLowerCase().includes(searchQuery.toLowerCase())
       );
-      setDisplayBrands(matched);
-    } else {
-      const featured = allBrands.filter(b =>
-        FEATURED_BRANDS.includes(b['Brand Name'] ?? '')
-      );
-      setDisplayBrands(featured);
     }
-  }, [searchQuery, allBrands]);
 
-  const handleBrandPress = (brandName: string) => {
+    setFilteredBrands(filtered);
+  }, [searchQuery]);
+
+  const handleBrandToggle = (brandId: string, index: number) => {
+    // Burst animation on tap
+    const burst = burstAnimations[index];
+
+    Animated.parallel([
+      Animated.sequence([
+        Animated.timing(burst.scale, {
+          toValue: 1.3,
+          duration: 150,
+          useNativeDriver: true,
+        }),
+        Animated.timing(burst.scale, {
+          toValue: 1,
+          duration: 150,
+          useNativeDriver: true,
+        }),
+      ]),
+      Animated.sequence([
+        Animated.timing(burst.opacity, {
+          toValue: 1,
+          duration: 150,
+          useNativeDriver: true,
+        }),
+        Animated.timing(burst.opacity, {
+          toValue: 0.8,
+          duration: 150,
+          useNativeDriver: true,
+        }),
+      ]),
+    ]).start();
+
     setSelectedBrands(prev => {
-      if (prev.includes(brandName)) {
-        return prev.filter(name => name !== brandName);
+      if (prev.includes(brandId)) {
+        return prev.filter(id => id !== brandId);
       } else {
-        return [...prev, brandName];
+        return [...prev, brandId];
       }
     });
   };
@@ -150,165 +146,146 @@ export default function BrandSelection({
     onBrandsSelect(selectedBrands);
   };
 
-  const renderBrand = (brand: BrandWithPosition, index: number) => {
-    const brandName = brand['Brand Name'] ?? 'Brand';
-    const isSelected = selectedBrands.includes(brandName);
+  const renderFloatingBubble = (brand: typeof popularBrands[0], index: number) => {
+    const isSelected = selectedBrands.includes(brand.id);
+    const isVisible = filteredBrands.includes(brand);
 
-    // Center searched brands vertically and make them larger
-    const isSearching = searchQuery.trim() !== '';
-    let posX = brand.x;
-    let posY = brand.y;
-    let bubbleSize = brand.size;
+    if (!isVisible) return null;
 
-    if (isSearching) {
-      // Center horizontally and stack vertically for search results
-      posX = 188; // Center of screen
-      posY = 100 + (index * 130); // Stack vertically with 130px spacing
-      bubbleSize = 95; // Larger fixed size for search results (better visibility)
-    }
+    const floatingY = floatingAnimations[index].interpolate({
+      inputRange: [0, 1],
+      outputRange: [0, -15], // Float up and down 15 points
+    });
+
+    const rotateZ = floatingAnimations[index].interpolate({
+      inputRange: [0, 1],
+      outputRange: ['0deg', '5deg'], // Slight rotation
+    });
 
     return (
-      <View
-        key={brandName}
+      <Animated.View
+        key={brand.id}
         style={[
-          styles.bubbleContainer,
+          styles.floatingBubble,
           {
-            left: posX - (bubbleSize / 2),
-            top: posY - (bubbleSize / 2),
-            width: bubbleSize,
-            height: bubbleSize,
+            left: (width - 40) * brand.x, // Account for padding
+            top: height * 0.8 * brand.y, // Use available height
+            width: brand.size,
+            height: brand.size,
+            transform: [
+              { translateY: floatingY },
+              { rotate: rotateZ },
+              { scale: burstAnimations[index].scale },
+            ],
+            opacity: burstAnimations[index].opacity,
           },
         ]}
       >
         <TouchableOpacity
           style={[
             styles.bubble,
-            isSelected && styles.bubbleSelected,
-            { width: bubbleSize, height: bubbleSize, borderRadius: bubbleSize / 2 },
+            isSelected && styles.selectedBubble,
+            { width: brand.size, height: brand.size, borderRadius: brand.size / 2 },
           ]}
-          onPress={() => handleBrandPress(brandName)}
-          onPressIn={() => setPressedBrandId(brandName)}
-          onPressOut={() => setPressedBrandId(null)}
+          onPress={() => handleBrandToggle(brand.id, index)}
           activeOpacity={0.8}
         >
-          {/* Logo or initial */}
-          {brand['Public URL'] && !failedImageUrls.has(brand['Public URL']) ? (
-            <Image
-              source={{ uri: brand['Public URL'] }}
-              style={{
-                width: bubbleSize * 0.7,
-                height: bubbleSize * 0.7,
-                borderRadius: bubbleSize * 0.35,
-              }}
-              resizeMode="contain"
-              onError={() => {
-                setFailedImageUrls(prev => new Set([...prev, brand['Public URL']!]));
-              }}
-            />
-          ) : (
-            <Text
-              style={[
-                styles.brandInitial,
-                isSelected && styles.brandInitialSelected,
-                { fontSize: Math.max(bubbleSize * 0.35, 18) },
-              ]}
-            >
-              {(brandName ?? 'B').charAt(0)}
-            </Text>
+          {/* Brand initial/logo */}
+          <Text style={[
+            styles.bubbleText,
+            isSelected && styles.selectedBubbleText,
+            { fontSize: Math.max(brand.size * 0.3, 14) },
+          ]}>
+            {brand.name.charAt(0)}
+          </Text>
+
+          {/* Selection indicator */}
+          {isSelected && (
+            <View style={styles.bubbleSelection}>
+              <Text style={styles.selectionCheck}>✓</Text>
+            </View>
           )}
 
-          {/* Checkmark when selected */}
+          {/* Ripple effect on selection */}
           {isSelected && (
-            <View style={styles.checkmark}>
-              <Text style={styles.checkmarkText}>✓</Text>
-            </View>
+            <View style={[
+              styles.rippleEffect,
+              { width: brand.size + 20, height: brand.size + 20, borderRadius: (brand.size + 20) / 2 },
+            ]} />
           )}
         </TouchableOpacity>
 
-        {/* Tooltip on press */}
-        {pressedBrandId === brandName && (
-          <View style={styles.tooltip}>
-            <Text style={styles.tooltipText}>
-              {brandName}
-            </Text>
-          </View>
-        )}
-      </View>
+        {/* Brand name label */}
+        <View style={styles.brandLabel}>
+          <Text style={styles.brandLabelText} numberOfLines={1}>
+            {brand.name}
+          </Text>
+        </View>
+      </Animated.View>
     );
   };
 
   return (
     <SafeAreaView style={styles.container}>
-      {/* Header */}
-      <View style={styles.header}>
-        <TouchableOpacity style={styles.backBtn} onPress={onBack}>
+      {/* Fixed Header */}
+      <View style={styles.fixedHeader}>
+        <TouchableOpacity style={styles.backButton} onPress={onBack}>
           <ChevronLeft size={24} color="#6B7280" />
         </TouchableOpacity>
+
         <Text style={styles.headerTitle}>Choose Your Brands</Text>
       </View>
 
       {/* Search Bar */}
       <View style={styles.searchContainer}>
-        <Search size={20} color="#6B7280" style={styles.searchIcon} />
-        <TextInput
-          style={styles.searchInput}
-          placeholder="Search brands..."
-          placeholderTextColor="#9CA3AF"
-          value={searchQuery}
-          onChangeText={setSearchQuery}
-        />
+        <View style={styles.searchInputContainer}>
+          <Search size={20} color="#6B7280" style={styles.searchIcon} />
+          <TextInput
+            style={styles.searchInput}
+            placeholder="Search brands..."
+            placeholderTextColor="#9CA3AF"
+            value={searchQuery}
+            onChangeText={setSearchQuery}
+          />
+        </View>
       </View>
 
-      {/* Loading State */}
-      {loading && (
-        <View style={styles.centerContainer}>
-          <ActivityIndicator size="large" color="#7928CA" />
-          <Text style={styles.loadingText}>Loading brands...</Text>
+      {/* Floating Bubbles Container */}
+      <ScrollView
+        style={styles.bubblesScrollContainer}
+        contentContainerStyle={styles.bubblesContainer}
+        showsVerticalScrollIndicator={false}
+      >
+        <View style={styles.bubblesPlayground}>
+          {popularBrands.map((brand, index) => renderFloatingBubble(brand, index))}
         </View>
-      )}
+      </ScrollView>
 
-      {/* Error State */}
-      {error && !loading && (
-        <View style={styles.centerContainer}>
-          <AlertCircle size={48} color="#EF4444" />
-          <Text style={styles.errorText}>{error}</Text>
-          <TouchableOpacity style={styles.retryBtn} onPress={loadBrands}>
-            <Text style={styles.retryText}>Retry</Text>
-          </TouchableOpacity>
-        </View>
-      )}
-
-      {/* Brands Container */}
-      {!loading && !error && (
-        <ScrollView style={styles.brandsScrollContainer} scrollEnabled={true}>
-          <View style={styles.brandsContainer}>
-            {displayBrands.map((brand, index) => renderBrand(brand, index))}
-          </View>
-        </ScrollView>
-      )}
-
-      {/* Bottom Section */}
+      {/* Fixed Bottom Section */}
       <View style={styles.bottomSection}>
+        {/* Selection Count */}
         {selectedBrands.length > 0 && (
-          <Text style={styles.selectionCount}>
-            {selectedBrands.length} brand{selectedBrands.length !== 1 ? 's' : ''} selected
-          </Text>
+          <View style={styles.selectionCounter}>
+            <Text style={styles.counterText}>
+              {selectedBrands.length} brand{selectedBrands.length !== 1 ? 's' : ''} selected
+            </Text>
+          </View>
         )}
+
+        {/* Continue Button */}
         <TouchableOpacity
           style={[
-            styles.continueBtn,
-            selectedBrands.length === 0 && styles.continueBtnDisabled,
+            styles.continueButton,
+            selectedBrands.length === 0 && styles.disabledButton,
           ]}
           onPress={handleContinue}
           disabled={selectedBrands.length === 0}
         >
-          <Text
-            style={[
-              styles.continueBtnText,
-              selectedBrands.length === 0 && styles.continueBtnTextDisabled,
-            ]}
-          >
-            {selectedBrands.length > 0 ? 'Continue' : 'Select brands to continue'}
+          <Text style={[
+            styles.continueButtonText,
+            selectedBrands.length === 0 && styles.disabledButtonText,
+          ]}>
+            {selectedBrands.length > 0 ? 'Continue' : 'Tap brands to select'}
           </Text>
         </TouchableOpacity>
       </View>
@@ -319,192 +296,179 @@ export default function BrandSelection({
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#FAFAFA',
+    backgroundColor: '#FFFFFF',
   },
-  header: {
+  // Fixed Header
+  fixedHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    backgroundColor: '#FAFAFA',
+    paddingHorizontal: 20,
+    paddingVertical: 16,
+    backgroundColor: '#FFFFFF',
     borderBottomWidth: 1,
     borderBottomColor: '#F3F4F6',
+    zIndex: 10,
   },
-  backBtn: {
+  backButton: {
     padding: 8,
     marginRight: 12,
   },
   headerTitle: {
-    fontSize: 22,
-    fontWeight: '600',
+    fontSize: 24,
+    fontWeight: 'bold',
     color: '#1C1C1E',
     flex: 1,
   },
+  // Search
   searchContainer: {
+    paddingHorizontal: 20,
+    paddingVertical: 16,
+    backgroundColor: '#FFFFFF',
+    borderBottomWidth: 1,
+    borderBottomColor: '#F3F4F6',
+  },
+  searchInputContainer: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginHorizontal: 16,
-    marginVertical: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#F9FAFB',
     borderRadius: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
     borderWidth: 1,
     borderColor: '#E5E7EB',
   },
   searchIcon: {
-    marginRight: 8,
+    marginRight: 12,
   },
   searchInput: {
     flex: 1,
-    fontSize: 14,
+    fontSize: 16,
     color: '#1F2937',
   },
-  brandsScrollContainer: {
+  // Floating Bubbles
+  bubblesScrollContainer: {
     flex: 1,
-    backgroundColor: '#FAFAFA',
   },
-  brandsContainer: {
+  bubblesContainer: {
+    flexGrow: 1,
+  },
+  bubblesPlayground: {
     position: 'relative',
-    width: '100%',
-    minHeight: 650,
-    marginHorizontal: 0,
-    marginVertical: 8,
-    paddingHorizontal: 8,
+    minHeight: height * 0.8, // Ensure enough space for bubbles
+    paddingHorizontal: 20,
+    paddingVertical: 40,
   },
-  bubbleContainer: {
+  floatingBubble: {
     position: 'absolute',
-    justifyContent: 'center',
     alignItems: 'center',
   },
   bubble: {
     backgroundColor: '#FFFFFF',
-    borderWidth: 2,
-    borderColor: '#D1D5DB',
+    borderWidth: 3,
+    borderColor: '#E5E7EB',
     justifyContent: 'center',
     alignItems: 'center',
     shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.08,
-    shadowRadius: 6,
-    elevation: 4,
-  },
-  bubbleSelected: {
-    backgroundColor: '#F0F0F0',
-    borderColor: '#7928CA',
-    borderWidth: 3,
-    shadowOpacity: 0.15,
-    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.1,
+    shadowRadius: 8,
     elevation: 8,
   },
-  brandInitial: {
-    fontWeight: '700',
-    color: '#374151',
+  selectedBubble: {
+    backgroundColor: '#7928CA',
+    borderColor: '#5E17EB',
+    shadowColor: '#7928CA',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.3,
+    shadowRadius: 12,
+    elevation: 12,
+  },
+  bubbleText: {
+    fontWeight: 'bold',
+    color: '#6B7280',
     textAlign: 'center',
   },
-  brandInitialSelected: {
-    color: '#7928CA',
+  selectedBubbleText: {
+    color: '#FFFFFF',
   },
-  checkmark: {
+  bubbleSelection: {
     position: 'absolute',
-    top: -6,
-    right: -6,
-    width: 26,
-    height: 26,
-    borderRadius: 13,
-    backgroundColor: '#7928CA',
+    top: -8,
+    right: -8,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: '#FFFFFF',
     justifyContent: 'center',
     alignItems: 'center',
     borderWidth: 2,
-    borderColor: '#FFFFFF',
+    borderColor: '#7928CA',
   },
-  checkmarkText: {
-    color: '#FFFFFF',
-    fontSize: 14,
+  selectionCheck: {
+    color: '#7928CA',
+    fontSize: 12,
     fontWeight: 'bold',
   },
-  tooltip: {
+  rippleEffect: {
     position: 'absolute',
-    top: -35,
-    paddingHorizontal: 4,
+    backgroundColor: 'rgba(121, 40, 202, 0.2)',
+    borderRadius: 50,
+    zIndex: -1,
+  },
+  brandLabel: {
+    marginTop: 8,
+    paddingHorizontal: 8,
     paddingVertical: 4,
-    zIndex: 100,
-    alignItems: 'center',
-  },
-  tooltipText: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: '#1C1C1E',
-    textAlign: 'center',
-    backgroundColor: 'transparent',
-  },
-  centerContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    paddingHorizontal: 32,
-  },
-  loadingText: {
-    marginTop: 12,
-    fontSize: 14,
-    color: '#6B7280',
-    fontWeight: '500',
-  },
-  errorText: {
-    marginTop: 12,
-    fontSize: 14,
-    color: '#6B7280',
-    textAlign: 'center',
-    lineHeight: 20,
-  },
-  retryBtn: {
-    marginTop: 20,
-    backgroundColor: '#7928CA',
-    paddingHorizontal: 20,
-    paddingVertical: 10,
+    backgroundColor: 'rgba(255, 255, 255, 0.9)',
     borderRadius: 8,
+    minWidth: 60,
+    alignItems: 'center',
   },
-  retryText: {
-    color: '#FFFFFF',
-    fontSize: 14,
+  brandLabelText: {
+    fontSize: 12,
     fontWeight: '600',
+    color: '#1F2937',
+    textAlign: 'center',
   },
+  // Bottom Section
   bottomSection: {
-    backgroundColor: '#FAFAFA',
-    paddingHorizontal: 16,
-    paddingTop: 12,
-    paddingBottom: 32,
+    backgroundColor: '#FFFFFF',
+    paddingHorizontal: 20,
+    paddingTop: 20,
+    paddingBottom: 34, // Extra space for safe area
     borderTopWidth: 1,
     borderTopColor: '#F3F4F6',
   },
-  selectionCount: {
-    fontSize: 14,
+  selectionCounter: {
+    alignItems: 'center',
+    marginBottom: 16,
+  },
+  counterText: {
+    fontSize: 16,
     fontWeight: '600',
     color: '#7928CA',
-    textAlign: 'center',
-    marginBottom: 12,
   },
-  continueBtn: {
+  continueButton: {
     backgroundColor: '#7928CA',
-    paddingVertical: 14,
-    borderRadius: 10,
+    paddingVertical: 16,
+    borderRadius: 12,
     alignItems: 'center',
     shadowColor: '#7928CA',
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.3,
     shadowRadius: 8,
-    elevation: 6,
+    elevation: 8,
   },
-  continueBtnDisabled: {
+  disabledButton: {
     backgroundColor: '#E5E7EB',
-    shadowOpacity: 0,
+    shadowColor: 'transparent',
   },
-  continueBtnText: {
+  continueButtonText: {
     color: '#FFFFFF',
     fontSize: 16,
     fontWeight: '600',
   },
-  continueBtnTextDisabled: {
+  disabledButtonText: {
     color: '#9CA3AF',
   },
 });

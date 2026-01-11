@@ -17,7 +17,6 @@ import { AuthProvider } from './src/contexts/AuthContext';
 import ProtectedRoute from './src/components/auth/ProtectedRoute';
 import ErrorBoundary from './src/components/shared/ErrorBoundary';
 import { initializeEnvironmentValidation } from './src/lib/validateEnvironment';
-import { AppStripeProvider } from './src/providers/AppStripeProvider';
 
 const enableVerboseLogs = process.env.EXPO_PUBLIC_ENABLE_VERBOSE_LOGS === 'true';
 const enablePipelineLogs = process.env.EXPO_PUBLIC_ENABLE_PIPELINE_LOGS === 'true';
@@ -176,20 +175,18 @@ export default function App() {
   };
 
   return (
-    <AppStripeProvider>
-      <SafeAreaProvider>
-        <ErrorBoundary
-          onError={(error, errorInfo) => {
-            console.error('🚨 Global Error Boundary caught error:', error, errorInfo);
-          }}
-          onRetry={() => {
-            // Reset to splash to restart app flow
-            setAppState('splash');
-          }}
-        >
-          {renderAppContent()}
-        </ErrorBoundary>
-      </SafeAreaProvider>
-    </AppStripeProvider>
+    <SafeAreaProvider>
+      <ErrorBoundary
+        onError={(error, errorInfo) => {
+          console.error('🚨 Global Error Boundary caught error:', error, errorInfo);
+        }}
+        onRetry={() => {
+          // Reset to splash to restart app flow
+          setAppState('splash');
+        }}
+      >
+        {renderAppContent()}
+      </ErrorBoundary>
+    </SafeAreaProvider>
   );
 }

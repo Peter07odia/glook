@@ -1,0 +1,470 @@
+// Vision Analysis Service - Google Gemini Vision Integration
+// Analyzes fashion items from images using Google's Gemini multimodal AI
+
+import { GoogleGenerativeAI } from '@google/generative-ai';
+import { logger } from '../lib/logger';
+import {
+  VisionAnalysisResult,
+  VisionAnalysisRequest,
+  VisionAnalysisResponse,
+  VisionAnalysisError,
+  OutfitAnalysis,
+  ComplementarySuggestion,
+  BatchVisionAnalysisRequest,
+  BatchVisionAnalysisResponse,
+  FashionCategory,
+  FashionStyle,
+} from '../types/vision';
+
+/**
+ * Vision Analysis Service Configuration
+ */
+const VISION_CONFIG = {
+  API_KEY: process.env.EXPO_PUBLIC_GOOGLE_GEMINI_API_KEY || '',
+  MODEL: 'gemini-2.0-flash-exp', // Gemini 2.0 Flash with vision capabilities
+  TEMPERATURE: 0.7,
+  MAX_RETRIES: 2,
+  TIMEOUT_MS: 30000,
+};
+
+/**
+ * Fashion analysis prompt templates
+ */
+const PROMPTS = {
+  FASHION_ITEM: `Analyze this fashion item in detail. Provide a comprehensive JSON response with the following structure:
+{
+  "category": "tops|bottoms|shoes|accessories|outerwear|dress|activewear|swimwear|loungewear|undergarments|unknown",
+  "subCategory": "specific type (e.g., 'blouse', 'skinny jeans', 'sneakers')",
+
+CRITICAL CATEGORY RULES - READ CAREFULLY:
+- "shoes": ALL footwear including sneakers, boots, sandals, heels, slippers, loafers, flats, pumps, wedges, oxfords, mules, clogs, espadrilles
+- "accessories": ALL bags (handbags, purses, backpacks, clutches, totes, satchels, crossbody, shoulder bags, duffle bags, messenger bags), belts, scarves, hats, caps, jewelry, necklaces, bracelets, earrings, rings, watches, sunglasses, wallets, gloves
+- "tops": ONLY shirts, t-shirts, blouses, sweaters, hoodies, tank tops, crop tops (NOT bags, NOT shoes, NOT accessories)
+- "bottoms": ONLY pants, jeans, skirts, shorts, leggings, trousers (NOT bags, NOT shoes)
+- "outerwear": ONLY jackets, coats, blazers, cardigans, vests, parkas, windbreakers
+- "dress": ONLY dresses (one-piece garments)
+
+IF YOU SEE A BAG/PURSE/HANDBAG OF ANY KIND → MUST be "accessories"
+IF YOU SEE SHOES/BOOTS/FOOTWEAR OF ANY KIND → MUST be "shoes"
+IF YOU SEE JEWELRY/WATCHES/SUNGLASSES → MUST be "accessories"
+IF YOU SEE BELTS/SCARVES/HATS → MUST be "accessories"
+  "photoStyle": "flat_lay|on_model|mannequin|hanger|folded|detail_closeup|unknown",
+  "photoStyleConfidence": 0.0-1.0,
+  "dressType": "maxi|midi|mini|shirt-dress|wrap|bodycon|a-line|slip|tank-dress|sundress|formal|casual|not-applicable",
+  "colors": {
+    "primary": "main color name",
+    "secondary": "secondary color if present",
+    "accents": ["accent colors if any"],
+    "colorFamily": "warm|cool|neutral"
+  },
+  "styles": ["casual", "formal", "business", "streetwear", "bohemian", "minimalist", "vintage", "glamorous", "athletic", "preppy", "edgy", "romantic", "modern"],
+  "materials": ["fabric types like cotton, denim, leather, silk"],
+  "patterns": ["solid", "striped", "floral", "polka dot", "geometric", etc],
+  "occasions": ["casual", "work", "business", "evening", "formal", "party", "wedding", "date", "workout", "beach", "travel"],
+  "description": "detailed description of the item",
+  "confidence": 0.0-1.0,
+  "brandHints": ["visible brand names or logos"],
+  "fitType": "slim|regular|oversized|fitted",
+  "genderTarget": "male|female|unisex|unknown",
+  "seasons": ["spring", "summer", "fall", "winter"],
+  "layeringAttributes": {
+    "canLayerOver": true|false,
+    "canLayerUnder": true|false,
+    "layeringCategory": "base|mid|outer|standalone",
+    "layeringReasoning": "explanation of layering compatibility"
+  }
+}
+
+IMPORTANT LAYERING RULES:
+- If category is "dress":
+  * Shirt dress, denim dress, or t-shirt dress: Set canLayerOver=true (can wear with pants/jeans/leggings)
+  * Slip dress, tank dress, or cami dress: Set canLayerOver=true and canLayerUnder=true (can layer both ways)
+  * Formal dress, gown, bodycon, or cocktail dress: Set canLayerOver=false (standalone only)
+  * Maxi or midi casual dress: Set canLayerOver=false, canLayerUnder=true (can add jackets/cardigans)
+- If category is "outerwear" (cardigan, kimono, duster, blazer): Set layeringCategory="outer"
+- If category is "tops" and item is fitted/base layer: Set layeringCategory="base"
+- Provide layeringReasoning explaining why this item can/cannot be layered
+
+PHOTO STYLE CLASSIFICATION RULES:
+- "flat_lay": Item is photographed laid flat on a surface with no model or mannequin present
+- "on_model": Item is worn by a person (full or partial body)
+- "mannequin": Item is on a mannequin or dress form
+- "hanger": Item is hanging on a hanger
+- "folded": Item is folded but not flat lay (e.g., stacked display)
+- "detail_closeup": Tight crop focusing on fabric details or small portion of the item
+- "unknown": Any other scenario or when you are uncertain
+- Make your best determination and set photoStyleConfidence accordingly
+
+Be specific and accurate about dress types and layering. If you're unsure about something, indicate lower confidence or omit the field.`,
+
+  OUTFIT_ANALYSIS: `Analyze this complete outfit. Identify all visible fashion items and evaluate the overall styling. Return JSON:
+{
+  "items": [array of individual item analyses using the fashion item format],
+  "styleCoherence": 0.0-1.0 (how well the items work together),
+  "colorHarmony": 0.0-1.0 (color coordination quality),
+  "overallDescription": "description of the complete look",
+  "improvements": ["suggestions for improvement"],
+  "missingPieces": [
+    {
+      "category": "what's missing",
+      "reasoning": "why it would enhance the outfit",
+      "recommendedColors": ["colors that would work"],
+      "stylingTips": ["how to style it"]
+    }
+  ]
+}`,
+
+  COMPLEMENTARY_SEARCH: `Based on this fashion item, suggest 3-5 complementary pieces that would create a complete, stylish outfit. Return JSON:
+[
+  {
+    "category": "fashion category",
+    "searchQuery": "optimized search query for finding this item",
+    "recommendedColors": ["specific color suggestions"],
+    "reasoning": "why this complements the original item",
+    "stylingTips": ["how to style together"],
+    "priority": 1-5 (importance),
+    "suggestedAttributes": {
+      "materials": ["fabric suggestions"],
+      "patterns": ["pattern suggestions"],
+      "styles": ["style suggestions"]
+    }
+  }
+]
+
+Consider color theory, style matching, and current fashion trends. Be specific with search queries.`,
+};
+
+class VisionAnalysisService {
+  private genAI: GoogleGenerativeAI | null = null;
+  private model: any = null;
+  private isInitialized = false;
+
+  /**
+   * Initialize the Gemini AI service
+   */
+  private initialize(): void {
+    if (this.isInitialized) return;
+
+    if (!VISION_CONFIG.API_KEY || VISION_CONFIG.API_KEY === 'your_gemini_api_key_here') {
+      logger.error('Google Gemini API key not configured', {}, 'vision');
+      throw new Error('Gemini API key not configured. Set EXPO_PUBLIC_GOOGLE_GEMINI_API_KEY in .env');
+    }
+
+    try {
+      this.genAI = new GoogleGenerativeAI(VISION_CONFIG.API_KEY);
+      this.model = this.genAI.getGenerativeModel({
+        model: VISION_CONFIG.MODEL,
+        generationConfig: {
+          temperature: VISION_CONFIG.TEMPERATURE,
+          topP: 0.95,
+          topK: 40,
+          maxOutputTokens: 2048,
+        },
+      });
+      this.isInitialized = true;
+      logger.info('Vision analysis service initialized', { model: VISION_CONFIG.MODEL }, 'vision');
+    } catch (error) {
+      logger.error('Failed to initialize vision service', error, 'vision');
+      throw error;
+    }
+  }
+
+  /**
+   * Convert image URI to base64 data for Gemini
+   * React Native compatible implementation
+   */
+  private async imageToBase64(imageUri: string): Promise<{ data: string; mimeType: string }> {
+    try {
+      // For React Native, we use FileReader approach
+      const response = await fetch(imageUri);
+      if (!response.ok) {
+        throw new Error(`Failed to fetch image: ${response.status}`);
+      }
+
+      // Get the blob
+      const blob = await response.blob();
+
+      // Convert blob to base64 using FileReader (React Native compatible)
+      const base64 = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onloadend = () => {
+          if (typeof reader.result === 'string') {
+            // Remove the data URL prefix (e.g., "data:image/jpeg;base64,")
+            const base64Data = reader.result.split(',')[1];
+            resolve(base64Data);
+          } else {
+            reject(new Error('Failed to convert image to base64'));
+          }
+        };
+        reader.onerror = reject;
+        reader.readAsDataURL(blob);
+      });
+
+      // Determine MIME type
+      const contentType = response.headers.get('content-type') || 'image/jpeg';
+
+      return {
+        data: base64,
+        mimeType: contentType,
+      };
+    } catch (error) {
+      logger.error('Error converting image to base64', error, 'vision');
+      throw error;
+    }
+  }
+
+  /**
+   * Parse AI response and validate structure
+   */
+  private parseAIResponse<T>(responseText: string, context: string): T {
+    try {
+      // Remove markdown code blocks if present
+      let cleanedText = responseText.trim();
+      if (cleanedText.startsWith('```json')) {
+        cleanedText = cleanedText.replace(/```json\n?/g, '').replace(/```\n?/g, '');
+      } else if (cleanedText.startsWith('```')) {
+        cleanedText = cleanedText.replace(/```\n?/g, '');
+      }
+
+      const parsed = JSON.parse(cleanedText);
+      logger.info(`Successfully parsed ${context} response`, { hasData: !!parsed }, 'vision');
+      return parsed as T;
+    } catch (error) {
+      logger.error(`Failed to parse ${context} response`, { error, responseText: responseText.substring(0, 500) }, 'vision');
+      throw new Error(`Invalid JSON response from Gemini for ${context}`);
+    }
+  }
+
+  /**
+   * Analyze a single fashion item from an image
+   */
+  async analyzeFashionItem(imageUri: string): Promise<VisionAnalysisResponse> {
+    const startTime = Date.now();
+
+    try {
+      this.initialize();
+
+      logger.info('Starting fashion item analysis', { imageUri: imageUri.substring(0, 100) }, 'vision');
+
+      // Convert image to base64
+      const { data: base64Data, mimeType } = await this.imageToBase64(imageUri);
+
+      // Prepare image data for Gemini
+      const imagePart = {
+        inlineData: {
+          data: base64Data,
+          mimeType,
+        },
+      };
+
+      // Generate content with vision analysis
+      const result = await this.model.generateContent([PROMPTS.FASHION_ITEM, imagePart]);
+      const response = await result.response;
+      const text = response.text();
+
+      logger.info('Received Gemini response', {
+        textLength: text.length,
+        preview: text.substring(0, 200)
+      }, 'vision');
+
+      // Parse and validate response
+      const analysisResult = this.parseAIResponse<VisionAnalysisResult>(text, 'fashion item');
+
+      // Validate required fields
+      if (!analysisResult.category || !analysisResult.description) {
+        throw new Error('Invalid analysis result: missing required fields');
+      }
+
+      const processingTime = Date.now() - startTime;
+      logger.info('Fashion item analysis complete', {
+        category: analysisResult.category,
+        confidence: analysisResult.confidence,
+        processingTime
+      }, 'vision');
+
+      return {
+        success: true,
+        result: analysisResult,
+        processingTime,
+      };
+
+    } catch (error: any) {
+      const processingTime = Date.now() - startTime;
+      logger.error('Fashion item analysis failed', error, 'vision');
+
+      return {
+        success: false,
+        error: {
+          type: this.categorizeError(error),
+          message: error.message || 'Failed to analyze fashion item',
+          details: error,
+        },
+        processingTime,
+      };
+    }
+  }
+
+  /**
+   * Analyze complete outfit from image
+   */
+  async analyzeOutfit(imageUri: string): Promise<{ success: boolean; result?: OutfitAnalysis; error?: any }> {
+    try {
+      this.initialize();
+
+      logger.info('Starting outfit analysis', { imageUri: imageUri.substring(0, 100) }, 'vision');
+
+      const { data: base64Data, mimeType } = await this.imageToBase64(imageUri);
+
+      const imagePart = {
+        inlineData: {
+          data: base64Data,
+          mimeType,
+        },
+      };
+
+      const result = await this.model.generateContent([PROMPTS.OUTFIT_ANALYSIS, imagePart]);
+      const response = await result.response;
+      const text = response.text();
+
+      const outfitAnalysis = this.parseAIResponse<OutfitAnalysis>(text, 'outfit');
+
+      logger.info('Outfit analysis complete', {
+        itemCount: outfitAnalysis.items?.length,
+        styleCoherence: outfitAnalysis.styleCoherence
+      }, 'vision');
+
+      return {
+        success: true,
+        result: outfitAnalysis,
+      };
+
+    } catch (error) {
+      logger.error('Outfit analysis failed', error, 'vision');
+      return {
+        success: false,
+        error: {
+          type: this.categorizeError(error),
+          message: error.message || 'Failed to analyze outfit',
+          details: error,
+        },
+      };
+    }
+  }
+
+  /**
+   * Generate complementary fashion suggestions
+   */
+  async getComplementarySuggestions(imageUri: string): Promise<ComplementarySuggestion[]> {
+    try {
+      this.initialize();
+
+      logger.info('Generating complementary suggestions', { imageUri: imageUri.substring(0, 100) }, 'vision');
+
+      const { data: base64Data, mimeType } = await this.imageToBase64(imageUri);
+
+      const imagePart = {
+        inlineData: {
+          data: base64Data,
+          mimeType,
+        },
+      };
+
+      const result = await this.model.generateContent([PROMPTS.COMPLEMENTARY_SEARCH, imagePart]);
+      const response = await result.response;
+      const text = response.text();
+
+      const suggestions = this.parseAIResponse<ComplementarySuggestion[]>(text, 'complementary suggestions');
+
+      logger.info('Complementary suggestions generated', { count: suggestions.length }, 'vision');
+
+      return suggestions;
+
+    } catch (error) {
+      logger.error('Failed to generate complementary suggestions', error, 'vision');
+      return [];
+    }
+  }
+
+  /**
+   * Batch analyze multiple images
+   */
+  async batchAnalyze(request: BatchVisionAnalysisRequest): Promise<BatchVisionAnalysisResponse> {
+    logger.info('Starting batch analysis', { itemCount: request.items.length }, 'vision');
+
+    const results = await Promise.all(
+      request.items.map(async (item) => {
+        try {
+          const response = await this.analyzeFashionItem(item.imageUri);
+          return {
+            id: item.id,
+            analysis: response.result,
+            error: response.error ? {
+              type: response.error.type,
+              message: response.error.message,
+            } : undefined,
+          };
+        } catch (error: any) {
+          return {
+            id: item.id,
+            error: {
+              type: 'unknown_error' as VisionAnalysisError,
+              message: error.message || 'Analysis failed',
+            },
+          };
+        }
+      })
+    );
+
+    const successCount = results.filter(r => r.analysis).length;
+    const failureCount = results.filter(r => r.error).length;
+
+    logger.info('Batch analysis complete', { successCount, failureCount }, 'vision');
+
+    return {
+      results,
+      successCount,
+      failureCount,
+    };
+  }
+
+  /**
+   * Categorize errors for better error handling
+   */
+  private categorizeError(error: any): VisionAnalysisError {
+    const message = error.message?.toLowerCase() || '';
+
+    if (message.includes('network') || message.includes('fetch')) {
+      return 'network_error';
+    }
+    if (message.includes('image') || message.includes('invalid')) {
+      return 'invalid_image';
+    }
+    if (message.includes('rate limit') || message.includes('quota')) {
+      return 'rate_limit';
+    }
+    if (message.includes('api') || message.includes('key')) {
+      return 'api_error';
+    }
+    if (message.includes('fashion') || message.includes('detect')) {
+      return 'no_fashion_detected';
+    }
+
+    return 'unknown_error';
+  }
+
+  /**
+   * Health check for vision service
+   */
+  async healthCheck(): Promise<boolean> {
+    try {
+      this.initialize();
+      return this.isInitialized && !!this.model;
+    } catch {
+      return false;
+    }
+  }
+}
+
+// Export singleton instance
+export const visionAnalysisService = new VisionAnalysisService();
+export default visionAnalysisService;

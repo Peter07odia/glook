@@ -40,7 +40,7 @@ const testCompleteFlow = async () => {
       if (errorText.includes('404 Not Found')) {
         console.log('\n🔧 SOLUTION: Activate your n8n workflow:');
         console.log('1. Go to http://localhost:5678');
-        console.log('2. Login with admin/password123');
+        console.log('2. Login with your n8n credentials (see .env)');
         console.log('3. Find "🎯 FINAL Avatar Creation - Production Ready"');
         console.log('4. Click the toggle switch to activate it');
         console.log('5. Run this test again');

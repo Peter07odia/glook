@@ -28,11 +28,11 @@ log_error() {
     echo -e "${RED}[ERROR]${NC} $1"
 }
 
-# Configuration
+# Configuration — set N8N_BASIC_AUTH_PASSWORD in your .env
 WORKFLOWS_DIR="./n8n-workflows"
-N8N_URL="http://localhost:5678"
-N8N_USER="admin"
-N8N_PASSWORD="password123"
+N8N_URL="${N8N_URL:-http://localhost:5678}"
+N8N_USER="${N8N_BASIC_AUTH_USER:-admin}"
+N8N_PASSWORD="${N8N_BASIC_AUTH_PASSWORD:?Error: Set N8N_BASIC_AUTH_PASSWORD in .env}"
 
 # Check if n8n is running
 check_n8n_status() {

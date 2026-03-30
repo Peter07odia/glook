@@ -1,12 +1,15 @@
 _format_version: "1.1"
 
+## IMPORTANT: Replace these keys with your own generated JWTs before use.
+## Generate at: https://supabase.com/docs/guides/self-hosting#api-keys
+## These placeholder values are publicly known and provide NO security.
 consumers:
   - username: anon
     keyauth_credentials:
-      - key: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZS1kZW1vIiwicm9sZSI6ImFub24iLCJleHAiOjE5ODM4MTI5OTZ9.CRXP1A7WOeoJeXxjNni43kdQwgnWNReilDMblYTn_I0
+      - key: REPLACE_WITH_YOUR_SUPABASE_ANON_KEY
   - username: service_role
     keyauth_credentials:
-      - key: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZS1kZW1vIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImV4cCI6MTk4MzgxMjk5Nn0.EGIM96RAZx35lJzdJsyH-qQwv8Hdp7fsn3W0YpN81IU
+      - key: REPLACE_WITH_YOUR_SUPABASE_SERVICE_ROLE_KEY
 
 acls:
   - consumer: anon

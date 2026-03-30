@@ -71,11 +71,20 @@ const simpleWorkflow = {
 
 async function importWorkflow() {
   try {
-    const response = await fetch('http://10.0.0.202:5678/api/v1/workflows', {
+    const n8nUrl = process.env.N8N_URL || 'http://localhost:5678';
+    const n8nUser = process.env.N8N_BASIC_AUTH_USER || 'admin';
+    const n8nPass = process.env.N8N_BASIC_AUTH_PASSWORD;
+    if (!n8nPass) {
+      console.error('❌ Set N8N_BASIC_AUTH_PASSWORD in .env');
+      return;
+    }
+    const authHeader = 'Basic ' + Buffer.from(`${n8nUser}:${n8nPass}`).toString('base64');
+
+    const response = await fetch(`${n8nUrl}/api/v1/workflows`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'Authorization': 'Basic ' + Buffer.from('admin:password123').toString('base64')
+        'Authorization': authHeader
       },
       body: JSON.stringify(simpleWorkflow)
     });
@@ -88,12 +97,12 @@ async function importWorkflow() {
 
     const result = await response.json();
     console.log('✅ Workflow imported successfully:', result.id);
-    
+
     // Activate the workflow
-    const activateResponse = await fetch(`http://10.0.0.202:5678/api/v1/workflows/${result.id}/activate`, {
+    const activateResponse = await fetch(`${n8nUrl}/api/v1/workflows/${result.id}/activate`, {
       method: 'POST',
       headers: {
-        'Authorization': 'Basic ' + Buffer.from('admin:password123').toString('base64')
+        'Authorization': authHeader
       }
     });
 

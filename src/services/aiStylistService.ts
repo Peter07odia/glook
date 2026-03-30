@@ -14,6 +14,7 @@ export interface ChatMessage {
   requestType?: 'general' | 'item_search' | 'complementary_suggestions';
   imageUrl?: string;
   contextSummary?: string;
+  userPreferences?: Record<string, any>;
   metadata?: {
     intentSnapshot?: any;
     outfitPlanSnapshot?: any;
@@ -71,7 +72,7 @@ export interface ProductRecommendation {
 }
 
 class AIStylistService {
-  private readonly webhookUrl = process.env.EXPO_PUBLIC_N8N_WEBHOOK_URL || process.env.N8N_WEBHOOK_URL || 'https://jabaranks7.app.n8n.cloud/webhook/personal-stylist';
+  private readonly webhookUrl = process.env.EXPO_PUBLIC_N8N_WEBHOOK_URL || process.env.N8N_WEBHOOK_URL || '';
   private readonly timeout = 30000; // 30 seconds timeout
   private readonly maxMessageLength = 1000; // Maximum message length
   private readonly forbiddenPatterns = [
@@ -159,6 +160,7 @@ class AIStylistService {
         conversationId: request.conversationId || this.generateConversationId(request.userId),
         includeSearchResults: true,
         contextSummary: request.contextSummary,
+        userPreferences: request.userPreferences,
         metadata: {
           timestamp: new Date().toISOString(),
           source: 'mobile_app',
@@ -254,6 +256,83 @@ class AIStylistService {
   }
 
   /**
+   * Send a streaming message to Emma — tokens flow in real-time
+   */
+  async sendStreamingMessage(
+    request: ChatMessage,
+    onChunk: (chunkText: string, accumulated: string) => void
+  ): Promise<ChatResponse> {
+    try {
+      const sanitizedMessage = this.validateAndSanitizeMessage(request.message);
+
+      let enhancedMessage = sanitizedMessage;
+      if (request.visionContext) {
+        const visionDescription = this.formatVisionContextForEmma(request.visionContext);
+        enhancedMessage = `${visionDescription}\n\nUser's message: ${sanitizedMessage}`;
+      }
+
+      const emmaRequest = {
+        userId: request.userId,
+        message: enhancedMessage,
+        conversationId: request.conversationId || this.generateConversationId(request.userId),
+        includeSearchResults: true,
+        contextSummary: request.contextSummary,
+        userPreferences: request.userPreferences,
+        metadata: {
+          timestamp: new Date().toISOString(),
+          source: 'mobile_app',
+          hasVisionContext: !!request.visionContext,
+          visionCategory: request.visionContext?.category,
+          requestType: request.requestType,
+          ...request.metadata
+        }
+      };
+
+      const result = await this.localEmmaService.handleStreamingConversation(
+        emmaRequest,
+        onChunk
+      );
+
+      if (!result.success) {
+        throw new Error(result.error || 'Streaming conversation failed');
+      }
+
+      // Generate fashion suggestions from completed response
+      let fashionSuggestions: FashionSuggestion[] = [];
+      try {
+        const suggestionsResponse = await fashionSuggestionsService.generateSuggestions(
+          sanitizedMessage,
+          result.response || '',
+          request.conversationId ? [request.conversationId] : []
+        );
+        fashionSuggestions = suggestionsResponse.suggestions;
+      } catch {
+        fashionSuggestions = [];
+      }
+
+      return {
+        message: result.response || '',
+        recommendations: [],
+        fashionSuggestions,
+        complementarySuggestions: [],
+        visionAnalysis: request.visionContext,
+        stylingTips: [],
+        confidence: 0.95,
+        success: true,
+        conversationId: result.conversationId,
+        metadata: {
+          searchTriggered: result.requiresSearch || false,
+          responseType: 'streaming',
+          hasFashionSuggestions: fashionSuggestions.length > 0
+        }
+      };
+    } catch (error) {
+      console.error('❌ Streaming message failed:', error);
+      return this.handleError(error);
+    }
+  }
+
+  /**
    * Send message using n8n webhook (legacy)
    */
   private async sendN8nMessage(sanitizedMessage: string, request: ChatMessage): Promise<ChatResponse> {
@@ -282,7 +361,10 @@ class AIStylistService {
         body: JSON.stringify({
           message: sanitizedMessage,
           userId: request.userId,
-          conversationId: request.conversationId || `chat-${Date.now()}`
+          conversationId: request.conversationId || `chat-${Date.now()}`,
+          contextSummary: request.contextSummary,
+          userPreferences: request.userPreferences,
+          metadata: request.metadata,
         }),
         signal: controller.signal
       });

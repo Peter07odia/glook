@@ -116,7 +116,7 @@ show_manual_import_instructions() {
     echo ""
     log_info "Manual Import Instructions:"
     echo "1. Open n8n in your browser: http://localhost:5678"
-    echo "2. Login with username: admin, password: password123"
+    echo "2. Login with your n8n credentials (see .env)"
     echo "3. Click the '+' button to create a new workflow"
     echo "4. Click the '...' menu in the top right"
     echo "5. Select 'Import from file'"

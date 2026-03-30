@@ -15,9 +15,13 @@ if (!SUPABASE_URL || !SUPABASE_ANON_KEY) {
   process.exit(1);
 }
 
-// Test user credentials (you should have a test user)
-const TEST_EMAIL = 'demo@colorsoflife.com';
-const TEST_PASSWORD = 'demo123456';
+// Test user credentials — set TEST_EMAIL and TEST_PASSWORD in .env
+const TEST_EMAIL = process.env.TEST_EMAIL;
+const TEST_PASSWORD = process.env.TEST_PASSWORD;
+if (!TEST_EMAIL || !TEST_PASSWORD) {
+  console.error('❌ Missing TEST_EMAIL or TEST_PASSWORD in .env');
+  process.exit(1);
+}
 
 // Test image URL (publicly accessible)
 const TEST_IMAGE_URL = 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=400&h=600&fit=crop&crop=face';

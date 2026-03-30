@@ -97,14 +97,15 @@ export const supabase = createClient<Database>(supabaseUrl, supabaseAnonKey, {
       // TEMPORARY FIX: For storage and database requests only, use native fetch to avoid header issues
       // Edge Functions MUST go through normal flow to preserve Authorization headers
       if (url.includes('/storage/v1/') || url.includes('/rest/v1/')) {
-        console.log('🚀 Using native fetch for storage/database to bypass header issues');
-        const headers = (options as any).headers || {};
-        console.log('🔍 [DEBUG] Native fetch headers:', {
-          hasAuth: !!headers['Authorization'],
-          hasApiKey: !!headers['apikey'],
-          authPreview: headers['Authorization'] ? headers['Authorization'].substring(0, 20) + '...' : 'MISSING',
-          requestType: url.includes('/storage/v1/') ? 'Storage' : 'Database'
-        });
+        if (__DEV__) {
+          console.log('🚀 Using native fetch for storage/database to bypass header issues');
+          const headers = (options as any).headers || {};
+          console.log('🔍 [DEBUG] Native fetch headers:', {
+            hasAuth: !!headers['Authorization'],
+            hasApiKey: !!headers['apikey'],
+            requestType: url.includes('/storage/v1/') ? 'Storage' : 'Database'
+          });
+        }
         return fetch(url, options);
       }
       // Enhanced network check for iOS simulator
@@ -131,8 +132,16 @@ export const supabase = createClient<Database>(supabaseUrl, supabaseAnonKey, {
         throw new Error('No network connection available');
       }
 
-      // iOS Simulator specific timeout (longer)
-      const timeoutDuration = isIOSSimulator ? 30000 : 15000;
+      const isEdgeFunctionRequest = url.includes('/functions/v1/');
+      const isTryOnEdgeFunctionRequest = url.includes('/functions/v1/gemini-virtual-tryon');
+      const isVeoEdgeFunctionRequest = url.includes('/functions/v1/veo-video-generation');
+
+      // Try-on & Veo start can legitimately take longer (image fetch + base64 encoding on server).
+      const timeoutDuration = (isTryOnEdgeFunctionRequest)
+        ? (isIOSSimulator ? 120000 : 90000)
+        : isVeoEdgeFunctionRequest
+          ? (isIOSSimulator ? 60000 : 45000)
+          : (isIOSSimulator ? 30000 : 15000);
       const controller = new AbortController();
       const timeoutId = setTimeout(() => {
         controller.abort();
@@ -141,9 +150,10 @@ export const supabase = createClient<Database>(supabaseUrl, supabaseAnonKey, {
         }
       }, timeoutDuration);
 
-      // Retry logic for iOS Simulator
+      // Retry logic for iOS Simulator.
+      // Never auto-retry try-on or Veo-start requests — they are long-running and not idempotent.
       let retryCount = 0;
-      const maxRetries = isIOSSimulator ? 3 : 1;
+      const maxRetries = (isTryOnEdgeFunctionRequest || isVeoEdgeFunctionRequest) ? 0 : (isIOSSimulator ? 3 : 1);
       
       while (retryCount <= maxRetries) {
         try {
@@ -154,8 +164,6 @@ export const supabase = createClient<Database>(supabaseUrl, supabaseAnonKey, {
           // Determine request type for proper header handling
           const isStorageRequest = url.includes('/storage/v1/');
           const isDatabaseRequest = url.includes('/rest/v1/');
-          const isEdgeFunctionRequest = url.includes('/functions/v1/');
-          
           // Build headers with proper precedence - CRITICAL FIX for storage/database operations
           const originalHeaders = headersToObject((options as any).headers);
 
@@ -192,10 +200,13 @@ export const supabase = createClient<Database>(supabaseUrl, supabaseAnonKey, {
           // Debug logging for development
           if (__DEV__) {
             const requestType = isStorageRequest ? 'STORAGE' : isDatabaseRequest ? 'DATABASE' : isEdgeFunctionRequest ? 'EDGE_FUNCTION' : 'OTHER';
+            const contentType = finalHeaders['Content-Type'] || finalHeaders['content-type'];
+            const authorization = finalHeaders['Authorization'] || finalHeaders['authorization'];
+            const apiKey = finalHeaders['apikey'] || finalHeaders['apiKey'] || finalHeaders['ApiKey'];
             console.log(`📋 Request headers for ${requestType}:`, {
-              'Content-Type': finalHeaders['Content-Type'],
-              'Authorization': finalHeaders['Authorization'] ? 'Bearer ***' : 'MISSING',
-              'apikey': finalHeaders['apikey'] ? '***' : 'MISSING',
+              'Content-Type': contentType,
+              'Authorization': authorization ? 'Bearer ***' : 'MISSING',
+              'apikey': apiKey ? '***' : 'MISSING',
               url: url.replace(supabaseAnonKey, '***')
             });
           }
@@ -210,7 +221,7 @@ export const supabase = createClient<Database>(supabaseUrl, supabaseAnonKey, {
           NetworkDebugger.logRequest(url, response.ok);
           
           if (__DEV__ && isIOSSimulator) {
-            console.log(`✅ Request successful: ${response.status} ${response.statusText}`);
+            console.log(`📥 Response received: ${response.status} ${response.statusText}`);
           }
           
           return response;

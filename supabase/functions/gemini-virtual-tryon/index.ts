@@ -1,0 +1,1199 @@
+/**
+ * Gemini Virtual Try-On Edge Function
+ *
+ * Handles:
+ * - Avatar/Model creation from user photos
+ * - Virtual try-on with clothing items
+ * - Dynamic variations (pose, scene, angle)
+ * - Color customization
+ *
+ * Powered by Google Gemini image generation models
+ */
+import { serve } from 'https://deno.land/std@0.177.0/http/server.ts';
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { consumeTryOnCredit, refundTryOnCredit } from '../_shared/subscription.ts';
+import {
+  buildTryOnPrompt,
+  extractFinalImageFromResponse,
+  planTryOnPasses,
+  sortGarmentsForLayering,
+  validateFrameLock,
+} from './tryon-helpers.ts';
+// =====================================
+// Helper Functions
+// =====================================
+/**
+ * Fetch image from URL and convert to base64
+ * FIXED: Process in chunks to avoid stack overflow for large images
+ */ async function urlToBase64(url) {
+  try {
+    const response = await fetch(url);
+    const arrayBuffer = await response.arrayBuffer();
+    const bytes = new Uint8Array(arrayBuffer);
+    // Process in chunks to avoid "Maximum call stack size exceeded" error
+    let binary = '';
+    const chunkSize = 0x8000; // 32KB chunks
+    for(let i = 0; i < bytes.length; i += chunkSize){
+      const chunk = bytes.subarray(i, Math.min(i + chunkSize, bytes.length));
+      binary += String.fromCharCode(...chunk);
+    }
+    const base64 = btoa(binary);
+    return base64;
+  } catch (error) {
+    console.error('URL to base64 conversion failed:', error);
+    throw new Error(`Failed to convert URL to base64: ${error.message}`);
+  }
+}
+/**
+ * Parse data URL to extract MIME type and base64 data
+ */ function parseDataUrl(dataUrl) {
+  const arr = dataUrl.split(',');
+  if (arr.length < 2) {
+    throw new Error("Invalid data URL");
+  }
+  const mimeMatch = arr[0].match(/:(.*?);/);
+  if (!mimeMatch || !mimeMatch[1]) {
+    throw new Error("Could not parse MIME type from data URL");
+  }
+  return {
+    mimeType: mimeMatch[1],
+    data: arr[1]
+  };
+}
+/**
+ * Create Gemini-compatible image part
+ */ function createImagePart(base64Data, mimeType = 'image/jpeg') {
+  if (base64Data.startsWith('data:')) {
+    const parsed = parseDataUrl(base64Data);
+    return {
+      inlineData: {
+        mimeType: parsed.mimeType,
+        data: parsed.data
+      }
+    };
+  }
+  return {
+    inlineData: {
+      mimeType,
+      data: base64Data
+    }
+  };
+}
+function base64ToBytes(base64Data) {
+  const binary = atob(base64Data);
+  const bytes = new Uint8Array(binary.length);
+  for(let i = 0; i < binary.length; i++){
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+function readUint16BE(bytes, offset) {
+  return bytes[offset] << 8 | bytes[offset + 1];
+}
+function readUint32BE(bytes, offset) {
+  return (bytes[offset] << 24 >>> 0) + (bytes[offset + 1] << 16) + (bytes[offset + 2] << 8) + bytes[offset + 3];
+}
+function parsePngDimensions(bytes) {
+  if (bytes.length < 24) return null;
+  const pngSignature = [
+    0x89,
+    0x50,
+    0x4E,
+    0x47,
+    0x0D,
+    0x0A,
+    0x1A,
+    0x0A
+  ];
+  for(let i = 0; i < pngSignature.length; i++){
+    if (bytes[i] !== pngSignature[i]) return null;
+  }
+  return {
+    width: readUint32BE(bytes, 16),
+    height: readUint32BE(bytes, 20)
+  };
+}
+function parseJpegDimensions(bytes) {
+  if (bytes.length < 4 || bytes[0] !== 0xFF || bytes[1] !== 0xD8) return null;
+  let offset = 2;
+  while(offset + 9 < bytes.length){
+    if (bytes[offset] !== 0xFF) {
+      offset++;
+      continue;
+    }
+    const marker = bytes[offset + 1];
+    offset += 2;
+    if (marker === 0xD9 || marker === 0xDA) break;
+    if (offset + 2 > bytes.length) break;
+    const segmentLength = readUint16BE(bytes, offset);
+    if (segmentLength < 2 || offset + segmentLength > bytes.length) break;
+    const isStartOfFrame = marker >= 0xC0 && marker <= 0xC3 || marker >= 0xC5 && marker <= 0xC7 || marker >= 0xC9 && marker <= 0xCB || marker >= 0xCD && marker <= 0xCF;
+    if (isStartOfFrame && offset + 7 < bytes.length) {
+      const height = readUint16BE(bytes, offset + 3);
+      const width = readUint16BE(bytes, offset + 5);
+      if (width > 0 && height > 0) {
+        return {
+          width,
+          height
+        };
+      }
+    }
+    offset += segmentLength;
+  }
+  return null;
+}
+function parseWebpDimensions(bytes) {
+  if (bytes.length < 30) return null;
+  const riff = String.fromCharCode(bytes[0], bytes[1], bytes[2], bytes[3]);
+  const webp = String.fromCharCode(bytes[8], bytes[9], bytes[10], bytes[11]);
+  if (riff !== 'RIFF' || webp !== 'WEBP') return null;
+  const chunkType = String.fromCharCode(bytes[12], bytes[13], bytes[14], bytes[15]);
+  if (chunkType === 'VP8X' && bytes.length >= 30) {
+    const width = 1 + (bytes[24] | bytes[25] << 8 | bytes[26] << 16);
+    const height = 1 + (bytes[27] | bytes[28] << 8 | bytes[29] << 16);
+    return {
+      width,
+      height
+    };
+  }
+  if (chunkType === 'VP8 ' && bytes.length >= 30) {
+    const width = (bytes[26] | bytes[27] << 8) & 0x3FFF;
+    const height = (bytes[28] | bytes[29] << 8) & 0x3FFF;
+    if (width > 0 && height > 0) {
+      return {
+        width,
+        height
+      };
+    }
+  }
+  if (chunkType === 'VP8L' && bytes.length >= 25) {
+    const width = 1 + ((bytes[22] & 0x3F) << 8 | bytes[21]);
+    const height = 1 + ((bytes[24] & 0x0F) << 10 | bytes[23] << 2 | (bytes[22] & 0xC0) >> 6);
+    if (width > 0 && height > 0) {
+      return {
+        width,
+        height
+      };
+    }
+  }
+  return null;
+}
+function getImageDimensionsFromBase64(base64OrDataUrl) {
+  try {
+    let base64Data = base64OrDataUrl;
+    if (base64OrDataUrl.startsWith('data:')) {
+      base64Data = parseDataUrl(base64OrDataUrl).data;
+    }
+    const bytes = base64ToBytes(base64Data);
+    return parsePngDimensions(bytes) || parseJpegDimensions(bytes) || parseWebpDimensions(bytes);
+  } catch (error) {
+    console.warn('⚠️ Failed to parse image dimensions:', error);
+    return null;
+  }
+}
+function toRatio(width, height) {
+  if (!width || !height) return null;
+  return Number((width / height).toFixed(4));
+}
+function mapAspectRatioForGemini(width, height) {
+  const ratio = toRatio(width, height);
+  if (!ratio) return null;
+  const supportedRatios = [
+    {
+      value: '1:1',
+      ratio: 1
+    },
+    {
+      value: '2:3',
+      ratio: 2 / 3
+    },
+    {
+      value: '3:2',
+      ratio: 3 / 2
+    },
+    {
+      value: '3:4',
+      ratio: 3 / 4
+    },
+    {
+      value: '4:3',
+      ratio: 4 / 3
+    },
+    {
+      value: '4:5',
+      ratio: 4 / 5
+    },
+    {
+      value: '5:4',
+      ratio: 5 / 4
+    },
+    {
+      value: '9:16',
+      ratio: 9 / 16
+    },
+    {
+      value: '16:9',
+      ratio: 16 / 9
+    },
+    {
+      value: '21:9',
+      ratio: 21 / 9
+    }
+  ];
+  let nearest = null;
+  let minDiff = Number.POSITIVE_INFINITY;
+  for (const candidate of supportedRatios){
+    const diff = Math.abs(candidate.ratio - ratio);
+    if (diff < minDiff) {
+      minDiff = diff;
+      nearest = candidate.value;
+    }
+  }
+  return minDiff <= 0.05 ? nearest : null;
+}
+/**
+ * Call Gemini API using REST endpoint (Deno-compatible)
+ */ async function callGeminiAPI(parts, apiKey, model, options: any = {}) {
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
+  const generationConfig: any = {
+    responseModalities: options.responseModalities || [
+      "IMAGE"
+    ],
+    candidateCount: options.candidateCount ?? 1,
+    temperature: options.temperature ?? 0.7
+  };
+  if (options.aspectRatio || options.imageSize) {
+    generationConfig.imageConfig = {};
+    if (options.aspectRatio) {
+      generationConfig.imageConfig.aspectRatio = options.aspectRatio;
+    }
+    if (options.imageSize) {
+      generationConfig.imageConfig.imageSize = options.imageSize;
+    }
+  }
+  if (options.thinkingConfig) {
+    generationConfig.thinkingConfig = options.thinkingConfig;
+  }
+  const payload = {
+    contents: [
+      {
+        role: "user",
+        parts: parts
+      }
+    ],
+    generationConfig
+  };
+  console.log(`🔄 Calling Gemini API with model: ${model}`);
+  const response = await fetch(url, {
+    method: "POST",
+    headers: {
+      "x-goog-api-key": apiKey,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify(payload)
+  });
+  const json = await response.json();
+  if (!response.ok) {
+    console.error('❌ Gemini API error:', json);
+    throw new Error(json.error?.message || `Gemini API error: ${response.status}`);
+  }
+  return json;
+}
+
+function extractFirstTextResponse(response) {
+  if (response.promptFeedback?.blockReason) {
+    const { blockReason, blockReasonMessage } = response.promptFeedback;
+    throw new Error(`Request blocked: ${blockReason}. ${blockReasonMessage || ''}`);
+  }
+  const candidate = response.candidates?.[0];
+  if (!candidate) {
+    throw new Error('No candidates returned by AI model');
+  }
+  const textPart = candidate.content?.parts?.find((part)=>typeof part.text === 'string' && part.text.trim().length > 0);
+  if (textPart?.text) {
+    return textPart.text.trim();
+  }
+  throw new Error('No text returned in first candidate');
+}
+
+function parseJsonFromGeminiText(text) {
+  try {
+    return JSON.parse(text);
+  } catch (_) {}
+  const fencedMatch = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  if (fencedMatch?.[1]) {
+    try {
+      return JSON.parse(fencedMatch[1].trim());
+    } catch (_) {}
+  }
+  const objectMatch = text.match(/\{[\s\S]*\}/);
+  if (objectMatch?.[0]) {
+    try {
+      return JSON.parse(objectMatch[0]);
+    } catch (_) {}
+  }
+  throw new Error('Unable to parse JSON from Gemini text response');
+}
+/**
+ * Build gender-specific avatar prompt with strict framing requirements
+ */ function buildAvatarPrompt(gender, override) {
+  const normalizedGender = gender === 'male' ? 'male' : 'female';
+  const clothingInstruction = normalizedGender === 'male' ? 'Replace the clothing with a plain fitted t-shirt and gym shorts. Keep the shirt untucked. Use neutral, unbranded colors that work well for digital outfit overlays.' : 'Replace the clothing with a fitted slim top paired with a short skirt. Use neutral, unbranded colors that work well for digital outfit overlays.';
+  const dimensionGuidelines = `**CRITICAL OUTPUT DIMENSIONS (HIGHEST PRIORITY):**
+- Aspect Ratio:** The final image MUST have a 2:3 portrait aspect ratio. This is the most important rule`;
+  const requirements = `MANDATORY REQUIREMENTS:
+1. FULL BODY - The output image must show the complete full body from head to feet with a little space above the head and below the feet, fitting perfectly within the 2:3 aspect ratio.
+2. BACKGROUND - Use a clean, neutral studio backdrop (light gray, #f0f0f0) with even lighting.
+3. OUTFIT - ${clothingInstruction}
+4. IDENTITY - Preserve the person's exact face, hair, body shape, and skin tone.
+5. POSE - Maintain a standard relaxed standing pose with natural arms positioning and straight posture.
+6. QUALITY - Produce photorealistic, professional e-commerce quality imagery.
+7. HANDLE CROPPED IMAGES - If the input image is cropped (e.g., only shows the upper body), you MUST realistically generate the missing parts of the body (legs, feet, etc.) to create a complete full-body image.
+8. OUTPUT - Return only the final image with no text or extra elements.`;
+  if (override && override.trim().length > 0) {
+    return `${override.trim()}
+
+${dimensionGuidelines}
+
+${requirements}`;
+  }
+  return `You are an expert fashion photographer AI. Transform the person in this image into a full-body fashion model photo suitable for an e-commerce website.
+
+${dimensionGuidelines}
+
+${requirements}`;
+}
+
+async function performIdentityValidation({
+  apiKey,
+  validatorModel,
+  baseAvatarBase64,
+  generatedImageDataUrl,
+  threshold
+}) {
+  const validatorPrompt = `Compare PERSON A (reference avatar) and PERSON B (generated try-on output).
+Determine whether they are the same person.
+
+Return ONLY strict JSON with this exact schema:
+{"same_person": boolean, "confidence": number, "reason": string}
+
+Rules:
+- Confidence must be between 0 and 1.
+- Use facial structure, skin tone, hairline/hair texture, and identity cues.
+- Ignore clothing differences.
+- If uncertain, set same_person to false.`;
+  const validatorResponse = await callGeminiAPI([
+    createImagePart(baseAvatarBase64),
+    createImagePart(generatedImageDataUrl),
+    {
+      text: validatorPrompt
+    }
+  ], apiKey, validatorModel, {
+    responseModalities: [
+      'TEXT'
+    ],
+    candidateCount: 1,
+    temperature: 0.1
+  });
+  const validatorText = extractFirstTextResponse(validatorResponse);
+  const parsed = parseJsonFromGeminiText(validatorText);
+  const confidenceRaw = Number(parsed?.confidence);
+  const confidence = Number.isFinite(confidenceRaw) ? Math.max(0, Math.min(1, confidenceRaw)) : 0;
+  const samePerson = parsed?.same_person === true;
+  const reason = typeof parsed?.reason === 'string' && parsed.reason.trim().length > 0 ? parsed.reason.trim() : 'No reason provided';
+  const validated = samePerson && confidence >= threshold;
+  return {
+    validated,
+    samePerson,
+    confidence,
+    reason,
+    raw: parsed
+  };
+}
+
+function createTryOnError(message, code, status, details = null) {
+  const error: any = new Error(message);
+  error.code = code;
+  error.status = status;
+  error.details = details;
+  return error;
+}
+
+function buildTryOnErrorResponse(error) {
+  return new Response(JSON.stringify({
+    success: false,
+    error: error.message,
+    code: error.code,
+    status: error.status,
+    details: error.details ?? null
+  }), {
+    status: error.status || 500,
+    headers: {
+      'Content-Type': 'application/json',
+      'Access-Control-Allow-Origin': '*'
+    }
+  });
+}
+
+async function executeTryOnPass({
+  apiKey,
+  model,
+  validatorModel,
+  baseImageData,
+  baseFrame,
+  targetAspectRatio,
+  identityReferenceBase64,
+  identityLockEnabled,
+  identityLockStrict,
+  identityLockThreshold,
+  garments,
+  passIndex,
+  passCount,
+  baseImageRole
+}) {
+  const preparedGarments = await Promise.all(garments.map(async (garment, index)=>{
+    let base64Data;
+    if (garment.imageBase64) {
+      base64Data = garment.imageBase64;
+    } else if (garment.imageUrl) {
+      base64Data = await urlToBase64(garment.imageUrl);
+    } else {
+      throw new Error('Garment must have either imageBase64 or imageUrl');
+    }
+    const parsedDimensions = getImageDimensionsFromBase64(base64Data);
+    const providedDimensions = garment.inputDimensions && typeof garment.inputDimensions === 'object' ? garment.inputDimensions : null;
+    const garmentFrame = {
+      width: providedDimensions?.width ?? parsedDimensions?.width ?? null,
+      height: providedDimensions?.height ?? parsedDimensions?.height ?? null,
+      ratio: providedDimensions?.ratio ?? (parsedDimensions?.width && parsedDimensions?.height ? toRatio(parsedDimensions.width, parsedDimensions.height) : null)
+    };
+    const normalizedInputSource = garment.inputSource === 'flat_lay' ? 'flat_lay' : 'original';
+    return {
+      part: createImagePart(base64Data),
+      input: {
+        index: index + 1,
+        name: garment.name || `Garment ${index + 1}`,
+        category: garment.category,
+        source: normalizedInputSource,
+        width: garmentFrame.width,
+        height: garmentFrame.height,
+        ratio: garmentFrame.ratio,
+        imageUrl: garment.imageUrl || null
+      }
+    };
+  }));
+
+  const garmentParts = preparedGarments.map((garment)=>garment.part);
+  const garmentInputs = preparedGarments.map((garment)=>garment.input);
+  const prompt = buildTryOnPrompt({
+    garments: garmentInputs,
+    baseFrame,
+    passIndex,
+    passCount,
+    baseImageRole
+  });
+
+  console.log(`🪄 Executing try-on pass ${passIndex}/${passCount}`, {
+    baseImageRole,
+    garmentCategories: garmentInputs.map((item)=>item.category),
+    garmentNames: garmentInputs.map((item)=>item.name)
+  });
+
+  const geminiResp = await callGeminiAPI([
+    createImagePart(baseImageData),
+    ...garmentParts,
+    {
+      text: prompt
+    }
+  ], apiKey, model, {
+    aspectRatio: targetAspectRatio || undefined,
+    responseModalities: [
+      'IMAGE'
+    ],
+    candidateCount: 1,
+    temperature: 0.1,
+    thinkingConfig: {
+      includeThoughts: false
+    }
+  });
+
+  const tryonImageData = extractFinalImageFromResponse(geminiResp);
+  const outputFrame = getImageDimensionsFromBase64(tryonImageData);
+  if (!outputFrame?.width || !outputFrame?.height) {
+    throw new Error('Unable to determine generated output dimensions for frame lock validation');
+  }
+
+  const frameLockValidation = validateFrameLock({
+    source: baseFrame,
+    output: outputFrame,
+    requestedAspectRatio: targetAspectRatio
+  });
+
+  if (!frameLockValidation.valid) {
+    throw createTryOnError('Generated image does not match required frame lock', 'FRAME_LOCK_MISMATCH', 422, {
+      passIndex,
+      frameLockValidation
+    });
+  }
+
+  let identityLockMetadata = {
+    enabled: identityLockEnabled,
+    strict: identityLockStrict,
+    threshold: identityLockThreshold,
+    same_person: null,
+    confidence: null,
+    reason: null,
+    validator_model: validatorModel,
+    validated: false
+  };
+
+  if (identityLockEnabled) {
+    const identityVerdict = await performIdentityValidation({
+      apiKey,
+      validatorModel,
+      baseAvatarBase64: identityReferenceBase64,
+      generatedImageDataUrl: tryonImageData,
+      threshold: identityLockThreshold
+    });
+    identityLockMetadata = {
+      enabled: identityLockEnabled,
+      strict: identityLockStrict,
+      threshold: identityLockThreshold,
+      same_person: identityVerdict.samePerson,
+      confidence: identityVerdict.confidence,
+      reason: identityVerdict.reason,
+      validator_model: validatorModel,
+      validated: identityVerdict.validated
+    };
+    if (identityLockStrict && !identityVerdict.validated) {
+      throw createTryOnError('Generated image does not preserve selected avatar identity', 'IDENTITY_LOCK_MISMATCH', 422, {
+        passIndex,
+        threshold: identityLockThreshold,
+        same_person: identityVerdict.samePerson,
+        confidence: identityVerdict.confidence,
+        reason: identityVerdict.reason
+      });
+    }
+  }
+
+  return {
+    imageData: tryonImageData,
+    garmentInputs,
+    outputFrame,
+    identityLockMetadata,
+    passSummary: {
+      passIndex,
+      baseImageRole,
+      garmentCategories: garmentInputs.map((item)=>item.category),
+      garmentNames: garmentInputs.map((item)=>item.name),
+      frameLock: frameLockValidation,
+      outputFrame: {
+        width: outputFrame.width,
+        height: outputFrame.height,
+        ratio: toRatio(outputFrame.width, outputFrame.height)
+      },
+      identityLock: identityLockMetadata
+    }
+  };
+}
+// =====================================
+// Main Handler
+// =====================================
+serve(async (req)=>{
+  // 🧪 Test-mode override: set ALLOW_UNLIMITED_TRYONS=true in secrets to bypass credit limits
+  const allowUnlimitedTryOns = (Deno.env.get('ALLOW_UNLIMITED_TRYONS') || '').toLowerCase() === 'true';
+  const DEFAULT_IMAGE_MODEL = (Deno.env.get('GEMINI_IMAGE_MODEL') || 'gemini-3.1-flash-image-preview').trim();
+  const DEFAULT_TRYON_MODEL = (Deno.env.get('GEMINI_TRYON_MODEL') || DEFAULT_IMAGE_MODEL).trim();
+  const DEFAULT_AVATAR_MODEL = (Deno.env.get('GEMINI_AVATAR_MODEL') || DEFAULT_IMAGE_MODEL).trim();
+  const DEFAULT_VARIATION_MODEL = (Deno.env.get('GEMINI_VARIATION_MODEL') || DEFAULT_IMAGE_MODEL).trim();
+  // CORS headers
+  if (req.method === 'OPTIONS') {
+    return new Response(null, {
+      status: 200,
+      headers: {
+        'Access-Control-Allow-Origin': '*',
+        'Access-Control-Allow-Methods': 'POST, OPTIONS',
+        'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type'
+      }
+    });
+  }
+  let creditReservation = null;
+  let supabase = null;
+  try {
+    // --- Authentication: verify the caller's JWT ---
+    const authHeader = req.headers.get('Authorization');
+    if (!authHeader || authHeader === 'Bearer null' || authHeader === 'Bearer undefined') {
+      return new Response(
+        JSON.stringify({ success: false, error: 'Authentication required' }),
+        { status: 401, headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' } }
+      );
+    }
+
+    const supabaseUrl = Deno.env.get('SUPABASE_URL');
+    const supabaseAnonKey = Deno.env.get('SUPABASE_ANON_KEY');
+    const supabaseServiceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+
+    const authClient = createClient(supabaseUrl, supabaseAnonKey, {
+      global: { headers: { Authorization: authHeader } },
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+
+    const { data: { user }, error: userError } = await authClient.auth.getUser();
+    if (userError || !user) {
+      return new Response(
+        JSON.stringify({ success: false, error: 'Authentication invalid or expired' }),
+        { status: 401, headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' } }
+      );
+    }
+
+    // Use the authenticated user's ID — never trust client-supplied userId
+    const userId = user.id;
+
+    // Initialize Supabase client with service role for database operations
+    supabase = createClient(supabaseUrl, supabaseServiceKey);
+    // Initialize Gemini AI
+    const geminiApiKey = Deno.env.get('GEMINI_API_KEY') || Deno.env.get('EXPO_PUBLIC_GOOGLE_GEMINI_API_KEY');
+    if (!geminiApiKey) {
+      throw new Error('GEMINI_API_KEY not configured');
+    }
+    // Parse request body
+    const body = await req.json();
+    const { operation } = body;
+    console.log(`🚀 Processing ${operation} for user ${userId}`);
+    // =====================================
+    // Operation: Create Avatar
+    // =====================================
+    if (operation === 'create_avatar') {
+      const { userPhotoBase64, userPhotoUrl } = body;
+      if (!userPhotoBase64 && !userPhotoUrl) {
+        throw new Error('Either userPhotoBase64 or userPhotoUrl is required for create_avatar operation');
+      }
+      console.log('🎨 Creating avatar from user photo');
+      // Handle both URL and base64 input (like virtual_tryon does)
+      let photoBase64;
+      if (userPhotoUrl) {
+        console.log('📥 Fetching photo from URL:', userPhotoUrl.substring(0, 60) + '...');
+        photoBase64 = await urlToBase64(userPhotoUrl);
+      } else {
+        photoBase64 = userPhotoBase64;
+      }
+      const userImagePart = createImagePart(photoBase64);
+      const gender = body.gender === 'male' ? 'male' : 'female';
+      console.log('🚻 Avatar gender requested:', gender);
+      if (body.modelPrompt) {
+        console.log('📝 Custom model prompt provided, merging with gender-specific requirements');
+      }
+      const prompt = buildAvatarPrompt(gender, body.modelPrompt);
+      console.log('🧾 Final avatar prompt preview:', prompt.substring(0, 120) + '...');
+      const geminiResp = await callGeminiAPI([
+        userImagePart,
+        {
+          text: prompt
+        }
+      ], geminiApiKey, DEFAULT_AVATAR_MODEL, {
+        responseModalities: [
+          'IMAGE'
+        ],
+        candidateCount: 1,
+        temperature: 0.1,
+        thinkingConfig: {
+          includeThoughts: false
+        }
+      });
+      const avatarImageData = extractFinalImageFromResponse(geminiResp);
+      // Upload avatar to Supabase Storage
+      const timestamp = Date.now();
+      const filename = `${userId}/avatar_${timestamp}.png`;
+      // Convert data URL to blob
+      const base64Data = avatarImageData.split(',')[1];
+      const binaryData = Uint8Array.from(atob(base64Data), (c)=>c.charCodeAt(0));
+      const { data: uploadData, error: uploadError } = await supabase.storage.from('avatars').upload(filename, binaryData, {
+        contentType: 'image/png',
+        upsert: false
+      });
+      if (uploadError) {
+        throw new Error(`Failed to upload avatar: ${uploadError.message}`);
+      }
+      // Get public URL
+      const { data: { publicUrl } } = supabase.storage.from('avatars').getPublicUrl(filename);
+      // Save avatar to database
+      const { data: avatarData, error: dbError } = await supabase.from('user_avatars').insert({
+        user_id: userId,
+        avatar_url: publicUrl,
+        avatar_type: 'ai_generated',
+        is_primary: false,
+        processing_status: 'completed',
+        gemini_model_used: DEFAULT_AVATAR_MODEL
+      }).select().single();
+      let finalAvatarId;
+      if (dbError) {
+        console.error('⚠️ Failed to save avatar to database:', dbError);
+        // Use filename as fallback ID if database insert fails
+        finalAvatarId = `temp_${filename}`;
+        console.log('⚠️ Using temporary avatar ID:', finalAvatarId);
+      } else {
+        finalAvatarId = avatarData.id;
+        console.log('✅ Avatar created successfully and saved to database');
+      }
+      return new Response(JSON.stringify({
+        success: true,
+        message: 'Avatar created successfully',
+        data: {
+          avatarId: finalAvatarId,
+          avatarUrl: publicUrl
+        }
+      }), {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/json',
+          'Access-Control-Allow-Origin': '*'
+        }
+      });
+    } else if (operation === 'virtual_tryon') {
+      const { avatarId, avatarUrl, clothingItems, workflowMode, identityLock } = body;
+      if (!avatarId || !clothingItems || clothingItems.length === 0) {
+        throw new Error('avatarId and clothingItems are required for virtual_tryon operation');
+      }
+      const resolvedWorkflowMode = workflowMode === 'one_shot_outfit' ? 'one_shot_outfit' : 'legacy';
+      const identityLockEnabled = identityLock?.enabled !== false;
+      const identityLockStrict = identityLock?.strict !== false;
+      const identityLockThresholdRaw = Number(identityLock?.minConfidence);
+      const identityLockThreshold = Number.isFinite(identityLockThresholdRaw) ? Math.max(0, Math.min(1, identityLockThresholdRaw)) : 0.85;
+      const identityValidatorModel = (Deno.env.get('GEMINI_IDENTITY_VALIDATOR_MODEL') || '').trim() || 'gemini-2.5-flash';
+      console.log(`🎯 Performing virtual try-on with ${clothingItems.length} items using ${DEFAULT_TRYON_MODEL}`);
+      // ✅ Consume try-on credit (unless test-mode override is enabled)
+      if (allowUnlimitedTryOns) {
+        console.log('🧪 ALLOW_UNLIMITED_TRYONS enabled — skipping credit reservation');
+      } else {
+        try {
+          creditReservation = await consumeTryOnCredit(supabase, userId);
+          console.log('✅ Reserved try-on credit for user:', userId, 'remaining credits:', creditReservation.remainingCredits);
+        } catch (creditError) {
+          const errorMessage = creditError instanceof Error ? creditError.message : 'TRYON_CREDIT_ERROR';
+          console.warn('⚠️ Failed to reserve try-on credit:', errorMessage);
+          let status = 500;
+          let userFacingMessage = 'Unable to reserve try-on credit. Please try again later.';
+          if (errorMessage === 'TRYON_LIMIT_EXCEEDED') {
+            status = 402;
+            userFacingMessage = 'You have reached your monthly try-on limit. Upgrade to unlock more credits.';
+          } else if (errorMessage === 'TRYON_HOURLY_RATE_LIMIT') {
+            status = 429;
+            userFacingMessage = 'You are moving too fast. Please wait a bit before starting another try-on.';
+          } else if (errorMessage === 'TRYON_DAILY_RATE_LIMIT') {
+            status = 429;
+            userFacingMessage = 'You have reached today\'s try-on limit. Come back tomorrow or upgrade your plan.';
+          }
+          return new Response(JSON.stringify({
+            success: false,
+            error: userFacingMessage,
+            code: errorMessage
+          }), {
+            status,
+            headers: {
+              'Content-Type': 'application/json',
+              'Access-Control-Allow-Origin': '*'
+            }
+          });
+        }
+      }
+
+      console.log('🔍 Fetching avatar from database for try-on identity reference');
+      const { data: avatarData, error: avatarError } = await supabase.from('user_avatars').select('avatar_url').eq('id', avatarId).single();
+      if (avatarError || !avatarData?.avatar_url) {
+        throw new Error('Avatar not found');
+      }
+
+      const identityReferenceUrl = avatarData.avatar_url;
+      const workingBaseImageUrl = avatarUrl || identityReferenceUrl;
+      if (avatarUrl) {
+        console.log('🎨 Using custom avatar URL for composite try-on canvas base');
+      }
+
+      const identityReferenceBase64 = await urlToBase64(identityReferenceUrl);
+      const workingBaseImageBase64 = workingBaseImageUrl === identityReferenceUrl
+        ? identityReferenceBase64
+        : await urlToBase64(workingBaseImageUrl);
+      const baseFrame = getImageDimensionsFromBase64(workingBaseImageBase64);
+      if (!baseFrame?.width || !baseFrame?.height) {
+        throw new Error('Unable to determine base avatar dimensions for frame lock');
+      }
+      const targetAspectRatio = mapAspectRatioForGemini(baseFrame.width, baseFrame.height);
+      const orderedClothingItems = sortGarmentsForLayering(clothingItems);
+      const executionPlan = planTryOnPasses(orderedClothingItems);
+      const baseFrameLockTarget = validateFrameLock({
+        source: baseFrame,
+        output: baseFrame,
+        requestedAspectRatio: targetAspectRatio
+      });
+
+      console.log('📏 MODEL (Avatar) Image Info:', {
+        avatarId,
+        avatarUrl: workingBaseImageUrl,
+        identityReferenceUrl,
+        isComposite: !!avatarUrl,
+        workflowMode: resolvedWorkflowMode,
+        base64Length: workingBaseImageBase64.length,
+        width: baseFrame.width,
+        height: baseFrame.height,
+        ratio: toRatio(baseFrame.width, baseFrame.height),
+        geminiAspectRatio: targetAspectRatio,
+        processingStrategy: executionPlan.processingStrategy,
+        passCount: executionPlan.passCount,
+        identityLock: {
+          enabled: identityLockEnabled,
+          strict: identityLockStrict,
+          threshold: identityLockThreshold
+        },
+        note: 'Output dimensions MUST match this model image'
+      });
+      console.log('🧭 Try-on execution plan:', {
+        processingStrategy: executionPlan.processingStrategy,
+        passCount: executionPlan.passCount,
+        passes: executionPlan.passes.map((pass)=>({
+          passIndex: pass.passIndex,
+          passLabel: pass.passLabel,
+          categories: pass.garments.map((garment)=>garment.category)
+        }))
+      });
+
+      let finalTryonImageData = workingBaseImageBase64;
+      let finalOutputFrame = baseFrame;
+      let finalIdentityLockMetadata = {
+        enabled: identityLockEnabled,
+        strict: identityLockStrict,
+        threshold: identityLockThreshold,
+        same_person: null,
+        confidence: null,
+        reason: null,
+        validator_model: identityValidatorModel,
+        validated: false
+      };
+      const garmentInputs = [];
+      const passValidationSummary = [];
+
+      try {
+        for (const pass of executionPlan.passes){
+          const passResult = await executeTryOnPass({
+            apiKey: geminiApiKey,
+            model: DEFAULT_TRYON_MODEL,
+            validatorModel: identityValidatorModel,
+            baseImageData: finalTryonImageData,
+            baseFrame,
+            targetAspectRatio,
+            identityReferenceBase64,
+            identityLockEnabled,
+            identityLockStrict,
+            identityLockThreshold,
+            garments: pass.garments,
+            passIndex: pass.passIndex,
+            passCount: executionPlan.passCount,
+            baseImageRole: pass.passIndex === 1 && !avatarUrl ? 'avatar_reference' : 'tryon_canvas'
+          });
+          finalTryonImageData = passResult.imageData;
+          finalOutputFrame = passResult.outputFrame;
+          finalIdentityLockMetadata = passResult.identityLockMetadata;
+          garmentInputs.push(...passResult.garmentInputs);
+          passValidationSummary.push({
+            passLabel: pass.passLabel,
+            ...passResult.passSummary
+          });
+        }
+      } catch (error) {
+        if (error?.code && error?.status) {
+          if (creditReservation && supabase) {
+            await refundTryOnCredit(supabase, creditReservation);
+            console.log(`💰 Refunded try-on credit due to ${error.code}`);
+            creditReservation = null;
+          }
+          return buildTryOnErrorResponse(error);
+        }
+        throw error;
+      }
+
+      // Upload result to Supabase Storage
+      const timestamp = Date.now();
+      const filename = `${userId}/tryon_${timestamp}.png`;
+      const base64Data = finalTryonImageData.split(',')[1];
+      const binaryData = Uint8Array.from(atob(base64Data), (c)=>c.charCodeAt(0));
+      const { data: uploadData, error: uploadError } = await supabase.storage.from('tryon-results').upload(filename, binaryData, {
+        contentType: 'image/png',
+        upsert: false
+      });
+      if (uploadError) {
+        throw new Error(`Failed to upload try-on result: ${uploadError.message}`);
+      }
+      const { data: { publicUrl } } = supabase.storage.from('tryon-results').getPublicUrl(filename);
+      // Save result to database
+      const { data: tryonData, error: dbError } = await supabase.from('virtual_tryon_results').insert({
+        user_id: userId,
+        avatar_id: avatarId,
+        base_tryon_result_id: body.baseTryOnResultId || null,
+        clothing_item_data: {
+          items: orderedClothingItems,
+          totalItems: orderedClothingItems.length
+        },
+        result_image_url: publicUrl,
+        processing_status: 'completed',
+        gemini_model_used: DEFAULT_TRYON_MODEL,
+        processing_metadata: {
+          base_frame: {
+            width: baseFrame.width,
+            height: baseFrame.height,
+            ratio: toRatio(baseFrame.width, baseFrame.height)
+          },
+          output_frame: {
+            width: finalOutputFrame.width,
+            height: finalOutputFrame.height,
+            ratio: toRatio(finalOutputFrame.width, finalOutputFrame.height)
+          },
+          garment_inputs: garmentInputs,
+          processingStrategy: executionPlan.processingStrategy,
+          passCount: executionPlan.passCount,
+          pass_validation_summary: passValidationSummary,
+          frame_lock: {
+            ...baseFrameLockTarget,
+            validated: true
+          },
+          identity_lock: finalIdentityLockMetadata,
+          workflow_mode: resolvedWorkflowMode,
+          gemini_aspect_ratio: targetAspectRatio,
+          source_avatar_url: workingBaseImageUrl,
+          identity_reference_avatar_url: identityReferenceUrl,
+          request_metadata: body.requestMetadata || null
+        },
+        supports_variations: true,
+        available_poses: [
+          'Standing, hands on hips',
+          'Walking towards camera',
+          'Leaning against a wall',
+          'Sitting on a stool',
+          'Jumping in the air',
+          'Side profile view',
+          'Arms crossed',
+          'Hand in pocket, casual stance',
+          'Looking over shoulder',
+          'Dynamic contrapposto pose',
+          'Power stance, feet shoulder-width apart',
+          'Candid laughing, looking away from camera'
+        ],
+        available_scenes: [
+          'Neutral Studio',
+          'Sunlit Loft Apartment',
+          'Chic Boutique Fitting Room',
+          'Misty Mountain Morning',
+          'Urban Street',
+          'Lush Garden',
+          'Beach at Sunset',
+          'Modern Cafe',
+          'Rooftop Overlooking City',
+          'Cozy Library',
+          'Neon-lit Alleyway',
+          'Minimalist Art Gallery',
+          'Ancient Ruins',
+          'Futuristic Cityscape',
+          'Quaint European Village',
+          'Snowy Mountain Peak',
+          'Rainy Downtown Street at Night',
+          'Grand Staircase in a Parisian Building',
+          'Sun-drenched Moroccan Riad',
+          'Brutalist Concrete Architecture'
+        ]
+      }).select().single();
+      if (dbError) {
+        throw new Error(`Failed to save try-on result: ${dbError.message}`);
+      }
+      console.log('✅ Virtual try-on completed successfully');
+      // Prepare usage summary for response
+      const usageSummary = creditReservation ? {
+        tier: creditReservation.tier,
+        remainingTryOns: creditReservation.remainingCredits,
+        introPeriodActive: creditReservation.introPeriodActive
+      } : allowUnlimitedTryOns ? {
+        tier: 'test-mode',
+        remainingTryOns: 'unlimited',
+        introPeriodActive: false
+      } : undefined;
+      const responseData: any = {
+        success: true,
+        message: 'Virtual try-on completed successfully',
+        data: {
+          tryonResultId: tryonData.id,
+          resultImageUrl: publicUrl,
+          processingStrategy: executionPlan.processingStrategy,
+          passCount: executionPlan.passCount,
+          passValidationSummary,
+          tryonData
+        }
+      };
+      if (usageSummary) {
+        responseData.usageSummary = usageSummary;
+      }
+      // Clear credit reservation after successful completion
+      creditReservation = null;
+      return new Response(JSON.stringify(responseData), {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/json',
+          'Access-Control-Allow-Origin': '*'
+        }
+      });
+    } else if (operation === 'generate_variation') {
+      const { baseImageUrl, targetPose, targetScene, targetAngle, targetColor, targetCategory, targetItemId, targetItemName } = body;
+      if (!baseImageUrl) {
+        throw new Error('baseImageUrl is required for generate_variation operation');
+      }
+      console.log('🔄 Generating variation');
+      const baseImageBase64 = await urlToBase64(baseImageUrl);
+      const baseImagePart = createImagePart(baseImageBase64);
+      let prompt = `You are an expert fashion photographer AI. Take this image and regenerate it with the following modifications.
+
+**CRITICAL PRESERVATION RULES:**
+1. The person's identity MUST remain 100% identical
+2. All clothing items, patterns, and details MUST stay exactly the same (unless color change specified)
+3. Maintain the exact garment fit and style
+4. Preserve all garment graphics, logos, textures, and patterns
+
+**FULL BODY FRAMING (NO CROPPING):**
+- Output MUST show COMPLETE full body from head to feet
+- Include entire head, torso, arms, legs, and feet
+- DO NOT crop any part
+- Maintain proper framing with space above head and below feet
+- Frame should match the original image framing exactly
+`;
+      if (targetScene) {
+        prompt += `\n**Scene Change:** Generate the image in this new scene: "${targetScene}"
+- Change only the background environment
+- Adjust lighting to match the new scene naturally
+- Keep the person and clothing identical`;
+      }
+      if (targetPose) {
+        prompt += `\n**Pose Change:** Adjust the person's pose to: "${targetPose}"
+- Change only the body positioning
+- Keep all clothing details and fit intact
+- Maintain natural body proportions`;
+      }
+      if (targetAngle) {
+        prompt += `\n**Camera Angle Change:** Capture from this angle: "${targetAngle}"
+- Change only the camera perspective
+- Keep person, clothing, and scene details identical`;
+      }
+      if (targetColor) {
+        // NEW: Scoped color change when targetCategory is specified
+        if (targetCategory && targetItemName) {
+          const categoryDisplayNames = {
+            tops: 'top',
+            bottoms: 'bottom/pants',
+            dress: 'dress',
+            outerwear: 'jacket/outerwear',
+            shoes: 'shoes',
+            accessories: 'accessory'
+          };
+          const itemTypeText = categoryDisplayNames[targetCategory] || targetCategory;
+          prompt += `\n**Scoped Color Change:** Change ONLY the ${itemTypeText} (${targetItemName}) to: "${targetColor}"
+- CRITICAL: Change ONLY the ${itemTypeText}, keep ALL other clothing items in their original colors
+- Do NOT change the color of any other garment in the image
+- Maintain all patterns, textures, and style details of the ${itemTypeText}
+- Keep all graphics and logos on the ${itemTypeText} intact
+- All other clothing items must remain completely unchanged in color`;
+        } else {
+          // Legacy: Change all clothing colors (backward compatibility)
+          prompt += `\n**Color Change:** Change the clothing color to: "${targetColor}"
+- Maintain all patterns, textures, and style details
+- Only change the base color of the garment
+- Keep all graphics and logos intact`;
+        }
+      }
+      prompt += `\n\n**Output Requirements:**
+- FULL body visible (head to feet) in frame
+- Photorealistic, professional quality
+- Seamless, natural-looking result
+- Return ONLY the final image, no text
+
+CRITICAL: Do not crop. Do not zoom in. Show the complete person from head to toe.`;
+      const geminiResp = await callGeminiAPI([
+        baseImagePart,
+        {
+          text: prompt
+        }
+      ], geminiApiKey, DEFAULT_VARIATION_MODEL, {
+        responseModalities: [
+          'IMAGE'
+        ],
+        candidateCount: 1,
+        temperature: 0.1,
+        thinkingConfig: {
+          includeThoughts: false
+        }
+      });
+      const variationImageData = extractFinalImageFromResponse(geminiResp);
+      // Upload variation to Supabase Storage
+      const timestamp = Date.now();
+      const filename = `${userId}/variation_${timestamp}.png`;
+      const base64Data = variationImageData.split(',')[1];
+      const binaryData = Uint8Array.from(atob(base64Data), (c)=>c.charCodeAt(0));
+      const { data: uploadData, error: uploadError } = await supabase.storage.from('tryon-results').upload(filename, binaryData, {
+        contentType: 'image/png',
+        upsert: false
+      });
+      if (uploadError) {
+        throw new Error(`Failed to upload variation: ${uploadError.message}`);
+      }
+      const { data: { publicUrl } } = supabase.storage.from('tryon-results').getPublicUrl(filename);
+      console.log('✅ Variation generated successfully');
+      return new Response(JSON.stringify({
+        success: true,
+        message: 'Variation generated successfully',
+        data: {
+          variationImageUrl: publicUrl
+        }
+      }), {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/json',
+          'Access-Control-Allow-Origin': '*'
+        }
+      });
+    } else {
+      throw new Error(`Invalid operation: ${operation}`);
+    }
+  } catch (error) {
+    console.error('❌ Edge function error:', error);
+    // ✅ CRITICAL: Refund credit if try-on failed after reservation
+    if (creditReservation && supabase) {
+      await refundTryOnCredit(supabase, creditReservation);
+      console.log('💰 Refunded try-on credit due to error');
+      creditReservation = null;
+    }
+    const errorMessage = error instanceof Error ? error.message : String(error || 'Unknown error');
+    const normalizedMessage = errorMessage.toLowerCase();
+    const isHighDemandError = normalizedMessage.includes('high demand') || normalizedMessage.includes('spikes in demand are usually temporary');
+    if (isHighDemandError) {
+      return new Response(JSON.stringify({
+        success: false,
+        message: 'Try-on model is currently busy. Please retry shortly.',
+        error: errorMessage,
+        code: 'GEMINI_HIGH_DEMAND',
+        status: 503
+      }), {
+        status: 503,
+        headers: {
+          'Content-Type': 'application/json',
+          'Access-Control-Allow-Origin': '*',
+          'Retry-After': '15'
+        }
+      });
+    }
+    return new Response(JSON.stringify({
+      success: false,
+      message: 'An error occurred',
+      error: errorMessage,
+      status: 500
+    }), {
+      status: 500,
+      headers: {
+        'Content-Type': 'application/json',
+        'Access-Control-Allow-Origin': '*'
+      }
+    });
+  }
+});

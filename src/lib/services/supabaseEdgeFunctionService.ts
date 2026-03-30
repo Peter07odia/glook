@@ -209,7 +209,7 @@ class SupabaseEdgeFunctionService {
   }
 
   /**
-   * Create avatar using Google Gemini 2.5 Flash (Imagen 3) via Supabase Edge Function
+   * Create avatar using the Gemini image generation edge function
    */
   async createAvatar(params: AvatarCreationParams): Promise<AvatarCreationResult> {
     try {

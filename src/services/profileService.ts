@@ -37,7 +37,7 @@ export interface ProfilePartialUpdate {
 const isRecord = (value: NullableRecord): value is Record<string, any> =>
   Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 
-const normalizeGender = (gender: GenderOption): Profile['gender'] | null => {
+export const normalizeProfileGender = (gender: GenderOption): Profile['gender'] | null => {
   if (!gender) {
     return null;
   }
@@ -115,7 +115,7 @@ export async function upsertProfile(
   const existing = await fetchProfile(userId);
 
   const normalizedGender = updates.gender !== undefined
-    ? normalizeGender(updates.gender)
+    ? normalizeProfileGender(updates.gender)
     : existing?.gender ?? null;
 
   const existingStyle = isRecord(existing?.style_preferences) ? existing?.style_preferences : {};
@@ -229,6 +229,20 @@ export const extractPreferredBrands = (profile?: Profile | null): string[] => {
 
   if (isRecord(profile.preferred_brands) && Array.isArray(profile.preferred_brands.items)) {
     return profile.preferred_brands.items;
+  }
+
+  return [];
+};
+
+export const extractFavoriteColors = (profile?: Profile | null): string[] => {
+  const value = profile?.favorite_colors;
+
+  if (Array.isArray(value)) {
+    return value.filter((item): item is string => typeof item === 'string');
+  }
+
+  if (isRecord(value) && Array.isArray(value.items)) {
+    return value.items.filter((item): item is string => typeof item === 'string');
   }
 
   return [];

@@ -38,7 +38,7 @@ class AppScreenshotCapture {
       {
         route: '/onboarding/welcome',
         name: 'welcome-screen',
-        description: 'Beautiful welcome screen with Colors of Life branding',
+        description: 'Beautiful welcome screen with Glook branding',
         waitFor: '.welcome-container, .splash-screen'
       },
       {

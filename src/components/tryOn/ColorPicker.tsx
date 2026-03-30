@@ -37,7 +37,7 @@ interface ColorPickerProps {
   visible: boolean; // Only enable when garment is selected or layers available
   availableLayers?: LayerInfo[]; // NEW: Layers that can be recolored
   expandedColor?: string | null; // NEW: Which color's dropdown is expanded
-  onColorTap?: (color: string) => void; // NEW: First-level tap (expand/collapse)
+  onColorTap?: (color: string | null) => void; // NEW: First-level tap (expand/collapse)
 }
 
 const ColorPicker: React.FC<ColorPickerProps> = ({

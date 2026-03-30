@@ -31,7 +31,7 @@ module.exports = ({ config }) => {
 
   return {
     expo: {
-      name: "Colors of Life",
+      name: "Glook",
       slug: "colorsoflife-mobile",
       version: "1.0.0",
       orientation: "portrait",
@@ -40,7 +40,7 @@ module.exports = ({ config }) => {
       newArchEnabled: true,
       scheme: appScheme,
       splash: {
-        image: "./assets/splash.png",
+        image: "./assets/glook-lettering.png",
         resizeMode: "contain",
         backgroundColor: "#FFFFFF"
       },
@@ -172,7 +172,8 @@ module.exports = ({ config }) => {
         ],
         "expo-apple-authentication",
         "expo-font",
-        "expo-web-browser"
+        "expo-web-browser",
+        "react-native-iap"
       ],
       extra: {
         eas: {
@@ -185,7 +186,8 @@ module.exports = ({ config }) => {
         // Supabase Configuration
         supabaseUrl: process.env.EXPO_PUBLIC_SUPABASE_URL,
         supabaseAnonKey: process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY,
-        supabaseServiceRoleKey: process.env.EXPO_PUBLIC_SUPABASE_SERVICE_ROLE_KEY,
+        // NOTE: Service role key must NEVER be in client bundle.
+        // It is only used server-side in Supabase Edge Function secrets.
 
         // AI Services
         openaiApiKey: process.env.EXPO_PUBLIC_OPENAI_API_KEY,

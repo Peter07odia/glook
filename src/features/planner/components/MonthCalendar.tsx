@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { buildCalendarMatrix, CalendarDayEntry } from '../calendarUtils';
 import { PlannerDaySummary } from '../types';
@@ -13,6 +13,13 @@ interface MonthCalendarProps {
 
 const WEEKDAY_LABELS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
 
+/** Midnight today for date comparisons */
+const getToday = () => {
+  const d = new Date();
+  d.setHours(0, 0, 0, 0);
+  return d;
+};
+
 export const MonthCalendar: React.FC<MonthCalendarProps> = ({
   visibleMonth,
   selectedDate,
@@ -20,17 +27,13 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
   onSelectDate
 }) => {
   const weeks = buildCalendarMatrix(visibleMonth);
+  const today = useMemo(() => getToday(), []);
 
   const renderStatusDot = (dateKey: string) => {
     if (!dateKey) return null;
     const summary = summaries[dateKey];
-    if (!summary) return null;
-    let dotColor = 'transparent';
-    if (summary.status === 'ready') dotColor = '#4CAF50';
-    if (summary.status === 'partial') dotColor = '#F39C12';
-    if (summary.status === 'empty') dotColor = 'rgba(0,0,0,0.15)';
-
-    return <View style={[styles.statusDot, { backgroundColor: dotColor }]} />;
+    if (!summary || summary.status !== 'planned') return null;
+    return <View style={[styles.statusDot, { backgroundColor: '#4CAF50' }]} />;
   };
 
   return (
@@ -48,18 +51,32 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
             }
 
             const isSelected = day.dateKey === selectedDate;
+            const isPast = day.date < today && !day.isToday;
+            const hasPlannedOutfit = summaries[day.dateKey]?.status === 'planned';
+            // Past dates without a planned outfit are faded and non-interactive
+            const isFaded = isPast && !hasPlannedOutfit;
+
             const dayStyles = [
               styles.dayButton,
               !day.isCurrentMonth && styles.dayOutside,
-              isSelected && styles.daySelected
+              isSelected && styles.daySelected,
+              isFaded && styles.dayFaded
             ];
+
             return (
               <TouchableOpacity
                 key={day.dateKey}
                 style={dayStyles}
                 onPress={() => onSelectDate(day.dateKey as string, day)}
+                disabled={isFaded}
+                activeOpacity={isFaded ? 1 : 0.7}
               >
-                <Text style={[styles.dayLabel, !day.isCurrentMonth && styles.dayLabelOutside, isSelected && styles.dayLabelSelected]}>
+                <Text style={[
+                  styles.dayLabel,
+                  !day.isCurrentMonth && styles.dayLabelOutside,
+                  isSelected && styles.dayLabelSelected,
+                  isFaded && styles.dayLabelFaded
+                ]}>
                   {day.date.getDate()}
                 </Text>
                 {day.isToday && <View style={styles.todayIndicator} />}
@@ -114,6 +131,10 @@ const styles = StyleSheet.create({
   dayOutside: {
     opacity: 0.4
   },
+  dayFaded: {
+    opacity: 0.3,
+    backgroundColor: 'rgba(0,0,0,0.02)'
+  },
   dayLabel: {
     fontSize: 15,
     fontWeight: '600',
@@ -124,6 +145,9 @@ const styles = StyleSheet.create({
   },
   dayLabelSelected: {
     color: colors.primary
+  },
+  dayLabelFaded: {
+    color: colors.text.secondary
   },
   todayIndicator: {
     width: 6,

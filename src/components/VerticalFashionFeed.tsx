@@ -116,7 +116,7 @@ export default function VerticalFashionFeed() {
     if (loadingMore) {
       return (
         <View style={styles.loadingFooter}>
-          <ActivityIndicator size="large" color="#7928CA" />
+          <ActivityIndicator size="large" color="#111827" />
           <Text style={styles.loadingText}>Loading more fashion...</Text>
         </View>
       );
@@ -138,7 +138,7 @@ export default function VerticalFashionFeed() {
     return (
       <View style={styles.loadingContainer}>
         <StatusBar style="light" />
-        <ActivityIndicator size="large" color="#7928CA" />
+        <ActivityIndicator size="large" color="#111827" />
       </View>
     );
   }
@@ -166,7 +166,7 @@ export default function VerticalFashionFeed() {
             refreshing={refreshing}
             onRefresh={onRefresh}
             tintColor="white"
-            colors={['#7928CA']}
+            colors={['#111827']}
           />
         }
         getItemLayout={(data, index) => ({

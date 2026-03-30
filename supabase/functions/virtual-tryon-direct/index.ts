@@ -57,6 +57,9 @@ interface FalAiResponse {
 }
 
 serve(async (req) => {
+  // 🧪 Test-mode override: set ALLOW_UNLIMITED_TRYONS=true in function secrets to bypass rate limits
+  const allowUnlimitedTryOns = (Deno.env.get('ALLOW_UNLIMITED_TRYONS') || '').toLowerCase() === 'true'
+
   // Get CORS headers based on request origin
   const origin = req.headers.get('origin')
   const corsHeaders = getCorsHeaders(origin)
@@ -268,35 +271,39 @@ serve(async (req) => {
       avatarUrl: avatarUrl?.substring(0, 50) + '...'
     })
 
-    try {
-      creditReservation = await consumeTryOnCredit(supabaseClient, finalUserId)
-      console.log('✅ Reserved try-on credit for user:', finalUserId, 'remaining credits:', creditReservation.remainingCredits)
-    } catch (creditError) {
-      const errorMessage = creditError instanceof Error ? creditError.message : 'TRYON_CREDIT_ERROR'
-      console.warn('⚠️ Failed to reserve try-on credit:', errorMessage)
+    if (allowUnlimitedTryOns) {
+      console.log('🧪 ALLOW_UNLIMITED_TRYONS enabled — skipping credit reservation')
+    } else {
+      try {
+        creditReservation = await consumeTryOnCredit(supabaseClient, finalUserId)
+        console.log('✅ Reserved try-on credit for user:', finalUserId, 'remaining credits:', creditReservation.remainingCredits)
+      } catch (creditError) {
+        const errorMessage = creditError instanceof Error ? creditError.message : 'TRYON_CREDIT_ERROR'
+        console.warn('⚠️ Failed to reserve try-on credit:', errorMessage)
 
-      let status = 500
-      let userFacingMessage = 'Unable to reserve try-on credit. Please try again later.'
+        let status = 500
+        let userFacingMessage = 'Unable to reserve try-on credit. Please try again later.'
 
-      if (errorMessage === 'TRYON_LIMIT_EXCEEDED') {
-        status = 402
-        userFacingMessage = 'You have reached your monthly try-on limit. Upgrade to unlock more credits.'
-      } else if (errorMessage === 'TRYON_HOURLY_RATE_LIMIT') {
-        status = 429
-        userFacingMessage = 'You are moving too fast. Please wait a bit before starting another try-on.'
-      } else if (errorMessage === 'TRYON_DAILY_RATE_LIMIT') {
-        status = 429
-        userFacingMessage = 'You have reached today\'s try-on limit. Come back tomorrow or upgrade your plan.'
+        if (errorMessage === 'TRYON_LIMIT_EXCEEDED') {
+          status = 402
+          userFacingMessage = 'You have reached your monthly try-on limit. Upgrade to unlock more credits.'
+        } else if (errorMessage === 'TRYON_HOURLY_RATE_LIMIT') {
+          status = 429
+          userFacingMessage = 'You are moving too fast. Please wait a bit before starting another try-on.'
+        } else if (errorMessage === 'TRYON_DAILY_RATE_LIMIT') {
+          status = 429
+          userFacingMessage = 'You have reached today\'s try-on limit. Come back tomorrow or upgrade your plan.'
+        }
+
+        return new Response(
+          JSON.stringify({
+            success: false,
+            error: userFacingMessage,
+            code: errorMessage
+          }),
+          { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status }
+        )
       }
-
-      return new Response(
-        JSON.stringify({
-          success: false,
-          error: userFacingMessage,
-          code: errorMessage
-        }),
-        { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status }
-      )
     }
 
     // Step 4: Call fal.ai nano-banana/edit API - exactly matching n8n parameters
@@ -443,6 +450,8 @@ serve(async (req) => {
           remainingTryOns: creditReservation.remainingCredits,
           introPeriodActive: creditReservation.introPeriodActive,
         }
+      : allowUnlimitedTryOns
+        ? { tier: 'test-mode', remainingTryOns: 'unlimited', introPeriodActive: false }
       : undefined
 
     const responsePayload: Record<string, unknown> = {
@@ -484,8 +493,7 @@ serve(async (req) => {
     return new Response(
       JSON.stringify({
         success: false,
-        error: error.message || 'Unknown error occurred',
-        details: error.stack || 'No stack trace available'
+        error: error.message || 'Unknown error occurred'
       }),
       { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 500 }
     )

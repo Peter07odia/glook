@@ -1,7 +1,7 @@
 {
-  "name": "colors-of-life-landing-page",
+  "name": "glook-landing-page",
   "version": "1.0.0",
-  "description": "Beautiful landing page for Colors of Life - AI-Powered Virtual Fashion App",
+  "description": "Beautiful landing page for Glook - AI-Powered Virtual Fashion App",
   "main": "index.html",
   "scripts": {
     "capture-screenshots": "echo 'Install puppeteer separately: npm install puppeteer --save-dev' && node capture-screenshots.js",
@@ -19,7 +19,7 @@
     "anime.js",
     "puppeteer"
   ],
-  "author": "Colors of Life Team",
+  "author": "Glook Team",
   "license": "MIT",
   "dependencies": {},
   "devDependencies": {
@@ -31,10 +31,10 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/your-username/colors-of-life.git"
+    "url": "https://github.com/your-username/glook.git"
   },
   "bugs": {
-    "url": "https://github.com/your-username/colors-of-life/issues"
+    "url": "https://github.com/your-username/glook/issues"
   },
-  "homepage": "https://colorsoflife.app"
+  "homepage": "https://glook.store"
 }

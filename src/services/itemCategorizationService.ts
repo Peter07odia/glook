@@ -2,6 +2,7 @@ import { supabase } from '../lib/supabase';
 import { logger } from '../lib/logger';
 import { visionAnalysisService } from './visionAnalysisService';
 import { FashionCategory, VisionAnalysisResult } from '../types/vision';
+import { ItemTarget, normalizeItemTarget } from '../lib/personalization';
 
 type CategoryType = 'tops' | 'bottoms' | 'outerwear' | 'dresses' | 'footwear' | 'accessories';
 
@@ -20,6 +21,12 @@ interface CategorizeResponse {
   categoryType?: CategoryType;
   supabaseCategoryName?: string;
   analysis?: VisionAnalysisResult;
+}
+
+interface AnalysisCategorizationPayload extends CategorizeResponse {
+  categoryId?: string | null;
+  genderTarget?: ItemTarget;
+  styleAttributes: Record<string, any>;
 }
 
 const CATEGORY_ICON_MAP: Record<CategoryType, string> = {
@@ -76,6 +83,7 @@ class ItemCategorizationService {
 
       const analysis = analysisResponse.result;
       const mapping = this.mapAnalysisToCategory(analysis);
+      const genderTarget = normalizeItemTarget(analysis.genderTarget);
 
       let supabaseCategoryId: string | null = null;
       if (mapping && !options.skipCategoryLookup) {
@@ -85,7 +93,8 @@ class ItemCategorizationService {
       const updatedStyleAttributes = this.buildUpdatedStyleAttributes(styleAttributes, analysis, mapping);
 
       const updatePayload: Record<string, any> = {
-        style_attributes: updatedStyleAttributes
+        style_attributes: updatedStyleAttributes,
+        gender_target: genderTarget,
       };
 
       if (supabaseCategoryId) {
@@ -173,6 +182,33 @@ class ItemCategorizationService {
     return { processed, updated, skipped, failed };
   }
 
+  /**
+   * Reuse an existing Gemini analysis to derive category metadata without
+   * running a second analysis pass after insert.
+   */
+  async buildPayloadFromAnalysis(
+    analysis: VisionAnalysisResult,
+    currentStyleAttributes: Record<string, any> | null = null,
+    options: Pick<CategorizeOptions, 'skipCategoryLookup'> = {}
+  ): Promise<AnalysisCategorizationPayload> {
+    const mapping = this.mapAnalysisToCategory(analysis);
+    const genderTarget = normalizeItemTarget(analysis.genderTarget);
+
+    let categoryId: string | null = null;
+    if (mapping && !options.skipCategoryLookup) {
+      categoryId = await this.findOrCreateCategory(mapping);
+    }
+
+    return {
+      categoryId,
+      categoryType: mapping?.categoryType,
+      supabaseCategoryName: mapping?.supabaseCategoryName,
+      genderTarget,
+      analysis,
+      styleAttributes: this.buildUpdatedStyleAttributes(currentStyleAttributes, analysis, mapping),
+    };
+  }
+
   private async fetchStyleAttributes(fashionItemId: string): Promise<Record<string, any> | null> {
     const { data, error } = await supabase
       .from('fashion_items')
@@ -198,8 +234,12 @@ class ItemCategorizationService {
   ): Record<string, any> {
     const existing = current ? { ...current } : {};
     const timestamp = new Date().toISOString();
+    const genderTarget = normalizeItemTarget(analysis.genderTarget);
 
-    existing.ai_analysis = analysis;
+    existing.ai_analysis = {
+      ...analysis,
+      genderTarget,
+    };
     existing.categoryType = mapping?.categoryType ?? existing.categoryType;
     if (analysis.photoStyle) {
       existing.photoStyle = analysis.photoStyle;
@@ -214,7 +254,7 @@ class ItemCategorizationService {
       categoryType: mapping?.categoryType ?? null,
       supabaseCategoryName: mapping?.supabaseCategoryName ?? null,
       confidence: analysis.confidence,
-      genderTarget: analysis.genderTarget,
+      genderTarget,
       colors: analysis.colors,
       styles: analysis.styles,
       materials: analysis.materials,

@@ -1,95 +1,61 @@
-import React, { useEffect, useState } from 'react';
-import { View, Image, StyleSheet, Dimensions, Text } from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { StyleSheet, View } from 'react-native';
+import { Video, ResizeMode, type AVPlaybackStatusSuccess } from 'expo-av';
 
-const { width, height } = Dimensions.get('window');
+// Skip the black intro frame — adjust if needed
+const SKIP_MS = 300;
 
 interface SplashScreenProps {
   onFinish: () => void;
 }
 
 export default function CustomSplashScreen({ onFinish }: SplashScreenProps) {
-  const [isReady, setIsReady] = useState(false);
-  const [imageLoaded, setImageLoaded] = useState(false);
+  const [finished, setFinished] = useState(false);
+  const [ready, setReady] = useState(false);
+  const videoRef = useRef<Video>(null);
 
+  // Emergency timeout — guarantees we never hang on splash
   useEffect(() => {
-    console.log('✅ SplashScreen: Component mounted, starting initialization...');
-    
-    // Mark component as ready after a brief delay
-    const readyTimer = setTimeout(() => {
-      setIsReady(true);
-    }, 500);
+    const emergency = setTimeout(onFinish, 8000);
+    return () => clearTimeout(emergency);
+  }, [onFinish]);
 
-    return () => clearTimeout(readyTimer);
-  }, []);
-
+  // When the video ends, hold for 600ms then transition
   useEffect(() => {
-    console.log('🔍 SplashScreen: Timer effect triggered', { isReady, imageLoaded });
+    if (!finished) return;
+    const hold = setTimeout(onFinish, 600);
+    return () => clearTimeout(hold);
+  }, [finished, onFinish]);
 
-    if (!isReady || !imageLoaded) {
-      console.log('⏳ SplashScreen: Not ready yet, waiting...', { isReady, imageLoaded });
-      return;
+  // Once loaded, seek past the black frame then start playing
+  const handleLoad = useCallback(async () => {
+    try {
+      await videoRef.current?.setPositionAsync(SKIP_MS);
+      await videoRef.current?.playAsync();
+      setReady(true);
+    } catch {
+      // Fallback: just play from start
+      setReady(true);
     }
-
-    console.log('✅ SplashScreen: Ready to proceed, starting timer...');
-
-    // Auto-hide splash screen after 2 seconds (reduced for faster debugging)
-    const timer = setTimeout(async () => {
-      console.log('✅ SplashScreen: Timer triggered after 2 seconds');
-      console.log('✅ SplashScreen: Calling onFinish callback...');
-      try {
-        onFinish();
-        console.log('✅ SplashScreen: onFinish called successfully');
-      } catch (error) {
-        console.error('❌ SplashScreen: Error calling onFinish:', error);
-      }
-    }, 2000);
-
-    // Emergency timeout - CRITICAL for production builds
-    const emergencyTimer = setTimeout(() => {
-      console.warn('⚠️ SplashScreen: Emergency timeout after 8 seconds - forcing progression');
-      try {
-        onFinish();
-      } catch (error) {
-        console.error('❌ SplashScreen: Error in emergency timeout:', error);
-      }
-    }, 8000);
-
-    console.log('✅ SplashScreen: Timers set (2s normal, 8s emergency)');
-
-    return () => {
-      console.log('🧹 SplashScreen: Component unmounting, clearing timers');
-      clearTimeout(timer);
-      clearTimeout(emergencyTimer);
-    };
-  }, [isReady, imageLoaded, onFinish]);
-
-  const handleImageLoad = () => {
-    console.log('✅ SplashScreen: Splash image loaded successfully');
-    setImageLoaded(true);
-  };
-
-  const handleImageError = (error: any) => {
-    console.warn('⚠️ SplashScreen: Error loading splash image:', error);
-    // Still allow progression even if image fails to load
-    setImageLoaded(true);
-  };
+  }, []);
 
   return (
     <View style={styles.container}>
-      <View style={styles.imageContainer}>
-        <Image
-          source={require('../../assets/splash.png')}
-          style={styles.splashImage}
-          resizeMode="contain"
-          onLoad={handleImageLoad}
-          onError={handleImageError}
-        />
-        {!imageLoaded && (
-          <View style={styles.loadingContainer}>
-            <Text style={styles.loadingText}>Loading...</Text>
-          </View>
-        )}
-      </View>
+      <Video
+        ref={videoRef}
+        source={require('../../assets/glook-splash-video.mp4')}
+        style={[StyleSheet.absoluteFill, !ready && styles.hidden]}
+        resizeMode={ResizeMode.COVER}
+        shouldPlay={false}
+        isMuted
+        isLooping={false}
+        onLoad={handleLoad}
+        onPlaybackStatusUpdate={(status) => {
+          if ((status as AVPlaybackStatusSuccess).didJustFinish) {
+            setFinished(true);
+          }
+        }}
+      />
     </View>
   );
 }
@@ -97,46 +63,9 @@ export default function CustomSplashScreen({ onFinish }: SplashScreenProps) {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#FFFFFF', // Match native splash background (white)
-    justifyContent: 'center',
-    alignItems: 'center',
+    backgroundColor: '#000',
   },
-  imageContainer: {
-    zIndex: 10,
-    backgroundColor: 'rgba(255, 255, 255, 0.95)',
-    borderRadius: 20,
-    padding: 20,
-    shadowColor: '#000',
-    shadowOffset: {
-      width: 0,
-      height: 4,
-    },
-    shadowOpacity: 0.3,
-    shadowRadius: 4.65,
-    elevation: 8,
-    minHeight: 100,
-    minWidth: 100,
+  hidden: {
+    opacity: 0,
   },
-  splashImage: {
-    width: width * 0.8,
-    height: height * 0.6,
-    maxWidth: 400,
-    maxHeight: 400,
-  },
-  loadingContainer: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    justifyContent: 'center',
-    alignItems: 'center',
-    backgroundColor: 'rgba(255, 255, 255, 0.9)',
-    borderRadius: 20,
-  },
-  loadingText: {
-    fontSize: 16,
-    color: '#7928CA',
-    fontWeight: '600',
-  },
-}); 
+});

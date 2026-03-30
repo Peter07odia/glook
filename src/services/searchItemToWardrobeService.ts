@@ -3,6 +3,7 @@ import { getCurrentUser } from '../lib/supabase';
 import { logger } from '../lib/logger';
 import { itemCategorizationService } from './itemCategorizationService';
 import { VisionAnalysisResult } from '../types/vision';
+import { normalizeItemTarget } from '../lib/personalization';
 
 const pipelineLogsEnabled = process.env.EXPO_PUBLIC_ENABLE_PIPELINE_LOGS === 'true'
   || process.env.EXPO_PUBLIC_ENABLE_VERBOSE_LOGS === 'true';
@@ -52,10 +53,86 @@ interface UserUploadedItem {
   analysis?: VisionAnalysisResult | null;
   keywords?: string[];
   brandHints?: string[];
+  flatLayUrl?: string | null;
+  flatLayStatus?: 'pending' | 'processing' | 'completed' | 'failed';
+  flatLayMetadata?: Record<string, any> | null;
+}
+
+interface FlatLayConversionResult {
+  status: 'processing' | 'completed' | 'failed';
+  flatLayUrl?: string | null;
+  error?: string | null;
+  metadata?: Record<string, any> | null;
 }
 
 class SearchItemToWardrobeService {
-  
+  private normalizeWardrobeCategoryType(rawCategory: string | null | undefined): SavedWardrobeItem['category_type'] | undefined {
+    if (!rawCategory) {
+      return undefined;
+    }
+
+    const normalized = rawCategory.toLowerCase().trim();
+
+    if (['tops', 'top', 'shirt', 'blouse', 'sweater', 'hoodie'].includes(normalized)) {
+      return 'tops';
+    }
+
+    if (['bottoms', 'bottom', 'pants', 'pant', 'jeans', 'shorts', 'skirt', 'trousers', 'leggings'].includes(normalized)) {
+      return 'bottoms';
+    }
+
+    if (['outerwear', 'jacket', 'coat', 'blazer', 'cardigan'].includes(normalized)) {
+      return 'outerwear';
+    }
+
+    if (['dresses', 'dress', 'gown'].includes(normalized)) {
+      return 'dresses';
+    }
+
+    if (
+      ['footwear', 'shoe', 'shoes', 'sneakers', 'sneaker', 'boots', 'boot', 'heels', 'heel', 'sandals', 'sandal'].includes(normalized)
+    ) {
+      return 'footwear';
+    }
+
+    const accessoryAliases = [
+      'accessory',
+      'accessories',
+      'bag',
+      'bags',
+      'purse',
+      'handbag',
+      'backpack',
+      'clutch',
+      'tote',
+      'satchel',
+      'crossbody',
+      'messenger',
+      'duffle',
+      'wallet',
+      'jewelry',
+      'jewellery',
+      'necklace',
+      'earring',
+      'bracelet',
+      'ring',
+      'watch',
+      'sunglasses',
+      'glasses',
+      'hat',
+      'cap',
+      'scarf',
+      'belt',
+      'glove'
+    ];
+
+    if (accessoryAliases.some(alias => normalized === alias || normalized.includes(alias))) {
+      return 'accessories';
+    }
+
+    return undefined;
+  }
+
   /**
    * Ensure we have a valid authenticated session
    */
@@ -278,6 +355,44 @@ class SearchItemToWardrobeService {
     
     return isNaN(price) ? null : price;
   }
+
+  private normalizeFlatLayForPersistence(item: UserUploadedItem): {
+    flatLayUrl: string | null;
+    flatLayProcessingStatus: 'pending' | 'processing' | 'completed' | 'failed';
+    flatLayMetadata: Record<string, any> | null;
+  } {
+    const metadata = item.flatLayMetadata ? { ...item.flatLayMetadata } : null;
+
+    if (item.flatLayStatus === 'completed' && item.flatLayUrl) {
+      return {
+        flatLayUrl: item.flatLayUrl,
+        flatLayProcessingStatus: 'completed',
+        flatLayMetadata: metadata,
+      };
+    }
+
+    if (item.flatLayStatus === 'failed') {
+      return {
+        flatLayUrl: null,
+        flatLayProcessingStatus: 'failed',
+        flatLayMetadata: metadata,
+      };
+    }
+
+    if (item.flatLayStatus === 'processing') {
+      return {
+        flatLayUrl: item.flatLayUrl || null,
+        flatLayProcessingStatus: 'processing',
+        flatLayMetadata: metadata,
+      };
+    }
+
+    return {
+      flatLayUrl: null,
+      flatLayProcessingStatus: 'pending',
+      flatLayMetadata: metadata,
+    };
+  }
   
   /**
    * Create fashion item in database
@@ -298,6 +413,7 @@ class SearchItemToWardrobeService {
         original_price: this.parsePrice(item.originalPrice),
         currency: 'USD',
         images: [imageUrl], // Store as JSONB array with single image
+        gender_target: 'unknown' as const,
         tags: ['search', item.source, item.brand].filter(Boolean),
         style_attributes: {
           source: item.source,
@@ -392,6 +508,107 @@ class SearchItemToWardrobeService {
       return null;
     }
   }
+
+  private async invokeFlatLayEdgeFunction(requestData: Record<string, any>): Promise<FlatLayConversionResult> {
+    pipelineLog('Invoking Edge Function item-flat-lay-conversion', {
+      fashionItemId: requestData.fashionItemId,
+      originalImageUrl: requestData.originalImageUrl?.substring(0, 80) + '...',
+      requestData
+    });
+
+    const { data: invokeData, error: invokeError } = await supabase.functions.invoke('item-flat-lay-conversion', {
+      body: requestData,
+      headers: {
+        'x-col-flat-lay-debug': 'true',
+      },
+    });
+
+    pipelineLog('Edge Function response received', {
+      fashionItemId: requestData.fashionItemId,
+      hasError: !!invokeError,
+      errorMessage: invokeError?.message,
+      errorName: invokeError?.name,
+      errorContext: invokeError?.context ? {
+        status: invokeError.context.status,
+        statusText: invokeError.context.statusText,
+        ok: invokeError.context.ok
+      } : null,
+      hasData: !!invokeData,
+      dataSuccess: invokeData?.success,
+      dataError: invokeData?.error,
+      flatLaySuccess: invokeData?.flatLay?.success,
+      flatLayResults: invokeData?.flatLay?.results,
+      fullData: invokeData
+    });
+
+    if (invokeError?.context) {
+      try {
+        const errorBody = await invokeError.context.text();
+        pipelineLog('Edge Function HTTP error body', errorBody);
+      } catch {
+        pipelineLog('Could not read error response body');
+      }
+    }
+
+    if (invokeError) {
+      logger.warn('Flat lay conversion invoke failed', {
+        fashionItemId: requestData.fashionItemId,
+        error: invokeError.message,
+      }, 'wardrobe');
+      return {
+        status: 'failed',
+        error: invokeError.message,
+      };
+    }
+
+    const flatLaySuccess = invokeData?.flatLay?.success ?? invokeData?.success;
+    if (flatLaySuccess === false) {
+      const errorMessage = invokeData?.error || invokeData?.flatLay?.error || 'Flat lay conversion failed';
+      logger.warn('Flat lay conversion responded with failure', {
+        fashionItemId: requestData.fashionItemId,
+        error: errorMessage,
+        debugLog: invokeData?.debugLog,
+      }, 'wardrobe');
+      return {
+        status: 'failed',
+        error: errorMessage,
+        metadata: invokeData?.flatLay?.metadata || invokeData?.metadata || null,
+      };
+    }
+
+    const responseFlatLayUrl: string | undefined =
+      invokeData?.flatLay?.results?.flatLayUrl ||
+      invokeData?.results?.flatLayUrl;
+
+    return {
+      status: responseFlatLayUrl ? 'completed' : 'processing',
+      flatLayUrl: responseFlatLayUrl,
+      metadata: invokeData?.flatLay?.metadata || invokeData?.metadata || null,
+    };
+  }
+
+  async generateFlatLayPreview(originalImageUrl: string | null): Promise<FlatLayConversionResult> {
+    if (!originalImageUrl) {
+      return {
+        status: 'failed',
+        error: 'No image URL available for flat lay conversion',
+      };
+    }
+
+    try {
+      logger.info('Generating flat lay preview before wardrobe save', { originalImageUrl }, 'wardrobe');
+      return await this.invokeFlatLayEdgeFunction({ originalImageUrl });
+    } catch (error) {
+      logger.warn('Error generating flat lay preview', {
+        originalImageUrl,
+        error: error instanceof Error ? error.message : String(error)
+      }, 'wardrobe');
+      return {
+        status: 'failed',
+        error: error instanceof Error ? error.message : 'Flat lay preview generation failed',
+      };
+    }
+  }
   
   /**
    * Trigger flat lay conversion for a fashion item when the user attempts try-on
@@ -400,7 +617,7 @@ class SearchItemToWardrobeService {
     fashionItemId: string,
     originalImageUrl: string | null,
     options?: { force?: boolean }
-  ): Promise<{ status: 'skipped' | 'processing' | 'completed' | 'failed'; flatLayUrl?: string | null }> {
+  ): Promise<{ status: 'processing' | 'completed' | 'failed'; flatLayUrl?: string | null }> {
     try {
       pipelineLog('Flat lay conversion started', {
         fashionItemId,
@@ -410,10 +627,10 @@ class SearchItemToWardrobeService {
       });
       logger.info('Triggering flat lay conversion', { fashionItemId, originalImageUrl }, 'wardrobe');
 
-      // Skip conversion if we already have a completed flat lay or the image is already flat lay
+      // Skip conversion only if a generated flat lay already exists or is still processing.
       const { data: fashionItem, error: fashionItemError } = await supabase
         .from('fashion_items')
-        .select('flat_lay_url, flat_lay_processing_status, style_attributes')
+        .select('flat_lay_url, flat_lay_processing_status, flat_lay_metadata')
         .eq('id', fashionItemId)
         .single();
 
@@ -425,14 +642,11 @@ class SearchItemToWardrobeService {
       }
 
       if (fashionItem && !options?.force) {
-        const styleAttributes = fashionItem.style_attributes || {};
-        const analysis = styleAttributes.ai_analysis || styleAttributes.categorization?.analysis || {};
-        const photoStyle: string | undefined = analysis.photoStyle || styleAttributes.photoStyle;
-        const photoStyleConfidence: number | undefined = analysis.photoStyleConfidence || styleAttributes.photoStyleConfidence;
+        const flatLayMetadata = (fashionItem.flat_lay_metadata || {}) as Record<string, any>;
+        const reusedOriginalImage = flatLayMetadata.skipped_conversion === true
+          || (originalImageUrl != null && fashionItem.flat_lay_url === originalImageUrl);
 
-        const isConfidentFlatLay = photoStyle === 'flat_lay' && (photoStyleConfidence === undefined || photoStyleConfidence >= 0.6);
-
-        if (fashionItem.flat_lay_processing_status === 'completed' && fashionItem.flat_lay_url) {
+        if (fashionItem.flat_lay_processing_status === 'completed' && fashionItem.flat_lay_url && !reusedOriginalImage) {
           pipelineLog('Flat lay already completed, skipping conversion', {
             fashionItemId,
             flatLayUrl: fashionItem.flat_lay_url
@@ -450,18 +664,11 @@ class SearchItemToWardrobeService {
           return { status: 'processing', flatLayUrl: fashionItem.flat_lay_url };
         }
 
-        if (isConfidentFlatLay) {
-          pipelineLog('Image already appears to be flat lay, skipping conversion', {
+        if (fashionItem.flat_lay_processing_status === 'completed' && fashionItem.flat_lay_url && reusedOriginalImage) {
+          pipelineLog('Existing flat lay points to original image, regenerating', {
             fashionItemId,
-            photoStyle,
-            photoStyleConfidence
+            flatLayUrl: fashionItem.flat_lay_url,
           });
-          logger.info('Skipping flat lay conversion - image already appears to be flat lay', {
-            fashionItemId,
-            photoStyle,
-            photoStyleConfidence
-          }, 'wardrobe');
-          return { status: 'skipped', flatLayUrl: fashionItem.flat_lay_url || originalImageUrl };
         }
       }
 
@@ -483,85 +690,17 @@ class SearchItemToWardrobeService {
         expiresAt: currentSession?.expires_at,
       });
 
-      pipelineLog('Invoking Edge Function wardrobe-analyze-flatlay', {
-        fashionItemId,
-        originalImageUrl: originalImageUrl?.substring(0, 80) + '...',
-        hasSupabaseClient: !!supabase,
-        requestData
-      });
-
-      const { data: invokeData, error: invokeError } = await supabase.functions.invoke('wardrobe-analyze-flatlay', {
-        body: requestData,
-        headers: {
-          'x-col-flat-lay-debug': 'true',
-        },
-      });
-
-      pipelineLog('Edge Function response received', {
-        fashionItemId,
-        hasError: !!invokeError,
-        errorMessage: invokeError?.message,
-        errorName: invokeError?.name,
-        errorContext: invokeError?.context ? {
-          status: invokeError.context.status,
-          statusText: invokeError.context.statusText,
-          ok: invokeError.context.ok
-        } : null,
-        hasData: !!invokeData,
-        dataSuccess: invokeData?.success,
-        dataError: invokeData?.error,
-        flatLaySuccess: invokeData?.flatLay?.success,
-        hasAnalysis: !!invokeData?.analysis,
-        flatLayResults: invokeData?.flatLay?.results,
-        fullData: invokeData
-      });
-
-      // If there's an error with context (HTTP response), try to read the body
-      if (invokeError?.context) {
-        try {
-          const errorBody = await invokeError.context.text();
-          pipelineLog('Edge Function HTTP error body', errorBody);
-        } catch (e) {
-          pipelineLog('Could not read error response body');
-        }
+      const invokeResult = await this.invokeFlatLayEdgeFunction(requestData);
+      if (invokeResult.status === 'completed') {
+        return { status: 'completed', flatLayUrl: invokeResult.flatLayUrl };
       }
 
-      if (invokeError) {
+      if (invokeResult.status === 'failed') {
         pipelineLog('Flat lay conversion invoke failed', {
           fashionItemId,
-          error: invokeError.message,
-          errorContext: invokeError.context,
-          errorDetails: invokeError
+          error: invokeResult.error,
         });
-        logger.warn('Flat lay conversion invoke failed', {
-          fashionItemId,
-          error: invokeError.message,
-        }, 'wardrobe');
         return { status: 'failed' };
-      }
-
-      const flatLaySuccess = invokeData?.flatLay?.success ?? invokeData?.success;
-      if (flatLaySuccess === false) {
-        logger.warn('Flat lay conversion responded with failure', {
-          fashionItemId,
-          error: invokeData?.error || invokeData?.flatLay?.error,
-          debugLog: invokeData?.debugLog,
-        }, 'wardrobe');
-        return { status: 'failed' };
-      }
-
-      logger.info('Flat lay conversion invoked', {
-        fashionItemId,
-        executionId: invokeData?.flatLay?.executionId || invokeData?.executionId,
-        receivedDebugLogEntries: invokeData?.debugLog?.length || 0,
-      }, 'wardrobe');
-
-      const responseFlatLayUrl: string | undefined =
-        invokeData?.flatLay?.results?.flatLayUrl ||
-        invokeData?.results?.flatLayUrl;
-
-      if (responseFlatLayUrl) {
-        return { status: 'completed', flatLayUrl: responseFlatLayUrl };
       }
 
       // Fallback: fetch latest record to capture newly stored flat lay URL
@@ -797,8 +936,6 @@ class SearchItemToWardrobeService {
       // Debug: Log raw database response
       pipelineLog('Raw database response snapshot', data?.slice(0, 2));
 
-      const allowedCategoryTypes: SavedWardrobeItem['category_type'][] = ['tops', 'bottoms', 'outerwear', 'dresses', 'footwear', 'accessories'];
-
       const wardrobeItems: SavedWardrobeItem[] = data
         ?.filter(item => item.fashion_items)
         .map(item => {
@@ -815,16 +952,11 @@ class SearchItemToWardrobeService {
 
           const categorization = fashionItem.style_attributes?.categorization;
           const jsonbCategoryType = categorization?.categoryType || fashionItem.style_attributes?.categoryType || null;
+          const aiAnalysis: VisionAnalysisResult | null = fashionItem.style_attributes?.ai_analysis || categorization?.analysis || null;
 
           // Prioritize database category over JSONB field
           const rawCategoryType = dbCategoryType || jsonbCategoryType;
-          const normalizedCategoryCandidate = typeof rawCategoryType === 'string'
-            ? rawCategoryType.toLowerCase()
-            : null;
-          const categoryType = normalizedCategoryCandidate &&
-            allowedCategoryTypes.includes(normalizedCategoryCandidate as (typeof allowedCategoryTypes)[number])
-              ? normalizedCategoryCandidate as SavedWardrobeItem['category_type']
-              : undefined;
+          const categoryType = this.normalizeWardrobeCategoryType(rawCategoryType);
 
           // Log category source for debugging
           if (categoryType) {
@@ -832,8 +964,7 @@ class SearchItemToWardrobeService {
             logger.info(`Item "${fashionItem.name}" category: ${categoryType} (source: ${source})`, {}, 'wardrobe');
           }
 
-          const supabaseCategoryName = categorization?.supabaseCategoryName || null;
-          const aiAnalysis: VisionAnalysisResult | null = fashionItem.style_attributes?.ai_analysis || categorization?.analysis || null;
+          const supabaseCategoryName = dbCategoryName || categorization?.supabaseCategoryName || null;
           const categorizationConfidence = typeof categorization?.confidence === 'number'
             ? categorization.confidence
             : (typeof aiAnalysis?.confidence === 'number' ? aiAnalysis.confidence : undefined);
@@ -913,7 +1044,7 @@ class SearchItemToWardrobeService {
 
       const primaryBrand = item.analysis?.brandHints?.[0];
 
-      const styleAttributes: Record<string, any> = {
+      let styleAttributes: Record<string, any> = {
         source_type: 'user_upload',
         uploaded_at: new Date().toISOString(),
         original_filename: item.fileName,
@@ -946,18 +1077,42 @@ class SearchItemToWardrobeService {
         styleAttributes.original_image_url = uploadedImageUrl;
       }
 
+      let categoryId: string | null = null;
+      let genderTarget = normalizeItemTarget(item.analysis?.genderTarget);
+      if (item.analysis) {
+        const categorizationPayload = await itemCategorizationService.buildPayloadFromAnalysis(
+          item.analysis,
+          styleAttributes
+        );
+
+        styleAttributes = categorizationPayload.styleAttributes;
+        categoryId = categorizationPayload.categoryId ?? null;
+        genderTarget = categorizationPayload.genderTarget ?? genderTarget;
+
+        if (primaryBrand && !styleAttributes.brand) {
+          styleAttributes.brand = primaryBrand;
+        }
+      }
+
+      const flatLayPersistence = this.normalizeFlatLayForPersistence(item);
+
       const tags = new Set<string>(['user_upload', 'wardrobe']);
       item.analysis?.styles?.forEach(style => tags.add(style));
       item.brandHints?.forEach(hint => tags.add(hint));
 
       // Create fashion item in database
       const fashionItemData = {
+        category_id: categoryId,
         name: itemName,
         description,
         price: null, // User uploads don't have price info
         original_price: null,
         currency: 'USD',
         images: [uploadedImageUrl],
+        gender_target: genderTarget,
+        flat_lay_url: flatLayPersistence.flatLayUrl,
+        flat_lay_processing_status: flatLayPersistence.flatLayProcessingStatus,
+        flat_lay_metadata: flatLayPersistence.flatLayMetadata,
         tags: Array.from(tags),
         style_attributes: styleAttributes,
         is_active: true
@@ -993,20 +1148,22 @@ class SearchItemToWardrobeService {
         return { success: false, message: 'Failed to create fashion item' };
       }
 
-      // AI categorization (best-effort)
-      try {
-        await itemCategorizationService.categorizeAndUpdateFashionItem(
-          data.id,
-          uploadedImageUrl,
-          {
-            existingStyleAttributes: fashionItemData.style_attributes
-          }
-        );
-      } catch (categorizationError) {
-        logger.error('Failed to categorize user-uploaded item', {
-          fashionItemId: data.id,
-          error: categorizationError instanceof Error ? categorizationError.message : categorizationError
-        }, 'wardrobe');
+      if (!item.analysis) {
+        // Fallback for callers that still save without a precomputed Gemini analysis.
+        try {
+          await itemCategorizationService.categorizeAndUpdateFashionItem(
+            data.id,
+            uploadedImageUrl,
+            {
+              existingStyleAttributes: fashionItemData.style_attributes
+            }
+          );
+        } catch (categorizationError) {
+          logger.error('Failed to categorize user-uploaded item', {
+            fashionItemId: data.id,
+            error: categorizationError instanceof Error ? categorizationError.message : categorizationError
+          }, 'wardrobe');
+        }
       }
 
       // Add to user favorites (wardrobe collection)
@@ -1023,13 +1180,13 @@ class SearchItemToWardrobeService {
         fileName: item.fileName
       }, 'wardrobe');
 
-      // Trigger flat lay conversion best-effort
-      pipelineLog('About to trigger flat lay conversion after user upload', {
-        fashionItemId: data.id,
-        uploadedImagePreview: uploadedImageUrl?.substring(0, 80) + '...'
-      });
+      // Backward-compatible fallback for callers that still save before flat lay conversion.
+      if (!options?.skipFlatLayTrigger && !item.flatLayStatus && !item.flatLayUrl) {
+        pipelineLog('About to trigger flat lay conversion after user upload', {
+          fashionItemId: data.id,
+          uploadedImagePreview: uploadedImageUrl?.substring(0, 80) + '...'
+        });
 
-      if (!options?.skipFlatLayTrigger) {
         this.requestFlatLayConversionIfNeeded(data.id, uploadedImageUrl, { force: true })
           .then(result => {
             pipelineLog('Flat lay conversion promise resolved', {
@@ -1049,8 +1206,6 @@ class SearchItemToWardrobeService {
             }, 'wardrobe');
           });
       }
-
-      // Flat lay conversion deferred until user attempts virtual try-on
 
       return {
         success: true,

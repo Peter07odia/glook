@@ -20,14 +20,28 @@ export const buildCalendarMatrix = (visibleMonth: string): CalendarDayEntry[][] 
   const todayKey = plannerDateUtils.formatDateKey(new Date());
   const days: CalendarDayEntry[] = [];
 
-  const totalDays = 30;
-  for (let index = 0; index < totalDays; index++) {
+  const startWeekday = firstDay.getDay();
+  for (let i = 0; i < startWeekday; i++) {
+    days.push({
+      date: null,
+      dateKey: `placeholder-leading-${i}`,
+      isCurrentMonth: false,
+      isToday: false,
+      isPlaceholder: true
+    });
+  }
+
+  const year = firstDay.getFullYear();
+  const month = firstDay.getMonth();
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+
+  for (let index = 0; index < daysInMonth; index++) {
     const current = addDays(firstDay, index);
     const dateKey = plannerDateUtils.formatDateKey(current);
     days.push({
       date: current,
       dateKey,
-      isCurrentMonth: current.getMonth() === firstDay.getMonth(),
+      isCurrentMonth: true,
       isToday: dateKey === todayKey,
       isPlaceholder: false
     });
@@ -36,7 +50,7 @@ export const buildCalendarMatrix = (visibleMonth: string): CalendarDayEntry[][] 
   while (days.length % 7 !== 0) {
     days.push({
       date: null,
-      dateKey: `placeholder-${days.length}`,
+      dateKey: `placeholder-trailing-${days.length}`,
       isCurrentMonth: false,
       isToday: false,
       isPlaceholder: true

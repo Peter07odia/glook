@@ -1,6 +1,6 @@
 /**
  * Gemini Service
- * Google Generative AI integration for the Colors of Life stylist experience
+ * Google Generative AI integration for the Glook stylist experience
  */
 
 import {
@@ -9,6 +9,12 @@ import {
   type GenerateContentResponse,
   type Part
 } from '@google/genai';
+
+export interface StreamCallbacks {
+  onChunk: (text: string, accumulated: string) => void;
+  onComplete: (fullText: string) => void;
+  onError: (error: Error) => void;
+}
 
 import { AIServiceConfig } from './ServiceConfig';
 
@@ -120,6 +126,130 @@ export class GeminiService {
 
       throw new GeminiServiceError(
         `Gemini request failed: ${error?.message || 'Unknown error'}`,
+        error,
+        error?.status
+      );
+    }
+  }
+
+  /**
+   * Simulated streaming: fetches the full response then reveals it
+   * word-by-word via callbacks for a fluid chat experience.
+   * (Real SSE streaming isn't supported in React Native's Hermes runtime.)
+   */
+  async streamMessage(
+    request: ChatRequest,
+    callbacks: StreamCallbacks
+  ): Promise<ChatResponse> {
+    const startTime = Date.now();
+
+    try {
+      // Get the full response first (standard Gemini call)
+      const contents = this.buildGeminiContents(request);
+      const response = await this.callGemini(contents);
+      const fullText = this.extractText(response);
+      const usage = this.extractUsageMetadata(response);
+
+      if (!fullText) {
+        throw new GeminiServiceError('Gemini did not return any text response');
+      }
+
+      // Simulate streaming: reveal text in chunks (~3-5 words at a time)
+      await this.simulateStream(fullText, callbacks);
+
+      const searchAnalysis = this.analyzeForSearchTriggers(fullText);
+      const responseType = this.determineResponseType(request.message, fullText);
+
+      return {
+        message: fullText,
+        confidence: this.calculateConfidence(searchAnalysis),
+        responseType,
+        searchTriggers: searchAnalysis.shouldSearch ? searchAnalysis.queries : undefined,
+        processingTime: Date.now() - startTime,
+        metadata: {
+          model: this.model,
+          tokensUsed: usage.totalTokens,
+          finishReason: response.candidates?.[0]?.finishReason
+        }
+      };
+    } catch (error: any) {
+      const geminiError = error instanceof GeminiServiceError
+        ? error
+        : new GeminiServiceError(
+            `Gemini request failed: ${error?.message || 'Unknown error'}`,
+            error,
+            error?.status
+          );
+      callbacks.onError(geminiError);
+      throw geminiError;
+    }
+  }
+
+  /**
+   * Progressively reveal text in word chunks for a streaming feel.
+   * ~4 words per tick at 30ms intervals = ~120 words/sec reveal speed.
+   */
+  private simulateStream(fullText: string, callbacks: StreamCallbacks): Promise<void> {
+    return new Promise((resolve) => {
+      const words = fullText.split(/(\s+)/); // preserve whitespace
+      const CHUNK_SIZE = 4; // words per tick
+      const INTERVAL_MS = 30;
+      let index = 0;
+      let accumulated = '';
+
+      const tick = () => {
+        if (index >= words.length) {
+          callbacks.onComplete(fullText);
+          resolve();
+          return;
+        }
+
+        const chunk = words.slice(index, index + CHUNK_SIZE).join('');
+        accumulated += chunk;
+        index += CHUNK_SIZE;
+
+        callbacks.onChunk(chunk, accumulated);
+        setTimeout(tick, INTERVAL_MS);
+      };
+
+      tick();
+    });
+  }
+
+  /**
+   * Single-turn generation for non-streaming pipeline steps.
+   * Returns the text response directly without simulated streaming.
+   */
+  async generateSingleTurn(
+    prompt: string,
+    systemInstruction?: string,
+    maxOutputTokens?: number
+  ): Promise<string> {
+    try {
+      const contents: Content[] = [];
+
+      if (systemInstruction) {
+        contents.push({ role: 'user', parts: [{ text: systemInstruction }] });
+        contents.push({ role: 'model', parts: [{ text: 'Understood.' }] });
+      }
+
+      contents.push({ role: 'user', parts: [{ text: prompt }] });
+
+      const response = await this.client.models.generateContent({
+        model: this.model,
+        contents,
+        config: maxOutputTokens ? { maxOutputTokens } : undefined,
+      });
+
+      const text = this.extractText(response);
+      if (!text) {
+        throw new GeminiServiceError('Gemini did not return any text response');
+      }
+      return text;
+    } catch (error: any) {
+      if (error instanceof GeminiServiceError) throw error;
+      throw new GeminiServiceError(
+        `Gemini single-turn request failed: ${error?.message || 'Unknown error'}`,
         error,
         error?.status
       );

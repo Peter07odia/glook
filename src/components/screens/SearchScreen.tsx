@@ -9,9 +9,10 @@ import {
   TouchableOpacity,
   FlatList,
   RefreshControl,
+  Animated,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Search as SearchIcon, Image as ImageIcon, Filter, ArrowLeft } from 'lucide-react-native';
+import { Search as SearchIcon, Image as ImageIcon, Filter, ArrowLeft, TrendingUp } from 'lucide-react-native';
 
 // UI Components
 import { Heading, AppText } from '../ui/Typography';
@@ -20,7 +21,7 @@ import ProductPreviewModal from '../ui/ProductPreviewModal';
 import { SearchEmptyState, NoResultsEmptyState } from '../ui/EmptyStates';
 import { FashionLoader, LoadingOverlay } from '../ui/FashionLoader';
 import Toast from '../ui/Toast';
-import { SearchProviderSettings } from '../settings/SearchProviderSettings';
+// Search provider toggle removed — SerpAPI is the sole provider
 
 // Services and State
 import { colors } from '../../constants/colors';
@@ -28,8 +29,120 @@ import { googleCustomSearchService, SearchResult } from '../../services/search';
 import { savedItemsService } from '../../services/savedItemsService';
 import { searchHistoryService } from '../../services/searchHistoryService';
 import { searchItemToWardrobeService } from '../../services/searchItemToWardrobeService';
+import { trendingItemsService } from '../../services/trendingItemsService';
 import { useAuth } from '../../contexts/AuthContext';
-import { useNavigation } from '@react-navigation/native';
+import { useUserStore } from '../../lib/store/userStore';
+import { buildPersonalizationProfile } from '../../lib/personalization';
+import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
+import { RootStackParamList } from '../../types/navigation';
+import FeatureTip from '../tutorial/FeatureTip';
+
+const { width: SCREEN_WIDTH } = Dimensions.get('window');
+const SKELETON_CARD_WIDTH = (SCREEN_WIDTH - 32) / 2;
+
+function SkeletonCard() {
+  const pulseAnim = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    const animation = Animated.loop(
+      Animated.sequence([
+        Animated.timing(pulseAnim, {
+          toValue: 1,
+          duration: 1000,
+          useNativeDriver: true,
+        }),
+        Animated.timing(pulseAnim, {
+          toValue: 0,
+          duration: 1000,
+          useNativeDriver: true,
+        }),
+      ])
+    );
+    animation.start();
+    return () => animation.stop();
+  }, []);
+
+  const shadowOpacity = pulseAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0.08, 0.25],
+  });
+
+  const backgroundColor = pulseAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: ['rgba(245, 245, 245, 1)', 'rgba(255, 255, 255, 1)'],
+  });
+
+  return (
+    <Animated.View
+      style={[
+        skeletonStyles.card,
+        {
+          shadowOpacity,
+          backgroundColor,
+        },
+      ]}
+    >
+      {/* Shimmer line placeholders at the bottom */}
+      <View style={skeletonStyles.textArea}>
+        <Animated.View style={[skeletonStyles.lineBrand, { opacity: pulseAnim.interpolate({ inputRange: [0, 1], outputRange: [0.3, 0.6] }) }]} />
+        <Animated.View style={[skeletonStyles.lineTitle, { opacity: pulseAnim.interpolate({ inputRange: [0, 1], outputRange: [0.25, 0.5] }) }]} />
+        <Animated.View style={[skeletonStyles.linePrice, { opacity: pulseAnim.interpolate({ inputRange: [0, 1], outputRange: [0.3, 0.6] }) }]} />
+      </View>
+    </Animated.View>
+  );
+}
+
+function SkeletonGrid() {
+  return (
+    <View style={skeletonStyles.grid}>
+      {Array.from({ length: 6 }).map((_, i) => (
+        <SkeletonCard key={i} />
+      ))}
+    </View>
+  );
+}
+
+const skeletonStyles = StyleSheet.create({
+  grid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    padding: 8,
+  },
+  card: {
+    width: SKELETON_CARD_WIDTH,
+    height: 320,
+    borderRadius: 20,
+    marginBottom: 20,
+    marginHorizontal: 4,
+    shadowColor: '#FFFFFF',
+    shadowOffset: { width: 0, height: 0 },
+    shadowRadius: 16,
+    elevation: 8,
+    justifyContent: 'flex-end',
+  },
+  textArea: {
+    padding: 12,
+    gap: 6,
+  },
+  lineBrand: {
+    width: '40%',
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: 'rgba(200, 200, 200, 0.5)',
+  },
+  lineTitle: {
+    width: '75%',
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: 'rgba(200, 200, 200, 0.5)',
+  },
+  linePrice: {
+    width: '30%',
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: 'rgba(200, 200, 200, 0.5)',
+  },
+});
 
 interface SearchScreenProps {
   onClose?: () => void;
@@ -37,7 +150,13 @@ interface SearchScreenProps {
 
 export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
   const navigation = useNavigation();
-  const { user, isAuthenticated } = useAuth();
+  const route = useRoute<RouteProp<RootStackParamList, 'SearchScreen'>>();
+  const mode = route.params?.mode ?? 'search';
+  const initialQuery = route.params?.initialQuery;
+  const isTrending = mode === 'trending';
+  const { isAuthenticated } = useAuth();
+  const onboardingProfile = useUserStore(state => state.user);
+  const personalization = buildPersonalizationProfile(onboardingProfile);
   
   const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
   const [isSearching, setIsSearching] = useState(false);
@@ -53,7 +172,8 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
   const [savedItemIds, setSavedItemIds] = useState<Set<string>>(new Set());
   const [isSearchInputFocused, setIsSearchInputFocused] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-
+  const [isTrendingLoading, setIsTrendingLoading] = useState(false);
+  const [recentSearches, setRecentSearches] = useState<string[]>([]);
 
   // Toast state
   const [toastVisible, setToastVisible] = useState(false);
@@ -72,13 +192,43 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
         await savedItemsService.initialize();
         const savedItems = await savedItemsService.getSavedItems();
         setSavedItemIds(new Set(savedItems.map(item => item.id)));
-        console.log('✅ Saved items initialized successfully');
       } catch (error) {
         console.error('⚠️ Failed to initialize saved items service:', error);
+      }
+
+      try {
+        const recent = await searchHistoryService.getRecentSearches(8);
+        setRecentSearches(recent.map(item => item.query));
+      } catch (error) {
+        console.error('⚠️ Failed to load recent searches:', error);
       }
     };
     initializeServices();
   }, []);
+
+  useEffect(() => {
+    if (!isTrending) return;
+    let cancelled = false;
+
+    const loadTrending = async () => {
+      setIsTrendingLoading(true);
+      try {
+        const items = await trendingItemsService.getTrendingItems();
+        if (!cancelled) {
+          setSearchResults(items);
+          setHasSearched(true);
+          setHasMoreResults(false);
+        }
+      } catch (error) {
+        console.error('Failed to load trending items:', error);
+      } finally {
+        if (!cancelled) setIsTrendingLoading(false);
+      }
+    };
+
+    loadTrending();
+    return () => { cancelled = true; };
+  }, [isTrending]);
 
   const handleSearch = async (query: string) => {
     if (!query.trim()) {
@@ -98,7 +248,11 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
 
     try {
       console.log(`🔍 Starting Google Custom Search for: "${query}"`);
-      const response = await googleCustomSearchService.search(query, 1, 8); // Start with 8 results
+      const response = await googleCustomSearchService.search(query, 1, 8, {
+        cacheEnabled: true,
+        personalization,
+        surface: 'search',
+      }); // Start with 8 results
       
       if (response.results.length > 0) {
         console.log(`✅ Google Custom Search successful: Found ${response.results.length} items`);
@@ -123,6 +277,15 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
   };
 
 
+  // Auto-search when navigated with an initialQuery (e.g. from "Find pieces" in chat)
+  useEffect(() => {
+    if (initialQuery && !isTrending) {
+      setSearchQuery(initialQuery);
+      handleSearch(initialQuery);
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialQuery]);
+
   const handleLoadMore = async () => {
     if (!nextStartIndex || isLoadingMore || !searchQuery.trim()) {
       return;
@@ -132,7 +295,11 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
 
     try {
       console.log(`🔍 Loading more results for: "${searchQuery}" (start: ${nextStartIndex})`);
-      const response = await googleCustomSearchService.loadMoreResults(searchQuery, nextStartIndex, 8);
+      const response = await googleCustomSearchService.loadMoreResults(searchQuery, nextStartIndex, 8, {
+        cacheEnabled: true,
+        personalization,
+        surface: 'search',
+      });
       
       if (response.results.length > 0) {
         console.log(`✅ Loaded ${response.results.length} more results`);
@@ -338,20 +505,21 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
     />
   );
 
-  // Pull-to-refresh handler
   const onRefresh = async () => {
-    if (!hasSearched || !searchQuery.trim()) {
-      // If no search has been performed, just reset state
-      setRefreshing(false);
-      return;
-    }
-
     setRefreshing(true);
     try {
-      await handleSearch(searchQuery);
-      console.log('✅ Search results refreshed via pull-to-refresh');
+      if (isTrending) {
+        const items = await trendingItemsService.refreshTrendingItems();
+        setSearchResults(items);
+      } else {
+        if (!hasSearched || !searchQuery.trim()) {
+          setRefreshing(false);
+          return;
+        }
+        await handleSearch(searchQuery);
+      }
     } catch (error) {
-      console.error('❌ Error refreshing search:', error);
+      console.error('Error refreshing:', error);
     } finally {
       setRefreshing(false);
     }
@@ -366,34 +534,50 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
         <TouchableOpacity style={styles.backButton} onPress={() => onClose ? onClose() : navigation.goBack()}>
           <ArrowLeft size={24} color={colors.primary} />
         </TouchableOpacity>
-        <View style={styles.searchInputContainer}>
-          <SearchIcon color={colors.text.secondary} size={20} style={styles.searchIcon} />
-          <TextInput
-            style={styles.searchInput}
-            placeholder="Search for fashion..."
-            value={searchQuery}
-            onChangeText={setSearchQuery}
-            onSubmitEditing={() => handleSearch(searchQuery)}
-            onFocus={() => setIsSearchInputFocused(true)}
-            onBlur={() => setIsSearchInputFocused(false)}
-            returnKeyType="search"
-          />
-          <View style={styles.searchActionsContainer}>
-            <SearchProviderSettings />
+        {isTrending ? (
+          <View style={styles.trendingHeaderContent}>
+            <TrendingUp size={20} color={colors.primary} />
+            <Heading style={styles.trendingTitle}>Trending This Week</Heading>
           </View>
-        </View>
+        ) : (
+          <View style={styles.searchInputContainer}>
+            <SearchIcon color={colors.text.secondary} size={20} style={styles.searchIcon} />
+            <TextInput
+              style={styles.searchInput}
+              placeholder="Search for fashion..."
+              value={searchQuery}
+              onChangeText={setSearchQuery}
+              onSubmitEditing={() => handleSearch(searchQuery)}
+              onFocus={() => setIsSearchInputFocused(true)}
+              onBlur={() => setIsSearchInputFocused(false)}
+              returnKeyType="search"
+            />
+            <View style={styles.searchActionsContainer} />
+          </View>
+        )}
       </View>
 
       {/* Conditional Rendering */}
-      {isSearching ? (
-              <View style={styles.searchLoadingContainer}>
-                <FashionLoader size={48} />
-          <AppText style={styles.searchLoadingText}>
-            Finding the best items for you...
-          </AppText>
-              </View>
+      {(isSearching || isTrendingLoading) ? (
+        <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 40 }}>
+          <View style={styles.searchLoadingContainer}>
+            <FashionLoader size={48} />
+            <AppText style={styles.searchLoadingText}>
+              {isTrending ? 'Loading trending items...' : 'Finding the best items for you...'}
+            </AppText>
+          </View>
+          <SkeletonGrid />
+        </ScrollView>
       ) : hasSearched && searchResults.length === 0 ? (
-        <NoResultsEmptyState query={searchQuery} onRetry={() => handleSearch(searchQuery)} />
+        isTrending ? (
+          <View style={styles.searchLoadingContainer}>
+            <AppText style={styles.searchLoadingText}>
+              No trending items available right now. Pull down to refresh.
+            </AppText>
+          </View>
+        ) : (
+          <NoResultsEmptyState query={searchQuery} onRetry={() => handleSearch(searchQuery)} />
+        )
       ) : hasSearched && searchResults.length > 0 ? (
         <FlatList
           data={searchResults}
@@ -436,7 +620,13 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
           )}
         />
       ) : (
-        <SearchEmptyState />
+        <SearchEmptyState
+          recentSearches={recentSearches}
+          onTrendingSearch={(query) => {
+            setSearchQuery(query);
+            handleSearch(query);
+          }}
+        />
       )}
       
       {/* Modals */}
@@ -459,6 +649,7 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
         type={toastType}
         onHide={() => setToastVisible(false)}
       />
+      <FeatureTip id="tip_search_trending" />
     </SafeAreaView>
   );
 }
@@ -478,6 +669,18 @@ const styles = StyleSheet.create({
   },
   backButton: {
     padding: 8,
+  },
+  trendingHeaderContent: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingLeft: 4,
+  },
+  trendingTitle: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: colors.text.primary,
   },
   searchInputContainer: {
     flex: 1,
@@ -507,10 +710,10 @@ const styles = StyleSheet.create({
     backgroundColor: colors.background.main,
   },
   searchLoadingContainer: {
-    flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    padding: 20,
+    paddingVertical: 32,
+    paddingHorizontal: 20,
   },
   searchLoadingText: {
     marginTop: 16,

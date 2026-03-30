@@ -11,7 +11,8 @@ export {
   type ChatMessage,
   type ChatRequest,
   type ChatResponse,
-  type SearchAnalysis
+  type SearchAnalysis,
+  type StreamCallbacks
 } from './GeminiService';
 export { AIDataService, type UserAvatar, type VirtualTryOnResult, type AvatarCreationData, type TryOnCreationData, AIDataServiceError } from './DataService';
 export { ProgressTracker, ProgressSession, progressTracker, type ProgressUpdate, type ProgressSubscription } from './ProgressTracker';

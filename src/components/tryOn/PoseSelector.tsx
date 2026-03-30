@@ -4,30 +4,34 @@
  */
 
 import React from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, ScrollView } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet, ScrollView, Image, ImageSourcePropType } from 'react-native';
 import { Sparkles } from 'lucide-react-native';
 
-// Available poses from Gemini virtual try-on system
-const POSES = [
-  'Standing, hands on hips',
-  'Walking towards camera',
-  'Leaning against a wall',
-  'Sitting on a stool',
-  'Jumping in the air',
-  'Side profile view',
-  'Arms crossed',
-  'Hand in pocket, casual stance',
-  'Looking over shoulder',
-  'Dynamic contrapposto pose',
-  'Power stance, feet shoulder-width apart',
-  'Candid laughing, looking away from camera',
+interface PoseOption {
+  name: string;
+  image: ImageSourcePropType;
+}
+
+const POSES: PoseOption[] = [
+  { name: 'Standing, hands on hips', image: require('../../../assets/poses/standing-hands-on-hips.png') },
+  { name: 'Walking towards camera', image: require('../../../assets/poses/walking-towards-camera.png') },
+  { name: 'Leaning against a wall', image: require('../../../assets/poses/leaning-against-a-wall.png') },
+  { name: 'Sitting on a stool', image: require('../../../assets/poses/sitting-on-a-stool.png') },
+  { name: 'Jumping in the air', image: require('../../../assets/poses/jumping-in-the-air.png') },
+  { name: 'Side profile view', image: require('../../../assets/poses/side-profile-view.png') },
+  { name: 'Arms crossed', image: require('../../../assets/poses/arm-crossed.png') },
+  { name: 'Hand in pocket, casual stance', image: require('../../../assets/poses/hand-in-pocket-casual-stance.png') },
+  { name: 'Looking over shoulder', image: require('../../../assets/poses/Looking-over-shoulder.png') },
+  { name: 'Dynamic contrapposto pose', image: require('../../../assets/poses/dynamic-contrapposto-pose.png') },
+  { name: 'Power stance, feet shoulder-width apart', image: require('../../../assets/poses/power-stance-feet-shoulder-width-apart.png') },
+  { name: 'Candid laughing, looking away from camera', image: require('../../../assets/poses/candid-laughing-looking-away-from-camera.png') },
 ];
 
 interface PoseSelectorProps {
   currentPose: string;
   onSelectPose: (pose: string) => void;
   isLoading: boolean;
-  visible: boolean; // Only enable when garment + result exists
+  visible: boolean;
 }
 
 const PoseSelector: React.FC<PoseSelectorProps> = ({
@@ -51,26 +55,35 @@ const PoseSelector: React.FC<PoseSelectorProps> = ({
         contentContainerStyle={styles.poseList}
       >
         {POSES.map((pose) => {
-          const isActive = visible && pose === currentPose;
+          const isActive = visible && pose.name === currentPose;
           return (
             <TouchableOpacity
-              key={pose}
-              onPress={() => onSelectPose(pose)}
-              disabled={isDisabled || pose === currentPose}
+              key={pose.name}
+              onPress={() => onSelectPose(pose.name)}
+              disabled={isDisabled || pose.name === currentPose}
               style={[
-                styles.poseChip,
-                isActive && styles.poseChipActive,
-                isDisabled && !isActive && styles.poseChipDisabled,
+                styles.poseCard,
+                isActive && styles.poseCardActive,
+                isDisabled && !isActive && styles.poseCardDisabled,
               ]}
+              activeOpacity={0.7}
             >
+              <View style={[styles.imageContainer, isActive && styles.imageContainerActive]}>
+                <Image
+                  source={pose.image}
+                  style={styles.poseImage}
+                  resizeMode="contain"
+                  fadeDuration={0}
+                />
+              </View>
               <Text
                 style={[
-                  styles.poseChipText,
-                  isActive && styles.poseChipTextActive,
+                  styles.poseLabel,
+                  isActive && styles.poseLabelActive,
                 ]}
-                numberOfLines={1}
+                numberOfLines={2}
               >
-                {pose}
+                {pose.name}
               </Text>
             </TouchableOpacity>
           );
@@ -102,32 +115,58 @@ const styles = StyleSheet.create({
     color: '#374151',
   },
   poseList: {
-    paddingBottom: 4,
-    gap: 8,
+    paddingRight: 12,
   },
-  poseChip: {
-    paddingVertical: 10,
-    paddingHorizontal: 14,
-    borderRadius: 18,
-    borderWidth: 1,
-    borderColor: '#D1D5DB',
-    backgroundColor: '#F9FAFB',
-    marginRight: 8,
+  poseCard: {
+    width: 108,
+    backgroundColor: '#FFFCF6',
+    borderRadius: 16,
+    borderWidth: 1.5,
+    borderColor: '#E6DED2',
+    marginRight: 12,
+    overflow: 'hidden',
   },
-  poseChipActive: {
-    backgroundColor: 'rgba(59, 130, 246, 0.12)',
-    borderColor: '#3B82F6',
+  poseCardActive: {
+    borderColor: '#2F6DF6',
+    backgroundColor: '#F7FAFF',
+    shadowColor: '#3B82F6',
+    shadowOpacity: 0.14,
+    shadowOffset: { width: 0, height: 8 },
+    shadowRadius: 14,
+    elevation: 4,
   },
-  poseChipDisabled: {
-    opacity: 0.45,
+  poseCardDisabled: {
+    opacity: 0.55,
   },
-  poseChipText: {
-    fontSize: 13,
+  imageContainer: {
+    height: 130,
+    backgroundColor: '#FFFCF6',
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+    borderTopLeftRadius: 14,
+    borderTopRightRadius: 14,
+  },
+  imageContainerActive: {
+    backgroundColor: '#F7FAFF',
+  },
+  poseImage: {
+    width: 108,
+    height: 130,
+  },
+  poseLabel: {
+    fontSize: 11,
     fontWeight: '500',
-    color: '#4B5563',
+    lineHeight: 14,
+    color: '#5F594D',
+    paddingHorizontal: 8,
+    paddingTop: 2,
+    paddingBottom: 10,
+    textAlign: 'center',
   },
-  poseChipTextActive: {
+  poseLabelActive: {
     color: '#1D4ED8',
+    fontWeight: '600',
   },
   helperText: {
     marginTop: 8,

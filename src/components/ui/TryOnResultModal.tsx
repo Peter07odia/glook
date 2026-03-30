@@ -30,13 +30,14 @@ import { TryOnResult, TryOnVariation, virtualTryOnService } from '../../services
 import ModalSwipeBackHandler from '../shared/ModalSwipeBackHandler';
 import { AppText } from './Typography';
 import LottieLoader from '../common/LottieLoader';
+import ZoomableImage from './ZoomableImage';
 
 const { width, height } = Dimensions.get('window');
 
 type GalleryItem = {
   key: string;
   imageUrl: string;
-  variationType: 'base' | 'pose' | 'scene' | 'color';
+  variationType: 'base' | 'pose' | 'scene' | 'color' | 'look';
   variationValue: string | null;
   metadata?: Record<string, any> | null;
   createdAt: string;
@@ -75,13 +76,16 @@ export default function TryOnResultModal({
   const [progressPercentage, setProgressPercentage] = useState(0);
   const flatListRef = useRef<FlatList<GalleryItem>>(null);
   const [activeIndex, setActiveIndex] = useState(0);
+  const [isZoomed, setIsZoomed] = useState(false);
+  const [showActions, setShowActions] = useState(false);
 
   const sortedVariations = useMemo(() => {
-    if (!tryOnResult?.variations?.length) {
+    const variations = tryOnResult?.profile_gallery_variations ?? tryOnResult?.variations ?? [];
+    if (!variations.length) {
       return [] as TryOnVariation[];
     }
-    return [...tryOnResult.variations].sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime());
-  }, [tryOnResult?.variations]);
+    return [...variations].sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime());
+  }, [tryOnResult?.profile_gallery_variations, tryOnResult?.variations]);
 
   const galleryItems = useMemo<GalleryItem[]>(() => {
     if (!tryOnResult) {
@@ -127,7 +131,10 @@ export default function TryOnResultModal({
         return;
       }
 
-      const matchesVideoId = Boolean(videoVariationId) && variation.id === videoVariationId;
+      const matchesVideoId = Boolean(videoVariationId) && (
+        variation.id === videoVariationId ||
+        (variation.metadata as Record<string, unknown>)?.sourceVariationId === videoVariationId
+      );
       const matchesVideoImage = !videoVariationId && Boolean(videoImageUrl) && variation.image_url === videoImageUrl;
       const isDefaultBase = !videoVariationId && !videoImageUrl && variation.variation_type === 'base';
 
@@ -159,6 +166,11 @@ export default function TryOnResultModal({
       return null;
     }
 
+    const sourceVariationId = activeItem.metadata?.sourceVariationId;
+    if (typeof sourceVariationId === 'string' && sourceVariationId.length > 0) {
+      return sourceVariationId;
+    }
+
     const directMatch = tryOnResult.variations?.find(variation => variation.id === activeItem.key);
     if (directMatch) {
       return directMatch.id;
@@ -185,7 +197,12 @@ export default function TryOnResultModal({
 
   const getVariationLabel = (item?: GalleryItem) => {
     if (!item) return '';
+    if (typeof item.metadata?.label === 'string' && item.metadata.label.trim().length > 0) {
+      return item.metadata.label;
+    }
     switch (item.variationType) {
+      case 'look':
+        return item.variationValue ? `Look: ${item.variationValue}` : 'Updated look';
       case 'pose':
         return item.variationValue ? `Pose: ${item.variationValue}` : 'Pose variation';
       case 'scene':
@@ -205,6 +222,8 @@ export default function TryOnResultModal({
 
   useEffect(() => {
     setActiveIndex(0);
+    setIsZoomed(false);
+    setShowActions(false);
     flatListRef.current?.scrollToOffset({ offset: 0, animated: false });
   }, [tryOnResult?.id, visible]);
 
@@ -291,7 +310,7 @@ export default function TryOnResultModal({
 
     try {
       const shareOptions = {
-        message: `Check out my virtual try-on ${mediaType} from Colors of Life!`,
+        message: `Check out my virtual try-on ${mediaType} from Glook!`,
         url: mediaUrl,
       };
 
@@ -321,12 +340,17 @@ export default function TryOnResultModal({
       Alert.alert('Variation Selected', `Bringing "${variationLabel}" to life.`, [{ text: 'Nice!' }]);
     }
 
+    const sourceResultId =
+      typeof activeItem?.metadata?.sourceResultId === 'string' && activeItem.metadata.sourceResultId.length > 0
+        ? activeItem.metadata.sourceResultId
+        : tryOnResult.id;
+
     setIsGeneratingVideo(true);
     setVideoGenerationProgress('Starting video generation...');
     setProgressPercentage(10);
 
     try {
-      const result = await virtualTryOnService.generateVideoForResult(tryOnResult.id, {
+      const result = await virtualTryOnService.generateVideoForResult(sourceResultId, {
         variationId: activeVariationId ?? null,
         variationType: activeItem?.variationType,
         variationValue: activeItem?.variationValue ?? null,
@@ -467,14 +491,17 @@ export default function TryOnResultModal({
           keyExtractor={(item) => item.key}
           renderItem={({ item }) => (
             <View style={styles.fullScreenImageWrapper}>
-              <Image
-                source={{ uri: item.imageUrl }}
-                style={styles.fullScreenImage}
+              <ZoomableImage
+                uri={item.imageUrl}
+                width={width}
+                height={height}
                 resizeMode="contain"
+                onZoomChange={setIsZoomed}
+                resetKey={`${item.key}-${activeIndex}-${visible ? 'open' : 'closed'}`}
                 onLoad={() => console.log('✅ TryOnResultModal: Image loaded successfully:', item.imageUrl)}
                 onError={(error) => console.error('❌ TryOnResultModal: Image failed to load:', error, 'URL:', item.imageUrl)}
               />
-              {tryOnResult?.result_video_url && item.isVideoSource && !showVideo && (
+              {!isZoomed && tryOnResult?.result_video_url && item.isVideoSource && !showVideo && (
                 <TouchableOpacity
                   style={styles.videoPlayOverlay}
                   activeOpacity={0.85}
@@ -492,6 +519,7 @@ export default function TryOnResultModal({
             snapToInterval={width}
             decelerationRate="fast"
             showsHorizontalScrollIndicator={false}
+            scrollEnabled={!isZoomed}
             bounces={false}
             getItemLayout={(_data, index) => ({ length: width, offset: width * index, index })}
             onMomentumScrollEnd={(event) => {
@@ -524,7 +552,7 @@ export default function TryOnResultModal({
           )}
         </View>
 
-        {activeItem && (
+        {!isZoomed && activeItem && (
           <View style={styles.galleryInfoBadge}>
             {activeColorHex && (
               <View style={[styles.colorSwatchIndicator, { backgroundColor: activeColorHex }]} />
@@ -533,7 +561,7 @@ export default function TryOnResultModal({
           </View>
         )}
 
-        {galleryItems.length > 1 && (
+        {!isZoomed && galleryItems.length > 1 && (
           <View style={styles.galleryDots}>
             {galleryItems.map((item, index) => (
               <TouchableOpacity
@@ -559,12 +587,14 @@ export default function TryOnResultModal({
         )}
 
         {/* Close Button */}
-        <TouchableOpacity onPress={() => onClose('dismiss')} style={styles.closeButton}>
-          <X size={28} color="white" />
-        </TouchableOpacity>
+        {!isZoomed && (
+          <TouchableOpacity onPress={() => onClose('dismiss')} style={styles.closeButton}>
+            <X size={28} color="white" />
+          </TouchableOpacity>
+        )}
 
         {/* Back to Image Button (when video is playing) */}
-        {showVideo && (
+        {!isZoomed && showVideo && (
           <TouchableOpacity 
             onPress={() => setShowVideo(false)} 
             style={[styles.closeButton, { left: 80 }]}
@@ -573,64 +603,78 @@ export default function TryOnResultModal({
           </TouchableOpacity>
         )}
 
-        {/* Sidebar Action Icons */}
-        <View style={styles.sidebarActions}>
-          {/* Save Icon */}
+        {/* Three-dot toggle button (top right) */}
+        {!isZoomed && (
           <TouchableOpacity
-            onPress={saveToDevice}
-            style={styles.sidebarButton}
-            disabled={isDownloading}
+            onPress={() => setShowActions(prev => !prev)}
+            style={styles.menuToggleButton}
+            activeOpacity={0.8}
           >
-            <Save size={24} color="white" />
+            <View style={styles.menuDot} />
+            <View style={styles.menuDot} />
+            <View style={styles.menuDot} />
           </TouchableOpacity>
+        )}
 
-          {/* Share Icon */}
-          <TouchableOpacity
-            onPress={shareImage}
-            style={styles.sidebarButton}
-          >
-            <Share2 size={24} color="white" />
-          </TouchableOpacity>
-
-          {/* Delete Icon - NEW */}
-          <TouchableOpacity
-            onPress={() => {
-              if (tryOnResult && onDelete) {
-                onDelete(tryOnResult);
-              }
-            }}
-            style={[styles.sidebarButton, styles.deleteButton]}
-            disabled={!onDelete}
-          >
-            <Trash2 size={24} color="#EF4444" />
-          </TouchableOpacity>
-
-          {/* Chat Icon - CHANGED from RefreshCw */}
-          <TouchableOpacity
-            onPress={() => {
-              if (tryOnResult && onNavigateToChat) {
-                onNavigateToChat(tryOnResult);
-                onClose('dismiss');
-              }
-            }}
-            style={styles.sidebarButton}
-            disabled={!onNavigateToChat}
-          >
-            <MessageCircle size={24} color="white" />
-          </TouchableOpacity>
-
-          {/* Bring to Life Icon (rendered when current variation has not been turned into a video) */}
-          {shouldShowBringToLifeButton && (
+        {/* Sidebar Action Icons - hidden until revealed */}
+        {!isZoomed && showActions && (
+          <View style={styles.sidebarActions}>
+            {/* Save Icon */}
             <TouchableOpacity
-              onPress={handleVideoPress}
+              onPress={saveToDevice}
               style={styles.sidebarButton}
-              disabled={isGeneratingVideo}
+              disabled={isDownloading}
             >
-              <Play size={24} color="white" />
+              <Save size={24} color="white" />
             </TouchableOpacity>
-          )}
 
-        </View>
+            {/* Share Icon */}
+            <TouchableOpacity
+              onPress={shareImage}
+              style={styles.sidebarButton}
+            >
+              <Share2 size={24} color="white" />
+            </TouchableOpacity>
+
+            {/* Delete Icon */}
+            <TouchableOpacity
+              onPress={() => {
+                if (tryOnResult && onDelete) {
+                  onDelete(tryOnResult);
+                }
+              }}
+              style={[styles.sidebarButton, styles.deleteButton]}
+              disabled={!onDelete}
+            >
+              <Trash2 size={24} color="#EF4444" />
+            </TouchableOpacity>
+
+            {/* Chat Icon */}
+            <TouchableOpacity
+              onPress={() => {
+                if (tryOnResult && onNavigateToChat) {
+                  onNavigateToChat(tryOnResult);
+                  onClose('dismiss');
+                }
+              }}
+              style={styles.sidebarButton}
+              disabled={!onNavigateToChat}
+            >
+              <MessageCircle size={24} color="white" />
+            </TouchableOpacity>
+
+            {/* Bring to Life Icon */}
+            {shouldShowBringToLifeButton && (
+              <TouchableOpacity
+                onPress={handleVideoPress}
+                style={styles.sidebarButton}
+                disabled={isGeneratingVideo}
+              >
+                <Play size={24} color="white" />
+              </TouchableOpacity>
+            )}
+          </View>
+        )}
 
         {/* Video Generation Loading Overlay - Consistent with Try-On Animation */}
         {isGeneratingVideo && (
@@ -726,6 +770,30 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.3,
     shadowRadius: 4,
     elevation: 5,
+  },
+  menuToggleButton: {
+    position: 'absolute',
+    top: Platform.OS === 'ios' ? 60 : 40,
+    right: 20,
+    backgroundColor: 'rgba(0, 0, 0, 0.8)',
+    borderRadius: 20,
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+    zIndex: 100,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.3,
+    shadowRadius: 4,
+    elevation: 5,
+  },
+  menuDot: {
+    width: 4,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: 'white',
   },
   sidebarActions: {
     position: 'absolute',

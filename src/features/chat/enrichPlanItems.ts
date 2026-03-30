@@ -1,0 +1,185 @@
+/**
+ * Enriches parsed plan items with real wardrobe data and web search images.
+ * Matches [w:Item Name | Brand] tags against the user's saved wardrobe items
+ * using fuzzy name matching with brand as a tiebreaker.
+ * Enriches [s:Item Name] suggestion items with web search product images.
+ */
+
+import { OutfitItem, PlannedOutfit } from '../planner/types';
+import { SavedWardrobeItem } from '../../services/searchItemToWardrobeService';
+import { ItemChip } from './itemChipParser';
+import { googleSearchService } from '../../services/search/GoogleSearchService';
+import { braveSearchService } from '../../services/search/BraveSearchService';
+
+/**
+ * Normalize a string for comparison: lowercase, collapse whitespace, trim.
+ */
+function normalize(s: string): string {
+  return s.toLowerCase().replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * Find the best wardrobe match for a given item name and optional brand.
+ * Strategy:
+ *  1. Exact name match (case-insensitive)
+ *  2. Wardrobe name contains the tag name (or vice versa)
+ *  3. Brand match as tiebreaker when multiple items match
+ */
+function findBestMatch(
+  itemName: string,
+  brand: string | undefined,
+  wardrobeItems: SavedWardrobeItem[]
+): SavedWardrobeItem | null {
+  const needle = normalize(itemName);
+  if (!needle) return null;
+
+  // Score each wardrobe item
+  const scored = wardrobeItems
+    .map(wi => {
+      const haystack = normalize(wi.name);
+      let score = 0;
+
+      // Exact match
+      if (haystack === needle) {
+        score = 100;
+      }
+      // Wardrobe name contains the tag name
+      else if (haystack.includes(needle)) {
+        score = 80;
+      }
+      // Tag name contains the wardrobe name (tag is more specific)
+      else if (needle.includes(haystack)) {
+        score = 60;
+      }
+      // Word overlap: count shared words
+      else {
+        const needleWords = new Set(needle.split(' '));
+        const haystackWords = haystack.split(' ');
+        const overlap = haystackWords.filter(w => needleWords.has(w) && w.length > 2).length;
+        if (overlap >= 2) {
+          score = 20 + overlap * 5;
+        }
+      }
+
+      // Metadata boosting: use AI-analyzed attributes to improve partial matches
+      const categorization = wi.style_attributes?.categorization;
+      if (categorization && score > 0 && score < 80) {
+        const primaryColor = categorization.colors?.primary?.toLowerCase();
+        if (primaryColor && needle.includes(primaryColor)) score += 15;
+        const category = categorization.categoryType?.toLowerCase();
+        if (category && needle.includes(category)) score += 10;
+        const materials = categorization.materials as string[] | undefined;
+        if (materials?.some((m: string) => needle.includes(m.toLowerCase()))) score += 8;
+      }
+
+      // Brand tiebreaker: boost score if brands match
+      if (score > 0 && brand) {
+        const normalizedBrand = normalize(brand);
+        const wiBrand = normalize(wi.brand || '');
+        if (wiBrand && (wiBrand.includes(normalizedBrand) || normalizedBrand.includes(wiBrand))) {
+          score += 10;
+        }
+      }
+
+      return { item: wi, score };
+    })
+    .filter(s => s.score > 0);
+
+  if (scored.length === 0) return null;
+
+  // Return highest scoring match
+  scored.sort((a, b) => b.score - a.score);
+  return scored[0].item;
+}
+
+/**
+ * Enrich an array of OutfitItems by matching wardrobe items against
+ * the user's saved wardrobe data. Only enriches items with source === 'wardrobe'.
+ * Suggestion items are returned unchanged.
+ */
+export function enrichOutfitItems(
+  items: OutfitItem[],
+  wardrobeItems: SavedWardrobeItem[]
+): OutfitItem[] {
+  if (wardrobeItems.length === 0) return items;
+
+  return items.map(item => {
+    if (item.source !== 'wardrobe') return item;
+
+    // Parse "Item Name | Brand" format from the tag
+    const pipeIndex = item.name.indexOf('|');
+    const rawName = pipeIndex >= 0 ? item.name.slice(0, pipeIndex).trim() : item.name.trim();
+    const rawBrand = pipeIndex >= 0 ? item.name.slice(pipeIndex + 1).trim() : undefined;
+
+    const match = findBestMatch(rawName, rawBrand, wardrobeItems);
+    if (!match) return item;
+
+    return {
+      ...item,
+      name: rawName, // clean name without brand suffix
+      image: match.flat_lay_url || match.image_url || undefined,
+      brand: match.brand || rawBrand,
+      price: match.price
+    };
+  });
+}
+
+/**
+ * Build a PlannedOutfit from parsed item chips.
+ * Converts ItemChip[] into OutfitItem[] structure.
+ */
+export function buildOutfitFromChips(chips: ItemChip[], outfitName?: string): PlannedOutfit {
+  const items: OutfitItem[] = chips.map((chip, i) => ({
+    id: `chip-${i}-${Date.now()}`,
+    name: chip.name,
+    source: chip.source === 'wardrobe' ? 'wardrobe' as const : 'suggestion' as const,
+  }));
+
+  return {
+    name: outfitName || 'Suggested Outfit',
+    items,
+    createdAt: Date.now(),
+  };
+}
+
+/**
+ * Enrich suggestion items with product images from web search.
+ * Fetches the first image result for each suggestion item in parallel.
+ */
+export async function enrichSuggestionItemsFromWeb(
+  items: OutfitItem[]
+): Promise<OutfitItem[]> {
+  const enriched = [...items];
+
+  // Find suggestion items that need images
+  const suggestionIndices = items
+    .map((item, i) => ({ item, i }))
+    .filter(({ item }) => item.source === 'suggestion' && !item.image);
+
+  if (suggestionIndices.length === 0) return enriched;
+
+  // Fetch images in parallel (one search per item)
+  const searchPromises = suggestionIndices.map(async ({ item, i }) => {
+    try {
+      let results = await googleSearchService.searchFashionItems(item.name, { limit: 1 });
+      if (!results.length) {
+        results = await braveSearchService.searchFashionItems(item.name, { limit: 1 });
+      }
+      if (results.length > 0) {
+        const r = results[0];
+        enriched[i] = {
+          ...enriched[i],
+          image: r.image || undefined,
+          brand: r.brand || enriched[i].brand,
+          price: r.price ? parseFloat(r.price.replace(/[^0-9.]/g, '')) || undefined : undefined,
+          url: r.url,
+        };
+      }
+    } catch (err) {
+      console.warn(`⚠️ Failed to fetch image for "${item.name}":`, err);
+    }
+  });
+
+  await Promise.all(searchPromises);
+  return enriched;
+}

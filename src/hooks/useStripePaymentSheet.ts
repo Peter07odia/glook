@@ -9,7 +9,7 @@ import {
 } from '@/services/payments/stripePaymentSheetService';
 
 const extra = Constants.expoConfig?.extra ?? {};
-const defaultMerchantName = 'Colors of Life';
+const defaultMerchantName = 'Glook';
 const merchantCountryCode =
   extra.stripeMerchantCountryCode || process.env.EXPO_PUBLIC_STRIPE_MERCHANT_COUNTRY_CODE || 'US';
 const urlScheme =

@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-**Colors of Life** is a React Native + Expo mobile application for AI-powered virtual fashion try-on. The app enables users to upload photos, create AI avatars, and virtually try on clothing items using state-of-the-art AI models integrated through n8n workflows.
+**Glook** is a React Native + Expo mobile application for AI-powered virtual fashion try-on. The app enables users to upload photos, create AI avatars, and virtually try on clothing items using state-of-the-art AI models integrated through n8n workflows.
 
 **Key Technologies:**
 - React Native 0.81.4 + Expo SDK 54

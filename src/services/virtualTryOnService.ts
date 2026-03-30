@@ -3,8 +3,6 @@ import { getCurrentUser } from '../lib/supabase';
 import { LocalVirtualTryOnService, LocalVideoService } from './ai';
 import { AIServiceConfig } from './ai/base';
 import { SUBSCRIPTION_TIERS, getTierIntroTryOnCredits, SubscriptionTierKey } from '../constants/subscriptions';
-// NEW: Google Gemini 2.5 Flash (Imagen 3) integration
-// import { geminiVirtualTryOnService } from './geminiVirtualTryOnService';
 
 /**
  * Custom error class for try-on service errors with HTTP status codes
@@ -42,9 +40,16 @@ export interface AvatarCreationResponse {
 export interface ClothingItem {
   id: string;
   image: string;
+  imageUrl?: string;
   name: string;
   category: string;
   categoryType?: 'tops' | 'bottoms' | 'outerwear' | 'dresses' | 'shoes' | 'accessories';
+  inputSource?: 'flat_lay' | 'original';
+  inputDimensions?: {
+    width?: number;
+    height?: number;
+    ratio?: number;
+  };
   priority?: number; // For ordering when multiple items are tried on
 }
 
@@ -54,6 +59,13 @@ export interface VirtualTryOnRequest {
   baseTryOnResultId?: string; // ID of previous try-on result used as base for layering
   clothingItems: ClothingItem[];
   clothingItemData?: any;
+  debugMetadata?: Record<string, any>;
+  workflowMode?: 'one_shot_outfit';
+  identityLock?: {
+    enabled?: boolean;
+    strict?: boolean;
+    minConfidence?: number;
+  };
   tryOnMode?: 'single' | 'outfit'; // single item or complete outfit
 }
 
@@ -62,13 +74,16 @@ export interface VirtualTryOnResponse {
   message: string;
   tryonResultId?: string;
   executionId?: string;
+  processingStrategy?: 'single_pass' | 'three_item_two_pass';
+  passCount?: number;
+  passValidationSummary?: Array<Record<string, any>>;
   n8nExecutionId?: string;
   estimatedWaitTime?: string;
   variationImageUrl?: string;
   variation?: TryOnVariation;
   baseVariation?: TryOnVariation | null;
   error?: string;
-  errorCode?: string; // Error codes: TRYON_LIMIT_EXCEEDED, TRYON_DAILY_RATE_LIMIT, TRYON_HOURLY_RATE_LIMIT
+  errorCode?: string; // Error codes: IDENTITY_LOCK_MISMATCH, FRAME_LOCK_MISMATCH, TRYON_LIMIT_EXCEEDED, TRYON_DAILY_RATE_LIMIT, TRYON_HOURLY_RATE_LIMIT
   errorStatus?: number; // HTTP status: 402 (payment required), 429 (rate limit), etc.
 }
 
@@ -76,7 +91,7 @@ export interface TryOnVariation {
   id: string;
   user_id: string;
   tryon_result_id: string;
-  variation_type: 'base' | 'pose' | 'scene' | 'color';
+  variation_type: 'base' | 'pose' | 'scene' | 'color' | 'look';
   variation_value: string | null;
   image_url: string;
   metadata?: Record<string, any> | null;
@@ -112,6 +127,10 @@ export interface TryOnResult {
   available_poses?: string[] | null;
   available_scenes?: string[] | null;
   variations?: TryOnVariation[];
+  profile_gallery_variations?: TryOnVariation[];
+  session_root_result_id?: string;
+  session_result_ids?: string[];
+  session_cover_result_id?: string;
   created_at: string;
   updated_at: string;
 }
@@ -148,7 +167,7 @@ class VirtualTryOnService {
   }
   
   /**
-   * Create a user avatar - NOW USES GOOGLE GEMINI 2.5 FLASH (Imagen 3)
+   * Create a user avatar using the Gemini image generation edge function
    * Old fal.ai implementation preserved as fallback (commented out below)
    */
   async createAvatar(request: AvatarCreationRequest): Promise<AvatarCreationResponse> {
@@ -159,7 +178,7 @@ class VirtualTryOnService {
       }
 
       // NEW: Use Gemini for avatar creation
-      console.log('🎨 Using Google Gemini 2.5 Flash for avatar creation');
+      console.log('🎨 Using Gemini image generation for avatar creation');
       return this.createGeminiAvatar(request, user);
 
       /* OLD CODE - Commented out for fallback to fal.ai if needed
@@ -253,8 +272,8 @@ class VirtualTryOnService {
   */
 
   /**
-   * NEW GEMINI METHOD: Create avatar using Google Gemini 2.5 Flash (Imagen 3)
-   * Single-API approach - faster and cheaper than multi-step fal.ai pipeline
+   * Create avatar using the Gemini image generation edge function
+   * Single-API approach with server-managed model selection
    */
   private async createGeminiAvatar(request: AvatarCreationRequest, user: any): Promise<AvatarCreationResponse> {
     try {
@@ -512,6 +531,18 @@ class VirtualTryOnService {
     tier?: SubscriptionTierKey;
   }> {
     try {
+      const allowUnlimited =
+        (process.env.EXPO_PUBLIC_ALLOW_UNLIMITED_TRYONS || '').toLowerCase() === 'true';
+
+      if (allowUnlimited) {
+        return {
+          hasCredits: true,
+          message: 'Unlimited try-ons enabled (test mode)',
+          remainingCredits: Number.POSITIVE_INFINITY,
+          tier: 'free',
+        };
+      }
+
       // Fetch user profile for subscription tier
       const { data: profile, error: profileError } = await supabase
         .from('profiles')
@@ -590,7 +621,7 @@ class VirtualTryOnService {
   }
 
   /**
-   * Start virtual try-on process - NOW USES GOOGLE GEMINI 2.5 FLASH (Imagen 3)
+   * Start virtual try-on process using the Gemini image generation edge function
    * Old fal.ai implementation preserved as fallback (commented out below)
    */
   async startVirtualTryOn(request: VirtualTryOnRequest): Promise<VirtualTryOnResponse> {
@@ -611,7 +642,7 @@ class VirtualTryOnService {
       }
 
       // NEW: Use Gemini for virtual try-on
-      console.log('👗 Using Google Gemini 2.5 Flash for virtual try-on');
+      console.log('👗 Using Gemini for virtual try-on (model decided by edge function)');
       return this.startGeminiVirtualTryOn(request, user);
 
       /* OLD CODE - Commented out for fallback to fal.ai if needed
@@ -771,12 +802,46 @@ class VirtualTryOnService {
   */
 
   /**
-   * NEW GEMINI METHOD: Start virtual try-on using Google Gemini 2.5 Flash (Imagen 3)
+   * Start virtual try-on using the Gemini image generation edge function
    * Single-API approach with support for dynamic pose/scene/color variations
    */
+  private async logRecentTryOnSnapshots(userId: string): Promise<void> {
+    try {
+      const { data, error } = await supabase
+        .from('virtual_tryon_results')
+        .select('id, avatar_id, created_at, processing_metadata')
+        .eq('user_id', userId)
+        .order('created_at', { ascending: false })
+        .limit(3);
+
+      if (error) {
+        console.warn('⚠️ Failed to fetch recent try-on snapshots:', error.message);
+        return;
+      }
+
+      const snapshots = (data || []).map((entry: any) => {
+        const metadata = (entry?.processing_metadata || {}) as Record<string, any>;
+        const baseFrame = metadata.base_frame || null;
+        const identityLock = metadata.identity_lock || null;
+        return {
+          id: entry.id,
+          avatarId: entry.avatar_id,
+          createdAt: entry.created_at,
+          baseFrame,
+          identityLock
+        };
+      });
+
+      console.log('🧪 Recent try-on snapshots (pre-request):', snapshots);
+    } catch (error) {
+      console.warn('⚠️ Unexpected error while logging try-on snapshots:', error);
+    }
+  }
+
   private async startGeminiVirtualTryOn(request: VirtualTryOnRequest, user: any): Promise<VirtualTryOnResponse> {
     try {
       console.log('👗 Starting Gemini virtual try-on');
+      await this.logRecentTryOnSnapshots(user.id);
 
       // Validate clothing combination if multiple items
       if (request.clothingItems.length > 1) {
@@ -804,8 +869,11 @@ class VirtualTryOnService {
           operation: 'virtual_tryon',
           userId: user.id,
           avatarId: request.avatarId,
-          avatarUrl: request.avatarUrl, // CRITICAL: Pass custom avatar URL for composite try-ons
-          baseTryOnResultId: request.baseTryOnResultId, // Track layer chain for composite try-ons
+          avatarUrl: request.avatarUrl,
+          baseTryOnResultId: request.baseTryOnResultId,
+          workflowMode: request.workflowMode,
+          identityLock: request.identityLock ?? null,
+          requestMetadata: request.debugMetadata ?? null,
           clothingItems: preparedItems.map(item => {
             // Normalize category to match edge function expectations
             const categoryType = item.categoryType || this.inferCategoryType(item.category);
@@ -819,7 +887,7 @@ class VirtualTryOnService {
               normalizedCategory = 'dress';
             } else if (categoryType === 'outerwear') {
               normalizedCategory = 'outerwear';
-            } else if (categoryType === 'shoes') {
+            } else if (categoryType === 'shoes' || categoryType === 'footwear') {
               normalizedCategory = 'shoes';
             } else if (categoryType === 'accessories') {
               normalizedCategory = 'bag';
@@ -834,7 +902,9 @@ class VirtualTryOnService {
             return {
               imageUrl: item.image || item.imageUrl, // Support both property names
               category: normalizedCategory,
-              name: item.name
+              name: item.name,
+              inputSource: item.inputSource || 'original',
+              inputDimensions: item.inputDimensions || null
             };
           })
         }
@@ -845,7 +915,21 @@ class VirtualTryOnService {
         console.error('❌ Edge Function error:', response.error);
 
         // Extract error details from response
-        const result = response.data;
+        let result: any = response.data;
+        let rawEdgeErrorBody: string | null = null;
+        const errorContext = response.error.context as { status?: number; text?: () => Promise<string> } | undefined;
+
+        // For FunctionsHttpError, parse raw HTTP body to preserve real server error details
+        if (!result && errorContext && typeof errorContext.text === 'function') {
+          try {
+            rawEdgeErrorBody = await errorContext.text();
+            console.error('❌ Edge Function HTTP error body:', rawEdgeErrorBody);
+            result = JSON.parse(rawEdgeErrorBody);
+          } catch (contextReadError) {
+            console.warn('⚠️ Could not parse edge function error body:', contextReadError);
+          }
+        }
+
         let errorMessage = 'Virtual try-on failed';
         let errorCode: string | undefined;
         let statusCode: number | undefined;
@@ -854,9 +938,66 @@ class VirtualTryOnService {
         if (result && result.error) {
           errorMessage = result.error;
           errorCode = result.code;
-          statusCode = result.status;
+          statusCode = result.status || errorContext?.status;
+        } else if (errorContext?.status) {
+          statusCode = errorContext.status;
         } else if (response.error.message) {
           errorMessage = response.error.message;
+        }
+
+        if (errorCode === 'IDENTITY_LOCK_MISMATCH' || errorMessage.includes('IDENTITY_LOCK_MISMATCH')) {
+          throw new TryOnServiceError(
+            'Try-on couldn\'t preserve your selected avatar identity. Please retry.',
+            'IDENTITY_LOCK_MISMATCH',
+            statusCode || 422
+          );
+        }
+
+        if (errorCode === 'FRAME_LOCK_MISMATCH' || errorMessage.includes('FRAME_LOCK_MISMATCH')) {
+          throw new TryOnServiceError(
+            'Try-on couldn\'t preserve your original frame. Please try again.',
+            'FRAME_LOCK_MISMATCH',
+            statusCode || 422
+          );
+        }
+
+        // Map Gemini provider quota errors to user-friendly messaging
+        const normalizedMessage = errorMessage.toLowerCase();
+        if (
+          errorCode === 'GEMINI_HIGH_DEMAND' ||
+          normalizedMessage.includes('high demand') ||
+          normalizedMessage.includes('spikes in demand') ||
+          normalizedMessage.includes('try again later')
+        ) {
+          throw new TryOnServiceError(
+            'Try-on model is busy right now. Please retry in a few seconds.',
+            'GEMINI_HIGH_DEMAND',
+            statusCode || 503
+          );
+        }
+
+        if (
+          normalizedMessage.includes('quota exceeded') ||
+          normalizedMessage.includes('exceeded your current quota') ||
+          normalizedMessage.includes('rate limit') ||
+          normalizedMessage.includes('generativelanguage.googleapis.com')
+        ) {
+          throw new TryOnServiceError(
+            'Gemini quota exceeded for try-on model. Add billing or raise quota in Google AI Studio for this API key.',
+            'GEMINI_QUOTA_EXCEEDED',
+            statusCode || 429
+          );
+        }
+
+        if (
+          normalizedMessage.includes('request timeout after') ||
+          normalizedMessage.includes('failed to send a request to the edge function')
+        ) {
+          throw new TryOnServiceError(
+            'Try-on is taking longer than expected. Please retry once the request finishes processing.',
+            'EDGE_FUNCTION_TIMEOUT',
+            statusCode || 504
+          );
         }
 
         // Parse error codes from Edge Function responses
@@ -903,7 +1044,11 @@ class VirtualTryOnService {
       if (!result || !result.success) {
         // Check if the result has a user-friendly error message
         const errorMsg = result?.error || result?.message || 'Gemini virtual try-on failed';
-        throw new Error(errorMsg);
+        throw new TryOnServiceError(
+          errorMsg,
+          result?.code,
+          result?.status
+        );
       }
 
       // Edge function returns nested structure: { success, data: { tryonResultId, ... } }
@@ -913,7 +1058,10 @@ class VirtualTryOnService {
         success: true,
         message: 'Virtual try-on completed successfully',
         tryonResultId: result.data?.tryonResultId,  // Access nested tryonResultId
-        executionId: result.data?.executionId
+        executionId: result.data?.executionId,
+        processingStrategy: result.data?.processingStrategy,
+        passCount: result.data?.passCount,
+        passValidationSummary: result.data?.passValidationSummary
       };
 
     } catch (error) {
@@ -983,7 +1131,7 @@ class VirtualTryOnService {
   private async saveVariationSnapshot(
     userId: string,
     tryonResultId: string,
-    variationType: TryOnVariation['variation_type'],
+    variationType: Exclude<TryOnVariation['variation_type'], 'look'>,
     variationValue: string | null,
     imageUrl: string,
     metadata?: Record<string, any>,
@@ -1384,6 +1532,194 @@ class VirtualTryOnService {
     }));
   }
 
+  private async getEnrichedTryOnResultsForUser(userId: string): Promise<TryOnResult[]> {
+    const { data, error } = await supabase
+      .from('virtual_tryon_results')
+      .select('*')
+      .eq('user_id', userId)
+      .order('created_at', { ascending: false });
+
+    if (error) {
+      throw new Error(error.message);
+    }
+
+    const baseResults = (data || []) as TryOnResult[];
+    await Promise.all(baseResults.map(result => this.ensureBaseVariation(userId, result)));
+    return await this.enrichResultsWithVariations(baseResults);
+  }
+
+  private resolveSessionRootId(
+    resultId: string,
+    resultsById: Map<string, TryOnResult>,
+  ): string {
+    const visited = new Set<string>();
+    let currentId = resultId;
+
+    while (currentId && !visited.has(currentId)) {
+      visited.add(currentId);
+      const currentResult = resultsById.get(currentId);
+      const parentId = currentResult?.base_tryon_result_id;
+
+      if (!parentId || !resultsById.has(parentId)) {
+        return currentId;
+      }
+
+      currentId = parentId;
+    }
+
+    return resultId;
+  }
+
+  private extractResultClothingItems(result: TryOnResult): Record<string, any>[] {
+    const clothingData = result.clothing_item_data;
+
+    if (Array.isArray(clothingData)) {
+      return clothingData.filter(Boolean);
+    }
+
+    if (clothingData && typeof clothingData === 'object') {
+      if (Array.isArray((clothingData as any).items)) {
+        return (clothingData as any).items.filter(Boolean);
+      }
+      return [clothingData as Record<string, any>];
+    }
+
+    return [];
+  }
+
+  private buildSessionStepLabel(result: TryOnResult, stepIndex: number): string {
+    if (stepIndex === 0) {
+      return 'Original look';
+    }
+
+    const clothingItems = this.extractResultClothingItems(result);
+    const names = clothingItems
+      .map((item) => item?.name || item?.title || item?.category || item?.categoryType)
+      .filter((value): value is string => typeof value === 'string' && value.trim().length > 0);
+
+    if (!names.length) {
+      return `Look ${stepIndex + 1}`;
+    }
+
+    if (names.length === 1) {
+      return names[0];
+    }
+
+    return `${names[0]} + ${names.length - 1} more`;
+  }
+
+  private buildProfileSessionResults(results: TryOnResult[]): TryOnResult[] {
+    if (!results.length) {
+      return [];
+    }
+
+    const resultsById = new Map(results.map((result) => [result.id, result]));
+    const groups = new Map<string, TryOnResult[]>();
+
+    results.forEach((result) => {
+      const rootId = this.resolveSessionRootId(result.id, resultsById);
+      const existingGroup = groups.get(rootId) ?? [];
+      existingGroup.push(result);
+      groups.set(rootId, existingGroup);
+    });
+
+    const groupedResults = Array.from(groups.entries()).map(([rootId, sessionResults]) => {
+      const orderedSessionResults = [...sessionResults].sort(
+        (left, right) => new Date(left.created_at).getTime() - new Date(right.created_at).getTime(),
+      );
+      const latestSessionResult = [...orderedSessionResults].sort(
+        (left, right) => new Date(right.updated_at || right.created_at).getTime() - new Date(left.updated_at || left.created_at).getTime(),
+      )[0];
+
+      const profileGalleryVariations: TryOnVariation[] = [];
+
+      orderedSessionResults.forEach((sessionResult, sessionIndex) => {
+        const sessionVariations = [...(sessionResult.variations ?? [])].sort(
+          (left, right) => new Date(left.created_at).getTime() - new Date(right.created_at).getTime(),
+        );
+        const baseVariation = sessionVariations.find((variation) => variation.variation_type === 'base');
+        const sessionStepLabel = this.buildSessionStepLabel(sessionResult, sessionIndex);
+        const sessionStepImageUrl = baseVariation?.image_url ?? sessionResult.result_image_url ?? null;
+
+        if (sessionStepImageUrl) {
+          profileGalleryVariations.push({
+            id: `session-step-${sessionResult.id}`,
+            user_id: sessionResult.user_id,
+            tryon_result_id: rootId,
+            variation_type: sessionIndex === 0 ? 'base' : 'look',
+            variation_value: sessionStepLabel,
+            image_url: sessionStepImageUrl,
+            metadata: {
+              ...(baseVariation?.metadata ?? {}),
+              label: sessionStepLabel,
+              isSessionStep: true,
+              sessionStepIndex: sessionIndex + 1,
+              sourceResultId: sessionResult.id,
+              sourceVariationId: baseVariation?.id ?? null,
+            },
+            created_at: sessionResult.created_at,
+          });
+        }
+
+        sessionVariations
+          .filter((variation) => variation.variation_type !== 'base')
+          .forEach((variation) => {
+            profileGalleryVariations.push({
+              ...variation,
+              metadata: {
+                ...(variation.metadata ?? {}),
+                sourceResultId: sessionResult.id,
+                sourceVariationId: variation.id,
+                parentSessionStepLabel: sessionStepLabel,
+              },
+            });
+          });
+      });
+
+      const deduplicatedGallery = profileGalleryVariations.filter((variation, index, allVariations) => {
+        const duplicateIndex = allVariations.findIndex((candidate) => {
+          const candidateSourceVariationId = candidate.metadata?.sourceVariationId ?? null;
+          const variationSourceVariationId = variation.metadata?.sourceVariationId ?? null;
+          return (
+            candidate.image_url === variation.image_url &&
+            candidate.variation_type === variation.variation_type &&
+            candidate.variation_value === variation.variation_value &&
+            candidate.metadata?.sourceResultId === variation.metadata?.sourceResultId &&
+            candidateSourceVariationId === variationSourceVariationId
+          );
+        });
+
+        return duplicateIndex === index;
+      });
+
+      return {
+        ...latestSessionResult,
+        id: rootId,
+        session_root_result_id: rootId,
+        session_result_ids: orderedSessionResults.map((result) => result.id),
+        session_cover_result_id: latestSessionResult.id,
+        result_image_url: latestSessionResult.result_image_url ?? deduplicatedGallery[deduplicatedGallery.length - 1]?.image_url,
+        result_video_url: latestSessionResult.result_video_url,
+        processing_status: latestSessionResult.processing_status,
+        clothing_item_data: latestSessionResult.clothing_item_data,
+        processing_metadata: {
+          ...(latestSessionResult.processing_metadata ?? {}),
+          session_root_result_id: rootId,
+          session_result_ids: orderedSessionResults.map((result) => result.id),
+          session_cover_result_id: latestSessionResult.id,
+          session_size: orderedSessionResults.length,
+        },
+        profile_gallery_variations: deduplicatedGallery,
+        created_at: latestSessionResult.created_at,
+        updated_at: latestSessionResult.updated_at,
+      } as TryOnResult;
+    });
+
+    return groupedResults.sort(
+      (left, right) => new Date(right.updated_at || right.created_at).getTime() - new Date(left.updated_at || left.created_at).getTime(),
+    );
+  }
+
   async getTryOnResults(): Promise<TryOnResult[]> {
     try {
       const user = await getCurrentUser();
@@ -1391,22 +1727,37 @@ class VirtualTryOnService {
         throw new Error('User not authenticated');
       }
 
-      const { data, error } = await supabase
-        .from('virtual_tryon_results')
-        .select('*')
-        .eq('user_id', user.id)
-        .order('created_at', { ascending: false });
-
-      if (error) {
-        throw new Error(error.message);
-      }
-
-      const baseResults = (data || []) as TryOnResult[];
-      await Promise.all(baseResults.map(result => this.ensureBaseVariation(user.id, result)));
-      return await this.enrichResultsWithVariations(baseResults);
+      return await this.getEnrichedTryOnResultsForUser(user.id);
     } catch (error) {
       console.error('Failed to get try-on results:', error);
       return [];
+    }
+  }
+
+  async getProfileTryOnResults(): Promise<TryOnResult[]> {
+    try {
+      const user = await getCurrentUser();
+      if (!user) {
+        throw new Error('User not authenticated');
+      }
+
+      const results = await this.getEnrichedTryOnResultsForUser(user.id);
+      return this.buildProfileSessionResults(results);
+    } catch (error) {
+      console.error('Failed to get profile try-on results:', error);
+      return [];
+    }
+  }
+
+  async getProfileTryOnResult(sessionResultId: string): Promise<TryOnResult | null> {
+    try {
+      const results = await this.getProfileTryOnResults();
+      return results.find((result) =>
+        result.id === sessionResultId || result.session_result_ids?.includes(sessionResultId),
+      ) ?? null;
+    } catch (error) {
+      console.error('Failed to get profile try-on result:', error);
+      return null;
     }
   }
 
@@ -1595,6 +1946,60 @@ class VirtualTryOnService {
     }
   }
 
+  async deleteTryOnSession(sessionResultId: string): Promise<{ success: boolean; error?: string }> {
+    try {
+      const user = await getCurrentUser();
+      if (!user) {
+        throw new Error('User not authenticated');
+      }
+
+      const results = await this.getEnrichedTryOnResultsForUser(user.id);
+      const groupedResults = this.buildProfileSessionResults(results);
+      const targetSession = groupedResults.find((result) =>
+        result.id === sessionResultId || result.session_result_ids?.includes(sessionResultId),
+      );
+
+      if (!targetSession) {
+        return { success: true };
+      }
+
+      const resultIdsToDelete = targetSession.session_result_ids?.length
+        ? targetSession.session_result_ids
+        : [targetSession.id];
+
+      const { error: variationDeleteError } = await supabase
+        .from('virtual_tryon_variations')
+        .delete()
+        .eq('user_id', user.id)
+        .in('tryon_result_id', resultIdsToDelete);
+
+      if (variationDeleteError) {
+        console.error('Failed to delete try-on session variations:', variationDeleteError);
+        throw new Error(variationDeleteError.message);
+      }
+
+      const { error: resultsDeleteError } = await supabase
+        .from('virtual_tryon_results')
+        .delete()
+        .eq('user_id', user.id)
+        .in('id', resultIdsToDelete);
+
+      if (resultsDeleteError) {
+        console.error('Failed to delete try-on session results:', resultsDeleteError);
+        throw new Error(resultsDeleteError.message);
+      }
+
+      return { success: true };
+    } catch (error: any) {
+      const errorMessage = error?.message || 'Unknown error occurred during session deletion';
+      console.error('Failed to delete try-on session:', {
+        sessionResultId,
+        error: errorMessage,
+      });
+      return { success: false, error: errorMessage };
+    }
+  }
+
   /**
    * Save a try-on result to user's saved items
    */
@@ -1778,9 +2183,16 @@ class VirtualTryOnService {
 
       await this.updateVideoVariationMetadata(tryOnResultId, user.id, generationOptions, originalImageUrl);
 
-      // Check if local video generation is enabled
-      if (AIServiceConfig.FEATURE_FLAGS.ENABLE_LOCAL_VIDEO_GENERATION) {
-        console.log('🎯 Using local video generation');
+      const videoProvider = (process.env.EXPO_PUBLIC_VIDEO_GENERATION_PROVIDER || 'veo').toLowerCase();
+      if (videoProvider === 'local') {
+        if (!AIServiceConfig.FEATURE_FLAGS.ENABLE_LOCAL_VIDEO_GENERATION) {
+          return {
+            success: false,
+            message: 'Local video generation is disabled. Set EXPO_PUBLIC_VIDEO_GENERATION_PROVIDER=veo or enable local video.',
+            error: 'VIDEO_GENERATION_DISABLED'
+          };
+        }
+        console.log('🎯 Using local video generation (fal.ai)');
         const response = await this.generateLocalVideoForResult(tryOnResultId, user, generationOptions);
         if (response.success && originalImageUrl && generationOptions.imageUrl && generationOptions.imageUrl !== originalImageUrl) {
           await this.restoreResultImage(tryOnResultId, originalImageUrl);
@@ -1788,12 +2200,12 @@ class VirtualTryOnService {
         return response;
       }
 
-      console.warn('⚠️ Local video generation is disabled and no remote fallback is configured.');
-      return {
-        success: false,
-        message: 'Video generation is currently unavailable. Please enable local video processing.',
-        error: 'VIDEO_GENERATION_DISABLED'
-      };
+      console.log('🎬 Using Google Veo video generation');
+      const response = await this.generateVeoVideoForResult(tryOnResultId, user, generationOptions);
+      if (response.success && originalImageUrl && generationOptions.imageUrl && generationOptions.imageUrl !== originalImageUrl) {
+        await this.restoreResultImage(tryOnResultId, originalImageUrl);
+      }
+      return response;
     } catch (error) {
       console.error('Video generation failed:', error);
       return {
@@ -2283,12 +2695,88 @@ class VirtualTryOnService {
   }
 
   /**
-   * Generate video using n8n webhook (legacy)
+   * Generate video using Supabase Edge Function + Google Veo
    */
+  private async generateVeoVideoForResult(
+    tryOnResultId: string,
+    user: any,
+    options: VideoGenerationOptions
+  ): Promise<{ success: boolean; message: string; error?: string }> {
+    try {
+      const tryOnResult = await this.getTryOnResult(tryOnResultId);
+      if (!tryOnResult) {
+        throw new Error('Try-on result not found');
+      }
+
+      const targetImageUrl = options.imageUrl ?? tryOnResult.result_image_url;
+      if (!targetImageUrl) {
+        throw new Error('No image available for video generation');
+      }
+
+      if (tryOnResult.result_video_url) {
+        return {
+          success: false,
+          message: 'Video already exists for this try-on result',
+          error: 'VIDEO_ALREADY_EXISTS'
+        };
+      }
+
+      const { data, error } = await supabase.functions.invoke('veo-video-generation', {
+        body: {
+          action: 'start',
+          tryOnResultId,
+          imageUrl: targetImageUrl,
+          prompt: options.prompt ?? AIServiceConfig.PROMPTS.VIDEO_GENERATION,
+          aspectRatio: '9:16',
+          durationSeconds: '8',
+        },
+      });
+
+      if (error) {
+        let parsedErrorMessage = error.message;
+        const errorContext = error.context as { text?: () => Promise<string> } | undefined;
+        if (errorContext && typeof errorContext.text === 'function') {
+          try {
+            const rawBody = await errorContext.text();
+            const parsed = JSON.parse(rawBody) as { error?: string };
+            if (parsed?.error) {
+              parsedErrorMessage = parsed.error;
+            }
+          } catch {
+            // ignore parse errors
+          }
+        }
+        throw new Error(parsedErrorMessage || 'Veo video generation failed');
+      }
+
+      if (!data?.success) {
+        const errMsg = data?.error || 'Veo video generation failed';
+        const details = data?.details;
+        const fullMsg = typeof details === 'string' ? `${errMsg} (${details})` : errMsg;
+        throw new Error(fullMsg);
+      }
+
+      return {
+        success: true,
+        message: 'Video generation started — polling for completion',
+      };
+    } catch (error) {
+      console.error('❌ Veo video generation failed:', error);
+      return {
+        success: false,
+        message: 'Failed to start Veo video generation',
+        error: error instanceof Error ? error.message : 'Unknown error'
+      };
+    }
+  }
+
   /**
-   * Poll for video generation completion
+   * Poll for video generation completion.
+   * For Veo jobs this also triggers the edge function's 'check' action on each
+   * tick so the server-side pipeline (download / upload / persist) is driven
+   * by the client's poll cadence rather than a long-running request.
    */
-  async pollVideoGeneration(tryOnResultId: string, maxAttempts: number = 30): Promise<TryOnResult | null> {
+  async pollVideoGeneration(tryOnResultId: string, maxAttempts: number = 60): Promise<TryOnResult | null> {
     let attempts = 0;
     
     console.log(`🔄 Starting video generation polling for ${tryOnResultId} (max ${maxAttempts} attempts)`);
@@ -2300,6 +2788,7 @@ class VirtualTryOnService {
         const metadata = (result.processing_metadata ?? {}) as Record<string, any>;
         const originalImageUrl = metadata?.video_original_image_url ?? null;
         const videoVariationId = metadata?.video_variation_id ?? null;
+        const isVeoJob = metadata?.video_provider === 'google_veo';
 
         if (videoVariationId && originalImageUrl && result.result_image_url && result.result_image_url !== originalImageUrl) {
           await this.restoreResultImage(tryOnResultId, originalImageUrl);
@@ -2312,6 +2801,7 @@ class VirtualTryOnService {
           hasVideo: !!result.result_video_url,
           hasImage: !!result.result_image_url,
           videoVariationId,
+          isVeoJob,
         });
 
         if (result.result_video_url || result.processing_status === 'failed') {
@@ -2322,17 +2812,31 @@ class VirtualTryOnService {
           });
           return result;
         }
+
+        // For Veo jobs, call the 'check' action to advance the pipeline server-side
+        if (isVeoJob && metadata?.veo_operation_name) {
+          try {
+            const { data } = await supabase.functions.invoke('veo-video-generation', {
+              body: { action: 'check', tryOnResultId },
+            });
+            if (data?.data?.status === 'completed' || data?.data?.status === 'failed') {
+              const freshResult = await this.getTryOnResult(tryOnResultId);
+              if (freshResult) return freshResult;
+            }
+          } catch (checkErr) {
+            console.warn('Veo check call failed (will retry):', checkErr);
+          }
+        }
       } else {
         console.log(`📊 Polling attempt ${attempts + 1}/${maxAttempts}: no result yet`);
       }
 
-      // Wait 5 seconds before next attempt (video generation takes longer)
       await new Promise(resolve => setTimeout(resolve, 5000));
       attempts++;
     }
     
     console.log('⏰ Video generation polling timed out after', maxAttempts, 'attempts');
-    return null; // Timeout
+    return null;
   }
 
   /**

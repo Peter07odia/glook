@@ -7,10 +7,10 @@ import {
   Image,
   Dimensions,
   StyleSheet,
-  Linking,
   Alert,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import * as WebBrowser from 'expo-web-browser';
 import { X, ExternalLink, TrendingDown, TrendingUp } from 'lucide-react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 
@@ -105,38 +105,21 @@ export default function ProductDetailsModal({
   const stats = calculatePriceStats();
 
   const handleBuyNow = async () => {
-    if (!product.url) {
-      console.log('⚠️ No purchase URL available');
-      Alert.alert(
-        'No Purchase Link',
-        "This product doesn't have a purchase link available.",
-        [{ text: 'OK' }]
-      );
-      return;
-    }
+    const fallbackUrl = () => {
+      const terms = [product.brand, product.title].filter(Boolean).join(' ');
+      return `https://www.google.com/search?q=${encodeURIComponent(terms + ' buy online')}`;
+    };
 
     try {
-      // Check if URL can be opened
-      const canOpen = await Linking.canOpenURL(product.url);
-
-      if (!canOpen) {
-        console.log('⚠️ Cannot open URL:', product.url);
-        Alert.alert(
-          'Cannot Open Link',
-          'Unable to open this product link. Please try again later.',
-          [{ text: 'OK' }]
-        );
-        return;
-      }
-
-      // Open URL
-      await Linking.openURL(product.url);
-      console.log('🛍️ Opened product URL:', product.url);
-    } catch (error) {
-      console.error('❌ Error opening product URL:', error);
+      const targetUrl = product.url || fallbackUrl();
+      await WebBrowser.openBrowserAsync(targetUrl, {
+        presentationStyle: WebBrowser.WebBrowserPresentationStyle.FULL_SCREEN,
+        controlsColor: colors.primary,
+      });
+    } catch {
       Alert.alert(
-        'Error',
-        'Failed to open product link. Please try again.',
+        'Unable to Open',
+        'We couldn\u2019t open the product page right now. Please try again later.',
         [{ text: 'OK' }]
       );
     }
@@ -293,7 +276,7 @@ export default function ProductDetailsModal({
             activeOpacity={0.8}
           >
             <LinearGradient
-              colors={['#7928CA', '#FF0080']}
+              colors={['#111827', '#6B7280']}
               start={{ x: 0, y: 0 }}
               end={{ x: 1, y: 0 }}
               style={styles.buyButtonGradient}
@@ -384,7 +367,7 @@ const styles = StyleSheet.create({
   currentPrice: {
     fontSize: 36,
     fontWeight: '700',
-    color: '#7928CA',
+    color: '#111827',
     marginTop: 4,
   },
   discountRow: {

@@ -48,6 +48,7 @@ import { useNavigation } from '@react-navigation/native';
 import { StackNavigationProp } from '@react-navigation/stack';
 import { RootStackParamList } from '../../types/navigation';
 import { favoritesService } from '../../services/favoritesService';
+import FeatureTip from '../tutorial/FeatureTip';
 import ProductDetailsModal from '../ui/ProductDetailsModal';
 import { SUBSCRIPTION_TIERS, SubscriptionTierKey, getTierIntroTryOnCredits } from '../../constants/subscriptions';
 import { UsageBalance } from '../../types/database.types';
@@ -572,20 +573,19 @@ export default function ProfileScreen() {
     setLoadingTryOns(true);
 
     try {
-      const results = await virtualTryOnService.getTryOnResults();
-      console.log('📸 Raw try-on results loaded:', results.length);
+      const rawResults = await virtualTryOnService.getTryOnResults();
+      console.log('📸 Raw try-on results loaded:', rawResults.length);
 
       // Run comprehensive database cleanup first
-      const cleanupStats = await cleanupTryOnDatabase(results);
+      const cleanupStats = await cleanupTryOnDatabase(rawResults);
       if (cleanupStats.deleted > 0 || cleanupStats.fixed > 0) {
         console.log(`🧹 Database cleanup: ${cleanupStats.deleted} deleted, ${cleanupStats.fixed} fixed`);
-        // Reload results after cleanup
-        const updatedResults = await virtualTryOnService.getTryOnResults();
-        const cleanResults = deduplicateAndFilterResults(updatedResults);
+        const groupedResults = await virtualTryOnService.getProfileTryOnResults();
+        const cleanResults = deduplicateAndFilterResults(groupedResults);
         setTryOnResults(cleanResults);
       } else {
-        // Apply enhanced deduplication and filtering
-        const cleanResults = deduplicateAndFilterResults(results);
+        const groupedResults = await virtualTryOnService.getProfileTryOnResults();
+        const cleanResults = deduplicateAndFilterResults(groupedResults);
         console.log('✅ Setting clean try-on results:', cleanResults.length);
         setTryOnResults(cleanResults);
       }
@@ -678,7 +678,7 @@ export default function ProfileScreen() {
 
           // Only reload results if we're currently on the try-on tab
           if (activeTab === 'tryOn') {
-            const updatedResults = await virtualTryOnService.getTryOnResults();
+            const updatedResults = await virtualTryOnService.getProfileTryOnResults();
             const cleanResults = deduplicateAndFilterResults(updatedResults);
             setTryOnResults(cleanResults);
           }
@@ -833,50 +833,54 @@ export default function ProfileScreen() {
 
   const handleSupport = useCallback(() => {
     void openExternalLink(
-      'https://colorsoflife.store/contact.html',
+      'https://glook.store/contact.html',
       'Support',
-      'Please email support@colorsoflife.store for help.'
+      'Please email support@glook.store for help.'
     );
   }, [openExternalLink]);
 
   const handleAbout = useCallback(() => {
     void openExternalLink(
-      'https://colorsoflife.store/',
-      'About Colors of Life',
-      'Visit https://colorsoflife.store to learn more about us.'
+      'https://glook.store/',
+      'About Glook',
+      'Visit https://glook.store to learn more about us.'
     );
   }, [openExternalLink]);
 
   const handlePlanSelection = useCallback((targetTier: SubscriptionTierKey) => {
-    const planUrl = `https://colorsoflife.store/pricing?plan=${targetTier}`;
+    const planUrl = `https://glook.store/pricing?plan=${targetTier}`;
     void openExternalLink(
       planUrl,
       'Manage subscription',
-      'Visit https://colorsoflife.store/pricing to manage your plan.'
+      'Visit https://glook.store/pricing to manage your plan.'
     );
   }, [openExternalLink]);
 
+  const handleSubscriptionUpdated = useCallback(async () => {
+    await Promise.all([loadProfileData(), loadUsageSummary()]);
+  }, [loadProfileData, loadUsageSummary]);
+
   const handleReport = useCallback(() => {
     void openExternalLink(
-      'https://colorsoflife.store/contact.html',
+      'https://glook.store/contact.html',
       'Report a Problem',
-      'Please email support@colorsoflife.store with the details.'
+      'Please email support@glook.store with the details.'
     );
   }, [openExternalLink]);
 
   const handlePrivacy = useCallback(() => {
     void openExternalLink(
-      'https://colorsoflife.store/privacy.html',
+      'https://glook.store/privacy.html',
       'Privacy Policy',
-      'Visit https://colorsoflife.store/privacy.html to review our policy.'
+      'Visit https://glook.store/privacy.html to review our policy.'
     );
   }, [openExternalLink]);
 
   const handleTerms = useCallback(() => {
     void openExternalLink(
-      'https://colorsoflife.store/terms.html',
+      'https://glook.store/terms.html',
       'Terms of Use',
-      'Visit https://colorsoflife.store/terms.html to review our terms.'
+      'Visit https://glook.store/terms.html to review our terms.'
     );
   }, [openExternalLink]);
 
@@ -1146,7 +1150,7 @@ export default function ProfileScreen() {
 
     // Refresh data in background to get latest updates (video, variations, etc.)
     try {
-      const latestResult = await virtualTryOnService.getTryOnResult(item.id);
+      const latestResult = await virtualTryOnService.getProfileTryOnResult(item.id);
       if (latestResult) {
         setSelectedTryOnResult(latestResult);
       }
@@ -1225,7 +1229,7 @@ export default function ProfileScreen() {
 
     if (selectedTryOnResult?.id) {
       try {
-        const refreshed = await virtualTryOnService.getTryOnResult(selectedTryOnResult.id);
+        const refreshed = await virtualTryOnService.getProfileTryOnResult(selectedTryOnResult.id);
         if (refreshed) {
           setSelectedTryOnResult(refreshed);
         }
@@ -1298,7 +1302,9 @@ export default function ProfileScreen() {
               // Show loading state
               setLoadingTryOns(true);
 
-              const deleteResult = await virtualTryOnService.deleteTryOnResult(result.id);
+              const deleteResult = await virtualTryOnService.deleteTryOnSession(
+                result.session_root_result_id ?? result.id
+              );
 
               if (deleteResult.success) {
                 console.log('✅ Delete successful, updating UI immediately');
@@ -1326,7 +1332,7 @@ export default function ProfileScreen() {
                 setTimeout(async () => {
                   console.log('🔄 Verifying deletion by reloading from database...');
                   try {
-                    const updatedResults = await virtualTryOnService.getTryOnResults();
+                    const updatedResults = await virtualTryOnService.getProfileTryOnResults();
                     const stillExists = updatedResults.some(item => item.id === result.id);
 
                     if (stillExists) {
@@ -1671,6 +1677,7 @@ export default function ProfileScreen() {
           usageResetLabel,
         }}
         onSelectSubscriptionPlan={handlePlanSelection}
+        onSubscriptionUpdated={handleSubscriptionUpdated}
         subscriptionEntryRequest={subscriptionEntryRequest}
       />
 
@@ -1700,6 +1707,7 @@ export default function ProfileScreen() {
       )}
 
       {/* Edit Profile Modal removed - now integrated within SettingsModal */}
+      <FeatureTip id="tip_profile_results" />
     </SafeAreaView>
   );
 }

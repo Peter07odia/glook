@@ -30,7 +30,7 @@ function getCorsHeaders(origin: string | null): Record<string, string> {
 }
 
 interface FlatLayConversionRequest {
-  fashionItemId: string;
+  fashionItemId?: string;
   originalImageUrl: string;
   userId?: string; // Optional for anonymous requests
 }
@@ -88,11 +88,12 @@ function createImagePart(base64Data: string, mimeType = 'image/jpeg') {
 }
 
 async function callGeminiAPI(parts: any[], apiKey: string, model: string) {
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
 
   const response = await fetch(endpoint, {
     method: 'POST',
     headers: {
+      'x-goog-api-key': apiKey,
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({
@@ -101,6 +102,9 @@ async function callGeminiAPI(parts: any[], apiKey: string, model: string) {
         responseModalities: ['IMAGE'],
         candidateCount: 1,
         temperature: 0.4,
+        imageConfig: {
+          aspectRatio: '1:1',
+        },
       },
     }),
   });
@@ -141,94 +145,97 @@ serve(async (req) => {
   }
 
   let requestData: FlatLayConversionRequest | null = null
+  let supabaseClient: any = null
+  let startTime = 0
+  let downloadMs = 0
+  let geminiMs = 0
+  let uploadMs = 0
 
   try {
-    // Handle both authenticated and anonymous users (same pattern as avatar/try-on)
+    const supabaseUrl = Deno.env.get('SUPABASE_URL') ?? ''
+    const anonKey = Deno.env.get('SUPABASE_ANON_KEY') ?? ''
+    const serviceRoleKey = Deno.env.get('SERVICE_ROLE_KEY') || Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
+
+    if (!serviceRoleKey) {
+      return new Response(
+        JSON.stringify({
+          success: false,
+          error: 'SUPABASE_SERVICE_ROLE_KEY not configured'
+        }),
+        { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 500 }
+      )
+    }
+
+    // Always use service role for storage uploads and persistence writes.
+    supabaseClient = createClient(
+      supabaseUrl,
+      serviceRoleKey,
+      {
+        auth: {
+          autoRefreshToken: false,
+          persistSession: false
+        }
+      }
+    )
+
+    // Require authentication — reject unauthenticated requests
     const authHeader = req.headers.get('Authorization')
-    let supabaseClient
-    let finalUserId
-    let isAnonymous = false
 
-    if (authHeader && authHeader !== 'Bearer null' && authHeader !== 'Bearer undefined') {
-      // Authenticated user - use normal client
-      console.log('🔐 Authenticated request detected')
-      supabaseClient = createClient(
-        Deno.env.get('SUPABASE_URL') ?? '',
-        Deno.env.get('SUPABASE_ANON_KEY') ?? '',
-        {
-          global: {
-            headers: { Authorization: authHeader },
-          },
-        }
-      )
-
-      // Get user info from JWT
-      const { data: { user }, error: userError } = await supabaseClient.auth.getUser()
-      if (userError || !user) {
-        console.log('⚠️ Auth header invalid, falling back to anonymous mode')
-        isAnonymous = true
-      } else {
-        finalUserId = user.id
-        console.log('✅ Authenticated user:', finalUserId)
-      }
-    } else {
-      // Anonymous user - use service role client for database operations
-      console.log('👤 Anonymous request detected')
-      isAnonymous = true
-    }
-
-    // For anonymous users (or failed auth), use service role client
-    if (isAnonymous) {
-      console.log('🔧 Using service role for anonymous user')
-      // Service role key is automatically injected by Supabase as SERVICE_ROLE_KEY
-      const serviceRoleKey = Deno.env.get('SERVICE_ROLE_KEY') || Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
-      if (!serviceRoleKey) {
-        return new Response(
-          JSON.stringify({
-            success: false,
-            error: 'SUPABASE_SERVICE_ROLE_KEY not configured'
-          }),
-          { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 500 }
-        )
-      }
-      supabaseClient = createClient(
-        Deno.env.get('SUPABASE_URL') ?? '',
-        serviceRoleKey,
-        {
-          auth: {
-            autoRefreshToken: false,
-            persistSession: false
-          }
-        }
+    if (!authHeader || authHeader === 'Bearer null' || authHeader === 'Bearer undefined') {
+      return new Response(
+        JSON.stringify({ success: false, error: 'Authentication required' }),
+        { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 401 }
       )
     }
+
+    const authClient = createClient(
+      supabaseUrl,
+      anonKey,
+      {
+        global: { headers: { Authorization: authHeader } },
+        auth: { persistSession: false, autoRefreshToken: false },
+      }
+    )
+
+    const { data: { user }, error: userError } = await authClient.auth.getUser()
+    if (userError || !user) {
+      return new Response(
+        JSON.stringify({ success: false, error: 'Authentication invalid or expired' }),
+        { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 401 }
+      )
+    }
+
+    const finalUserId = user.id
+    console.log('✅ Authenticated user:', finalUserId)
 
     // Parse request body
     requestData = await req.json()
 
     // Validate required fields
-    if (!requestData.fashionItemId || !requestData.originalImageUrl) {
+    if (!requestData.originalImageUrl) {
       return new Response(
         JSON.stringify({
           success: false,
-          error: 'Missing required fields: fashionItemId, originalImageUrl'
+          error: 'Missing required field: originalImageUrl'
         }),
         { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 400 }
       )
     }
 
     console.log('🎨 Starting flat lay conversion for fashion item:', requestData.fashionItemId)
-    const startTime = Date.now()
+    startTime = Date.now()
 
     // Step 1: Update processing status to 'processing'
-    console.log('📊 Updating processing status to processing...')
-    await supabaseClient
-      .from('fashion_items')
-      .update({
-        flat_lay_processing_status: 'processing',
-        updated_at: new Date().toISOString()
-      })
-      .eq('id', requestData.fashionItemId)
+    if (requestData.fashionItemId) {
+      console.log('📊 Updating processing status to processing...')
+      await supabaseClient
+        .from('fashion_items')
+        .update({
+          flat_lay_processing_status: 'processing',
+          updated_at: new Date().toISOString()
+        })
+        .eq('id', requestData.fashionItemId)
+    }
 
     // Step 2: Process with Google Gemini 2.5 Flash for flat lay conversion
     console.log('🎯 Processing with Google Gemini 2.5 Flash for flat lay conversion...')
@@ -240,19 +247,25 @@ serve(async (req) => {
 
     const model = 'gemini-2.5-flash-image'
 
+    const downloadStartedAt = Date.now()
     const sourceBase64 = await urlToBase64(requestData.originalImageUrl)
+    downloadMs = Date.now() - downloadStartedAt
     const sourceImagePart = createImagePart(sourceBase64)
 
     const flatLayPrompt = `You are an expert fashion product photographer. Transform this garment photo into a clean studio flat lay for virtual try-on.
 
 REQUIREMENTS:
-- Preserve the garment's exact design, colors, textures, and proportions
-- Remove any models, mannequins, hangers, backgrounds, shadows, or props
-- Lay the item flat on a bright white (#ffffff) background with soft even lighting
-- Show the entire item within frame with natural positioning (no warping)
-- Avoid adding accessories or text; return only the final edited image`
+- Preserve the garment's exact design, colors, textures, logos, and proportions
+- Remove all models, mannequins, hangers, backgrounds, shadows, props, and extra objects
+- Output MUST be a square (1:1) canvas with a bright white (#ffffff) background
+- Keep the garment fully visible, centered, and not cropped on any edge
+- Maintain natural garment geometry; do not warp or stretch the item
+- Keep consistent soft studio lighting and realistic fabric details
+- Return only the final edited image with no text or overlays`
 
+    const geminiStartedAt = Date.now()
     const geminiResponse = await callGeminiAPI([sourceImagePart, { text: flatLayPrompt }], geminiApiKey, model)
+    geminiMs = Date.now() - geminiStartedAt
     console.log('✅ Gemini response received for flat lay conversion')
 
     const { dataUrl: flatLayDataUrl, mimeType } = extractImageFromResponse(geminiResponse)
@@ -261,11 +274,12 @@ REQUIREMENTS:
     console.log('📤 Uploading flat lay image to Supabase storage...')
 
     try {
+      const uploadStartedAt = Date.now()
       const parsed = parseDataUrl(flatLayDataUrl)
       const binary = Uint8Array.from(atob(parsed.data), (c) => c.charCodeAt(0))
 
       // Generate unique filename for flat lay
-      const fileName = `flat-lay-${requestData.fashionItemId}-${Date.now()}.png`
+      const fileName = `flat-lay-${requestData.fashionItemId ?? 'preview'}-${Date.now()}.png`
 
       // Upload to flat-lay-items bucket
       const { data: uploadData, error: uploadError } = await supabaseClient.storage
@@ -287,30 +301,40 @@ REQUIREMENTS:
         .getPublicUrl(uploadData.path)
 
       const finalFlatLayUrl = urlData.publicUrl
+      uploadMs = Date.now() - uploadStartedAt
       console.log('✅ Flat lay image uploaded successfully:', finalFlatLayUrl)
 
       // Step 5: Update database with successful conversion
       const processingTime = Date.now() - startTime
+      const timingMetrics = {
+        download_ms: downloadMs,
+        gemini_ms: geminiMs,
+        upload_ms: uploadMs,
+        total_ms: processingTime,
+      }
 
-      const { error: updateError } = await supabaseClient
-        .from('fashion_items')
-        .update({
-          flat_lay_url: finalFlatLayUrl,
-          flat_lay_processing_status: 'completed',
-          flat_lay_metadata: {
-            model: model,
-            prompt_used: flatLayPrompt,
-            processing_time_ms: processingTime,
-            original_image_url: requestData.originalImageUrl,
-            completed_at: new Date().toISOString()
-          },
-          updated_at: new Date().toISOString()
-        })
-        .eq('id', requestData.fashionItemId)
+      if (requestData.fashionItemId) {
+        const { error: updateError } = await supabaseClient
+          .from('fashion_items')
+          .update({
+            flat_lay_url: finalFlatLayUrl,
+            flat_lay_processing_status: 'completed',
+            flat_lay_metadata: {
+              model: model,
+              prompt_used: flatLayPrompt,
+              processing_time_ms: processingTime,
+              original_image_url: requestData.originalImageUrl,
+              completed_at: new Date().toISOString(),
+              timings: timingMetrics,
+            },
+            updated_at: new Date().toISOString()
+          })
+          .eq('id', requestData.fashionItemId)
 
-      if (updateError) {
-        console.error('❌ Database update error:', updateError)
-        throw new Error(`Database update failed: ${updateError.message}`)
+        if (updateError) {
+          console.error('❌ Database update error:', updateError)
+          throw new Error(`Database update failed: ${updateError.message}`)
+        }
       }
 
       console.log('✅ Flat lay conversion completed successfully:', requestData.fashionItemId)
@@ -320,7 +344,7 @@ REQUIREMENTS:
         JSON.stringify({
           success: true,
           message: 'Flat lay conversion completed successfully',
-          fashionItemId: requestData.fashionItemId,
+          fashionItemId: requestData.fashionItemId ?? null,
           results: {
             flatLayUrl: finalFlatLayUrl,
             originalImageUrl: requestData.originalImageUrl,
@@ -329,9 +353,10 @@ REQUIREMENTS:
           metadata: {
             processingTime: new Date().toISOString(),
             model,
-            prompt: flatLayPrompt
+            prompt: flatLayPrompt,
+            timings: timingMetrics,
           },
-          executionId: `flat_lay_${requestData.fashionItemId}_${Date.now()}`
+          executionId: `flat_lay_${requestData.fashionItemId ?? 'preview'}_${Date.now()}`
         }),
         { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       )
@@ -340,24 +365,40 @@ REQUIREMENTS:
       console.error('❌ Storage/Database error:', storageError)
 
       // Update database with failure
-      await supabaseClient
-        .from('fashion_items')
-        .update({
-          flat_lay_processing_status: 'failed',
-          flat_lay_metadata: {
-            error_message: `Storage error: ${storageError.message}`,
-            failed_at: new Date().toISOString(),
-            generated_model: model,
-            generated_but_upload_failed: true
-          },
-          updated_at: new Date().toISOString()
-        })
-        .eq('id', requestData.fashionItemId)
+      if (requestData.fashionItemId) {
+        await supabaseClient
+          .from('fashion_items')
+          .update({
+            flat_lay_processing_status: 'failed',
+            flat_lay_metadata: {
+              error_message: `Storage error: ${storageError.message}`,
+              failed_at: new Date().toISOString(),
+              generated_model: model,
+              generated_but_upload_failed: true,
+              timings: {
+                download_ms: downloadMs,
+                gemini_ms: geminiMs,
+                upload_ms: uploadMs,
+                total_ms: Date.now() - startTime,
+              },
+            },
+            updated_at: new Date().toISOString()
+          })
+          .eq('id', requestData.fashionItemId)
+      }
 
       return new Response(
         JSON.stringify({
           success: false,
-          error: `Storage error: ${storageError.message}`
+          error: `Storage error: ${storageError.message}`,
+          metadata: {
+            timings: {
+              download_ms: downloadMs,
+              gemini_ms: geminiMs,
+              upload_ms: uploadMs,
+              total_ms: Date.now() - startTime,
+            },
+          },
         }),
         { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 500 }
       )
@@ -376,7 +417,13 @@ REQUIREMENTS:
             flat_lay_metadata: {
               error_message: error.message || 'Unknown error',
               failed_at: new Date().toISOString(),
-              original_image_url: requestData.originalImageUrl
+              original_image_url: requestData.originalImageUrl,
+              timings: {
+                download_ms: downloadMs,
+                gemini_ms: geminiMs,
+                upload_ms: uploadMs,
+                total_ms: Date.now() - startTime,
+              },
             },
             updated_at: new Date().toISOString()
           })
@@ -389,8 +436,7 @@ REQUIREMENTS:
     return new Response(
       JSON.stringify({
         success: false,
-        error: error.message || 'Unknown error occurred',
-        details: error.stack || 'No stack trace available'
+        error: error.message || 'Unknown error occurred'
       }),
       { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 500 }
     )

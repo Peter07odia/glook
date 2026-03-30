@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   View,
   Text,
@@ -7,6 +7,7 @@ import {
   ScrollView,
   TouchableOpacity,
   Image,
+  Animated,
   ActivityIndicator,
   RefreshControl,
 } from 'react-native';
@@ -16,6 +17,11 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { BlurView } from 'expo-blur';
 import {
   Heart,
+  MoreVertical,
+  AlertTriangle,
+  RotateCcw,
+  X,
+  Globe,
 } from 'lucide-react-native';
 
 import { colors } from '../../constants/colors';
@@ -24,8 +30,9 @@ import { useAuth } from '../../contexts/AuthContext';
 import ProductPreviewModal from '../ui/ProductPreviewModal';
 import { LoadingOverlay } from '../ui/FashionLoader';
 import { CategoryEditModal } from '../ui/CategoryEditModal';
-import { AddItemCard } from '../ui/AddItemCard';
+import { AddItemCard, AddItemCardHandle, PendingWardrobeItem } from '../ui/AddItemCard';
 import { CategoryType } from '../../types/fashion';
+import FeatureTip from '../tutorial/FeatureTip';
 
 const { width } = Dimensions.get('window');
 
@@ -125,11 +132,132 @@ const sampleWardrobeItems = [
 ];
 
 const enableVerboseLogging = __DEV__ && process.env.EXPO_PUBLIC_ENABLE_VERBOSE_LOGS === 'true';
-const verboseLog = (...args: any[]) => {
+const verboseLog = (...args: unknown[]) => {
   if (enableVerboseLogging) {
     console.log(...args);
   }
 };
+
+const REVEAL_DURATION = 600;
+
+const isSearchWardrobeItem = (item: any) =>
+  (item?.source_type || item?.style_attributes?.source_type) === 'search';
+
+const getMainWardrobeImage = (item: any) => {
+  if (isSearchWardrobeItem(item)) {
+    return item?.originalImage || item?.image || item?.flatLayImage || item?.image_url || null;
+  }
+
+  return item?.flatLayImage || item?.image || item?.originalImage || item?.image_url || null;
+};
+
+function PendingItemCard({
+  item,
+  onRetry,
+  onDismiss,
+}: {
+  item: PendingWardrobeItem;
+  onRetry: (tempId: string) => void;
+  onDismiss: (tempId: string) => void;
+}) {
+  const overlayOpacity = useRef(new Animated.Value(1)).current;
+  const glowOpacity = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    if (item.status === 'completed') {
+      Animated.timing(overlayOpacity, {
+        toValue: 0,
+        duration: REVEAL_DURATION,
+        useNativeDriver: true,
+      }).start();
+    }
+  }, [item.status, overlayOpacity]);
+
+  useEffect(() => {
+    if (item.status === 'processing') {
+      const pulse = Animated.loop(
+        Animated.sequence([
+          Animated.timing(glowOpacity, {
+            toValue: 1,
+            duration: 1200,
+            useNativeDriver: true,
+          }),
+          Animated.timing(glowOpacity, {
+            toValue: 0,
+            duration: 1200,
+            useNativeDriver: true,
+          }),
+        ])
+      );
+      pulse.start();
+      return () => pulse.stop();
+    }
+  }, [item.status, glowOpacity]);
+
+  const glowBorderColor = glowOpacity.interpolate({
+    inputRange: [0, 1],
+    outputRange: ['rgba(121, 40, 202, 0)', 'rgba(121, 40, 202, 0.45)'],
+  });
+
+  return (
+    <Animated.View
+      style={[
+        styles.itemCard,
+        styles.pendingCardGlow,
+        { borderColor: glowBorderColor },
+      ]}
+    >
+      <View style={styles.itemImageContainer}>
+        <Image
+          source={{ uri: item.localPreviewUri }}
+          style={styles.itemImage}
+        />
+
+        <Animated.View
+          style={[styles.pendingOverlayContainer, { opacity: overlayOpacity }]}
+          pointerEvents={item.status === 'completed' ? 'none' : 'auto'}
+        >
+          <BlurView
+            intensity={80}
+            tint="dark"
+            style={StyleSheet.absoluteFill}
+          />
+
+          {item.status === 'processing' && (
+            <View style={styles.pendingContent}>
+              <ActivityIndicator color="#FFFFFF" size="small" />
+              <Text style={styles.pendingText}>Adding to wardrobe...</Text>
+            </View>
+          )}
+
+          {item.status === 'failed' && (
+            <View style={styles.pendingContent}>
+              <AlertTriangle color="#E5484D" size={22} />
+              <Text style={styles.pendingErrorText}>Failed to process</Text>
+              <View style={styles.pendingActions}>
+                <TouchableOpacity
+                  style={styles.pendingRetryButton}
+                  onPress={() => onRetry(item.tempId)}
+                  activeOpacity={0.7}
+                >
+                  <RotateCcw color="#fff" size={14} />
+                  <Text style={styles.pendingRetryText}>Retry</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.pendingDismissButton}
+                  onPress={() => onDismiss(item.tempId)}
+                  activeOpacity={0.7}
+                >
+                  <X color={colors.text.secondary} size={14} />
+                </TouchableOpacity>
+              </View>
+            </View>
+          )}
+        </Animated.View>
+      </View>
+    </Animated.View>
+  );
+}
 
 export default function WardrobeScreen() {
   const insets = useSafeAreaInsets();
@@ -144,7 +272,54 @@ export default function WardrobeScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [isEditModalVisible, setIsEditModalVisible] = useState(false);
   const [selectedItemForEdit, setSelectedItemForEdit] = useState<any>(null);
-  const [isUpdatingCategory, setIsUpdatingCategory] = useState(false); // Prevent reload during category update
+  const [isUpdatingCategory, setIsUpdatingCategory] = useState(false);
+  const [pendingItems, setPendingItems] = useState<PendingWardrobeItem[]>([]);
+  const pendingRemovalTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+  const addItemCardRef = useRef<AddItemCardHandle>(null);
+
+  const handleProcessingStarted = useCallback((item: PendingWardrobeItem) => {
+    setPendingItems(prev => [item, ...prev]);
+  }, []);
+
+  const handleItemCompleted = useCallback((tempId: string) => {
+    setPendingItems(prev =>
+      prev.map(p => (p.tempId === tempId ? { ...p, status: 'completed' as const } : p))
+    );
+    pendingRemovalTimers.current[tempId] = setTimeout(() => {
+      setPendingItems(prev => prev.filter(p => p.tempId !== tempId));
+      delete pendingRemovalTimers.current[tempId];
+    }, REVEAL_DURATION + 200);
+  }, []);
+
+  const handleProcessingFailed = useCallback((tempId: string, error: string) => {
+    setPendingItems(prev =>
+      prev.map(p => (p.tempId === tempId ? { ...p, status: 'failed' as const, errorMessage: error } : p))
+    );
+  }, []);
+
+  const handlePendingRetry = useCallback((tempId: string) => {
+    setPendingItems(prev => {
+      const item = prev.find(p => p.tempId === tempId);
+      if (!item?.asset) {
+        return prev.filter(p => p.tempId !== tempId);
+      }
+      addItemCardRef.current?.retryPipeline(item.asset, tempId);
+      return prev.map(p =>
+        p.tempId === tempId ? { ...p, status: 'processing' as const, errorMessage: undefined } : p
+      );
+    });
+  }, []);
+
+  const handlePendingDismiss = useCallback((tempId: string) => {
+    setPendingItems(prev => prev.filter(p => p.tempId !== tempId));
+  }, []);
+
+  useEffect(() => {
+    const timers = pendingRemovalTimers.current;
+    return () => {
+      Object.values(timers).forEach(clearTimeout);
+    };
+  }, []);
 
   useEffect(() => {
     loadItems();
@@ -190,8 +365,10 @@ export default function WardrobeScreen() {
       
       // Convert to format expected by the UI
       const formattedItems = items.map(item => {
-        const sourceType = (item as any).style_attributes?.source_type;
-        const preferredImage = item.flat_lay_url || item.image_url;
+        const sourceType = item.source_type || (item as any).style_attributes?.source_type || 'search';
+        const mainWardrobeImage = sourceType === 'search'
+          ? (item.image_url || item.flat_lay_url)
+          : (item.flat_lay_url || item.image_url);
         const flatLayStatus = item.flat_lay_processing_status
           || (sourceType === 'user_upload' && !item.flat_lay_url ? 'processing' : undefined);
 
@@ -199,14 +376,18 @@ export default function WardrobeScreen() {
           id: item.id,
           title: item.name,
           name: item.name,
-          image: preferredImage,
+          image: mainWardrobeImage,
           originalImage: item.image_url,
           flatLayImage: item.flat_lay_url,
           flatLayStatus,
           price: item.price ? `$${item.price.toFixed(2)}` : 'Price N/A',
           brand: item.brand || 'Unknown Brand',
-          category_type: item.category_type, // Include the actual category from database
-          category: item.category_type // Also set category for compatibility
+          category_type: item.category_type,
+          category: item.category_type,
+          ai_analysis: item.ai_analysis,
+          style_attributes: item.style_attributes,
+          description: item.ai_analysis?.description,
+          source_type: sourceType,
         };
 
         // Debug log to verify categories are being loaded
@@ -317,18 +498,34 @@ export default function WardrobeScreen() {
     
     setLoadingModal(true);
     
-    // Convert wardrobe item to the format expected by ProductPreviewModal
+    const aiAnalysis = item.ai_analysis;
+    const mainWardrobeImage = getMainWardrobeImage(item);
     const modalProduct = {
       id: item.id,
       title: item.title || item.name,
       brand: item.brand || 'Unknown Brand',
       price: item.price || 'Price N/A',
       originalPrice: item.originalPrice,
-      image: item.flatLayImage || item.image || (item.images && item.images[0]) || 'https://via.placeholder.com/300x400',
-      description: item.description || `${item.title || item.name} from your wardrobe`,
+      image: mainWardrobeImage || (item.images && item.images[0]) || 'https://via.placeholder.com/300x400',
+      description: aiAnalysis?.description || item.description || `${item.title || item.name} from your wardrobe`,
       url: item.url,
       source: 'wardrobe' as const,
       discount: undefined,
+      category: item.category_type,
+      enriched: !!aiAnalysis,
+      enrichedData: aiAnalysis ? {
+        images: [mainWardrobeImage].filter(Boolean),
+        features: [
+          aiAnalysis.materials?.join(', '),
+          aiAnalysis.patterns?.join(', '),
+          aiAnalysis.fitType,
+          aiAnalysis.seasons?.join(', '),
+        ].filter(Boolean) as string[],
+        colors: aiAnalysis.colors
+          ? [aiAnalysis.colors.primary, aiAnalysis.colors.secondary].filter(Boolean) as string[]
+          : undefined,
+        sizes: [],
+      } : undefined,
     };
     
     setSelectedProduct(modalProduct);
@@ -385,9 +582,9 @@ export default function WardrobeScreen() {
     }
   };
 
-  // Long-press handler to edit item category
-  const handleItemLongPress = (item: any) => {
-    verboseLog('📝 Long-press detected, opening category editor for:', item.id);
+  // Item options handler (3-dot menu) to edit category or delete
+  const handleItemOptionsPress = (item: any) => {
+    verboseLog('📝 Opening item options for:', item.id);
     setSelectedItemForEdit(item);
     setIsEditModalVisible(true);
   };
@@ -530,38 +727,28 @@ export default function WardrobeScreen() {
           </View>
         )}
         
-        {!loading && filteredItems.length === 0 && (
-          <View style={styles.emptyContainer}>
-            <Text style={styles.emptyTitle}>No items found</Text>
-            <Text style={styles.emptyText}>
-              {wardrobeItems.length === 0 
-                ? 'No items in your wardrobe yet. Add some items from search to get started!'
-                : 'No items match the selected category.'
-              }
-            </Text>
-            <Text style={styles.debugText}>
-              Debug: {wardrobeItems.length} wardrobe items loaded
-            </Text>
-            <Text style={styles.debugText}>
-              Selected category: {selectedCategory}
-            </Text>
-            <Text style={styles.debugText}>
-              Display items: {displayItems.length}
-            </Text>
-            <Text style={styles.debugText}>
-              Filtered items: {filteredItems.length}
-            </Text>
-          </View>
-        )}
+        
         
         {/* Items Grid */}
         <View style={styles.itemsGrid}>
             <AddItemCard
+              ref={addItemCardRef}
               onItemAdded={loadItems}
+              onProcessingStarted={handleProcessingStarted}
+              onItemCompleted={handleItemCompleted}
+              onProcessingFailed={handleProcessingFailed}
               style={styles.addItemTile}
             />
+            {pendingItems.map((pending) => (
+              <PendingItemCard
+                key={pending.tempId}
+                item={pending}
+                onRetry={handlePendingRetry}
+                onDismiss={handlePendingDismiss}
+              />
+            ))}
             {filteredItems.map((item) => {
-              const imageUri = (item as any).flatLayImage || (item as any).image || 
+              const imageUri = getMainWardrobeImage(item) || 
                              'https://via.placeholder.com/300x400';
               
               verboseLog('Rendering item:', {
@@ -569,7 +756,8 @@ export default function WardrobeScreen() {
                 title: getItemName(item),
                 imageUri,
                 is_demo: (item as any).is_demo,
-                category: (item as any).category
+                category: (item as any).category,
+                imageVariant: imageUri === (item as any).flatLayImage ? 'flat_lay' : 'original'
               });
               
               return (
@@ -577,7 +765,6 @@ export default function WardrobeScreen() {
                   key={item.id}
                   style={styles.itemCard}
                   onPress={() => handleItemPress(item)}
-                  onLongPress={() => handleItemLongPress(item)}
                   activeOpacity={0.8}
                 >
                   <View style={styles.itemImageContainer}>
@@ -585,16 +772,33 @@ export default function WardrobeScreen() {
                       source={{ uri: imageUri }}
                       style={styles.itemImage}
                       onLoad={() => verboseLog('✅ Image loaded successfully:', getItemName(item), {
-                        usingFlatlay: !!(item as any).flatLayImage,
+                        usingFlatlay: imageUri === (item as any).flatLayImage,
                         flatLayStatus: (item as any).flatLayStatus
                       })}
                       onError={(error) => verboseLog('❌ Image failed to load:', getItemName(item), error.nativeEvent.error)}
                     />
+                    {(item as any).source_type === 'search' && (
+                      <View style={styles.sourceIndicator}>
+                        <Globe color="#fff" size={12} />
+                      </View>
+                    )}
+
                     {((item as any).isFavorite || favorites.some(fav => fav.id === item.id)) && (
                       <View style={styles.favoriteIndicator}>
                         <Heart color="#FF3B30" size={12} fill="#FF3B30" />
                       </View>
                     )}
+
+                    <TouchableOpacity
+                      style={styles.optionsButton}
+                      activeOpacity={0.8}
+                      onPress={(event) => {
+                        event.stopPropagation();
+                        handleItemOptionsPress(item);
+                      }}
+                    >
+                      <MoreVertical color={colors.text.primary} size={14} />
+                    </TouchableOpacity>
 
                     {/* Item info overlay with gradient background */}
                     <LinearGradient
@@ -646,6 +850,9 @@ export default function WardrobeScreen() {
           onTryOn={() => handleItemTryOn(selectedProduct)}
           onAddToWardrobe={() => handleAddToWardrobe(selectedProduct)}
           onShare={() => verboseLog('Share:', selectedProduct.id)}
+          hideBuyNowButton
+          hideAddToWardrobeButton
+          hidePrice
         />
       )}
 
@@ -671,6 +878,7 @@ export default function WardrobeScreen() {
           onDelete={handleDeleteItem}
         />
       )}
+      <FeatureTip id="tip_wardrobe_add" />
     </SafeAreaView>
   );
 }
@@ -718,13 +926,13 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   categoryButtonActive: {
-    backgroundColor: '#7928CA',
-    borderColor: '#7928CA',
+    backgroundColor: '#111827',
+    borderColor: '#111827',
   },
   categoryButtonText: {
     fontSize: 14,
     fontWeight: '500',
-    color: '#8E8E93',
+    color: '#6B7280',
   },
   categoryButtonTextActive: {
     color: '#FFFFFF',
@@ -771,13 +979,34 @@ const styles = StyleSheet.create({
     height: '100%',
     resizeMode: 'cover',
   },
+  sourceIndicator: {
+    position: 'absolute',
+    top: 8,
+    left: 8,
+    backgroundColor: 'rgba(0, 0, 0, 0.55)',
+    borderRadius: 12,
+    padding: 4,
+    zIndex: 1,
+  },
   favoriteIndicator: {
     position: 'absolute',
     top: 8,
-    right: 8,
+    left: 32,
     backgroundColor: 'rgba(255, 255, 255, 0.9)',
     borderRadius: 12,
     padding: 4,
+  },
+  optionsButton: {
+    position: 'absolute',
+    top: 8,
+    right: 8,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: 'rgba(255, 255, 255, 0.92)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 3,
   },
   itemInfoGradient: {
     position: 'absolute',
@@ -832,33 +1061,68 @@ const styles = StyleSheet.create({
     fontSize: 16,
     color: colors.text.secondary,
   },
-  emptyContainer: {
-    flex: 1,
+  
+
+  pendingOverlayContainer: {
+    ...StyleSheet.absoluteFillObject,
     justifyContent: 'center',
     alignItems: 'center',
-    paddingVertical: 40,
-    paddingHorizontal: 20,
+    zIndex: 2,
+    overflow: 'hidden',
+    borderRadius: 12,
   },
-  emptyTitle: {
-    fontSize: 18,
-    fontWeight: '600',
-    color: colors.text.primary,
-    marginBottom: 8,
+  pendingContent: {
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
   },
-  emptyText: {
-    fontSize: 14,
-    color: colors.text.secondary,
+  pendingCardGlow: {
+    borderWidth: 2,
+  },
+  pendingText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '700',
     textAlign: 'center',
-    marginBottom: 16,
+    textShadowColor: 'rgba(0,0,0,0.5)',
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 3,
   },
-  debugText: {
+  pendingErrorText: {
+    color: '#E5484D',
     fontSize: 12,
-    color: colors.text.secondary,
+    fontWeight: '600',
     textAlign: 'center',
-    fontFamily: 'monospace',
+    textShadowColor: 'rgba(0,0,0,0.3)',
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 2,
+  },
+  pendingActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 4,
+  },
+  pendingRetryButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: colors.primary,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 8,
+  },
+  pendingRetryText: {
+    color: '#fff',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  pendingDismissButton: {
+    padding: 6,
+    borderRadius: 8,
+    backgroundColor: 'rgba(0,0,0,0.08)',
   },
 
-  // Grouping styles (for brands and categories)
   groupsContainer: {
     gap: 24,
   },

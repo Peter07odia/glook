@@ -8,7 +8,6 @@ import {
   Package,
   Shirt,
   User,
-  // Compass // TEMPORARILY HIDDEN - Discovery tab disabled
 } from 'lucide-react-native';
 
 import { RootTabParamList } from '../types/navigation';
@@ -16,7 +15,6 @@ import { colors } from '../constants/colors';
 import { useTryOnContext } from '../contexts/TryOnContext';
 
 // Import screens
-// import DiscoverScreen from '../components/screens/DiscoverScreen'; // TEMPORARILY HIDDEN - Discovery tab disabled
 import VirtualChangingRoomScreen from '../components/screens/VirtualChangingRoomScreen';
 import AIChatStylistScreen from '../components/screens/AIChatStylistScreen';
 import WardrobeScreen from '../components/screens/WardrobeScreen';
@@ -61,7 +59,7 @@ const AnimatedTryOnIcon = ({ color, size, focused }: { color: string; size: numb
       ] 
     }}>
       <Shirt 
-        color={focused ? '#7928CA' : color} 
+        color={focused ? colors.primary : color} 
         size={focused ? 28 : size}
       />
     </Animated.View>
@@ -79,7 +77,7 @@ const ProfileIconWithBadge = ({ color, size, focused }: { color: string; size: n
   return (
     <View style={styles.iconContainer}>
       <User
-        color={focused ? '#7928CA' : '#8E8E93'}
+        color={focused ? colors.primary : colors.text.secondary}
         size={focused ? 26 : 24}
       />
       {showIndicator && (
@@ -99,8 +97,8 @@ export function TabNavigator() {
   return (
     <Tab.Navigator
       screenOptions={{
-        tabBarActiveTintColor: '#7928CA',
-        tabBarInactiveTintColor: '#8E8E93',
+        tabBarActiveTintColor: colors.primary,
+        tabBarInactiveTintColor: colors.text.secondary,
         tabBarStyle: {
           backgroundColor: 'rgba(255, 255, 255, 0.95)',
           borderTopWidth: 1,
@@ -135,28 +133,13 @@ export function TabNavigator() {
         },
       }}
     >
-      {/* TEMPORARILY HIDDEN - Discovery tab disabled due to missing product links */}
-      {/* <Tab.Screen
-        name="Discover"
-        component={DiscoverScreen}
-        options={{
-          tabBarIcon: ({ color, size, focused }) => (
-            <Compass
-              color={focused ? '#7928CA' : '#8E8E93'}
-              size={focused ? 26 : 24}
-              fill={focused ? '#7928CA' : 'transparent'}
-            />
-          ),
-          headerShown: false,
-        }}
-      /> */}
       <Tab.Screen
         name="Search"
         component={AIChatStylistScreen}
         options={{
           tabBarIcon: ({ color, size, focused }) => (
             <MessageCircle
-              color={focused ? '#7928CA' : '#8E8E93'}
+              color={focused ? colors.primary : colors.text.secondary}
               size={focused ? 26 : 24}
             />
           ),
@@ -182,7 +165,7 @@ export function TabNavigator() {
         options={{
           tabBarIcon: ({ color, size, focused }) => (
             <Package 
-              color={focused ? '#7928CA' : '#8E8E93'} 
+              color={focused ? colors.primary : colors.text.secondary} 
               size={focused ? 26 : 24}
             />
           ),

@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   View,
+  ScrollView,
   StyleSheet,
   TouchableOpacity,
 } from 'react-native';
@@ -99,10 +100,12 @@ function EmptyState({
 
 function SearchEmptyState({
   onTrendingSearch,
+  recentSearches,
 }: {
   onTrendingSearch?: (query: string) => void;
+  recentSearches?: string[];
 }) {
-  const trendingSearches = [
+  const popularSearches = [
     'Summer Dresses',
     'Sneakers',
     'Vintage Jackets',
@@ -111,42 +114,72 @@ function SearchEmptyState({
     'Accessories',
   ];
 
+  const popularBrands = [
+    'Nike',
+    'Adidas',
+    'Zara',
+    'H&M',
+    'Gucci',
+    'Prada',
+    'Uniqlo',
+    'Levi\'s',
+    'Calvin Klein',
+    'Ralph Lauren',
+    'New Balance',
+    'Tommy Hilfiger',
+  ];
+
   return (
     <View style={styles.searchEmptyContainer}>
       <View style={styles.iconContainer}>
-        <Sparkles size={64} color="#7928CA" />
+        <Sparkles size={64} color="#111827" />
       </View>
-      
+
       <Heading level={3} style={styles.welcomeTitle}>
         Discover Your Style
       </Heading>
-      
+
       <AppText variant="body" color="secondary" style={styles.welcomeDescription}>
         Search thousands of fashion items from top brands and discover your perfect look.
       </AppText>
 
-      <View style={styles.searchOptions}>
-        <TouchableOpacity style={styles.searchOption}>
-          <View style={styles.searchOptionIcon}>
-            <TrendingUp size={24} color="#7928CA" />
-          </View>
-          <AppText variant="body" style={styles.searchOptionTitle}>
-            Trending Now
+      {recentSearches && recentSearches.length > 0 && (
+        <View style={styles.recentContainer}>
+          <AppText variant="body" style={styles.trendingTitle}>
+            Recent Searches
           </AppText>
-          <AppText variant="small" color="secondary" style={styles.searchOptionDescription}>
-            Discover what's popular this season
-          </AppText>
-        </TouchableOpacity>
-      </View>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.recentChipsScroll}
+          >
+            {recentSearches.map((search, index) => (
+              <TouchableOpacity
+                key={`recent-${index}`}
+                style={[styles.trendingChip, styles.recentChip]}
+                onPress={() => onTrendingSearch?.(search)}
+              >
+                <AppText variant="small" style={styles.trendingChipText}>
+                  {search}
+                </AppText>
+              </TouchableOpacity>
+            ))}
+          </ScrollView>
+        </View>
+      )}
 
-      <View style={styles.trendingContainer}>
+      <View style={styles.recentContainer}>
         <AppText variant="body" style={styles.trendingTitle}>
           Popular Searches
         </AppText>
-        <View style={styles.trendingChips}>
-          {trendingSearches.map((search, index) => (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.recentChipsScroll}
+        >
+          {popularSearches.map((search, index) => (
             <TouchableOpacity
-              key={index}
+              key={`popular-${index}`}
               style={styles.trendingChip}
               onPress={() => onTrendingSearch?.(search)}
             >
@@ -155,7 +188,30 @@ function SearchEmptyState({
               </AppText>
             </TouchableOpacity>
           ))}
-        </View>
+        </ScrollView>
+      </View>
+
+      <View style={styles.recentContainer}>
+        <AppText variant="body" style={styles.trendingTitle}>
+          Popular Brands
+        </AppText>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.recentChipsScroll}
+        >
+          {popularBrands.map((brand, index) => (
+            <TouchableOpacity
+              key={`brand-${index}`}
+              style={[styles.trendingChip, styles.brandChip]}
+              onPress={() => onTrendingSearch?.(brand)}
+            >
+              <AppText variant="small" style={styles.brandChipText}>
+                {brand}
+              </AppText>
+            </TouchableOpacity>
+          ))}
+        </ScrollView>
       </View>
     </View>
   );
@@ -363,8 +419,28 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(121, 40, 202, 0.2)',
   },
   trendingChipText: {
-    color: '#7928CA',
+    color: '#111827',
     fontWeight: '500',
+  },
+  recentContainer: {
+    width: '100%',
+    marginBottom: 24,
+  },
+  recentChipsScroll: {
+    paddingHorizontal: 4,
+    gap: 8,
+  },
+  recentChip: {
+    backgroundColor: colors.background.off,
+    borderColor: colors.border.light,
+  },
+  brandChip: {
+    backgroundColor: 'rgba(17, 24, 39, 0.08)',
+    borderColor: 'rgba(17, 24, 39, 0.15)',
+  },
+  brandChipText: {
+    color: '#111827',
+    fontWeight: '600',
   },
   tipsList: {
     gap: 8,

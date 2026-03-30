@@ -12,6 +12,7 @@ import {
   Alert,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import * as WebBrowser from 'expo-web-browser';
 import { 
   X, 
   Heart, 
@@ -28,8 +29,7 @@ import {
 import { Heading, AppText } from './Typography';
 import { colors } from '../../constants/colors';
 import { smartUrlService } from '../../services/smartUrlService';
-import { productEnrichmentService, EnrichedFashionResult } from '../../services/productEnrichmentService';
-import { FashionLoader } from './FashionLoader';
+import ZoomableImage from './ZoomableImage';
 
 const { width, height } = Dimensions.get('window');
 
@@ -45,7 +45,7 @@ interface ProductPreviewModalProps {
     image?: string;
     description?: string;
     url?: string;
-    source?: 'web' | 'database';
+    source?: 'web' | 'database' | 'wardrobe';
     rating?: number;
     reviewCount?: number;
     discount?: number;
@@ -79,6 +79,9 @@ interface ProductPreviewModalProps {
   onAddToWardrobe?: () => void;
   onShare?: () => void;
   onViewMoreLikeThis?: (searchTerm: string) => void; // NEW: Trigger similar item search
+  hideBuyNowButton?: boolean;
+  hideAddToWardrobeButton?: boolean;
+  hidePrice?: boolean;
 }
 
 export default function ProductPreviewModal({
@@ -90,84 +93,23 @@ export default function ProductPreviewModal({
   onTryOn,
   onAddToWardrobe,
   onShare,
-  onViewMoreLikeThis, // NEW: View More Like This callback
+  onViewMoreLikeThis,
+  hideBuyNowButton = false,
+  hideAddToWardrobeButton = false,
+  hidePrice = false,
 }: ProductPreviewModalProps) {
   const [imageError, setImageError] = useState(false);
   const [loadingUrl, setLoadingUrl] = useState(false);
   const [selectedImageIndex, setSelectedImageIndex] = useState(0);
   const [selectedVariant, setSelectedVariant] = useState<string | null>(null);
   const [variantSizes, setVariantSizes] = useState<{[variantId: string]: number}>({});
-  const [isEnriching, setIsEnriching] = useState(false);
-  const [enrichedProduct, setEnrichedProduct] = useState<EnrichedFashionResult | null>(null);
-  const [enrichmentError, setEnrichmentError] = useState<string | null>(null);
+  const [isZoomed, setIsZoomed] = useState(false);
 
-  // Trigger on-demand enrichment when modal opens
-  useEffect(() => {
-    const enrichProduct = async () => {
-      if (!visible || !product.url || isEnriching) {
-        return;
-      }
-
-      if (enrichedProduct && enrichedProduct.url === product.url) {
-        return;
-      }
-
-      if (!productEnrichmentService.isAvailable()) {
-        console.log('ℹ️ Product enrichment unavailable, using base product data');
-        return;
-      }
-
-      console.log('🔧 Starting on-demand product enrichment for:', product.title);
-      setIsEnriching(true);
-      setEnrichmentError(null);
-
-      try {
-        const enrichedResult = await productEnrichmentService.enrichSingleProduct({
-          id: product.id,
-          title: product.title,
-          brand: product.brand,
-          price: product.price,
-          image: product.image,
-          url: product.url!,
-          source: product.source || 'web',
-        });
-
-        if (enrichedResult.enriched && enrichedResult.enrichedData) {
-          console.log('✅ Product enrichment completed successfully');
-          setEnrichedProduct(enrichedResult);
-        } else {
-          console.log('ℹ️ Product enrichment completed but no additional data found');
-          setEnrichedProduct(enrichedResult);
-        }
-      } catch (error) {
-        console.error('❌ Product enrichment failed:', error);
-        setEnrichmentError('Failed to load additional product details');
-      } finally {
-        setIsEnriching(false);
-      }
-    };
-
-    enrichProduct();
-  }, [
-    visible,
-    product.id,
-    product.url,
-    product.brand,
-    product.price,
-    product.image,
-    product.title,
-    isEnriching,
-    enrichedProduct
-  ]);
-
-  // Reset state when modal closes
   useEffect(() => {
     if (!visible) {
-      setEnrichedProduct(null);
-      setEnrichmentError(null);
-      setIsEnriching(false);
       setSelectedImageIndex(0);
       setImageError(false);
+      setIsZoomed(false);
     }
   }, [visible]);
 
@@ -186,101 +128,41 @@ export default function ProductPreviewModal({
     }
   };
 
-  const handleOpenWebsite = async () => {
-    if (!product.url) {
-      console.log('No URL available for product');
-      Alert.alert(
-        'No Purchase Link',
-        "This product doesn't have a purchase link available.",
-        [{ text: 'OK' }]
-      );
-      return;
-    }
+  const buildSearchFallbackUrl = (): string => {
+    const terms = [product.brand, product.title].filter(Boolean).join(' ');
+    return `https://www.google.com/search?q=${encodeURIComponent(terms + ' buy online')}`;
+  };
 
+  const openInAppBrowser = async (url: string) => {
+    await WebBrowser.openBrowserAsync(url, {
+      presentationStyle: WebBrowser.WebBrowserPresentationStyle.FULL_SCREEN,
+      controlsColor: colors.primary,
+    });
+  };
+
+  const handleOpenWebsite = async () => {
     setLoadingUrl(true);
 
     try {
-      console.log('🔍 Resolving product URL for:', product.title);
+      if (product.url) {
+        const resolution = await smartUrlService.resolveProductUrl(
+          product.url,
+          product.title,
+          product.description
+        );
 
-      const resolution = await smartUrlService.resolveProductUrl(
-        product.url,
-        product.title,
-        product.description
-      );
-
-      console.log('✅ URL resolution result:', resolution);
-
-      if (resolution.success && resolution.url) {
-        // Check if URL can be opened
-        const canOpen = await Linking.canOpenURL(resolution.url);
-
-        if (!canOpen) {
-          console.log('⚠️ Cannot open resolved URL:', resolution.url);
-          Alert.alert(
-            'Cannot Open Link',
-            'Unable to open this product link. Please try again later.',
-            [{ text: 'OK' }]
-          );
-          return;
-        }
-
-        await Linking.openURL(resolution.url);
-        console.log(`🛍️ Opened ${resolution.method} URL: ${resolution.url}`);
+        const targetUrl = (resolution.success && resolution.url) ? resolution.url : product.url;
+        await openInAppBrowser(targetUrl);
       } else {
-        console.error('❌ Failed to resolve product URL:', resolution.error);
-        // Fallback to original URL if available
-        if (product.url) {
-          const canOpen = await Linking.canOpenURL(product.url);
-
-          if (!canOpen) {
-            console.log('⚠️ Cannot open original URL:', product.url);
-            Alert.alert(
-              'Cannot Open Link',
-              'Unable to open this product link. Please try again later.',
-              [{ text: 'OK' }]
-            );
-            return;
-          }
-
-          await Linking.openURL(product.url);
-        } else {
-          Alert.alert(
-            'Error',
-            'Failed to open product link. No valid URL available.',
-            [{ text: 'OK' }]
-          );
-        }
+        await openInAppBrowser(buildSearchFallbackUrl());
       }
-    } catch (error) {
-      console.error('❌ Error opening product URL:', error);
-      // Last resort: try opening original URL
+    } catch {
       try {
-        if (product.url) {
-          const canOpen = await Linking.canOpenURL(product.url);
-
-          if (!canOpen) {
-            console.log('⚠️ Cannot open fallback URL:', product.url);
-            Alert.alert(
-              'Cannot Open Link',
-              'Unable to open this product link. Please try again later.',
-              [{ text: 'OK' }]
-            );
-            return;
-          }
-
-          await Linking.openURL(product.url);
-        } else {
-          Alert.alert(
-            'Error',
-            'Failed to open product link. Please try again.',
-            [{ text: 'OK' }]
-          );
-        }
-      } catch (fallbackError) {
-        console.error('❌ Even fallback URL failed:', fallbackError);
+        await openInAppBrowser(product.url || buildSearchFallbackUrl());
+      } catch {
         Alert.alert(
-          'Error',
-          'Failed to open product link. Please try again.',
+          'Unable to Open',
+          'We couldn\u2019t open the product page right now. Please try again later.',
           [{ text: 'OK' }]
         );
       }
@@ -305,8 +187,7 @@ export default function ProductPreviewModal({
   };
 
   const renderImageSection = () => {
-    // Use enriched images if available, otherwise fall back to original
-    const images = enrichedProduct?.enrichedData?.images || (product.image ? [product.image] : []);
+    const images = product.enrichedData?.images || (product.image ? [product.image] : []);
     const currentImage = images[selectedImageIndex] || product.image;
 
     return (
@@ -321,11 +202,14 @@ export default function ProductPreviewModal({
         </TouchableOpacity>
 
         {currentImage && !imageError ? (
-          <Image
-            source={{ uri: currentImage }}
-            style={styles.productImage}
-            onError={() => setImageError(true)}
+          <ZoomableImage
+            uri={currentImage}
+            width={width}
+            height={width * 1.2}
             resizeMode="contain"
+            onZoomChange={setIsZoomed}
+            resetKey={`${product.id}-${selectedImageIndex}-${visible ? 'open' : 'closed'}`}
+            onError={() => setImageError(true)}
           />
         ) : (
           <View style={styles.imagePlaceholder}>
@@ -379,12 +263,6 @@ export default function ProductPreviewModal({
           </View>
         )}
 
-        {/* Enrichment loading indicator */}
-        {isEnriching && (
-          <View style={styles.enrichmentLoader}>
-            <FashionLoader size={20} />
-          </View>
-        )}
       </View>
     );
   };
@@ -452,19 +330,17 @@ export default function ProductPreviewModal({
   };
 
   const renderProductInfo = () => {
-    // Use enriched data when available
-    const rawBrand = enrichedProduct?.enrichedData?.brand || product.brand;
-    const actualBrand = extractActualBrand(rawBrand, product.title);
-    
+    const actualBrand = extractActualBrand(product.brand, product.title);
+
     const displayData = {
       brand: actualBrand,
-      title: enrichedProduct?.enrichedData?.title || product.title,
-      description: enrichedProduct?.enrichedData?.description || product.description,
-      price: enrichedProduct?.enrichedData?.price || product.price,
-      originalPrice: enrichedProduct?.enrichedData?.originalPrice || product.originalPrice,
-      features: enrichedProduct?.enrichedData?.features || [],
-      variants: enrichedProduct?.enrichedData?.variants || [],
-      images: enrichedProduct?.enrichedData?.images || [],
+      title: product.title,
+      description: product.description,
+      price: product.price,
+      originalPrice: product.originalPrice,
+      features: product.enrichedData?.features || [],
+      variants: product.enrichedData?.variants || [],
+      sizes: product.enrichedData?.sizes,
     };
 
     return (
@@ -481,19 +357,20 @@ export default function ProductPreviewModal({
           {displayData.title}
         </Heading>
 
-        {/* Price */}
-        <View style={styles.priceSection}>
-          {displayData.price && (
-            <AppText style={styles.priceText}>
-              {displayData.price}
-            </AppText>
-          )}
-          {displayData.originalPrice && displayData.originalPrice !== displayData.price && (
-            <AppText style={styles.originalPriceText}>
-              {displayData.originalPrice}
-            </AppText>
-          )}
-        </View>
+        {!hidePrice && (
+          <View style={styles.priceSection}>
+            {displayData.price && (
+              <AppText style={styles.priceText}>
+                {displayData.price}
+              </AppText>
+            )}
+            {displayData.originalPrice && displayData.originalPrice !== displayData.price && (
+              <AppText style={styles.originalPriceText}>
+                {displayData.originalPrice}
+              </AppText>
+            )}
+          </View>
+        )}
 
         {/* Details Section */}
         <View style={styles.detailsSection}>
@@ -502,6 +379,17 @@ export default function ProductPreviewModal({
             {displayData.description || `Stylish ${displayData.brand || 'fashion'} piece perfect for any occasion. Available in multiple sizes with quality materials and modern design.`}
           </AppText>
         </View>
+
+        {displayData.features.length > 0 && (
+          <View style={styles.detailsSection}>
+            <AppText style={styles.sectionHeader}>Features</AppText>
+            {displayData.features.map((feature: string, idx: number) => (
+              <View key={idx} style={styles.featureRow}>
+                <AppText style={styles.detailsText}>{'\u2022  '}{feature}</AppText>
+              </View>
+            ))}
+          </View>
+        )}
 
         {/* Variants Section - Show color/style variants, filter out size-only variants */}
         {(() => {
@@ -624,29 +512,31 @@ export default function ProductPreviewModal({
 
   const renderActionButtons = () => (
     <View style={styles.actionButtonsNew}>
-      {/* Buy Now Button */}
-      <TouchableOpacity
-        style={styles.buyNowButton}
-        onPress={handleOpenWebsite}
-        activeOpacity={0.8}
-      >
-        <AppText style={styles.buyNowText}>
-          Buy Now
-        </AppText>
-        <ExternalLink size={18} color={colors.background.main} style={styles.buyNowIcon} />
-      </TouchableOpacity>
+      {!hideBuyNowButton && (
+        <TouchableOpacity
+          style={styles.buyNowButton}
+          onPress={handleOpenWebsite}
+          activeOpacity={0.8}
+        >
+          <AppText style={styles.buyNowText}>
+            Buy Now
+          </AppText>
+          <ExternalLink size={18} color={colors.background.main} style={styles.buyNowIcon} />
+        </TouchableOpacity>
+      )}
 
-      {/* Add to Wardrobe Button */}
-      <TouchableOpacity
-        style={styles.wardrobeButtonNew}
-        onPress={onAddToWardrobe}
-        activeOpacity={0.8}
-      >
-        <Plus size={18} color={colors.text.primary} />
-        <AppText style={styles.wardrobeTextNew}>
-          Add to Wardrobe
-        </AppText>
-      </TouchableOpacity>
+      {!hideAddToWardrobeButton && (
+        <TouchableOpacity
+          style={styles.wardrobeButtonNew}
+          onPress={onAddToWardrobe}
+          activeOpacity={0.8}
+        >
+          <Plus size={18} color={colors.text.primary} />
+          <AppText style={styles.wardrobeTextNew}>
+            Add to Wardrobe
+          </AppText>
+        </TouchableOpacity>
+      )}
 
       {/* View More Like This Button - NEW */}
       {onViewMoreLikeThis && (
@@ -677,6 +567,7 @@ export default function ProductPreviewModal({
           style={styles.contentNew} 
           contentContainerStyle={styles.scrollContent}
           showsVerticalScrollIndicator={false}
+          scrollEnabled={!isZoomed}
           bounces={true}
           alwaysBounceVertical={false}
           contentInsetAdjustmentBehavior="automatic"
@@ -778,14 +669,6 @@ const styles = StyleSheet.create({
   imageDotActive: {
     backgroundColor: colors.background.main,
   },
-  enrichmentLoader: {
-    position: 'absolute',
-    bottom: 60,
-    right: 16,
-    backgroundColor: 'rgba(0, 0, 0, 0.6)',
-    borderRadius: 12,
-    padding: 8,
-  },
   productInfo: {
     padding: 20,
     paddingBottom: 180, // Much more space for fixed buttons
@@ -834,6 +717,10 @@ const styles = StyleSheet.create({
     lineHeight: 24,
     color: colors.text.secondary,
   },
+  featureRow: {
+    flexDirection: 'row',
+    marginBottom: 6,
+  },
   variantsSection: {
     marginBottom: 32,
   },
@@ -868,7 +755,7 @@ const styles = StyleSheet.create({
   },
   variantItemSelected: {
     borderWidth: 2,
-    borderColor: '#7928CA',
+    borderColor: '#111827',
   },
   variantItemDisabled: {
     opacity: 0.5,
@@ -877,7 +764,7 @@ const styles = StyleSheet.create({
     position: 'absolute',
     top: 4,
     right: 4,
-    backgroundColor: '#7928CA',
+    backgroundColor: '#111827',
     borderRadius: 8,
     paddingHorizontal: 4,
     paddingVertical: 2,
@@ -924,7 +811,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   sizeItemSelected: {
-    borderColor: '#7928CA',
+    borderColor: '#111827',
     backgroundColor: '#F3F0FF',
   },
   sizeText: {
@@ -933,20 +820,7 @@ const styles = StyleSheet.create({
     color: colors.text.primary,
   },
   sizeTextSelected: {
-    color: '#7928CA',
-  },
-  enrichmentStatusNew: {
-    backgroundColor: '#F0F9FF',
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    borderRadius: 8,
-    marginBottom: 16,
-  },
-  enrichmentStatusTextNew: {
-    fontSize: 12,
-    color: '#0369A1',
-    textAlign: 'center',
-    fontWeight: '500',
+    color: '#111827',
   },
   actionButtonsNew: {
     position: 'absolute',
@@ -967,7 +841,7 @@ const styles = StyleSheet.create({
     elevation: 5,
   },
   buyNowButton: {
-    backgroundColor: '#7928CA',
+    backgroundColor: '#111827',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -1051,7 +925,7 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   qualityBadge: {
-    backgroundColor: '#7928CA',
+    backgroundColor: '#111827',
     paddingHorizontal: 8,
     paddingVertical: 4,
     borderRadius: 12,
@@ -1074,7 +948,7 @@ const styles = StyleSheet.create({
     borderRadius: 12,
   },
   webSource: {
-    backgroundColor: '#7928CA',
+    backgroundColor: '#111827',
   },
   sourceText: {
     color: colors.background.main,
@@ -1130,7 +1004,7 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   price: {
-    color: '#7928CA',
+    color: '#111827',
   },
   originalPrice: {
     textDecorationLine: 'line-through',
@@ -1160,7 +1034,7 @@ const styles = StyleSheet.create({
   },
   scoreFill: {
     height: '100%',
-    backgroundColor: '#7928CA',
+    backgroundColor: '#111827',
     borderRadius: 3,
   },
   actionButtons: {
@@ -1183,20 +1057,20 @@ const styles = StyleSheet.create({
   saveButton: {
     backgroundColor: colors.background.off,
     borderWidth: 1,
-    borderColor: '#7928CA',
+    borderColor: '#111827',
   },
   savedButton: {
-    backgroundColor: '#7928CA',
+    backgroundColor: '#111827',
   },
   wardrobeButton: {
     backgroundColor: '#10B981',
   },
   tryOnButton: {
-    backgroundColor: '#7928CA',
+    backgroundColor: '#111827',
   },
   actionText: {
     fontWeight: '600',
-    color: '#7928CA',
+    color: '#111827',
   },
   savedText: {
     color: colors.background.main,
@@ -1225,22 +1099,6 @@ const styles = StyleSheet.create({
   },
   imageDotActive: {
     backgroundColor: colors.background.main,
-  },
-  enrichmentLoader: {
-    position: 'absolute',
-    bottom: 60,
-    right: 16,
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: 'rgba(0, 0, 0, 0.7)',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 16,
-    gap: 6,
-  },
-  enrichmentText: {
-    color: colors.background.main,
-    fontSize: 10,
   },
   featuresSection: {
     marginBottom: 16,
@@ -1293,31 +1151,5 @@ const styles = StyleSheet.create({
     color: colors.text.primary,
     fontSize: 10,
     fontWeight: '500',
-  },
-  enrichmentStatus: {
-    backgroundColor: '#F0F9FF',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 8,
-    marginBottom: 12,
-  },
-  enrichmentStatusText: {
-    color: '#0369A1',
-    fontSize: 10,
-    fontWeight: '500',
-    textAlign: 'center',
-  },
-  enrichmentError: {
-    backgroundColor: '#FEF2F2',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 8,
-    marginBottom: 12,
-  },
-  enrichmentErrorText: {
-    color: '#DC2626',
-    fontSize: 10,
-    fontWeight: '500',
-    textAlign: 'center',
   },
 });

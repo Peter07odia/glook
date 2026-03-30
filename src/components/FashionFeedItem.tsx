@@ -285,7 +285,7 @@ const styles = StyleSheet.create({
   },
   categoryBadge: {
     alignSelf: 'flex-start',
-    backgroundColor: '#7928CA',
+    backgroundColor: '#111827',
     paddingHorizontal: 8,
     paddingVertical: 4,
     borderRadius: 6,

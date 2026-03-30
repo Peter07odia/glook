@@ -51,6 +51,7 @@ import { Camera as ExpoCamera, useCameraPermissions } from 'expo-camera';
 import * as MediaLibrary from 'expo-media-library';
 import { Video } from 'expo-av';
 import { useFocusEffect } from '@react-navigation/native';
+import FeatureTip from '../tutorial/FeatureTip';
 import { fashionItemService } from '../../services/fashionItemService';
 import SearchScreen from './SearchScreen';
 import { wardrobeService } from '../../services/wardrobeService';
@@ -89,6 +90,37 @@ const initialOutfitState = {
   shoes: null,
   accessories: []
 };
+
+const ACCESSORY_CATEGORY_ALIASES = [
+  'accessory',
+  'accessories',
+  'bag',
+  'bags',
+  'purse',
+  'handbag',
+  'backpack',
+  'clutch',
+  'tote',
+  'satchel',
+  'crossbody',
+  'messenger',
+  'duffle',
+  'wallet',
+  'jewelry',
+  'jewellery',
+  'necklace',
+  'earring',
+  'bracelet',
+  'ring',
+  'watch',
+  'sunglasses',
+  'glasses',
+  'hat',
+  'cap',
+  'scarf',
+  'belt',
+  'glove'
+];
 
 // Background options
 const backgroundOptions = [
@@ -203,12 +235,12 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
 
   // NEW: Sequential try-on state model (Staging vs Committed)
   const [committedOutfit, setCommittedOutfit] = useState(initialOutfitState); // Items already tried on (on canvas)
+  const [draftOutfit, setDraftOutfit] = useState(initialOutfitState); // Working outfit selection before apply
   const [pendingItem, setPendingItem] = useState<{
     category: string;
     item: any;
     needsTryOn: boolean; // false if re-adding committed item for color change only
   } | null>(null); // Single item in floating wardrobe (staging area)
-  const [showTryOnButton, setShowTryOnButton] = useState(false); // Explicit Try-On button visibility control
   const [selectedColorForExpansion, setSelectedColorForExpansion] = useState<string | null>(null); // Color picker cascade state
 
   const [avatarSettings, setAvatarSettings] = useState({
@@ -221,6 +253,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
   // Operation timeout refs to prevent race conditions
   const initialTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const pollTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const applyAttemptRef = useRef(0);
   const [defaultAvatarType, setDefaultAvatarType] = useState<'default' | 'user'>('default'); // Track whether default is a model or user avatar
   const [hoveredItem, setHoveredItem] = useState<string | null>(null);
   const [showAvatarPrompt, setShowAvatarPrompt] = useState(false);
@@ -338,8 +371,48 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
     return colorInfo?.name || hex;
   };
 
+  const getRemoteImageMetrics = useCallback(async (uri: string): Promise<{ width: number; height: number; ratio: number } | null> => {
+    if (!uri || !uri.startsWith('http')) {
+      return null;
+    }
+
+    return new Promise((resolve) => {
+      let settled = false;
+      const timeoutId = setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          resolve(null);
+        }
+      }, 1500);
+
+      const finish = (result: { width: number; height: number; ratio: number } | null) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timeoutId);
+        resolve(result);
+      };
+
+      Image.getSize(
+        uri,
+        (width, height) => {
+          if (!width || !height) {
+            finish(null);
+            return;
+          }
+
+          finish({
+            width,
+            height,
+            ratio: Number((width / height).toFixed(4)),
+          });
+        },
+        () => finish(null)
+      );
+    });
+  }, []);
+
   // Load wardrobe items for try-on from Supabase
-  const loadWardrobeItems = async () => {
+  const loadWardrobeItems = useCallback(async () => {
     try {
       if (!authUser?.id) {
         console.log('No authenticated user, loading empty wardrobe');
@@ -385,7 +458,10 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
           brand: item.brand || 'Unknown Brand',
           category: resolvedCategory,
           categoryType: resolvedCategory,
-          wardrobeCategoryType: item.category_type
+          wardrobeCategoryType: item.category_type,
+          supabaseCategoryName: item.supabase_category_name,
+          analysisCategory: item.ai_analysis?.category,
+          analysisSubCategory: item.ai_analysis?.subCategory
         };
       });
 
@@ -394,7 +470,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
       console.error('Failed to load wardrobe items from Supabase:', error);
       setWardrobeItems([]); // Fallback to empty array
     }
-  };
+  }, [authUser?.id]);
 
   // Pull-to-refresh handler for wardrobe
   const onRefreshWardrobe = async () => {
@@ -412,14 +488,14 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
   // Load on component mount
   useEffect(() => {
     loadWardrobeItems();
-  }, []);
+  }, [loadWardrobeItems]);
 
   // Reload when screen comes into focus (in case items were added from search)
   useFocusEffect(
     React.useCallback(() => {
       loadWardrobeItems();
       // Note: No longer need to check pending results since we display immediately
-    }, [])
+    }, [loadWardrobeItems])
   );
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
   const [mediaPermission, requestMediaPermission] = MediaLibrary.usePermissions();
@@ -445,76 +521,145 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
 
   const normalizeCategoryId = (category: string | undefined | null): string => {
     if (!category) return '';
-    const normalized = category.toLowerCase();
-    switch (normalized) {
-      case 'top':
-      case 'tops':
-        return 'tops';
-      case 'bottom':
-      case 'bottoms':
-        return 'bottoms';
-      case 'dress':
-      case 'dresses':
-        return 'dress';
-      case 'footwear':
-        return 'shoes';
-      case 'outerwear':
-        return 'outerwear';
-      case 'shoe':
-      case 'shoes':
-        return 'shoes';
-      case 'accessory':
-      case 'accessories':
-        return 'accessories';
-      default:
-        return normalized;
+    const normalized = category.toLowerCase().trim();
+
+    if (normalized === 'top' || normalized === 'tops' || normalized.includes('shirt') || normalized.includes('blouse')) {
+      return 'tops';
     }
+
+    if (
+      normalized === 'bottom' ||
+      normalized === 'bottoms' ||
+      normalized.includes('pant') ||
+      normalized.includes('jean') ||
+      normalized.includes('trouser') ||
+      normalized.includes('short') ||
+      normalized.includes('skirt') ||
+      normalized.includes('legging')
+    ) {
+      return 'bottoms';
+    }
+
+    if (normalized === 'dress' || normalized === 'dresses' || normalized.includes('gown')) {
+      return 'dress';
+    }
+
+    if (
+      normalized === 'footwear' ||
+      normalized === 'shoe' ||
+      normalized === 'shoes' ||
+      normalized.includes('sneaker') ||
+      normalized.includes('boot') ||
+      normalized.includes('heel') ||
+      normalized.includes('sandal')
+    ) {
+      return 'shoes';
+    }
+
+    if (
+      normalized === 'outerwear' ||
+      normalized.includes('jacket') ||
+      normalized.includes('coat') ||
+      normalized.includes('blazer') ||
+      normalized.includes('cardigan')
+    ) {
+      return 'outerwear';
+    }
+
+    if (ACCESSORY_CATEGORY_ALIASES.some(alias => normalized === alias || normalized.includes(alias))) {
+      return 'accessories';
+    }
+
+    return normalized;
   };
 
   const mapCategoryTypeToTryOnCategory = (categoryType?: string | null): string | undefined => {
-    if (!categoryType) return undefined;
-    const normalized = categoryType.toLowerCase();
-    switch (normalized) {
-      case 'tops':
-      case 'top':
-        return 'tops';
-      case 'bottoms':
-      case 'bottom':
-        return 'bottoms';
-      case 'dresses':
-      case 'dress':
-        return 'dress';
-      case 'outerwear':
-        return 'outerwear';
-      case 'footwear':
-      case 'shoes':
-      case 'shoe':
-        return 'shoes';
-      case 'accessories':
-      case 'accessory':
-        return 'accessories';
-      default:
-        return undefined;
+    const normalized = normalizeCategoryId(categoryType);
+    if (['tops', 'bottoms', 'dress', 'outerwear', 'shoes', 'accessories'].includes(normalized)) {
+      return normalized;
     }
+    return undefined;
+  };
+
+  const getItemKey = (item: any): string => {
+    if (!item) return '';
+    return String(item.id || item.itemId || item.name || item.title || '');
+  };
+
+  const getOutfitSignature = (outfit: any): Record<string, any> => ({
+    tops: getItemKey(outfit?.tops),
+    bottoms: getItemKey(outfit?.bottoms),
+    dress: getItemKey(outfit?.dress),
+    outerwear: getItemKey(outfit?.outerwear),
+    shoes: getItemKey(outfit?.shoes),
+    accessories: Array.isArray(outfit?.accessories)
+      ? outfit.accessories.map((item: any) => getItemKey(item)).filter(Boolean).sort()
+      : [],
+  });
+
+  const areOutfitsEquivalent = (left: any, right: any): boolean => {
+    const leftSig = getOutfitSignature(left);
+    const rightSig = getOutfitSignature(right);
+    return JSON.stringify(leftSig) === JSON.stringify(rightSig);
+  };
+
+  const applyItemToOutfit = (baseOutfit: any, category: string, item: any) => {
+    const next = { ...baseOutfit };
+    const normalizedCategory = normalizeCategoryId(category);
+
+    if (normalizedCategory === 'dress') {
+      next.dress = item;
+      next.tops = null;
+      next.bottoms = null;
+      return next;
+    }
+    if (normalizedCategory === 'tops' || normalizedCategory === 'bottoms') {
+      next[normalizedCategory] = item;
+      if (next.dress) {
+        next.dress = null;
+      }
+      return next;
+    }
+    if (normalizedCategory === 'accessories') {
+      next.accessories = [item];
+      return next;
+    }
+    next[normalizedCategory || category] = item;
+    return next;
+  };
+
+  const removeCategoryFromOutfit = (baseOutfit: any, category: string) => {
+    const next = { ...baseOutfit };
+    const normalizedCategory = normalizeCategoryId(category);
+    if (normalizedCategory === 'accessories') {
+      next.accessories = [];
+      return next;
+    }
+    next[normalizedCategory || category] = null;
+    return next;
+  };
+
+  const hasAnyOutfitItems = (outfit: any): boolean => {
+    return Object.values(outfit || {}).some((entry: any) => Array.isArray(entry) ? entry.length > 0 : !!entry);
   };
 
   // Filter items by category using intelligent inference
   const filteredItems = selectedCategory === 'all'
     ? wardrobeItems
     : wardrobeItems.filter(item => {
-        // Use category inference to properly categorize items
         const itemName = item.title || item.name || '';
-        const inferredCategory = inferCategoryFromName(itemName);
         const normalizedCategory = normalizeCategoryId(selectedCategory);
-        const normalizedInferred = normalizeCategoryId(inferredCategory);
-        const normalizedItemCategory = normalizeCategoryId(item.category);
-        const normalizedWardrobeCategory = normalizeCategoryId((item as any).wardrobeCategoryType);
 
-        return (
-          normalizedInferred === normalizedCategory ||
-          normalizedItemCategory === normalizedCategory ||
-          normalizedWardrobeCategory === normalizedCategory
-        );
+        const categoryCandidates = [
+          inferCategoryFromName(itemName),
+          item.category,
+          (item as any).wardrobeCategoryType,
+          (item as any).supabaseCategoryName,
+          (item as any).analysisCategory,
+          (item as any).analysisSubCategory,
+        ];
+
+        return categoryCandidates.some(candidate => normalizeCategoryId(candidate) === normalizedCategory);
       });
 
   // Handler for when a new item is added from photo library
@@ -543,42 +688,139 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
 
   // NEW: Check if any clothing items are selected for try-on (updated for sequential model)
   const hasClothesForTryOn = useMemo(() => {
-    // Check pendingItem OR committed outfit
-    const hasPending = !!pendingItem;
-    const hasCommitted = Object.values(committedOutfit).some(item => item !== null);
-    return hasPending || hasCommitted;
-  }, [pendingItem, committedOutfit]);
+    const hasDraft = hasAnyOutfitItems(draftOutfit);
+    const hasCommitted = hasAnyOutfitItems(committedOutfit);
+    return hasDraft || hasCommitted;
+  }, [draftOutfit, committedOutfit]);
+
+  const hasDraftChanges = useMemo(() => {
+    return !areOutfitsEquivalent(draftOutfit, committedOutfit);
+  }, [draftOutfit, committedOutfit]);
+
+  const showTryOnButton = useMemo(() => {
+    return hasDraftChanges && hasAnyOutfitItems(draftOutfit);
+  }, [draftOutfit, hasDraftChanges]);
+
+  useEffect(() => {
+    setCurrentOutfit(draftOutfit);
+  }, [draftOutfit]);
 
   // NEW: Available layers from committed outfit (for cascading color picker)
   const availableLayers = useMemo(() => {
-    // Only show tops, bottoms, dress, outerwear, shoes
-    const allowedCategories = ['tops', 'bottoms', 'outerwear', 'dress', 'shoes'];
+    const layers: LayerInfo[] = [];
+    const orderedCategories = ['tops', 'bottoms', 'dress', 'outerwear', 'shoes'];
 
-    const layers = Object.entries(committedOutfit)
-      .filter(([category, item]) => item !== null && allowedCategories.includes(category))
-      .map(([category, item]) => ({
+    orderedCategories.forEach((category) => {
+      const item = (committedOutfit as any)[category];
+      if (!item) {
+        return;
+      }
+
+      const itemColor = item.selectedColor || '#FFFFFF';
+      layers.push({
         category,
         displayName: getCategoryDisplayName(category),
-        currentColor: item.selectedColor || '#FFFFFF',
-        isAlreadySelectedColor: item.selectedColor === selectedColorForExpansion
-      }));
+        currentColor: itemColor,
+        isAlreadySelectedColor: itemColor === selectedColorForExpansion
+      });
+    });
+
+    const accessories = Array.isArray(committedOutfit.accessories) ? committedOutfit.accessories : [];
+    accessories.filter(Boolean).forEach((item: any, index: number) => {
+      const itemColor = item.selectedColor || '#FFFFFF';
+      const itemKey = getItemKey(item) || String(index);
+
+      layers.push({
+        category: `accessories:${itemKey}`,
+        displayName: item.name || item.title || `Accessory ${index + 1}`,
+        currentColor: itemColor,
+        isAlreadySelectedColor: itemColor === selectedColorForExpansion
+      });
+    });
 
     return layers;
   }, [committedOutfit, selectedColorForExpansion]);
+
+  const resolveOutfitLayer = useCallback((outfit: any, layerKey: string) => {
+    if (layerKey.startsWith('accessories:')) {
+      const targetKey = layerKey.slice('accessories:'.length);
+      const accessories = Array.isArray(outfit?.accessories) ? outfit.accessories : [];
+
+      const itemIndex = accessories.findIndex((item: any, index: number) => {
+        const itemKey = getItemKey(item) || String(index);
+        return itemKey === targetKey;
+      });
+
+      if (itemIndex === -1) {
+        return null;
+      }
+
+      const item = accessories[itemIndex];
+      return {
+        layerKey,
+        category: 'accessories',
+        item,
+        itemIndex,
+        displayName: item?.name || item?.title || `Accessory ${itemIndex + 1}`
+      };
+    }
+
+    const item = outfit?.[layerKey];
+    if (!item) {
+      return null;
+    }
+
+    return {
+      layerKey,
+      category: layerKey,
+      item,
+      itemIndex: null,
+      displayName: item?.name || item?.title || getCategoryDisplayName(layerKey)
+    };
+  }, []);
+
+  const applyColorToLayer = useCallback((outfit: any, layerKey: string, newColor: string) => {
+    const resolvedLayer = resolveOutfitLayer(outfit, layerKey);
+    if (!resolvedLayer) {
+      return outfit;
+    }
+
+    if (resolvedLayer.category === 'accessories' && resolvedLayer.itemIndex !== null) {
+      const accessories = Array.isArray(outfit?.accessories) ? [...outfit.accessories] : [];
+      accessories[resolvedLayer.itemIndex] = {
+        ...accessories[resolvedLayer.itemIndex],
+        selectedColor: newColor
+      };
+
+      return {
+        ...outfit,
+        accessories
+      };
+    }
+
+    return {
+      ...outfit,
+      [resolvedLayer.category]: {
+        ...(outfit?.[resolvedLayer.category] || {}),
+        selectedColor: newColor
+      }
+    };
+  }, [resolveOutfitLayer]);
 
   // Debug logging for button activation
   useEffect(() => {
     console.log('🔴 Try-on button state:', {
       hasClothesForTryOn,
+      hasDraftChanges,
       totalSelectedItems,
       isProcessingTryOn,
       isRightSidebarCollapsed,
       isLeftSidebarCollapsed,
       tryOnResults: !!tryOnResults,
-      buttonShouldShow: hasClothesForTryOn && !isProcessingTryOn,
+      buttonShouldShow: showTryOnButton && !isProcessingTryOn,
       modalVisible: !!tryOnResults
     });
-  }, [hasClothesForTryOn, totalSelectedItems, isProcessingTryOn, isRightSidebarCollapsed, isLeftSidebarCollapsed, tryOnResults]);
+  }, [hasClothesForTryOn, hasDraftChanges, totalSelectedItems, isProcessingTryOn, isRightSidebarCollapsed, isLeftSidebarCollapsed, showTryOnButton, tryOnResults]);
 
   // Track previous count to prevent unnecessary updates
   const prevCountRef = useRef(0);
@@ -680,7 +922,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
                   // If the deleted avatar was the currently selected one, switch to another
                   if (avatarSettings.selectedId === avatarId && avatarSettings.selectedType === 'user') {
                     // Switch to default model
-                    setAvatarSettings({ selectedId: defaultModelId, selectedType: 'default' });
+                    attemptAvatarSwitch(defaultModelId, 'default');
                   }
 
                   // Reload both lists
@@ -702,22 +944,56 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
     );
   };
 
+  const attemptAvatarSwitch = (nextAvatarId: string, nextAvatarType: 'default' | 'user') => {
+    const isSameSelection =
+      avatarSettings.selectedId === nextAvatarId &&
+      avatarSettings.selectedType === nextAvatarType;
+    if (isSameSelection) {
+      return;
+    }
+
+    const hasSessionState =
+      hasAnyOutfitItems(draftOutfit) ||
+      hasAnyOutfitItems(committedOutfit) ||
+      !!canvasTryOnResult;
+
+    if (!hasSessionState) {
+      setCanvasTryOnResult(null);
+      setAvatarSettings({ selectedId: nextAvatarId, selectedType: nextAvatarType });
+      return;
+    }
+
+    Alert.alert(
+      'Reset Outfit Required',
+      'Switching avatar will reset your staged/applied outfit to prevent identity drift. Continue?',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Reset & Switch',
+          style: 'destructive',
+          onPress: () => {
+            handleResetTryOn();
+            setAvatarSettings({ selectedId: nextAvatarId, selectedType: nextAvatarType });
+          }
+        }
+      ]
+    );
+  };
+
   // Handle selecting an avatar from the modal
   const handleSelectAvatarFromModal = (avatar: any) => {
-    setCanvasTryOnResult(null); // Clear any previous try-on result
-
     // Detect if it's a default model or user avatar
     const isDefaultModel = avatar.avatar_type === 'generic' || avatar.metadata?.isDefaultModel || avatar.is_default_model;
     const selectedType = isDefaultModel ? 'default' : 'user';
 
-    setAvatarSettings({ selectedId: avatar.id, selectedType: selectedType });
+    attemptAvatarSwitch(avatar.id, selectedType);
     setShowAllAvatarsModal(false);
     console.log('Selected avatar from modal:', avatar.id, 'Type:', selectedType);
   };
 
-  // NEW: Sequential single-item staging workflow
+  // One-shot outfit staging workflow
   const handleTryOnItem = (item: any) => {
-    console.log('🎯 Item selected for sequential try-on:', {
+    console.log('🎯 Item selected for one-shot outfit staging:', {
       id: item.id,
       name: item.name,
       category: item.category,
@@ -726,185 +1002,57 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
       image: item.image
     });
 
-    // Normalize category names
-    const category = item.category === 'top' ? 'tops' :
-                     item.category === 'dress' ? 'dress' : item.category;
+    const category =
+      mapCategoryTypeToTryOnCategory(item.category) ||
+      mapCategoryTypeToTryOnCategory((item as any).wardrobeCategoryType) ||
+      mapCategoryTypeToTryOnCategory((item as any).supabaseCategoryName) ||
+      inferCategoryFromName(item.name || item.title || '');
+    const stagedItem = {
+      ...item,
+      category
+    };
+    const nextDraft = applyItemToOutfit(draftOutfit, category, stagedItem);
+    const draftChanged = !areOutfitsEquivalent(nextDraft, committedOutfit);
 
-    // Check if this exact item is already committed to canvas
-    const isAlreadyCommitted = committedOutfit[category]?.id === item.id;
-
-    // Simple conflict detection: dress vs tops/bottoms
-    const isDress = category === 'dress';
-    const hasDress = committedOutfit.dress !== null;
-    const hasTopsOrBottoms = committedOutfit.tops !== null || committedOutfit.bottoms !== null;
-
-    // Exception categories - always allowed with any combination
-    const isAlwaysAllowed = category === 'outerwear' || category === 'shoes' || category === 'accessories';
-
-    console.log('📊 Conflict check:', {
-      category,
-      isAlreadyCommitted,
-      isDress,
-      hasDress,
-      hasTopsOrBottoms,
-      isAlwaysAllowed
-    });
-
-    // Handle exception categories - always allow with any combination
-    if (isAlwaysAllowed) {
-      // Skip conflict checks for outerwear, shoes, and accessories
-      console.log(`✅ ${category} always allowed - no conflicts`);
-      // Continue to staging logic below (will handle same-category replacement if needed)
-    }
-    // Handle dress conflicts
-    else if (isDress && hasTopsOrBottoms) {
-      // Adding dress when tops/bottoms exist - reset outfit
-      Alert.alert(
-        'Reset Outfit?',
-        'Adding a dress will reset your outfit. Your current tops and bottoms will be removed.',
-        [
-          { text: 'Cancel', style: 'cancel' },
-          {
-            text: 'Reset & Add Dress',
-            style: 'destructive',
-            onPress: () => {
-              // Clear entire outfit
-              setCommittedOutfit(initialOutfitState);
-              setCanvasTryOnResult(null);
-
-              // Stage dress
-              setPendingItem({ category: 'dress', item, needsTryOn: true });
-              setShowTryOnButton(true);
-              setShowOutfitFloatingCard(true);
-
-              console.log('✅ Outfit reset, dress staged');
-            }
-          }
-        ]
-      );
-      return;
-    }
-    else if (!isDress && hasDress && (category === 'tops' || category === 'bottoms')) {
-      // Adding tops/bottoms when dress exists - remove dress
-      Alert.alert(
-        'Remove Dress?',
-        `Adding ${getCategoryDisplayName(category).toLowerCase()} will remove your dress.`,
-        [
-          { text: 'Cancel', style: 'cancel' },
-          {
-            text: 'Remove Dress & Add',
-            onPress: () => {
-              // Remove dress from outfit
-              const updatedOutfit = { ...committedOutfit, dress: null };
-              setCommittedOutfit(updatedOutfit);
-
-              // Stage new item
-              setPendingItem({ category, item, needsTryOn: true });
-              setShowTryOnButton(true);
-              setShowOutfitFloatingCard(true);
-
-              console.log(`✅ Dress removed, ${category} staged`);
-            }
-          }
-        ]
-      );
-      return;
-    }
-
-    // Handle same-category replacement in committed outfit
-    if (committedOutfit[category] && committedOutfit[category].id !== item.id) {
-      Alert.alert(
-        'Replace Item?',
-        `Replace your ${getCategoryDisplayName(category).toLowerCase()} with this item?`,
-        [
-          { text: 'Cancel', style: 'cancel' },
-          {
-            text: 'Replace',
-            onPress: () => {
-              // Stage replacement item
-              setPendingItem({ category, item, needsTryOn: true });
-              setShowTryOnButton(true);
-              setShowOutfitFloatingCard(true);
-
-              console.log(`✅ Staged replacement for ${category}`);
-            }
-          }
-        ]
-      );
-      return;
-    }
-
-    // Stage item in floating wardrobe
+    setDraftOutfit(nextDraft);
     setPendingItem({
       category,
-      item,
-      needsTryOn: !isAlreadyCommitted // If already committed, only for color change
+      item: stagedItem,
+      needsTryOn: draftChanged
     });
-
-    // Show Try-On button for both new items AND color changes
-    // Button text will change based on needsTryOn flag
-    setShowTryOnButton(true);
     setShowOutfitFloatingCard(true);
 
-    console.log(`✅ Item staged in floating wardrobe:`, {
+    console.log('✅ Item staged in outfit draft:', {
       category,
       itemName: item.name,
-      needsTryOn: !isAlreadyCommitted,
-      isColorChangeMode: isAlreadyCommitted,
-      showTryOnButton: true
+      draftChanged,
+      draftSignature: getOutfitSignature(nextDraft)
     });
   };
 
   // NEW: Remove item with pending vs committed logic
   const handleRemoveItem = (category: string) => {
     console.log('🗑️ Removing item from category:', category);
+    const nextDraft = removeCategoryFromOutfit(draftOutfit, category);
+    const draftChanged = !areOutfitsEquivalent(nextDraft, committedOutfit);
 
-    // Check if removing pending item from floating wardrobe
+    setDraftOutfit(nextDraft);
     if (pendingItem?.category === category) {
-      console.log('📤 Removing pending item from floating wardrobe');
       setPendingItem(null);
-      setShowTryOnButton(false);
-      setShowOutfitFloatingCard(false);
-      // Canvas preserved with committed outfit
-      return;
+    }
+    setShowOutfitFloatingCard(hasAnyOutfitItems(nextDraft));
+
+    if (!hasAnyOutfitItems(nextDraft) && !hasAnyOutfitItems(committedOutfit)) {
+      setCanvasTryOnResult(null);
+      setTryOnResults(null);
+      setSelectedColorForExpansion(null);
     }
 
-    // Removing committed item from outfit
-    if (committedOutfit[category]) {
-      Alert.alert(
-        'Remove Item?',
-        `Remove ${committedOutfit[category].name || getCategoryDisplayName(category)} from your outfit?`,
-        [
-          { text: 'Cancel', style: 'cancel' },
-          {
-            text: 'Remove',
-            onPress: () => {
-              const updatedOutfit = { ...committedOutfit, [category]: null };
-              setCommittedOutfit(updatedOutfit);
-
-              // Check remaining items
-              const remainingItems = Object.values(updatedOutfit).filter(Boolean);
-
-              console.log('📊 Remaining committed items:', remainingItems.length);
-
-              if (remainingItems.length === 0) {
-                // No items left → clear everything
-                setCanvasTryOnResult(null);
-                setPendingItem(null);
-                setShowTryOnButton(false);
-                setShowOutfitFloatingCard(false);
-                setSelectedColorForExpansion(null);
-                console.log('✅ All items removed - canvas cleared');
-              } else {
-                // Items remain → keep canvas
-                // Note: Canvas shows outdated composite until user tries on new item
-                console.log('✅ Item removed - canvas preserved with remaining items');
-              }
-            }
-          }
-        ]
-      );
-    }
+    console.log('✅ Category removed from draft outfit:', {
+      category,
+      draftChanged,
+      draftSignature: getOutfitSignature(nextDraft)
+    });
   };
 
   // Reset all try-on state and clear canvas
@@ -913,6 +1061,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
 
     // Clear committed outfit
     setCommittedOutfit(initialOutfitState);
+    setDraftOutfit(initialOutfitState);
 
     // Clear pending item
     setPendingItem(null);
@@ -922,7 +1071,6 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
     setTryOnResults(null);
 
     // Reset UI states
-    setShowTryOnButton(false);
     setShowOutfitFloatingCard(false);
     setSelectedColorForExpansion(null);
 
@@ -930,28 +1078,32 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
     setIsProcessingTryOn(false);
     setShowTryOnLoadingModal(false);
     setTryOnStep('idle');
+    applyAttemptRef.current = 0;
 
     console.log('✅ Try-on screen reset complete');
   };
 
   // NEW: Handle color change for specific layer in composite outfit
-  const handleColorChangeForLayer = async (newColor: string, targetCategory: string) => {
+  const handleColorChangeForLayer = async (newColor: string, targetLayerKey: string) => {
+    const resolvedLayer = resolveOutfitLayer(committedOutfit, targetLayerKey);
+
     console.log('🎨 Color change requested for layer:', {
-      category: targetCategory,
+      layerKey: targetLayerKey,
+      category: resolvedLayer?.category,
       newColor,
       colorName: getColorName(newColor)
     });
 
-    // Validate that the target category exists in committed outfit
-    const targetItem = committedOutfit[targetCategory];
-    if (!targetItem) {
-      console.warn('⚠️ Target category not found in committed outfit:', targetCategory);
+    if (!resolvedLayer?.item) {
+      console.warn('⚠️ Target layer not found in committed outfit:', targetLayerKey);
       Alert.alert(
         'Layer Not Found',
-        `No ${getCategoryDisplayName(targetCategory).toLowerCase()} found in your outfit.`
+        'That item is no longer in your outfit.'
       );
       return;
     }
+
+    const { category: targetCategory, item: targetItem, displayName } = resolvedLayer;
 
     // Check if item already has this color
     if (targetItem.selectedColor === newColor) {
@@ -972,7 +1124,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
     console.log('🚀 Generating scoped color variation:', {
       baseResultId: canvasTryOnResult.id,
       targetCategory,
-      targetItemName: targetItem.name,
+      targetItemName: targetItem.name || targetItem.title,
       newColor,
       colorName: getColorName(newColor)
     });
@@ -981,7 +1133,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
     setIsProcessingTryOn(true);
     setShowTryOnLoadingModal(true);
     setTryOnStep('processing_image');
-    setTryOnCurrentStep(`Changing ${getCategoryDisplayName(targetCategory).toLowerCase()} to ${getColorName(newColor)}...`);
+    setTryOnCurrentStep(`Changing ${displayName.toLowerCase()} to ${getColorName(newColor)}...`);
 
     try {
       // Generate color variation with target category scope
@@ -992,7 +1144,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
           colorName: getColorName(newColor), // Color name for display
           targetCategory, // Scope color change to this category only
           targetItemId: targetItem.id,
-          targetItemName: targetItem.name
+          targetItemName: targetItem.name || targetItem.title
         }
       );
 
@@ -1013,16 +1165,11 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
       setCurrentColor(newColor);
 
       // Update committed outfit with new color
-      setCommittedOutfit(prev => ({
-        ...prev,
-        [targetCategory]: {
-          ...prev[targetCategory],
-          selectedColor: newColor
-        }
-      }));
+      setCommittedOutfit(prev => applyColorToLayer(prev, targetLayerKey, newColor));
+      setDraftOutfit(prev => applyColorToLayer(prev, targetLayerKey, newColor));
 
-      // If pending item matches this category, update it too
-      if (pendingItem?.category === targetCategory) {
+      // If pending item matches this item, update it too
+      if (pendingItem && getItemKey(pendingItem.item) === getItemKey(targetItem)) {
         setPendingItem(prev => prev ? {
           ...prev,
           item: {
@@ -1052,7 +1199,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
 
       Alert.alert(
         'Color Change Failed',
-        `Failed to change ${getCategoryDisplayName(targetCategory).toLowerCase()} color. Please try again.`,
+        `Failed to change ${displayName.toLowerCase()} color. Please try again.`,
         [{ text: 'OK' }]
       );
     }
@@ -1201,6 +1348,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
 
     const errorStr = error.toString().toLowerCase();
     const message = error?.message?.toLowerCase() || '';
+    const errorCode = String(error?.code || '').toUpperCase();
 
     if (errorStr.includes('network') || errorStr.includes('fetch') || message.includes('network')) {
       return 'network';
@@ -1220,6 +1368,21 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
     if (errorStr.includes('storage') || errorStr.includes('upload')) {
       return 'storage';
     }
+    if (errorCode === 'FRAME_LOCK_MISMATCH' ||
+        errorStr.includes('frame_lock_mismatch') ||
+        message.includes('preserve your original frame')) {
+      return 'frame_lock';
+    }
+    if (errorCode === 'IDENTITY_LOCK_MISMATCH' ||
+        errorStr.includes('identity_lock_mismatch') ||
+        message.includes('selected avatar identity')) {
+      return 'identity_lock';
+    }
+    if (errorCode === 'GEMINI_HIGH_DEMAND' ||
+        message.includes('high demand') ||
+        message.includes('busy right now')) {
+      return 'high_demand';
+    }
 
     return 'processing';
   };
@@ -1233,6 +1396,9 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
       auth: 'Authentication error. Please sign in again.',
       validation: 'Invalid input data. Please check your selections and try again.',
       storage: 'Image upload error. Please try selecting different items.',
+      frame_lock: 'Try-on couldn\'t preserve your original frame. Please try again.',
+      identity_lock: 'Try-on changed your selected avatar identity. Result was rejected. Please retry.',
+      high_demand: 'Try-on model is temporarily busy. Please retry in a few seconds.',
       processing: 'AI processing error. Our servers may be busy, please try again.',
       unknown: 'An unexpected error occurred. Please try again.'
     };
@@ -1240,301 +1406,260 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
     return baseMessages[errorType] || baseMessages.unknown;
   };
 
-  // NEW: Sequential try-on with commit logic
+  // One-shot outfit apply: stage all categories first, then run a single generation
   const handleVirtualTryOn = async () => {
-    // Guard: Only proceed if pending item exists
-    if (!pendingItem || !showTryOnButton) {
-      console.warn('⚠️ Try-on blocked - no pending item or button hidden');
+    if (!showTryOnButton) {
+      console.warn('⚠️ Apply outfit blocked - no staged draft changes');
       return;
     }
 
-    // NEW: Handle color change mode differently
-    if (!pendingItem.needsTryOn) {
-      console.log('🎨 Color change mode detected - applying color to layer:', pendingItem.category);
-
-      if (!canvasTryOnResult || !currentColor) {
-        console.warn('⚠️ Cannot apply color change - no canvas result or color selected');
-        return;
-      }
-
-      // Apply color change to the specific layer
-      await handleColorChangeForLayer(currentColor, pendingItem.category);
-
-      // Clear pending item and hide button after color change
-      setPendingItem(null);
-      setShowTryOnButton(false);
-      setShowOutfitFloatingCard(false);
-
-      console.log('✅ Color change applied');
+    if (!hasAnyOutfitItems(draftOutfit)) {
+      Alert.alert('No Outfit Selected', 'Select at least one item before applying outfit.');
       return;
     }
+    const draftSnapshot: any = {
+      ...draftOutfit,
+      accessories: Array.isArray(draftOutfit.accessories) ? [...draftOutfit.accessories] : []
+    };
 
-    // Validate pending item has image
-    if (!pendingItem.item.image && !pendingItem.item.imageUrl) {
-      Alert.alert(
-        'Missing Image',
-        'This item has no image. Please select a valid item with an image before trying on.'
-      );
-      return;
-    }
+    const outfitCategoriesInOrder = ['dress', 'tops', 'bottoms', 'outerwear', 'shoes', 'accessories'];
+    const categoryTypeMap: Record<string, string> = {
+      tops: 'tops',
+      bottoms: 'bottoms',
+      dress: 'dresses',
+      outerwear: 'outerwear',
+      shoes: 'shoes',
+      accessories: 'accessories'
+    };
 
-    console.log('🚀 Starting sequential try-on:', {
-      category: pendingItem.category,
-      itemName: pendingItem.item.name,
-      isComposite: !!canvasTryOnResult
+    applyAttemptRef.current += 1;
+    const attemptNumber = applyAttemptRef.current;
+
+    // Composite try-on: reuse previous result as base when only adding new items
+    const hasRemovals = Object.keys(committedOutfit).some(cat => {
+      if (cat === 'accessories') return false;
+      const was = (committedOutfit as any)[cat];
+      const now = (draftSnapshot as any)[cat];
+      return !!was && !now;
     });
 
-    // Hide Try-On button IMMEDIATELY
-    setShowTryOnButton(false);
-    setIsProcessingTryOn(true);
+    let isComposite = !!canvasTryOnResult?.result_image_url
+      && hasAnyOutfitItems(committedOutfit)
+      && !hasRemovals;
 
-    // Show loading modal
+    console.log('🚀 Applying outfit:', {
+      attemptNumber,
+      isComposite,
+      hasRemovals,
+      baseImagePolicy: isComposite ? 'composite_canvas' : 'original_avatar',
+      draftSignature: getOutfitSignature(draftSnapshot)
+    });
+
+    setIsProcessingTryOn(true);
     setShowTryOnLoadingModal(true);
     setTryOnStep('validating_avatar');
-    setTryOnCurrentStep(`Trying on ${pendingItem.item.name}...`);
-    
+    setTryOnCurrentStep('Applying staged outfit...');
+
     try {
-      // Get current user ID and avatar ID
       const { data: { session } } = await supabase.auth.getSession();
       const userId = session?.user?.id || 'anonymous-user';
 
-       // Get currently selected avatar ID and URL
-       // If we have a canvasTryOnResult, use it as the base for composite try-on
-       let avatarId: string;
-       let avatarUrl: string = '';
+      let avatarId: string;
+      let avatarUrl: string = '';
 
-       if (canvasTryOnResult && canvasTryOnResult.result_image_url) {
-         // Use the canvas try-on result as the base avatar for composite try-on
-         console.log('🎨 Using canvas try-on result as base avatar for composite try-on');
-         avatarId = canvasTryOnResult.avatar_id || avatarSettings.selectedId;
-         avatarUrl = canvasTryOnResult.result_image_url;
-       } else if (avatarSettings.selectedType === 'user') {
-         avatarId = avatarSettings.selectedId;
-         const selectedAvatar = userAvatars.find(avatar => avatar.id === avatarSettings.selectedId);
-         avatarUrl = selectedAvatar?.avatar_url || selectedAvatar?.original_image_url || '';
-       } else {
-         // For default models, first check database (allUserAvatars), then fall back to service
-         console.log('🎯 Looking for default model:', avatarSettings.selectedId);
-         const defaultFromDB = allUserAvatars.find(avatar => avatar.id === avatarSettings.selectedId);
+      if (avatarSettings.selectedType === 'user') {
+        avatarId = avatarSettings.selectedId;
+        const selectedAvatar = userAvatars.find(avatar => avatar.id === avatarSettings.selectedId);
+        avatarUrl = selectedAvatar?.avatar_url || selectedAvatar?.original_image_url || '';
+      } else {
+        console.log('🎯 Looking for default model:', avatarSettings.selectedId);
+        const defaultFromDB = allUserAvatars.find(avatar => avatar.id === avatarSettings.selectedId);
 
-         if (defaultFromDB) {
-           // Found in database
-           avatarId = defaultFromDB.id;
-           avatarUrl = defaultFromDB.avatar_url || defaultFromDB.original_image_url || '';
-           console.log('✅ Found default model in database:', avatarId);
-         } else {
-           // Fall back to service for hardcoded models
-           console.log('🔄 Fetching default model from service...');
-           const defaultModelAvatar = await defaultModelService.getDefaultModelById(userId, avatarSettings.selectedId);
+        if (defaultFromDB) {
+          avatarId = defaultFromDB.id;
+          avatarUrl = defaultFromDB.avatar_url || defaultFromDB.original_image_url || '';
+          console.log('✅ Found default model in database:', avatarId);
+        } else {
+          console.log('🔄 Fetching default model from service...');
+          const defaultModelAvatar = await defaultModelService.getDefaultModelById(userId, avatarSettings.selectedId);
 
-           if (!defaultModelAvatar) {
-             throw new Error(`Failed to create or get default model: ${avatarSettings.selectedId}`);
-           }
-
-           avatarId = defaultModelAvatar.id;
-           avatarUrl = ''; // Backend will handle default model URL
-           console.log('✅ Got default model from service:', avatarId);
-         }
-       }
-       
-      // NEW: Build selected items array from single pending item
-      const originalImageForConversion = pendingItem.item.originalImage || pendingItem.item.image || pendingItem.item.imageUrl || null;
-      let tryOnImageUrl = pendingItem.item.flatLayUrl || pendingItem.item.image || pendingItem.item.imageUrl || null;
-
-      console.log('🔍 Processing pending item for try-on:', {
-        name: pendingItem.item.name || pendingItem.item.title,
-        category: pendingItem.category,
-        hasImage: !!tryOnImageUrl,
-        selectedImageUrl: tryOnImageUrl,
-        originalImageForConversion
-      });
-
-      if (pendingItem.item.id) {
-        try {
-          const conversionResult = await searchItemToWardrobeService.requestFlatLayConversionIfNeeded(
-            pendingItem.item.id,
-            originalImageForConversion,
-            { force: true }
-          );
-
-          if (conversionResult.flatLayUrl) {
-            tryOnImageUrl = conversionResult.flatLayUrl;
-
-            // Update pending item with the new flat lay for future tries
-            setPendingItem(prev => prev ? {
-              ...prev,
-              item: {
-                ...prev.item,
-                flatLayUrl: conversionResult.flatLayUrl,
-                image: conversionResult.flatLayUrl,
-                imageUrl: conversionResult.flatLayUrl
-              }
-            } : prev);
-
-            // Sync wardrobe state so the item now references the flat lay image
-            setWardrobeItems(prev => prev.map(wardrobeItem => {
-              if (wardrobeItem.id !== pendingItem.item.id) {
-                return wardrobeItem;
-              }
-
-              const newFlatLayUrl = conversionResult.flatLayUrl || wardrobeItem.flatLayUrl;
-              const updatedStatus = conversionResult.flatLayUrl
-                ? 'completed'
-                : conversionResult.status === 'processing'
-                  ? 'processing'
-                  : wardrobeItem.flatLayStatus;
-
-              return {
-                ...wardrobeItem,
-                image: newFlatLayUrl || wardrobeItem.image,
-                imageUrl: newFlatLayUrl || wardrobeItem.imageUrl,
-                flatLayUrl: newFlatLayUrl,
-                flatLayStatus: updatedStatus
-              };
-            }));
+          if (!defaultModelAvatar) {
+            throw new Error(`Failed to create or get default model: ${avatarSettings.selectedId}`);
           }
-        } catch (conversionError) {
-          console.warn('⚠️ Flat lay conversion request failed (non-blocking):', conversionError);
+
+          avatarId = defaultModelAvatar.id;
+          avatarUrl = '';
+          console.log('✅ Got default model from service:', avatarId);
         }
       }
 
-      if (!tryOnImageUrl) {
-        throw new Error('No garment image available for try-on');
+      // In composite mode, override avatarUrl with previous canvas result
+      if (isComposite) {
+        avatarUrl = canvasTryOnResult!.result_image_url;
+        console.log('🎨 Composite try-on: using previous result as base image');
       }
 
-      const selectedItems = [{
-        category: pendingItem.category,
-        imageUrl: tryOnImageUrl,
-        name: pendingItem.item.name || pendingItem.item.title,
-        itemId: pendingItem.item.id,
-        price: pendingItem.item.price,
-        brand: pendingItem.item.brand || 'Unknown Brand'
-      }];
+      let outfitEntries: Array<{ category: string; item: any }> = [];
+      outfitCategoriesInOrder.forEach(category => {
+        const value = (draftSnapshot as any)[category];
+        if (category === 'accessories') {
+          if (Array.isArray(value)) {
+            value.filter(Boolean).forEach((accessory: any) => {
+              outfitEntries.push({ category, item: accessory });
+            });
+          } else if (value && typeof value === 'object') {
+            outfitEntries.push({ category, item: value });
+          }
+          return;
+        }
+        if (value) {
+          outfitEntries.push({ category, item: value });
+        }
+      });
 
-      console.log('🎬 Pending item prepared for sequential try-on:', selectedItems);
+      // In composite mode, only send new/changed items not already on the canvas
+      if (isComposite) {
+        outfitEntries = outfitEntries.filter(({ category, item }) => {
+          const committedItem = (committedOutfit as any)[category];
+          if (!committedItem) return true;
+          return getItemKey(committedItem) !== getItemKey(item);
+        });
 
-      console.log('🎯 Try-on configuration:', {
-        avatarId,
-        avatarUrl: avatarUrl || '(backend will provide)',
-        isComposite: !!canvasTryOnResult,
-         baseTryOnResultId: canvasTryOnResult?.id,
-         canvasResultUrl: canvasTryOnResult?.result_image_url?.substring(0, 100),
-         itemsCount: selectedItems.length
-       });
+        if (outfitEntries.length === 0) {
+          console.log('No new items to apply in composite mode, skipping');
+          setIsProcessingTryOn(false);
+          setShowTryOnLoadingModal(false);
+          return;
+        }
+      }
 
-      // Start virtual try-on using the main service (with feature flag logic)
-      const categoryTypeMap: Record<string, string> = {
-        tops: 'tops',
-        bottoms: 'bottoms',
-        dress: 'dresses',
-        outerwear: 'outerwear',
-        shoes: 'shoes',
-        accessories: 'accessories'
+      if (outfitEntries.length === 0) {
+        throw new Error('No outfit items available for try-on');
+      }
+
+      const selectedItems = await Promise.all(outfitEntries.map(async ({ category, item }) => {
+        const flatLayStatus = item?.flatLayStatus || item?.flat_lay_processing_status;
+        const flatLayUrl = item?.flatLayUrl || item?.flat_lay_url;
+        const hasFlatLay = flatLayStatus === 'completed' && !!flatLayUrl;
+        const inputSource: 'flat_lay' | 'original' = hasFlatLay ? 'flat_lay' : 'original';
+        const resolvedImageUrl = hasFlatLay
+          ? flatLayUrl
+          : item?.originalImage || item?.image || item?.imageUrl || item?.image_url || null;
+
+        if (!resolvedImageUrl) {
+          throw new Error(`No garment image available for ${item?.name || item?.title || category}`);
+        }
+
+        const inputDimensions = await getRemoteImageMetrics(resolvedImageUrl);
+        const normalizedCategory = categoryTypeMap[category] || category;
+
+        return {
+          category,
+          categoryType: normalizedCategory,
+          imageUrl: resolvedImageUrl,
+          name: item?.name || item?.title || 'Clothing Item',
+          itemId: item?.id || `${category}-${Date.now()}`,
+          price: item?.price,
+          brand: item?.brand || 'Unknown Brand',
+          inputSource,
+          inputDimensions: inputDimensions || undefined
+        };
+      }));
+
+      console.log('🎬 Draft outfit prepared for one-shot apply:', selectedItems.map(item => ({
+        name: item.name,
+        category: item.category,
+        imageSource: item.inputSource,
+        dimensions: item.inputDimensions || null,
+      })));
+
+      const requestMetadata = {
+        baseImagePolicy: isComposite ? 'composite_canvas' : 'original_avatar',
+        session_avatar_id: avatarId,
+        workflow_mode: 'one_shot_outfit',
+        identity_lock_threshold: 0.85,
+        attempt_number: attemptNumber,
+        isComposite,
+        selectedAvatar: {
+          avatarId,
+          selectedType: avatarSettings.selectedType,
+        },
+        garment_inputs: selectedItems.map(item => ({
+          itemId: item.itemId,
+          category: item.category,
+          source: item.inputSource,
+          width: item.inputDimensions?.width ?? null,
+          height: item.inputDimensions?.height ?? null,
+          ratio: item.inputDimensions?.ratio ?? null,
+        })),
       };
 
       const result = await virtualTryOnService.startVirtualTryOn({
         avatarId,
-        avatarUrl, // Pass avatar URL for composite try-ons (uses canvas result if present)
-        baseTryOnResultId: canvasTryOnResult?.id, // Track layer chain for composite try-ons
+        avatarUrl,
+        workflowMode: 'one_shot_outfit',
+        identityLock: {
+          enabled: true,
+          strict: true,
+          minConfidence: 0.85
+        },
+        debugMetadata: requestMetadata,
         clothingItems: selectedItems.map(item => ({
           id: item.itemId,
-          image: item.imageUrl, // Required by ClothingItem type
+          image: item.imageUrl,
           imageUrl: item.imageUrl,
           name: item.name,
           category: item.category,
-          categoryType: (categoryTypeMap[item.category] || item.category) as any
+          categoryType: (item.categoryType || item.category) as any,
+          inputSource: item.inputSource,
+          inputDimensions: item.inputDimensions
         })),
-        tryOnMode: 'single'
+        tryOnMode: selectedItems.length > 1 ? 'outfit' : 'single'
       });
 
       if (!result.success) {
-        throw new Error(result.error || result.message || 'Failed to start virtual try-on');
+        const requestError: any = new Error(result.error || result.message || 'Failed to start virtual try-on');
+        if (result.errorCode) {
+          requestError.code = result.errorCode;
+        }
+        if (result.errorStatus) {
+          requestError.status = result.errorStatus;
+        }
+        throw requestError;
       }
 
-      console.log('🎯 Try-on request submitted successfully:', result.tryonResultId);
-
-      // NEW: Fetch result immediately from database (no polling)
+      console.log('🎯 One-shot apply request submitted successfully:', result.tryonResultId);
       setTryOnCurrentStep('Fetching result from database...');
 
       try {
-        // Fetch the try-on result directly from database
         console.log('📥 Fetching try-on result from database:', result.tryonResultId);
         const dbResult = await virtualTryOnService.getTryOnResult(result.tryonResultId);
 
         if (dbResult && dbResult.result_image_url) {
-          console.log('✅ Found result in database:', {
-            id: dbResult.id,
-            hasImage: !!dbResult.result_image_url,
-            hasVideo: !!dbResult.result_video_url,
-            status: dbResult.processing_status,
-            variationsCount: dbResult.variations?.length ?? 0,
-          });
-
           handleTryOnResult({
             ...dbResult,
             clothing_item_data: dbResult.clothing_item_data || selectedItems,
           });
-
-          // NEW: COMMIT pending item to outfit after successful try-on
-          console.log('✅ Committing pending item to outfit:', {
-            category: pendingItem.category,
-            itemName: pendingItem.item.name
-          });
-
-          setCommittedOutfit(prev => ({
-            ...prev,
-            [pendingItem.category]: pendingItem.item
-          }));
-
-          // Keep in floating wardrobe but mark as committed (no longer needs try-on)
-          setPendingItem(prev => prev ? { ...prev, needsTryOn: false } : null);
-
-          // Button stays hidden (already set to false at function start)
-          console.log('✅ Try-on result displayed on canvas + item committed to outfit');
+          setCommittedOutfit(draftSnapshot);
+          setPendingItem(null);
+          setShowOutfitFloatingCard(false);
+          console.log('✅ One-shot outfit apply completed and committed');
         } else {
-          // No result found - show error and restore button for retry
-          console.error('❌ No result found in database for ID:', result.tryonResultId);
-          setIsProcessingTryOn(false);
-          setContextIsProcessing(false);
-          setShowTryOnLoadingModal(false);
-          setIsLoadingModalMinimized(false);
-
-          // RESTORE Try-On button for retry
-          setShowTryOnButton(true);
-          console.log('🔄 Try-On button restored for retry');
-
-          Alert.alert(
-            'Try-On Error',
-            'Unable to retrieve try-on result. Please try again.',
-            [{ text: 'OK' }]
-          );
+          throw new Error('No result found in database after one-shot apply');
         }
       } catch (error) {
-        console.error('❌ Error fetching try-on result from database:', error);
+        console.error('❌ Error fetching one-shot try-on result:', error);
         setIsProcessingTryOn(false);
         setContextIsProcessing(false);
         setShowTryOnLoadingModal(false);
         setIsLoadingModalMinimized(false);
-
-        // RESTORE Try-On button for retry
-        setShowTryOnButton(true);
-        console.log('🔄 Try-On button restored after database fetch error');
-
-        Alert.alert(
-          'Try-On Error',
-          'Failed to retrieve try-on result. Please try again.',
-          [{ text: 'OK' }]
-        );
+        Alert.alert('Try-On Error', 'Failed to retrieve try-on result. Please try again.', [{ text: 'OK' }]);
       }
-
-     } catch (error) {
+    } catch (error) {
       console.error('Virtual try-on error:', error);
-
-      // Enhanced error handling with categorization and cleanup
       const errorType = categorizeError(error);
       const userMessage = getUserFriendlyErrorMessage(errorType, error);
 
-      // Clear all timeouts and reset all states immediately
       if (initialTimeoutRef.current) {
         clearTimeout(initialTimeoutRef.current);
         initialTimeoutRef.current = null;
@@ -1544,37 +1669,12 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
         pollTimeoutRef.current = null;
       }
 
-      // Reset UI states
       setIsProcessingTryOn(false);
       setContextIsProcessing(false);
       setTryOnStep('idle');
       setShowTryOnLoadingModal(false);
       setIsLoadingModalMinimized(false);
 
-      // RESTORE Try-On button for retry
-      setShowTryOnButton(true);
-      console.log('🔄 Try-On button restored after error for retry');
-
-      // Clean up any failed database records that might have been created
-      try {
-        const currentResults = await virtualTryOnService.getTryOnResults();
-        const recentFailures = currentResults.filter(result => {
-          const ageInMinutes = (Date.now() - new Date(result.created_at).getTime()) / (60 * 1000);
-          return ageInMinutes < 5 &&
-                 result.processing_status === 'failed' &&
-                 !result.result_image_url &&
-                 !result.result_video_url;
-        });
-
-        if (recentFailures.length > 0) {
-          console.log('🧹 Cleaning up failed records after error:', recentFailures.length);
-          // Note: Cleanup will happen automatically via the periodic cleanup
-        }
-      } catch (cleanupError) {
-        console.error('Failed to check for cleanup after error:', cleanupError);
-      }
-
-      // Show categorized error message
       Alert.alert('Try-On Error', userMessage, [
         { text: 'Try Again', onPress: () => console.log('User chose to retry') },
         { text: 'Cancel', style: 'cancel' }
@@ -1587,8 +1687,6 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
         userMessage,
         full: error
       });
-
-      console.log('🔄 States reset after error - button should be visible again');
     }
   };
 
@@ -1753,7 +1851,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
         }
 
         const result = await ImagePicker.launchCameraAsync({
-          mediaTypes: ImagePicker.MediaTypeOptions.Images,
+          mediaTypes: 'images',
           allowsEditing: true,
           aspect: [3, 4],
           quality: 0.8,
@@ -1781,7 +1879,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
         }
 
         const result = await ImagePicker.launchImageLibraryAsync({
-          mediaTypes: ImagePicker.MediaTypeOptions.Images,
+          mediaTypes: 'images',
           allowsEditing: true,
           aspect: [3, 4],
           quality: 0.8,
@@ -2221,47 +2319,69 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
             )}
           </View>
 
-          {/* NEW: Single Floating Card for Pending Item - Hide when avatar drawer is open */}
-          {isRightSidebarCollapsed && pendingItem && (
+          {/* Floating cards for all staged draft items */}
+          {isRightSidebarCollapsed && hasAnyOutfitItems(draftOutfit) && (
             <View style={styles.selectedItemsContainer}>
-              <View
-                style={[
-                  styles.squareFloatingCard,
-                  {
-                    transform: [
-                      { rotate: '-2deg' },
-                      { translateY: 5 }
-                    ]
-                  },
-                  pendingItem.needsTryOn && styles.squareFloatingCardPending // Visual highlight for pending try-on
-                ]}
-              >
-                <Image
-                  source={
-                    typeof pendingItem.item.image === 'string'
-                      ? { uri: pendingItem.item.image }
-                      : pendingItem.item.image
-                  }
-                  style={styles.squareItemImage as ImageStyle}
-                />
-                <TouchableOpacity
-                  style={styles.removeItemButtonSquare}
-                  onPress={() => handleRemoveItem(pendingItem.category)}
+              {[
+                ...(['dress', 'tops', 'bottoms', 'outerwear', 'shoes'] as const).flatMap((cat) => {
+                  const item = (draftOutfit as any)[cat];
+                  if (!item) return [];
+
+                  const committedItem = (committedOutfit as any)[cat];
+                  return [{
+                    key: cat,
+                    category: cat,
+                    label: getCategoryDisplayName(cat),
+                    item,
+                    isNew: !committedItem || getItemKey(committedItem) !== getItemKey(item),
+                  }];
+                }),
+                ...(Array.isArray(draftOutfit.accessories) ? draftOutfit.accessories : []).filter(Boolean).map((item: any, index: number) => {
+                  const committedAccessories = Array.isArray(committedOutfit.accessories) ? committedOutfit.accessories : [];
+                  const committedItem = committedAccessories.find((entry: any) => getItemKey(entry) === getItemKey(item));
+
+                  return {
+                    key: `accessories-${getItemKey(item) || index}`,
+                    category: 'accessories',
+                    label: getCategoryDisplayName('accessories'),
+                    item,
+                    isNew: !committedItem,
+                  };
+                })
+              ].map(({ key, category, label, item, isNew }) => (
+                <View
+                  key={key}
+                  style={[
+                    styles.squareFloatingCard,
+                    isNew && styles.squareFloatingCardPending
+                  ]}
                 >
-                  <X size={14} color="#fff" />
-                </TouchableOpacity>
-                <View style={styles.categoryLabelContainer}>
-                  <Text style={styles.categoryLabel}>
-                    {getCategoryDisplayName(pendingItem.category)}
-                  </Text>
-                </View>
-                {/* NEW: Visual indicator for pending try-on vs color-change-only */}
-                {pendingItem.needsTryOn && (
-                  <View style={styles.pendingBadge}>
-                    <Text style={styles.pendingBadgeText}>New</Text>
+                  <Image
+                    source={
+                      typeof item.image === 'string'
+                        ? { uri: item.image }
+                        : item.image
+                    }
+                    style={styles.squareItemImage as ImageStyle}
+                  />
+                  <TouchableOpacity
+                    style={styles.removeItemButtonSquare}
+                    onPress={() => handleRemoveItem(category)}
+                  >
+                    <X size={14} color="#fff" />
+                  </TouchableOpacity>
+                  <View style={styles.categoryLabelContainer}>
+                    <Text style={styles.categoryLabel} numberOfLines={1}>
+                      {label}
+                    </Text>
                   </View>
-                )}
-              </View>
+                  {isNew && (
+                    <View style={styles.pendingBadge}>
+                      <Text style={styles.pendingBadgeText}>New</Text>
+                    </View>
+                  )}
+                </View>
+              ))}
             </View>
           )}
 
@@ -2276,7 +2396,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
               <PlayCircle size={24} color="#fff" />
               <View style={styles.tryOnButtonContent}>
                 <Text style={styles.floatingTryOnButtonText}>
-                  {pendingItem?.needsTryOn ? 'Try On' : 'Update Color'}
+                  {countSelectedItems(draftOutfit) > 1 ? 'Try On Outfit' : 'Try On'}
                 </Text>
               </View>
             </TouchableOpacity>
@@ -2381,8 +2501,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
                                 isSelected && styles.selectedAvatarContainer
                               ]}
                               onPress={() => {
-                                setCanvasTryOnResult(null); // Clear any previous try-on result
-                                setAvatarSettings({ selectedId: item.id, selectedType: item.type });
+                                attemptAvatarSwitch(item.id, item.type);
                                 console.log(`Selected ${item.type} avatar:`, item.id);
                               }}
                             >
@@ -2461,6 +2580,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
                   onSelectScene={handleSceneChange}
                   isLoading={isGeneratingVariation}
                 />
+                {canvasTryOnResult && <FeatureTip id="tip_tryon_scene" />}
               </View>
 
               {/* Color variations - NEW: Cascading layer selection */}
@@ -2485,6 +2605,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
                   isLoading={isGeneratingVariation}
                   visible={hasClothesForTryOn && !!canvasTryOnResult}
                 />
+                {canvasTryOnResult && <FeatureTip id="tip_tryon_poses" />}
               </View>
             </ScrollView>
           </View>
@@ -2639,6 +2760,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
         />
       </Modal>
 
+      <FeatureTip id="tip_tryon_add_items" />
     </SafeAreaView>
   );
 }

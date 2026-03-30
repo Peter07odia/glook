@@ -9,7 +9,9 @@ import {
   extractClothingSizes,
   extractPreferredBrands,
   extractBodyMeasurements,
+  extractFavoriteColors,
   hasCompletedOnboarding,
+  normalizeProfileGender,
 } from '@/services/profileService';
 
 export interface OnboardingProgress {
@@ -33,7 +35,7 @@ export interface User {
   id?: string;
   name: string;
   email?: string;
-  gender?: 'male' | 'female' | 'other';
+  gender?: 'male' | 'female' | 'non-binary' | 'prefer-not-to-say' | null;
   styles?: string[];
   brands?: string[];
   sizes?: {
@@ -203,7 +205,6 @@ export const useUserStore = create<UserState>()(
           'gender',
           'sizes',
           'styles',
-          'budget',
           'brands',
           'welcome',
         ];
@@ -255,33 +256,9 @@ export const useUserStore = create<UserState>()(
               ) as User['measurements']
             : undefined;
 
-          const parseStringArray = (value: unknown): string[] => {
-            if (Array.isArray(value)) {
-              return value.filter((item): item is string => typeof item === 'string');
-            }
-
-            if (value && typeof value === 'object' && Array.isArray((value as Record<string, unknown>).items)) {
-              return (value as { items: unknown[] }).items.filter(
-                (item): item is string => typeof item === 'string'
-              );
-            }
-
-            return [];
-          };
-
-          const favoriteColors = parseStringArray(profile?.favorite_colors ?? []);
+          const favoriteColors = extractFavoriteColors(profile);
 
           const onboardingCompleted = profile ? hasCompletedOnboarding(profile) : false;
-
-          const normalizeGender = (value: string | null | undefined): User['gender'] | undefined => {
-            if (!value) {
-              return undefined;
-            }
-            if (value === 'male' || value === 'female') {
-              return value;
-            }
-            return 'other';
-          };
 
           const baseUser: User = {
             id: authUser.id,
@@ -291,7 +268,7 @@ export const useUserStore = create<UserState>()(
               authUser.email?.split('@')[0] ||
               'Guest User',
             email: profile?.email ?? authUser.email ?? undefined,
-            gender: normalizeGender(profile?.gender ?? undefined),
+            gender: normalizeProfileGender(profile?.gender ?? undefined) ?? undefined,
             styles: stylePrefs.styles ?? [],
             favoriteColors,
             brands,

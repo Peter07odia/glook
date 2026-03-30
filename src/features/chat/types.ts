@@ -1,6 +1,12 @@
 import { FashionSuggestion } from '../../services/fashionSuggestionsService';
 import { SearchResult } from '../../services/search';
 import { VisionAnalysisResult } from '../../types/vision';
+import { PlannedOutfit } from '../planner/types';
+
+export interface WeeklyPlanData {
+  outfits: Record<string, PlannedOutfit>;   // dateKey -> enriched outfit
+  savedDays: Record<string, boolean>;       // dateKey -> saved flag
+}
 
 export interface ChatMessage {
   id: string;
@@ -48,6 +54,16 @@ export interface ChatMessage {
   };
   visionAnalysis?: VisionAnalysisResult;
   complementarySuggestions?: FashionSuggestion[];
+  /** Set when Emma's response is a parseable weekly plan */
+  isWeeklyPlan?: boolean;
+  /** Whether the plan has already been saved to the planner */
+  planSaved?: boolean;
+  /** Structured per-day outfit data with enrichment and save state */
+  weeklyPlanData?: WeeklyPlanData;
+  /** Single outfit suggestion (non-weekly-plan) with enriched items */
+  outfitData?: PlannedOutfit;
+  /** Whether the single outfit has been saved to planner */
+  outfitSaved?: boolean;
 }
 
 export type SearchIntent = 'direct_search' | 'inspiration';

@@ -1,6 +1,13 @@
 import { supabase } from '../lib/supabase';
 import { getCurrentUser } from '../lib/supabase';
 import { demoWardrobeItems, demoCategories, DemoWardrobeItem } from '../data/demoWardrobeItems';
+import {
+  buildCatalogGenderTargets,
+  buildPersonalizationProfile,
+  inferGenderSignalFromText,
+  shouldKeepExternalTarget,
+} from '../lib/personalization';
+import { useUserStore } from '../lib/store/userStore';
 
 export interface FashionItem {
   id: string;
@@ -74,9 +81,16 @@ class FashionItemService {
   async getFashionItems(limit: number = 20, category?: string): Promise<FashionItem[]> {
     try {
       console.log('🔍 Fetching fashion items...');
+      const personalization = buildPersonalizationProfile(useUserStore.getState().user);
+      const catalogTargets = buildCatalogGenderTargets(personalization);
       
       // Always include demo items for immediate UI response
-      let allItems: FashionItem[] = [...demoWardrobeItems];
+      let allItems: FashionItem[] = demoWardrobeItems.filter(item =>
+        shouldKeepExternalTarget(
+          personalization,
+          inferGenderSignalFromText(item.name, item.description, item.category, item.brand)
+        )
+      );
       console.log('✅ Loaded demo items:', demoWardrobeItems.length);
       console.log('Demo items details:', demoWardrobeItems.map(item => ({
         id: item.id,
@@ -93,6 +107,10 @@ class FashionItemService {
           .select('*')
           .eq('is_active', true)
           .limit(limit);
+
+        if (catalogTargets?.length) {
+          query = query.in('gender_target', catalogTargets);
+        }
 
         if (category) {
           query = query.eq('category_id', category);

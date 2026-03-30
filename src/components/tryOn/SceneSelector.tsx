@@ -4,31 +4,35 @@
  */
 
 import React from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, ScrollView } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet, ScrollView, Image, ImageSourcePropType } from 'react-native';
 import { MapPin } from 'lucide-react-native';
 
-// Available scenes from Gemini virtual try-on system
-const SCENES = [
-  "Neutral Studio",
-  "Sunlit Loft Apartment",
-  "Chic Boutique Fitting Room",
-  "Misty Mountain Morning",
-  "Urban Street",
-  "Lush Garden",
-  "Beach at Sunset",
-  "Modern Cafe",
-  "Rooftop Overlooking City",
-  "Cozy Library",
-  "Neon-lit Alleyway",
-  "Minimalist Art Gallery",
-  "Ancient Ruins",
-  "Futuristic Cityscape",
-  "Quaint European Village",
-  "Snowy Mountain Peak",
-  "Rainy Downtown Street at Night",
-  "Grand Staircase in a Parisian Building",
-  "Sun-drenched Moroccan Riad",
-  "Brutalist Concrete Architecture",
+interface SceneOption {
+  name: string;
+  image: ImageSourcePropType;
+}
+
+const SCENES: SceneOption[] = [
+  { name: 'Neutral Studio', image: require('../../../assets/scenes/neutral-studio.png') },
+  { name: 'Sunlit Loft Apartment', image: require('../../../assets/scenes/sunlit-loft-apartment.png') },
+  { name: 'Chic Boutique Fitting Room', image: require('../../../assets/scenes/chic-boutique-fitting-room.png') },
+  { name: 'Misty Mountain Morning', image: require('../../../assets/scenes/misty-mountain-morning.png') },
+  { name: 'Urban Street', image: require('../../../assets/scenes/urban-street.png') },
+  { name: 'Lush Garden', image: require('../../../assets/scenes/lush-garden.png') },
+  { name: 'Beach at Sunset', image: require('../../../assets/scenes/beach-at-sunset.png') },
+  { name: 'Modern Cafe', image: require('../../../assets/scenes/modern-cafe.png') },
+  { name: 'Rooftop Overlooking City', image: require('../../../assets/scenes/rooftop-overlooking-city.png') },
+  { name: 'Cozy Library', image: require('../../../assets/scenes/cozy-library.png') },
+  { name: 'Neon-lit Alleyway', image: require('../../../assets/scenes/neon-lit-alleyway.png') },
+  { name: 'Minimalist Art Gallery', image: require('../../../assets/scenes/minimalist-art-gallery.png') },
+  { name: 'Ancient Ruins', image: require('../../../assets/scenes/ancient-ruins.png') },
+  { name: 'Futuristic Cityscape', image: require('../../../assets/scenes/futuristic-cityscape.png') },
+  { name: 'Quaint European Village', image: require('../../../assets/scenes/quaint-european-village.png') },
+  { name: 'Snowy Mountain Peak', image: require('../../../assets/scenes/snowy-mountain-peak.png') },
+  { name: 'Rainy Downtown Street at Night', image: require('../../../assets/scenes/rainy-downtown-street-at-night.png') },
+  { name: 'Grand Staircase in a Parisian Building', image: require('../../../assets/scenes/grand-staircase-in-a-parisian-building.png') },
+  { name: 'Sun-drenched Moroccan Riad', image: require('../../../assets/scenes/sun-drenched-moroccan-riad.png') },
+  { name: 'Brutalist Concrete Architecture', image: require('../../../assets/scenes/brutalist-concrete-architecture.png') },
 ];
 
 interface SceneSelectorProps {
@@ -55,22 +59,26 @@ const SceneSelector: React.FC<SceneSelectorProps> = ({
         contentContainerStyle={styles.sceneRow}
       >
         {SCENES.map((scene) => {
-          const isActive = scene === currentScene;
+          const isActive = scene.name === currentScene;
           return (
             <TouchableOpacity
-              key={scene}
-              onPress={() => onSelectScene(scene)}
+              key={scene.name}
+              onPress={() => onSelectScene(scene.name)}
               disabled={isLoading || isActive}
               style={[
                 styles.sceneCard,
                 isActive && styles.sceneCardActive,
                 (isLoading && !isActive) && styles.sceneCardDisabled,
               ]}
+              activeOpacity={0.7}
             >
-              <View style={styles.scenePreview}>
-                <Text style={styles.scenePreviewText}>
-                  {scene.split(' ')[0]}
-                </Text>
+              <View style={[styles.imageContainer, isActive && styles.imageContainerActive]}>
+                <Image
+                  source={scene.image}
+                  style={styles.sceneImage}
+                  resizeMode="cover"
+                />
+                {isActive && <View style={styles.activeOverlay} />}
               </View>
               <Text
                 style={[
@@ -79,7 +87,7 @@ const SceneSelector: React.FC<SceneSelectorProps> = ({
                 ]}
                 numberOfLines={2}
               >
-                {scene}
+                {scene.name}
               </Text>
             </TouchableOpacity>
           );
@@ -109,10 +117,10 @@ const styles = StyleSheet.create({
     width: 140,
     backgroundColor: '#F3F4F6',
     borderRadius: 12,
-    padding: 12,
-    borderWidth: 1,
+    borderWidth: 1.5,
     borderColor: 'transparent',
     marginRight: 12,
+    overflow: 'hidden',
   },
   sceneCardActive: {
     borderColor: '#3B82F6',
@@ -126,26 +134,34 @@ const styles = StyleSheet.create({
   sceneCardDisabled: {
     opacity: 0.5,
   },
-  scenePreview: {
-    height: 64,
-    borderRadius: 10,
-    backgroundColor: '#E5E7EB',
-    marginBottom: 10,
-    alignItems: 'center',
-    justifyContent: 'center',
+  imageContainer: {
+    height: 80,
+    borderTopLeftRadius: 10,
+    borderTopRightRadius: 10,
+    overflow: 'hidden',
   },
-  scenePreviewText: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: '#4B5563',
+  imageContainerActive: {
+    borderTopLeftRadius: 10,
+    borderTopRightRadius: 10,
+  },
+  sceneImage: {
+    width: '100%',
+    height: '100%',
+  },
+  activeOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'rgba(59, 130, 246, 0.15)',
   },
   sceneLabel: {
-    fontSize: 13,
+    fontSize: 12,
     color: '#4B5563',
     fontWeight: '500',
+    paddingHorizontal: 10,
+    paddingVertical: 8,
   },
   sceneLabelActive: {
     color: '#1D4ED8',
+    fontWeight: '600',
   },
   sceneRow: {
     paddingRight: 12,

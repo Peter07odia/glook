@@ -21,13 +21,20 @@ const WardrobeSlotPicker: React.FC<WardrobeSlotPickerProps> = ({ items, selected
   return (
     <View style={styles.container}>
       <Text style={styles.title}>Select {selectedSlot}</Text>
-      <FlatList
-        data={items}
-        renderItem={renderItem}
-        keyExtractor={item => item.id}
-        numColumns={2}
-        columnWrapperStyle={styles.row}
-      />
+      {items.length === 0 ? (
+        <View style={styles.emptyState}>
+          <Text style={styles.emptyTitle}>No {selectedSlot} items yet</Text>
+          <Text style={styles.emptySubtitle}>Save items to your wardrobe from search or chat to see them here.</Text>
+        </View>
+      ) : (
+        <FlatList
+          data={items}
+          renderItem={renderItem}
+          keyExtractor={item => item.id}
+          numColumns={2}
+          columnWrapperStyle={styles.row}
+        />
+      )}
       <TouchableOpacity style={styles.closeButton} onPress={onClose}>
         <Text style={styles.closeButtonText}>Close</Text>
       </TouchableOpacity>
@@ -75,6 +82,22 @@ const styles = StyleSheet.create({
     fontSize: 14,
     textAlign: 'center',
     color: colors.text.primary
+  },
+  emptyState: {
+    paddingVertical: 32,
+    alignItems: 'center'
+  },
+  emptyTitle: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: colors.text.primary
+  },
+  emptySubtitle: {
+    marginTop: 6,
+    fontSize: 13,
+    color: colors.text.secondary,
+    textAlign: 'center',
+    paddingHorizontal: 20
   },
   closeButton: {
     marginTop: 12,

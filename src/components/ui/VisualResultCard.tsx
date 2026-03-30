@@ -161,8 +161,8 @@ export default function VisualResultCard({
         >
           <Heart
             size={20}
-            color={isLiked ? '#FF0080' : '#FFFFFF'}
-            fill={isLiked ? '#FF0080' : 'none'}
+            color={isLiked ? '#111827' : '#FFFFFF'}
+            fill={isLiked ? '#111827' : 'none'}
           />
         </TouchableOpacity>
 
@@ -233,7 +233,7 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     borderWidth: 2,
     borderColor: colors.background.main,
-    borderTopColor: '#7928CA',
+    borderTopColor: '#111827',
   },
   videoIndicator: {
     position: 'absolute',
@@ -256,7 +256,7 @@ const styles = StyleSheet.create({
     width: 32,
     height: 32,
     borderRadius: 16,
-    backgroundColor: '#7928CA',
+    backgroundColor: '#111827',
     alignItems: 'center',
     justifyContent: 'center',
     shadowColor: '#000',
@@ -326,7 +326,7 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   trendingBadge: {
-    backgroundColor: '#FF0080',
+    backgroundColor: '#111827',
     paddingHorizontal: 6,
     paddingVertical: 2,
     borderRadius: 4,

@@ -13,7 +13,7 @@ if (!fs.existsSync(screenshotDir)) {
 
 // Create SVG placeholders for each screenshot
 const screenshots = [
-  { name: 'welcome-screen', title: 'Welcome to Colors of Life', subtitle: 'Your AI Fashion Journey Starts Here' },
+  { name: 'welcome-screen', title: 'Welcome to Glook', subtitle: 'Your AI Fashion Journey Starts Here' },
   { name: 'gender-selection', title: 'Choose Your Style', subtitle: 'Select Your Gender Preference' },
   { name: 'style-categories', title: 'Style Categories', subtitle: 'Casual • Professional • Bohemian • Streetwear' },
   { name: 'avatar-creation', title: 'Create Your Avatar', subtitle: 'AI-Powered Personalization' },
@@ -21,7 +21,7 @@ const screenshots = [
   { name: 'emma-chat', title: 'Meet Emma', subtitle: 'Your AI Fashion Stylist' },
   { name: 'fashion-feed', title: 'Fashion Discovery', subtitle: 'Trending Styles & Recommendations' },
   { name: 'wardrobe-view', title: 'Your Wardrobe', subtitle: 'Saved Items & Collections' },
-  { name: 'hero-demo', title: 'Colors of Life', subtitle: 'AI-Powered Virtual Fashion' }
+  { name: 'hero-demo', title: 'Glook', subtitle: 'AI-Powered Virtual Fashion' }
 ];
 
 const createSVGPlaceholder = (width, height, title, subtitle, gradientColors) => {

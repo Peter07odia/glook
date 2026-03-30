@@ -1,154 +1,86 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef } from 'react';
 import {
-  View,
+  Image,
+  StyleSheet,
   Text,
   TouchableOpacity,
-  StyleSheet,
-  Dimensions,
-  SafeAreaView,
-  Animated,
-  Image,
+  View,
 } from 'react-native';
-import { LinearGradient } from 'expo-linear-gradient';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
-const { width, height } = Dimensions.get('window');
+import type { IntroSignal } from '../../lib/entryBrand';
+
+const welcomeImage = require('../../../assets/onboarding/afteronboarding.png');
 
 interface WelcomeProps {
   gender: string;
+  introSignal?: IntroSignal;
   selectedStyles: string[];
   selectedBrands?: string[];
   onComplete: () => void;
 }
 
-export default function Welcome({ gender, selectedStyles, selectedBrands = [], onComplete }: WelcomeProps) {
-  const [fadeAnim] = useState(new Animated.Value(0));
-  const [slideAnim] = useState(new Animated.Value(50));
+export default function Welcome({ onComplete }: WelcomeProps) {
+  const hasCompletedRef = useRef(false);
+
+  const handleComplete = useCallback(() => {
+    if (hasCompletedRef.current) return;
+    hasCompletedRef.current = true;
+    onComplete();
+  }, [onComplete]);
 
   useEffect(() => {
-    Animated.parallel([
-      Animated.timing(fadeAnim, {
-        toValue: 1,
-        duration: 1000,
-        useNativeDriver: true,
-      }),
-      Animated.timing(slideAnim, {
-        toValue: 0,
-        duration: 800,
-        useNativeDriver: true,
-      }),
-    ]).start();
-  }, []);
-
-  const handleGetStarted = () => {
-    // Add any final setup logic here
-    onComplete();
-  };
+    const timer = setTimeout(handleComplete, 2000);
+    return () => clearTimeout(timer);
+  }, [handleComplete]);
 
   return (
-    <SafeAreaView style={styles.container}>
-      {/* Full Screen Welcome Image */}
-      <Image
-        source={require('../../../assets/welcome screen.png')}
-        style={styles.welcomeImage}
-        resizeMode="stretch"
-      />
-      
-      {/* Overlay Content */}
-      <Animated.View 
-        style={[
-          styles.overlay,
-          {
-            opacity: fadeAnim,
-            transform: [{ translateY: slideAnim }],
-          },
-        ]}
-      >
-        {/* Get Started Button */}
-        <TouchableOpacity style={styles.buttonContainer} onPress={handleGetStarted}>
-          <View style={styles.button}>
-            <Text style={styles.buttonText}>Start Exploring</Text>
-            <Text style={styles.buttonEmoji}>✨</Text>
-          </View>
-        </TouchableOpacity>
+    <View style={styles.container}>
+      <Image source={welcomeImage} style={styles.image} resizeMode="contain" />
 
-        {/* Progress */}
-        <View style={styles.progressContainer}>
-          <View style={styles.progressBar}>
-            <View style={[styles.progressFill, { width: '100%' }]} />
-          </View>
-          <Text style={styles.progressText}>Step 4 of 4 - Complete!</Text>
-        </View>
-      </Animated.View>
-    </SafeAreaView>
+      <SafeAreaView style={styles.buttonSafeArea} edges={['bottom']}>
+        <TouchableOpacity
+          style={styles.continueButton}
+          onPress={handleComplete}
+          activeOpacity={0.85}
+        >
+          <Text style={styles.continueButtonText}>Let's Go</Text>
+        </TouchableOpacity>
+      </SafeAreaView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  welcomeImage: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    width: width,
-    height: height,
-    zIndex: 1,
+  image: {
+    width: '100%',
+    height: '100%',
+    flex: 1,
   },
-  overlay: {
+  buttonSafeArea: {
     position: 'absolute',
     bottom: 0,
     left: 0,
     right: 0,
     paddingHorizontal: 24,
-    paddingBottom: 40,
-    zIndex: 2,
-    justifyContent: 'flex-end',
+    paddingBottom: 8,
   },
-  buttonContainer: {
-    marginBottom: 40,
-  },
-  button: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 16,
+  continueButton: {
+    backgroundColor: '#111827',
+    borderRadius: 14,
     paddingVertical: 18,
-    paddingHorizontal: 32,
-    flexDirection: 'row',
-    justifyContent: 'center',
-    alignItems: 'center',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3,
-    shadowRadius: 8,
-    elevation: 8,
-  },
-  buttonText: {
-    fontSize: 18,
-    fontWeight: 'bold',
-    color: '#7928CA',
-    marginRight: 8,
-  },
-  buttonEmoji: {
-    fontSize: 18,
-  },
-  progressContainer: {
     alignItems: 'center',
   },
-  progressBar: {
-    width: '100%',
-    height: 4,
-    backgroundColor: 'rgba(255, 255, 255, 0.3)',
-    borderRadius: 2,
-    marginBottom: 12,
-  },
-  progressFill: {
-    height: '100%',
-    backgroundColor: '#FFFFFF',
-    borderRadius: 2,
-  },
-  progressText: {
-    fontSize: 14,
+  continueButtonText: {
     color: '#FFFFFF',
-    opacity: 0.9,
+    fontSize: 17,
+    fontWeight: '600',
+    letterSpacing: 0.3,
   },
-}); 
+});

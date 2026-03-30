@@ -31,7 +31,7 @@ extensions.configure(com.facebook.react.ReactSettingsExtension) { ex ->
 }
 expoAutolinking.useExpoModules()
 
-rootProject.name = 'Colors of Life'
+rootProject.name = 'Glook'
 
 expoAutolinking.useExpoVersionCatalog()
 

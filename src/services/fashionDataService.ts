@@ -1,5 +1,7 @@
 import { supabase } from '../lib/supabase';
 import { Database } from '../types/database.types';
+import { useUserStore } from '../lib/store/userStore';
+import { buildCatalogGenderTargets, buildPersonalizationProfile } from '../lib/personalization';
 
 // Type for fashion items from database
 type DatabaseFashionItem = Database['public']['Tables']['fashion_items']['Row'];
@@ -42,6 +44,18 @@ interface CacheEntry {
 
 const CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
 const feedCache: Map<string, CacheEntry> = new Map();
+
+const getDiscoveryPersonalization = () => buildPersonalizationProfile(useUserStore.getState().user);
+
+const applyCatalogGenderTargetFilter = (query: any) => {
+  const targets = buildCatalogGenderTargets(getDiscoveryPersonalization());
+  return targets ? query.in('gender_target', targets) : query;
+};
+
+const buildFeedCacheKey = (limit: number, categoryId?: string) => {
+  const profileSignature = getDiscoveryPersonalization().signature;
+  return `feed_${limit}_${categoryId || 'all'}_${profileSignature}`;
+};
 
 // Demo user avatars for variety
 const demoAvatars = [
@@ -114,18 +128,18 @@ const fashionItemToPost = (
     const isVerified = brand?.is_verified ?? false;
     const avatar = brand?.logo_url || demoAvatars[Math.floor(Math.random() * demoAvatars.length)];
 
-    // Create title and description
-    const title = item.name;
-    const description = item.description || `Check out this amazing ${categoryName || 'fashion item'}! ${tags.slice(0, 3).map(tag => `#${tag}`).join(' ')}`;
-
     // Category mapping
     const categoryName = category?.name;
     const postCategory = mapCategoryToPostCategory(categoryName);
 
+    // Create title and description
+    const title = item.name;
+    const description = item.description || `Check out this amazing ${categoryName || 'fashion item'}! ${tags.slice(0, 3).map(tag => `#${tag}`).join(' ')}`;
+
     return {
       id: item.id,
       itemId: item.id, // Store reference to original item
-      imageUrl: images[0], // Primary image
+      imageUrl: String(images[0]), // Primary image
       videoUrl: item.video_url || undefined,
       title,
       description,
@@ -349,7 +363,7 @@ export const getFashionPosts = async (
 ): Promise<FashionPost[]> => {
   try {
     // Check cache first
-    const cacheKey = `feed_${limit}_${categoryId || 'all'}`;
+    const cacheKey = buildFeedCacheKey(limit, categoryId);
     const cached = feedCache.get(cacheKey);
 
     if (useCache && isCacheValid(cached)) {
@@ -360,7 +374,8 @@ export const getFashionPosts = async (
     console.log('🔍 Fetching fashion posts from database...');
 
     // Build query with brand and category joins
-    let query = supabase
+    let query = applyCatalogGenderTargetFilter(
+      supabase
       .from('fashion_items')
       .select(`
         *,
@@ -369,7 +384,8 @@ export const getFashionPosts = async (
       `)
       .eq('is_active', true)
       .order('popularity_score', { ascending: false })
-      .limit(limit);
+      .limit(limit)
+    );
 
     // Apply category filter if provided
     if (categoryId) {
@@ -435,7 +451,8 @@ export const getMoreFashionPosts = async (
     console.log(`🔍 Fetching page ${page} (offset: ${offset}, limit: ${limit})`);
 
     // Build query with pagination
-    let query = supabase
+    let query = applyCatalogGenderTargetFilter(
+      supabase
       .from('fashion_items')
       .select(`
         *,
@@ -444,7 +461,8 @@ export const getMoreFashionPosts = async (
       `)
       .eq('is_active', true)
       .order('popularity_score', { ascending: false })
-      .range(offset, offset + limit - 1);
+      .range(offset, offset + limit - 1)
+    );
 
     // Apply category filter if provided
     if (categoryId) {
@@ -502,7 +520,8 @@ export const getFashionPostsByCategory = async (
   try {
     console.log(`🔍 Fetching posts for category: ${categoryName}`);
 
-    const { data, error } = await supabase
+    const { data, error } = await applyCatalogGenderTargetFilter(
+      supabase
       .from('fashion_items')
       .select(`
         *,
@@ -513,7 +532,8 @@ export const getFashionPostsByCategory = async (
       .eq('categories.name', categoryName)
       .eq('categories.is_active', true)
       .order('popularity_score', { ascending: false })
-      .limit(limit);
+      .limit(limit)
+    );
 
     if (error) {
       console.error('❌ Error fetching posts by category:', error);
@@ -552,7 +572,8 @@ export const getFashionPostsByTags = async (
   try {
     console.log(`🔍 Fetching posts with tags: ${tags.join(', ')}`);
 
-    const { data, error } = await supabase
+    const { data, error } = await applyCatalogGenderTargetFilter(
+      supabase
       .from('fashion_items')
       .select(`
         *,
@@ -562,7 +583,8 @@ export const getFashionPostsByTags = async (
       .eq('is_active', true)
       .contains('tags', tags)
       .order('popularity_score', { ascending: false })
-      .limit(limit);
+      .limit(limit)
+    );
 
     if (error) {
       console.error('❌ Error fetching posts by tags:', error);
@@ -605,9 +627,23 @@ export const getPersonalizedFashionPosts = async (
 ): Promise<FashionPost[]> => {
   try {
     console.log('🔍 Fetching personalized posts...');
+    const personalization = getDiscoveryPersonalization();
+    const effectivePreferences = {
+      stylePreferences: userPreferences.stylePreferences?.length
+        ? userPreferences.stylePreferences
+        : personalization.preferredStyles,
+      favoriteColors: userPreferences.favoriteColors?.length
+        ? userPreferences.favoriteColors
+        : personalization.favoriteColors,
+      preferredBrands: userPreferences.preferredBrands?.length
+        ? userPreferences.preferredBrands
+        : personalization.preferredBrands,
+      budgetMax: userPreferences.budgetMax,
+    };
 
     // Start with base query
-    let query = supabase
+    let query = applyCatalogGenderTargetFilter(
+      supabase
       .from('fashion_items')
       .select(`
         *,
@@ -615,17 +651,12 @@ export const getPersonalizedFashionPosts = async (
         categories (*)
       `)
       .eq('is_active', true)
-      .order('popularity_score', { ascending: false });
+      .order('popularity_score', { ascending: false })
+    );
 
     // Apply budget filter if specified
-    if (userPreferences.budgetMax) {
-      query = query.lte('price', userPreferences.budgetMax);
-    }
-
-    // Apply brand filter if specified
-    if (userPreferences.preferredBrands && userPreferences.preferredBrands.length > 0) {
-      // This would need a join with brands table to filter by brand names
-      // For now, we'll filter in-memory after fetching
+    if (effectivePreferences.budgetMax) {
+      query = query.lte('price', effectivePreferences.budgetMax);
     }
 
     query = query.limit(limit * 2); // Fetch more to filter by preferences
@@ -645,10 +676,10 @@ export const getPersonalizedFashionPosts = async (
     // Filter by colors and style preferences
     let filteredData = data;
 
-    if (userPreferences.favoriteColors && userPreferences.favoriteColors.length > 0) {
+    if (effectivePreferences.favoriteColors && effectivePreferences.favoriteColors.length > 0) {
       filteredData = filteredData.filter((item: any) => {
         const colors = Array.isArray(item.colors) ? item.colors : [];
-        return userPreferences.favoriteColors!.some(favColor =>
+        return effectivePreferences.favoriteColors!.some(favColor =>
           colors.some((color: string) =>
             color.toLowerCase().includes(favColor.toLowerCase())
           )
@@ -656,13 +687,22 @@ export const getPersonalizedFashionPosts = async (
       });
     }
 
-    if (userPreferences.stylePreferences && userPreferences.stylePreferences.length > 0) {
+    if (effectivePreferences.stylePreferences && effectivePreferences.stylePreferences.length > 0) {
       filteredData = filteredData.filter((item: any) => {
         const tags = Array.isArray(item.tags) ? item.tags : [];
-        return userPreferences.stylePreferences!.some(style =>
+        return effectivePreferences.stylePreferences!.some(style =>
           tags.some((tag: string) =>
             tag.toLowerCase().includes(style.toLowerCase())
           )
+        );
+      });
+    }
+
+    if (effectivePreferences.preferredBrands && effectivePreferences.preferredBrands.length > 0) {
+      filteredData = filteredData.filter((item: any) => {
+        const brandName = item.brands?.name || item.brand?.name || item.brand || '';
+        return effectivePreferences.preferredBrands!.some(brand =>
+          brandName.toLowerCase().includes(brand.toLowerCase())
         );
       });
     }

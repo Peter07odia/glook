@@ -2,7 +2,6 @@ import { TryOnResult } from '../services/virtualTryOnService';
 import { NavigatorScreenParams } from '@react-navigation/native';
 
 export type RootTabParamList = {
-  Discover: undefined;
   TryOn: undefined;
   Search: {
     tryOnContext?: TryOnResult;
@@ -26,5 +25,5 @@ export type RootStackParamList = {
   Onboarding: undefined;
   ProductDetail: { productId: string };
   TryOnResult: { imageUri: string; productId: string };
-  SearchScreen: undefined;
+  SearchScreen: { mode?: 'search' | 'trending'; initialQuery?: string } | undefined;
 }; 

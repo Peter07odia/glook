@@ -21,9 +21,11 @@ import {
  */
 const VISION_CONFIG = {
   API_KEY: process.env.EXPO_PUBLIC_GOOGLE_GEMINI_API_KEY || '',
-  MODEL: 'gemini-2.0-flash-exp', // Gemini 2.0 Flash with vision capabilities
+  MODEL: 'gemini-3-pro-image-preview', // Gemini Nano Banana Pro
+  FALLBACK_MODELS: ['gemini-2.5-flash'],
   TEMPERATURE: 0.7,
   MAX_RETRIES: 2,
+  BASE_RETRY_DELAY_MS: 1200,
   TIMEOUT_MS: 30000,
 };
 
@@ -137,6 +139,7 @@ Consider color theory, style matching, and current fashion trends. Be specific w
 class VisionAnalysisService {
   private genAI: GoogleGenerativeAI | null = null;
   private model: any = null;
+  private modelCache: Map<string, any> = new Map();
   private isInitialized = false;
 
   /**
@@ -152,21 +155,141 @@ class VisionAnalysisService {
 
     try {
       this.genAI = new GoogleGenerativeAI(VISION_CONFIG.API_KEY);
-      this.model = this.genAI.getGenerativeModel({
-        model: VISION_CONFIG.MODEL,
-        generationConfig: {
-          temperature: VISION_CONFIG.TEMPERATURE,
-          topP: 0.95,
-          topK: 40,
-          maxOutputTokens: 2048,
-        },
-      });
+      this.model = this.createModel(VISION_CONFIG.MODEL);
+      this.modelCache.set(VISION_CONFIG.MODEL, this.model);
       this.isInitialized = true;
       logger.info('Vision analysis service initialized', { model: VISION_CONFIG.MODEL }, 'vision');
     } catch (error) {
       logger.error('Failed to initialize vision service', error, 'vision');
       throw error;
     }
+  }
+
+  private createModel(modelName: string): any {
+    if (!this.genAI) {
+      throw new Error('Vision service is not initialized');
+    }
+
+    return this.genAI.getGenerativeModel({
+      model: modelName,
+      generationConfig: {
+        temperature: VISION_CONFIG.TEMPERATURE,
+        topP: 0.95,
+        topK: 40,
+        maxOutputTokens: 2048,
+      },
+    });
+  }
+
+  private getModel(modelName: string): any {
+    const cachedModel = this.modelCache.get(modelName);
+    if (cachedModel) {
+      return cachedModel;
+    }
+
+    const model = this.createModel(modelName);
+    this.modelCache.set(modelName, model);
+    return model;
+  }
+
+  private isTemporaryCapacityError(error: any): boolean {
+    const message = (error?.message || '').toLowerCase();
+
+    return (
+      message.includes('503')
+      || message.includes('high demand')
+      || message.includes('resource exhausted')
+      || message.includes('temporarily unavailable')
+      || message.includes('service unavailable')
+      || message.includes('overloaded')
+    );
+  }
+
+  private getRetryDelay(attempt: number): number {
+    return VISION_CONFIG.BASE_RETRY_DELAY_MS * (2 ** attempt);
+  }
+
+  private async wait(delayMs: number): Promise<void> {
+    await new Promise((resolve) => setTimeout(resolve, delayMs));
+  }
+
+  private getFriendlyErrorMessage(error: any, fallbackMessage: string): string {
+    if (this.isTemporaryCapacityError(error)) {
+      return 'Image analysis is temporarily busy right now. Please try again in a few seconds.';
+    }
+
+    return error?.message || fallbackMessage;
+  }
+
+  private async runPromptWithRetry(
+    prompt: string,
+    imagePart: { inlineData: { data: string; mimeType: string } },
+    analysisType: string
+  ): Promise<string> {
+    const modelNames = [VISION_CONFIG.MODEL, ...VISION_CONFIG.FALLBACK_MODELS];
+    let lastError: any = null;
+
+    for (let modelIndex = 0; modelIndex < modelNames.length; modelIndex += 1) {
+      const modelName = modelNames[modelIndex];
+      const isLastModel = modelIndex === modelNames.length - 1;
+      const model = this.getModel(modelName);
+
+      for (let attempt = 0; attempt <= VISION_CONFIG.MAX_RETRIES; attempt += 1) {
+        try {
+          logger.info('Calling Gemini model', {
+            analysisType,
+            model: modelName,
+            attempt: attempt + 1,
+          }, 'vision');
+
+          const result = await model.generateContent([prompt, imagePart]);
+          const response = await result.response;
+          const text = response.text();
+
+          if (modelName !== VISION_CONFIG.MODEL) {
+            logger.warn('Gemini fallback model used', {
+              analysisType,
+              model: modelName,
+            }, 'vision');
+          }
+
+          return text;
+        } catch (error: any) {
+          lastError = error;
+          const temporaryCapacityError = this.isTemporaryCapacityError(error);
+          const canRetry = attempt < VISION_CONFIG.MAX_RETRIES;
+
+          if (!temporaryCapacityError) {
+            throw error;
+          }
+
+          if (canRetry) {
+            const delayMs = this.getRetryDelay(attempt);
+            logger.warn('Gemini model at capacity, retrying', {
+              analysisType,
+              model: modelName,
+              attempt: attempt + 1,
+              delayMs,
+            }, 'vision');
+            await this.wait(delayMs);
+            continue;
+          }
+
+          if (!isLastModel) {
+            logger.warn('Switching to fallback Gemini model', {
+              analysisType,
+              failedModel: modelName,
+              nextModel: modelNames[modelIndex + 1],
+            }, 'vision');
+            break;
+          }
+
+          throw error;
+        }
+      }
+    }
+
+    throw lastError || new Error('Gemini did not return a response');
   }
 
   /**
@@ -257,10 +380,7 @@ class VisionAnalysisService {
         },
       };
 
-      // Generate content with vision analysis
-      const result = await this.model.generateContent([PROMPTS.FASHION_ITEM, imagePart]);
-      const response = await result.response;
-      const text = response.text();
+      const text = await this.runPromptWithRetry(PROMPTS.FASHION_ITEM, imagePart, 'fashion item');
 
       logger.info('Received Gemini response', {
         textLength: text.length,
@@ -296,7 +416,7 @@ class VisionAnalysisService {
         success: false,
         error: {
           type: this.categorizeError(error),
-          message: error.message || 'Failed to analyze fashion item',
+          message: this.getFriendlyErrorMessage(error, 'Failed to analyze fashion item'),
           details: error,
         },
         processingTime,
@@ -322,9 +442,7 @@ class VisionAnalysisService {
         },
       };
 
-      const result = await this.model.generateContent([PROMPTS.OUTFIT_ANALYSIS, imagePart]);
-      const response = await result.response;
-      const text = response.text();
+      const text = await this.runPromptWithRetry(PROMPTS.OUTFIT_ANALYSIS, imagePart, 'outfit');
 
       const outfitAnalysis = this.parseAIResponse<OutfitAnalysis>(text, 'outfit');
 
@@ -369,9 +487,7 @@ class VisionAnalysisService {
         },
       };
 
-      const result = await this.model.generateContent([PROMPTS.COMPLEMENTARY_SEARCH, imagePart]);
-      const response = await result.response;
-      const text = response.text();
+      const text = await this.runPromptWithRetry(PROMPTS.COMPLEMENTARY_SEARCH, imagePart, 'complementary');
 
       const suggestions = this.parseAIResponse<ComplementarySuggestion[]>(text, 'complementary suggestions');
 
@@ -439,7 +555,14 @@ class VisionAnalysisService {
     if (message.includes('image') || message.includes('invalid')) {
       return 'invalid_image';
     }
-    if (message.includes('rate limit') || message.includes('quota')) {
+    if (
+      message.includes('rate limit')
+      || message.includes('quota')
+      || message.includes('resource exhausted')
+      || message.includes('high demand')
+      || message.includes('503')
+      || message.includes('temporarily unavailable')
+    ) {
       return 'rate_limit';
     }
     if (message.includes('api') || message.includes('key')) {

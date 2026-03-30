@@ -1,7 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import { StatusBar } from 'expo-status-bar';
+import { Image, StyleSheet as RNStyleSheet, View } from 'react-native';
 import { NavigationContainer } from '@react-navigation/native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { StripeProvider } from '@stripe/stripe-react-native';
+import Constants from 'expo-constants';
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import 'react-native-gesture-handler';
@@ -10,13 +13,26 @@ import 'react-native-reanimated';
 import { RootNavigator } from './src/navigation/RootNavigator';
 import CustomSplashScreen from './src/components/SplashScreen';
 import OnboardingFlow from './src/components/onboarding/OnboardingFlow';
+import ValueIntroFlow from './src/components/onboarding/ValueIntroFlow';
 import AuthScreen from './src/components/auth/AuthScreen';
 import AuthStateHandler from './src/components/auth/AuthStateHandler';
 import { TryOnProvider } from './src/contexts/TryOnContext';
 import { AuthProvider } from './src/contexts/AuthContext';
+import { EntryThemeProvider } from './src/contexts/EntryThemeContext';
 import ProtectedRoute from './src/components/auth/ProtectedRoute';
 import ErrorBoundary from './src/components/shared/ErrorBoundary';
 import { initializeEnvironmentValidation } from './src/lib/validateEnvironment';
+import type { IntroSignal } from './src/lib/entryBrand';
+import { LaunchAppState, resolveLaunchState, STORAGE_KEYS } from './src/lib/appLaunchState';
+import { useAppFlowStore } from './src/lib/store/appFlowStore';
+
+const extra = Constants.expoConfig?.extra ?? {};
+const stripePublishableKey =
+  extra.stripePublishableKey || process.env.EXPO_PUBLIC_STRIPE_PUBLISHABLE_KEY || '';
+const stripeMerchantIdentifier =
+  extra.stripeMerchantIdentifier || process.env.EXPO_PUBLIC_STRIPE_MERCHANT_ID || 'merchant.com.colorsoflife';
+const stripeUrlScheme =
+  extra.stripeUrlScheme || extra.appScheme || process.env.EXPO_PUBLIC_APP_SCHEME || 'colorsoflife';
 
 const enableVerboseLogs = process.env.EXPO_PUBLIC_ENABLE_VERBOSE_LOGS === 'true';
 const enablePipelineLogs = process.env.EXPO_PUBLIC_ENABLE_PIPELINE_LOGS === 'true';
@@ -28,41 +44,44 @@ if (!enableVerboseLogs && !enablePipelineLogs) {
   console.debug = noop;
 }
 
-type AppState = 'splash' | 'onboarding' | 'auth' | 'main';
+type AppState = 'splash' | LaunchAppState;
+
+// Logo asset — shown between splash video and intro slides
 
 export default function App() {
   const [appState, setAppState] = useState<AppState>('splash');
+  const [introSignal, setIntroSignal] = useState<IntroSignal | undefined>();
+  const [resolvedPostLogoState, setResolvedPostLogoState] = useState<LaunchAppState>('intro');
+  const pendingRoute = useAppFlowStore((state) => state.pendingRoute);
+  const clearPendingRoute = useAppFlowStore((state) => state.clearPendingRoute);
 
+  useEffect(() => {
+    if (pendingRoute !== 'onboarding') {
+      return;
+    }
+
+    clearPendingRoute();
+    setIntroSignal(undefined);
+    setAppState('onboarding');
+  }, [clearPendingRoute, pendingRoute]);
+
+  // Skip logo hold — go straight to the resolved next state
+  useEffect(() => {
+    if (appState !== 'logo') return;
+    setAppState(resolvedPostLogoState);
+  }, [appState, resolvedPostLogoState]);
 
   const handleSplashFinish = async () => {
     console.log('🚀 App: handleSplashFinish called - STARTING');
 
     try {
       // Validate environment configuration early
-      console.log('🔍 App: Step 1 - Running environment validation...');
-
-      // Debug: Log environment variable availability for production debugging
-      console.log('🔧 DEBUG: Environment Variables Status:', {
-        supabase: !!process.env.EXPO_PUBLIC_SUPABASE_URL ? '✅' : '❌',
-        supabaseKey: !!process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY ? '✅' : '❌',
-        googleWeb: !!process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID ? '✅' : '❌',
-        googleIos: !!process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID ? '✅' : '❌',
-        openai: !!process.env.EXPO_PUBLIC_OPENAI_API_KEY ? '✅' : '❌',
-        googleShopping: !!process.env.EXPO_PUBLIC_GOOGLE_SHOPPING_API_KEY ? '✅' : '❌',
-      });
-
-      console.log('🔍 App: Step 2 - Calling initializeEnvironmentValidation...');
       const envValidation = initializeEnvironmentValidation();
-      console.log('🔍 App: Step 3 - Environment validation complete', { isValid: envValidation.isValid });
 
       if (!envValidation.isValid) {
         console.error('❌ App: Critical environment variables missing - app functionality may be limited');
         console.error('❌ Missing variables:', envValidation.errors);
-        // Continue anyway but log the issues for debugging
       }
-
-      // Check if user has completed onboarding and is authenticated
-      console.log('🔍 App: Step 4 - Checking AsyncStorage for app state...');
 
       // Add timeout to AsyncStorage operations for production builds
       const getItemWithTimeout = async (key: string, timeout = 2000) => {
@@ -72,67 +91,87 @@ export default function App() {
         return Promise.race([AsyncStorage.getItem(key), timeoutPromise]);
       };
 
-      // Check environment variables are available
-      const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL;
-      console.log('🔍 App: Step 5 - Supabase URL check:', !!supabaseUrl);
-      if (!supabaseUrl) {
-        console.warn('⚠️ App: Supabase URL not found in environment - this may cause issues');
-        console.warn('⚠️ This usually means EAS secrets are not configured correctly');
-      }
-
       // Get app state with shorter timeout and parallel execution
-      console.log('🔍 App: Step 6 - Reading from AsyncStorage...');
-      const [hasCompletedOnboarding, isAuthenticated] = await Promise.allSettled([
-        getItemWithTimeout('hasCompletedOnboarding'),
-        getItemWithTimeout('isAuthenticated')
+      const [hasCompletedOnboarding, isAuthenticated, hasSeenValueIntro] = await Promise.allSettled([
+        getItemWithTimeout(STORAGE_KEYS.onboardingComplete),
+        getItemWithTimeout(STORAGE_KEYS.auth),
+        getItemWithTimeout(STORAGE_KEYS.valueIntroSeen),
       ]);
 
-      console.log('🔍 App: Step 7 - AsyncStorage read complete');
-
-      const onboardingComplete = hasCompletedOnboarding.status === 'fulfilled' &&
-                                 hasCompletedOnboarding.value === 'true';
-      const userAuthenticated = isAuthenticated.status === 'fulfilled' &&
-                               isAuthenticated.value === 'true';
+      const onboardingComplete =
+        hasCompletedOnboarding.status === 'fulfilled' &&
+        hasCompletedOnboarding.value === 'true';
+      const userAuthenticated =
+        isAuthenticated.status === 'fulfilled' &&
+        isAuthenticated.value === 'true';
+      const valueIntroSeen =
+        hasSeenValueIntro.status === 'fulfilled' &&
+        hasSeenValueIntro.value === 'true';
+      const hasStorageError =
+        hasCompletedOnboarding.status === 'rejected' ||
+        isAuthenticated.status === 'rejected' ||
+        hasSeenValueIntro.status === 'rejected';
 
       console.log('📊 App: Storage state -', {
         hasCompletedOnboarding: onboardingComplete,
         isAuthenticated: userAuthenticated,
-        onboardingStatus: hasCompletedOnboarding.status,
-        authStatus: isAuthenticated.status
+        hasSeenValueIntro: valueIntroSeen,
+        hasStorageError,
       });
 
-      console.log('🔍 App: Step 8 - Determining next app state...');
+      // Resolve what comes AFTER the logo screen
+      const nextState = resolveLaunchState({
+        hasCompletedOnboarding: onboardingComplete,
+        isAuthenticated: userAuthenticated,
+        hasSeenValueIntro: valueIntroSeen,
+        hasStorageError,
+      });
 
-      if (onboardingComplete && userAuthenticated) {
-        console.log('✅ App: User onboarded and authenticated -> main app');
-        setAppState('main');
-      } else if (onboardingComplete) {
-        console.log('✅ App: User onboarded but not authenticated -> auth');
-        setAppState('auth');
-      } else {
-        console.log('✅ App: User not onboarded -> onboarding');
-        setAppState('onboarding');
-      }
+      setIntroSignal(undefined);
+      setResolvedPostLogoState(nextState);
+      setAppState('logo');
 
-      console.log('🎉 App: handleSplashFinish COMPLETED SUCCESSFULLY');
+      console.log('🎉 App: handleSplashFinish → logo screen');
     } catch (error) {
-      console.error('❌ App: OUTER CATCH - Error in handleSplashFinish:', error);
-      console.error('❌ App: Error details:', {
-        message: error instanceof Error ? error.message : 'Unknown error',
-        stack: error instanceof Error ? error.stack : undefined
-      });
-      // Default to onboarding if we can't check - CRITICAL for production
-      console.log('🔄 App: Defaulting to onboarding due to error');
-      setAppState('onboarding');
+      console.error('❌ App: Error in handleSplashFinish:', error);
+      setIntroSignal(undefined);
+      setResolvedPostLogoState('onboarding');
+      setAppState('logo');
     }
   };
 
-  const handleOnboardingComplete = () => {
+  const handleIntroComplete = async (selectedIntroSignal?: IntroSignal) => {
+    try {
+      await AsyncStorage.setItem(STORAGE_KEYS.valueIntroSeen, 'true');
+    } catch (error) {
+      console.error('❌ App: Failed to persist value intro gate:', error);
+    }
+
+    setIntroSignal(selectedIntroSignal);
+    // Auth comes before onboarding so profile data can persist
     setAppState('auth');
   };
 
-  const handleAuthComplete = () => {
+  const handleOnboardingComplete = () => {
+    setIntroSignal(undefined);
+    // User is already authenticated at this point — go to main app
     setAppState('main');
+  };
+
+  const handleAuthComplete = async () => {
+    try {
+      const onboardingDone = await AsyncStorage.getItem(STORAGE_KEYS.onboardingComplete);
+      if (onboardingDone === 'true') {
+        setIntroSignal(undefined);
+        setAppState('main');
+      } else {
+        // User just authenticated — now collect their preferences
+        setAppState('onboarding');
+      }
+    } catch (error) {
+      console.error('❌ App: Failed to check onboarding state after auth:', error);
+      setAppState('onboarding');
+    }
   };
 
 
@@ -142,10 +181,18 @@ export default function App() {
       return <CustomSplashScreen onFinish={handleSplashFinish} />;
     }
 
+    if (appState === 'logo') {
+      return null; // Transitional state — immediately advances to next screen
+    }
+
+    if (appState === 'intro') {
+      return <ValueIntroFlow onComplete={handleIntroComplete} />;
+    }
+
     if (appState === 'onboarding') {
       return (
         <AuthProvider>
-          <OnboardingFlow onComplete={handleOnboardingComplete} />
+          <OnboardingFlow onComplete={handleOnboardingComplete} introSignal={introSignal} />
         </AuthProvider>
       );
     }
@@ -175,18 +222,26 @@ export default function App() {
   };
 
   return (
-    <SafeAreaProvider>
-      <ErrorBoundary
-        onError={(error, errorInfo) => {
-          console.error('🚨 Global Error Boundary caught error:', error, errorInfo);
-        }}
-        onRetry={() => {
-          // Reset to splash to restart app flow
-          setAppState('splash');
-        }}
-      >
-        {renderAppContent()}
-      </ErrorBoundary>
-    </SafeAreaProvider>
+    <StripeProvider
+      publishableKey={stripePublishableKey}
+      merchantIdentifier={stripeMerchantIdentifier}
+      urlScheme={stripeUrlScheme}
+    >
+      <EntryThemeProvider>
+        <SafeAreaProvider>
+          <ErrorBoundary
+            onError={(error, errorInfo) => {
+              console.error('🚨 Global Error Boundary caught error:', error, errorInfo);
+            }}
+            onRetry={() => {
+              setAppState('splash');
+            }}
+          >
+            {renderAppContent()}
+          </ErrorBoundary>
+        </SafeAreaProvider>
+      </EntryThemeProvider>
+    </StripeProvider>
   );
 }
+

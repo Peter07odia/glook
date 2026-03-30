@@ -1,29 +1,37 @@
 /**
  * SearchProviderSettings.tsx
- * Temporary settings component for testing Google vs Brave Search
+ * Settings component for switching between search providers.
  *
- * Allows switching between search providers without editing .env or restarting app
- * Setting persists in AsyncStorage and overrides .env defaults
+ * Cycles through: Google → SerpAPI → Brave
+ * Setting persists in AsyncStorage and overrides .env defaults.
  */
 
 import React, { useState, useEffect } from 'react';
-import { View, Text, Switch, StyleSheet, Alert } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { colors } from '../../constants/colors';
 
 const STORAGE_KEY = '@search_provider_override';
 
-type SearchProvider = 'google' | 'brave';
+export type SearchProvider = 'google' | 'brave' | 'serpapi';
 
 interface SearchProviderPreference {
   provider: SearchProvider;
   enabled: boolean;
 }
 
+const PROVIDER_ORDER: SearchProvider[] = ['google', 'serpapi', 'brave'];
+
+const PROVIDER_LABELS: Record<SearchProvider, string> = {
+  google: 'Google',
+  serpapi: 'Shop',
+  brave: 'Brave',
+};
+
 export const SearchProviderSettings: React.FC = () => {
-  const [useBrave, setUseBrave] = useState(false);
+  const [provider, setProvider] = useState<SearchProvider>('google');
   const [loading, setLoading] = useState(true);
 
-  // Load saved preference on mount
   useEffect(() => {
     loadPreference();
   }, []);
@@ -33,7 +41,9 @@ export const SearchProviderSettings: React.FC = () => {
       const saved = await AsyncStorage.getItem(STORAGE_KEY);
       if (saved) {
         const preference: SearchProviderPreference = JSON.parse(saved);
-        setUseBrave(preference.provider === 'brave' && preference.enabled);
+        if (preference.enabled && PROVIDER_ORDER.includes(preference.provider)) {
+          setProvider(preference.provider);
+        }
       }
       setLoading(false);
     } catch (error) {
@@ -42,18 +52,20 @@ export const SearchProviderSettings: React.FC = () => {
     }
   };
 
-  const handleToggle = async (value: boolean) => {
+  const handleCycle = async () => {
     try {
-      setUseBrave(value);
+      const currentIndex = PROVIDER_ORDER.indexOf(provider);
+      const nextProvider = PROVIDER_ORDER[(currentIndex + 1) % PROVIDER_ORDER.length];
+
+      setProvider(nextProvider);
 
       const preference: SearchProviderPreference = {
-        provider: value ? 'brave' : 'google',
-        enabled: true
+        provider: nextProvider,
+        enabled: true,
       };
 
       await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(preference));
-
-      console.log(`✅ Search provider switched to: ${value ? 'BRAVE' : 'GOOGLE'}`);
+      console.log(`✅ Search provider switched to: ${nextProvider.toUpperCase()}`);
     } catch (error) {
       console.error('Error saving search provider preference:', error);
     }
@@ -64,18 +76,11 @@ export const SearchProviderSettings: React.FC = () => {
   }
 
   return (
-    <View style={styles.compactContainer}>
-      <Text style={styles.compactLabel}>
-        {useBrave ? 'Brave' : 'Google'}
-      </Text>
-      <Switch
-        value={useBrave}
-        onValueChange={handleToggle}
-        trackColor={{ false: '#767577', true: '#FF6B35' }}
-        thumbColor={useBrave ? '#FF6B35' : '#f4f3f4'}
-        ios_backgroundColor="#3e3e3e"
-      />
-    </View>
+    <TouchableOpacity onPress={handleCycle} activeOpacity={0.7}>
+      <View style={styles.badge}>
+        <Text style={styles.label}>{PROVIDER_LABELS[provider]}</Text>
+      </View>
+    </TouchableOpacity>
   );
 };
 
@@ -104,14 +109,15 @@ export const clearSearchProviderOverride = async (): Promise<void> => {
 };
 
 const styles = StyleSheet.create({
-  compactContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
+  badge: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 12,
+    backgroundColor: colors.primary + '18',
   },
-  compactLabel: {
+  label: {
     fontSize: 12,
     fontWeight: '600',
-    color: '#666666',
+    color: colors.primary,
   },
 });

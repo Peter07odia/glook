@@ -434,6 +434,10 @@ export type Database = {
           ar_model_url: string | null
           tags: Json
           style_attributes: Json
+          flat_lay_url: string | null
+          flat_lay_processing_status: string | null
+          flat_lay_metadata: Json | null
+          gender_target: 'male' | 'female' | 'unisex' | 'unknown'
           popularity_score: number
           is_featured: boolean
           is_active: boolean
@@ -460,6 +464,10 @@ export type Database = {
           ar_model_url?: string | null
           tags?: Json
           style_attributes?: Json
+          flat_lay_url?: string | null
+          flat_lay_processing_status?: string | null
+          flat_lay_metadata?: Json | null
+          gender_target?: 'male' | 'female' | 'unisex' | 'unknown'
           popularity_score?: number
           is_featured?: boolean
           is_active?: boolean
@@ -486,6 +494,10 @@ export type Database = {
           ar_model_url?: string | null
           tags?: Json
           style_attributes?: Json
+          flat_lay_url?: string | null
+          flat_lay_processing_status?: string | null
+          flat_lay_metadata?: Json | null
+          gender_target?: 'male' | 'female' | 'unisex' | 'unknown'
           popularity_score?: number
           is_featured?: boolean
           is_active?: boolean

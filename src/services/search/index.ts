@@ -1,17 +1,18 @@
 // Search Services Barrel Export
-// Unified interface for all search-related services
 
 export {
   GoogleSearchService,
   createGoogleSearchService,
-  googleSearchService
+  googleSearchService,
 } from './GoogleSearchService';
 
 export type {
   SearchResult,
   SearchResponse,
-  SearchOptions
+  SearchOptions,
 } from './GoogleSearchService';
+
+export { SerpAPISearchService, serpAPISearchService } from './SerpAPISearchService';
 
 // Legacy compatibility exports
 export { googleSearchService as googleCustomSearchService } from './GoogleSearchService';

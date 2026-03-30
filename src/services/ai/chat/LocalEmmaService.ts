@@ -3,7 +3,7 @@
  * Google Gemini integration for Emma AI stylist with fashion search coordination
  */
 
-import { GeminiService, ChatMessage, ChatRequest, ChatResponse, SearchAnalysis, AIServiceConfig, AIDataService, ProgressSession, progressTracker } from '../base';
+import { GeminiService, ChatMessage, ChatRequest, ChatResponse, SearchAnalysis, AIServiceConfig, AIDataService, ProgressSession, progressTracker, StreamCallbacks } from '../base';
 import { supabase } from '../../../lib/supabase';
 
 const isUuid = (value?: string) => {
@@ -191,6 +191,102 @@ export class LocalEmmaService {
       if (progressSession) {
         setTimeout(() => progressSession?.cleanup(), 30000); // Clean up after 30 seconds
       }
+    }
+  }
+
+  /**
+   * Handle streaming conversation with Emma AI stylist
+   */
+  async handleStreamingConversation(
+    request: EmmaConversationRequest,
+    onChunk: (chunkText: string, accumulated: string) => void
+  ): Promise<EmmaConversationResponse> {
+    const executionId = AIServiceConfig.generateRequestId('chat_stream');
+
+    try {
+      if (!AIServiceConfig.FEATURE_FLAGS.ENABLE_LOCAL_EMMA_CHAT) {
+        throw new LocalEmmaServiceError(
+          'Local Emma chat is disabled.',
+          null,
+          'validation'
+        );
+      }
+
+      this.validateConversationRequest(request);
+      const startTime = Date.now();
+
+      // Load conversation history
+      const conversationHistory = await this.getOrCreateConversation(
+        request.userId,
+        request.conversationId,
+        request.userPreferences
+      );
+
+      // Build chat request
+      const chatRequest = this.buildEmmaChatRequest(
+        request.message,
+        conversationHistory,
+        request.userPreferences,
+        request.searchContext,
+        request.contextSummary
+      );
+
+      // Stream Emma response
+      const emmaResponse = await this.geminiService.streamMessage(
+        chatRequest,
+        {
+          onChunk: (chunk, accumulated) => {
+            onChunk(chunk, accumulated);
+          },
+          onComplete: () => {},
+          onError: (error) => {
+            console.error('Stream error:', error.message);
+          }
+        }
+      );
+
+      // Analyze for search requirements
+      const searchAnalysis = await this.analyzeForSearchRequirements(
+        request.message,
+        emmaResponse.message,
+        request.userId
+      );
+
+      // Save conversation turn
+      const updatedConversationId = await this.saveConversationTurn(
+        request.userId,
+        request.conversationId || 'new',
+        request.message,
+        emmaResponse.message,
+        { executionId, searchAnalysis, userPreferences: request.userPreferences, metadata: request.metadata }
+      );
+
+      const processingTime = Date.now() - startTime;
+
+      return {
+        success: true,
+        message: 'Emma streaming conversation completed',
+        response: emmaResponse.message,
+        conversationId: updatedConversationId,
+        requiresSearch: searchAnalysis.requiresSearch,
+        searchQuery: searchAnalysis.searchQuery,
+        searchCoordination: searchAnalysis,
+        conversationHistory: [
+          ...conversationHistory,
+          { role: 'user', content: request.message },
+          { role: 'assistant', content: emmaResponse.message }
+        ],
+        executionId,
+        processingTime
+      };
+    } catch (error) {
+      console.error('❌ Emma Streaming Failed:', error);
+      return {
+        success: false,
+        message: 'Failed to process Emma streaming conversation',
+        error: error.message,
+        executionId
+      };
     }
   }
 

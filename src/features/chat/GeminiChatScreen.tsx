@@ -32,7 +32,15 @@ import {
   ThumbsUp,
   X,
   Pencil,
-  ChevronRight
+  ChevronRight,
+  Briefcase,
+  PartyPopper,
+  Heart,
+  Plane,
+  GlassWater,
+  GraduationCap,
+  Dumbbell,
+  Sun
 } from 'lucide-react-native';
 
 import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
@@ -42,6 +50,7 @@ import { colors } from '../../constants/colors';
 import { useChatIntent } from '../../hooks/useChatIntent';
 import { aiStylistService } from '../../services/aiStylistService';
 import { searchItemToWardrobeService } from '../../services/searchItemToWardrobeService';
+import { trendingItemsService } from '../../services/trendingItemsService';
 import { googleCustomSearchService, SearchResult, SearchResponse } from '../../services/search';
 import ProductPreviewModal from '../../components/ui/ProductPreviewModal';
 import { visionAnalysisService } from '../../services/visionAnalysisService';
@@ -55,7 +64,27 @@ import { RootStackParamList, RootTabParamList } from '../../types/navigation';
 import { ChatMessage } from './types';
 import { detectSearchIntent } from './utils';
 import { buildIntentSummary } from './intentSummary';
+import { stripItemTags, hasItemChips, extractAllChips } from './itemChipParser';
+import { isWeeklyPlanResponse, parseWeeklyPlan } from './weeklyPlanParser';
+import { enrichOutfitItems, buildOutfitFromChips, enrichSuggestionItemsFromWeb } from './enrichPlanItems';
+import RichMessageText from './RichMessageText';
+import WeeklyPlanCollages from './components/WeeklyPlanCollages';
+import { OutfitCollage } from '../planner/components/OutfitCollage';
+import OutfitEditModal from './components/OutfitEditModal';
+import { ItemChip } from './itemChipParser';
 import PlannerSheet from '../planner/PlannerSheet';
+import FeatureTip from '../../components/tutorial/FeatureTip';
+import { weatherService } from '../../services/weatherService';
+import { wardrobeContextService } from '../../services/wardrobeContextService';
+import { buildStylingConstraints } from '../../services/styleRulesEngine';
+import { weeklyPlanPipeline, PipelineStage } from '../../services/weeklyPlanPipeline';
+import { useFeedbackStore } from '../../lib/store/feedbackStore';
+import { getWardrobeGraph, formatGapAnalysis } from '../../services/wardrobeGraphService';
+import {
+  augmentSearchQuery,
+  buildAiUserPreferences,
+  buildPersonalizationProfile,
+} from '../../lib/personalization';
 
 const INITIAL_VISIBLE_RESULTS = 3;
 const RESULTS_INCREMENT = 3;
@@ -324,12 +353,185 @@ const TypingIndicator: React.FC = () => {
   );
 };
 
+const { width: CHAT_SCREEN_WIDTH } = Dimensions.get('window');
+const SKEL_ITEM_SIZE = CHAT_SCREEN_WIDTH * 0.32;
+
+/** Skeleton that mirrors the OutfitCollage clean card layout */
+const ChatCollageSkeleton: React.FC = () => {
+  const pulse = React.useRef(new Animated.Value(0)).current;
+
+  React.useEffect(() => {
+    const anim = Animated.loop(
+      Animated.sequence([
+        Animated.timing(pulse, { toValue: 1, duration: 1000, useNativeDriver: true }),
+        Animated.timing(pulse, { toValue: 0, duration: 1000, useNativeDriver: true }),
+      ])
+    );
+    anim.start();
+    return () => anim.stop();
+  }, [pulse]);
+
+  return (
+    <View style={chatSkeletonStyles.wrapper}>
+      {/* Header: title + circle */}
+      <View style={chatSkeletonStyles.headerRow}>
+        <View style={{ flex: 1, gap: 5 }}>
+          <Animated.View style={[chatSkeletonStyles.titleLine, { opacity: pulse.interpolate({ inputRange: [0, 1], outputRange: [0.3, 0.55] }) }]} />
+          <Animated.View style={[chatSkeletonStyles.subtitleLine, { opacity: pulse.interpolate({ inputRange: [0, 1], outputRange: [0.2, 0.4] }) }]} />
+        </View>
+        <Animated.View style={[chatSkeletonStyles.checkCircle, { opacity: pulse.interpolate({ inputRange: [0, 1], outputRange: [0.15, 0.3] }) }]} />
+      </View>
+
+      {/* Items row */}
+      <View style={chatSkeletonStyles.itemRow}>
+        {Array.from({ length: 3 }).map((_, i) => (
+          <View key={i} style={chatSkeletonStyles.itemCol}>
+            <Animated.View
+              style={[
+                chatSkeletonStyles.itemSquare,
+                { opacity: pulse.interpolate({ inputRange: [0, 1], outputRange: [0.35 + i * 0.06, 0.65 + i * 0.06] }) },
+              ]}
+            />
+            <Animated.View
+              style={[chatSkeletonStyles.itemLabel, { opacity: pulse.interpolate({ inputRange: [0, 1], outputRange: [0.2, 0.4] }) }]}
+            />
+          </View>
+        ))}
+      </View>
+
+      {/* Dots */}
+      <View style={chatSkeletonStyles.dotsRow}>
+        {Array.from({ length: 3 }).map((_, i) => (
+          <Animated.View
+            key={i}
+            style={[
+              chatSkeletonStyles.dot,
+              i === 0 && chatSkeletonStyles.dotActive,
+              { opacity: pulse.interpolate({ inputRange: [0, 1], outputRange: [0.2, 0.5] }) },
+            ]}
+          />
+        ))}
+      </View>
+    </View>
+  );
+};
+
+const chatSkeletonStyles = StyleSheet.create({
+  wrapper: {
+    marginHorizontal: 16,
+    backgroundColor: '#fff',
+    borderRadius: 20,
+    paddingVertical: 16,
+    paddingHorizontal: 14,
+  },
+  headerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 14,
+    paddingHorizontal: 2,
+  },
+  titleLine: {
+    width: 130,
+    height: 13,
+    borderRadius: 7,
+    backgroundColor: 'rgba(200, 200, 200, 0.5)',
+  },
+  subtitleLine: {
+    width: 55,
+    height: 9,
+    borderRadius: 5,
+    backgroundColor: 'rgba(200, 200, 200, 0.4)',
+  },
+  checkCircle: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: 'rgba(200, 200, 200, 0.5)',
+  },
+  itemRow: {
+    flexDirection: 'row',
+    gap: 12,
+    paddingHorizontal: 2,
+  },
+  itemCol: {
+    alignItems: 'center',
+    gap: 6,
+  },
+  itemSquare: {
+    width: SKEL_ITEM_SIZE,
+    height: SKEL_ITEM_SIZE,
+    borderRadius: 14,
+    backgroundColor: 'rgba(220, 220, 220, 0.5)',
+  },
+  itemLabel: {
+    width: SKEL_ITEM_SIZE * 0.65,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: 'rgba(200, 200, 200, 0.35)',
+  },
+  dotsRow: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    gap: 5,
+    marginTop: 12,
+  },
+  dot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: 'rgba(0,0,0,0.12)',
+  },
+  dotActive: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: 'rgba(0,0,0,0.25)',
+  },
+});
+
+const StreamingStatusFooter: React.FC<{ text: string }> = ({ text }) => {
+  const pulse = React.useRef(new Animated.Value(0.4)).current;
+
+  React.useEffect(() => {
+    const anim = Animated.loop(
+      Animated.sequence([
+        Animated.timing(pulse, { toValue: 1, duration: 800, easing: Easing.inOut(Easing.ease), useNativeDriver: true }),
+        Animated.timing(pulse, { toValue: 0.4, duration: 800, easing: Easing.inOut(Easing.ease), useNativeDriver: true })
+      ])
+    );
+    anim.start();
+    return () => anim.stop();
+  }, [pulse]);
+
+  return (
+    <View>
+      <View style={styles.streamingStatusWrapper}>
+        <View style={styles.typingDotsRow}>
+          <Animated.View style={[styles.typingDot, { opacity: pulse }]} />
+          <Animated.View style={[styles.typingDot, { opacity: pulse }]} />
+          <Animated.View style={[styles.typingDot, { opacity: pulse }]} />
+        </View>
+        <Text style={styles.streamingStatusText}>{text}</Text>
+      </View>
+      <ChatCollageSkeleton />
+    </View>
+  );
+};
+
 const GeminiChatScreen: React.FC = () => {
   const insets = useSafeAreaInsets();
   const navigation = useNavigation<any>();
   const route = useRoute<RouteProp<RootTabParamList, 'Search'>>();
   const { user } = useAuth();
   const onboardingProfile = useUserStore(state => state.user);
+  const personalizationProfile = useMemo(
+    () => buildPersonalizationProfile(onboardingProfile),
+    [onboardingProfile]
+  );
+  const aiUserPreferences = useMemo(
+    () => buildAiUserPreferences(personalizationProfile),
+    [personalizationProfile]
+  );
 
   const onboardingDefaults = useMemo(
     () => ({
@@ -377,6 +579,14 @@ const GeminiChatScreen: React.FC = () => {
   const [chatHeading, setChatHeading] = useState('Chat with Gem');
   const lastHandledProductIdRef = useRef<string | null>(null);
 
+  const [streamingStatus, setStreamingStatus] = useState<string | null>(null);
+  const [showOccasionPicker, setShowOccasionPicker] = useState(false);
+  const streamingMessageIdRef = useRef<string | null>(null);
+
+  // Weekly plan editing state
+  const wardrobeItemsRef = useRef<any[]>([]);
+  const [editingDay, setEditingDay] = useState<{ messageId: string; dateKey: string } | null>(null);
+
   const conversationStarted = messages.length > 0;
 
   const closeHistory = useCallback(() => {
@@ -389,6 +599,19 @@ const GeminiChatScreen: React.FC = () => {
       setHistoryVisible(false);
     });
   }, [historySlideAnim]);
+
+  const buildSessionUserContext = useCallback(
+    (extra: Record<string, any> = {}) => ({
+      personalization: {
+        ...aiUserPreferences,
+        signature: personalizationProfile.signature,
+        appliedAt: new Date().toISOString(),
+      },
+      personalizationSummary: personalizationProfile.summary,
+      ...extra,
+    }),
+    [aiUserPreferences, personalizationProfile.signature, personalizationProfile.summary]
+  );
 
   const mapSessionMessagesToChatMessages = useCallback((sessionMessages: ChatSessionMessage[] = []): ChatMessage[] => {
     return sessionMessages.map((sessionMessage, index) => {
@@ -447,12 +670,19 @@ const GeminiChatScreen: React.FC = () => {
       }
     };
 
+    const sessionUserContext = buildSessionUserContext({
+      lastSearchQuery: chatMessage.currentSearchTerm || undefined,
+      lastMessageRole: chatMessage.isUser ? 'user' : 'assistant',
+      hasSearchOffer: Boolean(chatMessage.showSearchFeedback),
+    });
+
     try {
       let activeId = chatSessionService.getCurrentSessionId();
       if (!activeId) {
         const result = await chatSessionService.startNewSession({
           userId: user.id,
-          initialMessage: sessionMessage
+          initialMessage: sessionMessage,
+          userContext: sessionUserContext,
         });
         if (!result.success || !result.sessionId) {
           console.warn('⚠️ Unable to start chat session:', result.error);
@@ -463,6 +693,15 @@ const GeminiChatScreen: React.FC = () => {
         const result = await chatSessionService.addMessageToCurrentSession(sessionMessage);
         if (!result.success) {
           console.warn('⚠️ Unable to persist chat message:', result.error);
+        } else {
+          const contextResult = await chatSessionService.updateSession({
+            sessionId: activeId,
+            userContext: sessionUserContext
+          });
+
+          if (!contextResult.success) {
+            console.warn('⚠️ Unable to persist chat session context:', contextResult.error);
+          }
         }
       }
 
@@ -474,7 +713,7 @@ const GeminiChatScreen: React.FC = () => {
       console.error('❌ Failed to persist chat message', error);
       return null;
     }
-  }, [conversationId, user?.id]);
+  }, [buildSessionUserContext, conversationId, user?.id]);
 
   const loadHistory = useCallback(async () => {
     if (!user?.id) {
@@ -520,6 +759,19 @@ const GeminiChatScreen: React.FC = () => {
 
     void bootstrap();
   }, [hydrateSessionById, user?.id]);
+
+  useEffect(() => {
+    trendingItemsService.getTrendingItems().catch(() => {});
+  }, []);
+
+  // Prefetch wardrobe items for plan enrichment
+  useEffect(() => {
+    if (user?.id) {
+      searchItemToWardrobeService.getWardrobeItems(user.id)
+        .then(items => { wardrobeItemsRef.current = items; })
+        .catch(() => {});
+    }
+  }, [user?.id]);
 
   useEffect(() => {
     if (historyVisible) {
@@ -579,10 +831,15 @@ const GeminiChatScreen: React.FC = () => {
     [inputSectionPadding, isKeyboardVisible]
   );
 
-  const listFooterComponent = useMemo(
-    () => (isTyping ? () => <TypingIndicator /> : undefined),
-    [isTyping]
-  );
+  const listFooterComponent = useMemo(() => {
+    if (streamingStatus) {
+      return () => <StreamingStatusFooter text={streamingStatus} />;
+    }
+    if (isTyping) {
+      return () => <TypingIndicator />;
+    }
+    return undefined;
+  }, [isTyping, streamingStatus]);
 
   const handleAddPhoto = useCallback(async () => {
     try {
@@ -593,7 +850,7 @@ const GeminiChatScreen: React.FC = () => {
       }
 
       const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ImagePicker.MediaTypeOptions.Images,
+        mediaTypes: 'images',
         quality: 0.9
       });
 
@@ -651,14 +908,16 @@ const GeminiChatScreen: React.FC = () => {
       const startIndex = options.startIndex ?? 1;
       const limit = options.limit ?? 6;
       const response = await googleCustomSearchService.search(query, startIndex, limit, {
-        cacheEnabled: true
+        cacheEnabled: true,
+        personalization: personalizationProfile,
+        surface: 'chat-search',
       });
       return response;
     } catch (error) {
       console.error('Search error', error);
       return null;
     }
-  }, []);
+  }, [personalizationProfile]);
 
   const appendMessage = useCallback((message: ChatMessage) => {
     setMessages(prev => [...prev, message]);
@@ -730,9 +989,13 @@ const GeminiChatScreen: React.FC = () => {
     navigation.navigate('VirtualChangingRoom');
   }, [navigation]);
 
-  const sendQuickMessage = useCallback((text: string, options: { skipSearch?: boolean } = {}) => {
+  function sendQuickMessage(text: string, options: { skipSearch?: boolean } = {}) {
     void sendChatMessage(text, { skipSearch: options.skipSearch });
-  }, [sendChatMessage]);
+  }
+
+  const handleSuggestionChipPress = useCallback((chip: ItemChip) => {
+    sendQuickMessage(`Find me: ${chip.name}`);
+  }, [sendQuickMessage]);
 
   const handleViewMoreLikeThis = useCallback((searchTerm: string) => {
     closeProductPreview();
@@ -1031,12 +1294,82 @@ const GeminiChatScreen: React.FC = () => {
     }
   }, [appendMessage, refreshSearchResults]);
 
+  const handleWardrobeChipPress = useCallback((chip: ItemChip) => {
+    navigation.navigate('Wardrobe', { searchQuery: chip.name });
+  }, [navigation]);
+
+  const setOutfitForDate = usePlannerStore(state => state.setOutfitForDate);
+
+  // Swap an item in a day's outfit (used from OutfitEditModal)
+  const handleSwapOutfitItem = useCallback((messageId: string, dateKey: string, itemIndex: number, newItem: import('../planner/types').OutfitItem) => {
+    setMessages(prev => prev.map(msg => {
+      if (msg.id !== messageId || !msg.weeklyPlanData) return msg;
+      const outfits = { ...msg.weeklyPlanData.outfits };
+      const outfit = { ...outfits[dateKey] };
+      const items = [...outfit.items];
+      const originalItem = items[itemIndex];
+      // Record swap for taste profile
+      if (originalItem) {
+        useFeedbackStore.getState().recordSwap({
+          originalName: originalItem.name,
+          replacementName: newItem.name,
+          timestamp: Date.now(),
+        });
+      }
+      items[itemIndex] = newItem;
+      outfit.items = items;
+      outfits[dateKey] = outfit;
+      return { ...msg, weeklyPlanData: { ...msg.weeklyPlanData, outfits } };
+    }));
+  }, []);
+
+  // Save a single day to planner
+  const handleSaveDayToPlanner = useCallback((messageId: string, dateKey: string) => {
+    setMessages(prev => prev.map(msg => {
+      if (msg.id !== messageId || !msg.weeklyPlanData) return msg;
+      const outfit = msg.weeklyPlanData.outfits[dateKey];
+      if (outfit) {
+        setOutfitForDate(dateKey, outfit);
+        // Record save feedback for taste profile
+        useFeedbackStore.getState().recordSave({
+          itemNames: outfit.items.map(i => i.name),
+          timestamp: Date.now(),
+          colors: outfit.items.flatMap(i => {
+            const wi = wardrobeItemsRef.current.find(w => w.name.toLowerCase() === i.name.toLowerCase());
+            const c = wi?.style_attributes?.categorization?.colors;
+            return c?.primary ? [c.primary] : [];
+          }),
+          styles: outfit.rationale ? [outfit.rationale.slice(0, 30)] : [],
+          occasions: outfit.occasions,
+        });
+      }
+      return {
+        ...msg,
+        weeklyPlanData: {
+          ...msg.weeklyPlanData,
+          savedDays: { ...msg.weeklyPlanData.savedDays, [dateKey]: true }
+        }
+      };
+    }));
+  }, [setOutfitForDate]);
+
+  // Save a single outfit card to today's planner slot
+  const handleSaveOutfitToPlanner = useCallback((messageId: string) => {
+    const today = new Date().toISOString().split('T')[0];
+    setMessages(prev => prev.map(msg => {
+      if (msg.id !== messageId || !msg.outfitData) return msg;
+      setOutfitForDate(today, msg.outfitData);
+      return { ...msg, outfitSaved: true };
+    }));
+  }, [setOutfitForDate]);
+
   const sendChatMessage = useCallback(async (
     rawText: string,
     options: {
       attachment?: { uri: string; url?: string } | null;
       visionAnalysis?: VisionAnalysisResult | null;
       skipSearch?: boolean;
+      extraContext?: string;
     } = {}
   ) => {
     const trimmed = rawText.trim();
@@ -1104,26 +1437,73 @@ const GeminiChatScreen: React.FC = () => {
 User asks: "${trimmed}"`;
       }
 
-      const response = await aiStylistService.sendMessage({
-        message: outgoingText,
-        userId: user?.id || 'anonymous',
-        conversationId: targetConversationId ?? undefined,
-        visionContext: visionRef || undefined,
-        contextSummary: intentSummary
-      });
+      // Create a placeholder message for streaming
+      const assistantMessageId = `${Date.now()}-assistant`;
+      streamingMessageIdRef.current = assistantMessageId;
+      setStreamingStatus('Gem is styling your look…');
+
+      const streamingPlaceholder: ChatMessage = {
+        id: assistantMessageId,
+        text: '',
+        isUser: false,
+        timestamp: new Date(),
+        searchResults,
+        visibleSearchResultCount: searchResults.length ? Math.min(searchResults.length, INITIAL_VISIBLE_RESULTS) : undefined,
+        showSearchFeedback: false,
+        searchFeedbackGiven: false
+      };
+      appendMessage(streamingPlaceholder);
+
+      // Merge intent summary + wardrobe context + any extra context (weather, occasion, etc.)
+      const wardrobeSummary = user?.id
+        ? await wardrobeContextService.getSummary(user.id).catch(() => null)
+        : null;
+      const fullContext = [
+        personalizationProfile.summary,
+        intentSummary,
+        wardrobeSummary,
+        options.extraContext
+      ].filter(Boolean).join('\n\n');
+
+      // Stream response — tokens flow in real-time
+      const response = await aiStylistService.sendStreamingMessage(
+        {
+          message: outgoingText,
+          userId: user?.id || 'anonymous',
+          conversationId: targetConversationId ?? undefined,
+          visionContext: visionRef || undefined,
+          contextSummary: fullContext || undefined,
+          userPreferences: aiUserPreferences,
+        },
+        (_chunk, accumulated) => {
+          // Update the streaming message in-place with accumulated text
+          setMessages(prev =>
+            prev.map(msg =>
+              msg.id === assistantMessageId
+                ? { ...msg, text: accumulated }
+                : msg
+            )
+          );
+          requestAnimationFrame(() => scrollToBottom(false));
+        }
+      );
+
+      streamingMessageIdRef.current = null;
+      setStreamingStatus(null);
 
       if (!response.success) {
-        throw new Error(response.error || 'Emma is offline right now.');
+        throw new Error(response.error || 'Gem is offline right now.');
       }
 
       const responseText = response.message;
-      const assistantIntent = ingestAssistantMessage(responseText);
+      // Strip tags for intent analysis (the UI renders tags as chips)
+      const plainText = stripItemTags(responseText);
+      const assistantIntent = ingestAssistantMessage(plainText);
       const assistantSummary = buildIntentSummary(assistantIntent);
 
       const { cleanedText, suggestions: styleSuggestions } = parseStyleSuggestions(responseText);
       const defaultText = searchResults.length ? buildSearchIntro(trimmed, searchResults) : cleanedText || responseText;
       const introText = defaultText;
-      const visibleCount = searchResults.length ? Math.min(searchResults.length, INITIAL_VISIBLE_RESULTS) : undefined;
 
       const fashionSuggestions = response.fashionSuggestions || [];
       const structuredRecommendations = response.recommendations || [];
@@ -1134,16 +1514,15 @@ User asks: "${trimmed}"`;
           followUpSearchTerm = fashionSuggestions[0]?.searchTerm?.trim();
         }
 
-      if (!followUpSearchTerm && structuredRecommendations.length) {
-        const primaryRecommendation = structuredRecommendations[0];
-        const suggestionTerm = [primaryRecommendation.brand, primaryRecommendation.name]
-          .filter(Boolean)
-          .join(' ')
-          .trim();
-
-        followUpSearchTerm = suggestionTerm || undefined;
+        if (!followUpSearchTerm && structuredRecommendations.length) {
+          const primaryRecommendation = structuredRecommendations[0];
+          const suggestionTerm = [primaryRecommendation.brand, primaryRecommendation.name]
+            .filter(Boolean)
+            .join(' ')
+            .trim();
+          followUpSearchTerm = suggestionTerm || undefined;
+        }
       }
-    }
 
       if (followUpSearchTerm) {
         updateOutfitItem('primary', {
@@ -1152,42 +1531,139 @@ User asks: "${trimmed}"`;
         });
       }
 
-      const assistantMessageId = `${Date.now()}-assistant`;
+      // Detect if this is a weekly plan response and enrich immediately
+      const isWeeklyPlan = isWeeklyPlanResponse(responseText);
+      let weeklyPlanData: ChatMessage['weeklyPlanData'] = undefined;
 
-      const aiMessage: ChatMessage = {
+      if (isWeeklyPlan) {
+        const parsed = parseWeeklyPlan(responseText);
+        if (parsed) {
+          // Ensure wardrobe cache is populated
+          if (wardrobeItemsRef.current.length === 0 && user?.id) {
+            try {
+              wardrobeItemsRef.current = await searchItemToWardrobeService.getWardrobeItems(user.id);
+            } catch { /* non-critical */ }
+          }
+          // Enrich wardrobe items with real images
+          if (wardrobeItemsRef.current.length > 0) {
+            for (const dk of Object.keys(parsed.outfits)) {
+              parsed.outfits[dk].items = enrichOutfitItems(parsed.outfits[dk].items, wardrobeItemsRef.current);
+            }
+          }
+          weeklyPlanData = { outfits: parsed.outfits, savedDays: {} };
+        }
+      }
+
+      // Detect single-outfit suggestion (has item chips but is not a weekly plan)
+      let outfitData: ChatMessage['outfitData'] = undefined;
+      if (!isWeeklyPlan && hasItemChips(responseText)) {
+        const chips = extractAllChips(responseText);
+        if (chips.length >= 2) {
+          // Extract a title from the intro text (first line before chips)
+          const firstLine = introText.split('\n')[0]
+            .replace(/[:.]$/, '')
+            .replace(/^(to |i |here|for ).*?(recommend|suggest|assemble|put together)/i, '')
+            .trim();
+          const outfitName = firstLine.length > 3 && firstLine.length < 60
+            ? firstLine : 'Suggested Outfit';
+
+          const outfit = buildOutfitFromChips(chips, outfitName);
+
+          // Enrich wardrobe items
+          if (wardrobeItemsRef.current.length === 0 && user?.id) {
+            try {
+              wardrobeItemsRef.current = await searchItemToWardrobeService.getWardrobeItems(user.id);
+            } catch { /* non-critical */ }
+          }
+          if (wardrobeItemsRef.current.length > 0) {
+            outfit.items = enrichOutfitItems(outfit.items, wardrobeItemsRef.current);
+          }
+
+          outfitData = outfit;
+        }
+      }
+
+      // Determine text to show: hide raw text if we have outfit cards
+      const hasOutfitCards = (isWeeklyPlan && weeklyPlanData) || outfitData;
+
+      // Finalize the streaming message with all metadata
+      setMessages(prev =>
+        prev.map((msg): ChatMessage => {
+          if (msg.id !== assistantMessageId) return msg;
+          return {
+            ...msg,
+            // Outfit messages show the card — extract intro text without chips
+            text: hasOutfitCards
+              ? stripItemTags(introText).split('\n').filter(l => l.trim()).slice(0, 2).join('\n').trim()
+              : introText,
+            originalText: responseText,
+            fashionSuggestions,
+            stylingTips: response.stylingTips,
+            recommendations: structuredRecommendations,
+            currentSearchTerm: autoSearch ? trimmed : followUpSearchTerm,
+            isSearching: !!followUpSearchTerm && !searchResults.length,
+            showSearchFeedback: searchResults.length > 0,
+            searchFeedbackGiven: false,
+            awaitingComplementaryResponse: false,
+            complementarySuggestionsVisible: false,
+            complementarySuggestions: (response.complementarySuggestions as any) || [],
+            nextStartIndex: searchResponse?.hasMore ? searchResponse.nextStartIndex : undefined,
+            styleSuggestions: styleSuggestions.length ? styleSuggestions : undefined,
+            isWeeklyPlan,
+            planSaved: false,
+            weeklyPlanData,
+            outfitData,
+            outfitSaved: false
+          };
+        })
+      );
+
+      // Enrich suggestion items with web images in the background (non-blocking)
+      if (outfitData) {
+        enrichSuggestionItemsFromWeb(outfitData.items).then(enrichedItems => {
+          setMessages(prev =>
+            prev.map(msg => {
+              if (msg.id !== assistantMessageId || !msg.outfitData) return msg;
+              return { ...msg, outfitData: { ...msg.outfitData, items: enrichedItems } };
+            })
+          );
+        }).catch(() => { /* non-critical */ });
+      }
+
+      void persistSessionMessage({
         id: assistantMessageId,
-        text: introText,
-        originalText: responseText,
+        text: stripItemTags(introText),
         isUser: false,
         timestamp: new Date(),
-        fashionSuggestions,
-        stylingTips: response.stylingTips,
-        recommendations: structuredRecommendations,
-        searchResults,
         currentSearchTerm: autoSearch ? trimmed : followUpSearchTerm,
-        isSearching: !!followUpSearchTerm && !searchResults.length,
-        showSearchFeedback: searchResults.length > 0,
-        searchFeedbackGiven: false,
-        visibleSearchResultCount: visibleCount,
-        searchFeedback: undefined,
-        awaitingComplementaryResponse: false,
-        complementarySuggestionsVisible: false,
-        complementarySuggestions: response.complementarySuggestions || [],
-        nextStartIndex: searchResponse?.hasMore ? searchResponse.nextStartIndex : undefined,
-        styleSuggestions: styleSuggestions.length ? styleSuggestions : undefined
-      };
-
-      appendMessage(aiMessage);
-      void persistSessionMessage(aiMessage);
+        showSearchFeedback: searchResults.length > 0
+      });
 
       if (response.conversationId && isUuid(response.conversationId)) {
         setConversationId(response.conversationId);
       }
 
+      const resolvedSessionId =
+        (response.conversationId && isUuid(response.conversationId) ? response.conversationId : null)
+        || targetConversationId;
+
+      if (resolvedSessionId) {
+        void chatSessionService.updateSession({
+          sessionId: resolvedSessionId,
+          userContext: buildSessionUserContext({
+            contextSummary: fullContext || undefined,
+            lastIntentSummary: intentSummary || undefined,
+            assistantIntentSummary: assistantSummary || undefined,
+            lastSearchQuery: autoSearch ? trimmed : followUpSearchTerm || undefined,
+          })
+        });
+      }
+
       if (followUpSearchTerm) {
+        setStreamingStatus('Finding matching pieces…');
         void refreshSearchResults(assistantMessageId, followUpSearchTerm, {
           markFeedbackGiven: false
-        });
+        }).finally(() => setStreamingStatus(null));
       }
 
       if (assistantSummary) {
@@ -1195,6 +1671,8 @@ User asks: "${trimmed}"`;
       }
     } catch (error: any) {
       console.error('Chat error', error);
+      streamingMessageIdRef.current = null;
+      setStreamingStatus(null);
       appendMessage({
         id: `${Date.now()}-error`,
         text: error.message || 'Something went wrong. Please try again.',
@@ -1206,7 +1684,7 @@ User asks: "${trimmed}"`;
       setIsTyping(false);
       setMessages(prev => prev.map(msg => msg.id === messageId ? { ...msg, isSearching: false } : msg));
     }
-  }, [appendMessage, conversationId, handleShowCommand, ingestAssistantMessage, ingestUserMessage, isTyping, persistSessionMessage, refreshSearchResults, runSearch, updateOutfitItem, user?.id]);
+  }, [aiUserPreferences, appendMessage, buildSessionUserContext, conversationId, handleShowCommand, ingestAssistantMessage, ingestUserMessage, isTyping, personalizationProfile.summary, persistSessionMessage, refreshSearchResults, runSearch, scrollToBottom, updateOutfitItem, user?.id]);
 
   useEffect(() => {
     const productContext = route.params?.productContext;
@@ -1539,24 +2017,194 @@ User asks: "${trimmed}"`;
     });
   }, [formatProductPrice, launchSearchFromPrompt]);
 
-  const startWeeklyPlanChat = useCallback(() => {
+  const startWeeklyPlanChat = useCallback(async () => {
     Keyboard.dismiss();
-    sendQuickMessage(
-      'Help me plan outfits for this week. Ask about my schedule, dress codes, weather, and priorities, then suggest a day-by-day lineup we can review before adding it to the calendar.',
-      { skipSearch: true }
-    );
+
+    // Fetch weather, rich wardrobe context, and rich items in parallel
+    const [weatherSummary, wardrobeSummary, richItems] = await Promise.all([
+      weatherService.getWeatherSummary().catch(() => null),
+      user?.id ? wardrobeContextService.getRichSummary(user.id).catch(() => null) : null,
+      user?.id ? wardrobeContextService.getRichItems(user.id).catch(() => []) : [],
+    ]);
+
+    // Build styling constraints from rules engine + wardrobe graph
+    let constraintsText: string | null = null;
+    const plannerDays = usePlannerStore.getState().days;
+    if (richItems.length > 0) {
+      const constraints = buildStylingConstraints(richItems, plannerDays, weatherSummary);
+      constraintsText = constraints.text;
+
+      // Add wardrobe graph insights (gap analysis)
+      try {
+        const graph = await getWardrobeGraph(plannerDays, richItems);
+        const gapText = formatGapAnalysis(graph);
+        if (gapText) {
+          constraintsText = constraintsText + '\n\n' + gapText;
+        }
+      } catch { /* non-critical */ }
+    }
+
+    // Get taste profile from behavior feedback
+    const tasteProfile = useFeedbackStore.getState().getTasteProfile();
+
+    // Show user message immediately
+    const userMsg = 'Help me plan outfits for this week based on my wardrobe and the weather.';
+    const messageId = Date.now().toString();
+    const userMessage: ChatMessage = {
+      id: messageId,
+      text: userMsg,
+      isUser: true,
+      timestamp: new Date(),
+    };
+    appendMessage(userMessage);
+    void persistSessionMessage(userMessage);
+
+    // Create a placeholder assistant message for pipeline progress
+    const assistantMessageId = (Date.now() + 1).toString();
+    const assistantMessage: ChatMessage = {
+      id: assistantMessageId,
+      text: 'Analyzing your wardrobe...',
+      isUser: false,
+      timestamp: new Date(),
+    };
+    appendMessage(assistantMessage);
+    setIsTyping(true);
+
+    const stageLabels: Record<PipelineStage, string> = {
+      strategy: 'Analyzing your wardrobe...',
+      selection: 'Selecting outfits...',
+      critique: 'Quality checking...',
+      complete: '',
+      fallback: 'Generating plan...',
+    };
+
+    // Attempt the 3-step pipeline
+    if (wardrobeSummary) {
+      try {
+        const finalText = await weeklyPlanPipeline.execute(
+          {
+            wardrobeContext: wardrobeSummary,
+            weatherContext: weatherSummary,
+            stylingConstraints: constraintsText,
+            tasteProfile,
+            userMessage: userMsg,
+          },
+          {
+            onStageChange: (stage) => {
+              const label = stageLabels[stage];
+              if (label) {
+                setMessages(prev => prev.map(msg =>
+                  msg.id === assistantMessageId ? { ...msg, text: label } : msg
+                ));
+              }
+            },
+            onComplete: () => {},
+            onError: () => {},
+          }
+        );
+
+        // Parse and enrich the pipeline output
+        const isWeeklyPlan = isWeeklyPlanResponse(finalText);
+        let weeklyPlanData: ChatMessage['weeklyPlanData'] = undefined;
+
+        if (isWeeklyPlan) {
+          const parsed = parseWeeklyPlan(finalText);
+          if (parsed) {
+            if (wardrobeItemsRef.current.length === 0 && user?.id) {
+              try {
+                wardrobeItemsRef.current = await searchItemToWardrobeService.getWardrobeItems(user.id);
+              } catch { /* non-critical */ }
+            }
+            if (wardrobeItemsRef.current.length > 0) {
+              for (const dk of Object.keys(parsed.outfits)) {
+                parsed.outfits[dk].items = enrichOutfitItems(parsed.outfits[dk].items, wardrobeItemsRef.current);
+              }
+            }
+            weeklyPlanData = { outfits: parsed.outfits, savedDays: {} };
+          }
+        }
+
+        const introText = stripItemTags(finalText).split('\n').filter(l => l.trim()).slice(0, 2).join('\n').trim();
+
+        setMessages(prev => prev.map(msg => {
+          if (msg.id !== assistantMessageId) return msg;
+          return {
+            ...msg,
+            text: weeklyPlanData ? introText : finalText,
+            originalText: finalText,
+            isWeeklyPlan,
+            weeklyPlanData,
+            planSaved: false,
+          };
+        }));
+        setIsTyping(false);
+
+        void persistSessionMessage({
+          id: assistantMessageId,
+          text: stripItemTags(finalText).slice(0, 500),
+          isUser: false,
+          timestamp: new Date(),
+        });
+
+        setTimeout(() => textInputRef.current?.focus(), 120);
+        return;
+      } catch {
+        // Pipeline failed — fall through to single-pass
+      }
+    }
+
+    // Fallback: single-pass generation via sendChatMessage
+    setMessages(prev => prev.filter(msg => msg.id !== assistantMessageId));
+    setIsTyping(false);
+
+    const contextParts: string[] = [];
+    if (weatherSummary) contextParts.push(`[Weather]\n${weatherSummary}`);
+    if (wardrobeSummary) contextParts.push(`[Wardrobe]\n${wardrobeSummary}`);
+    if (constraintsText) contextParts.push(constraintsText);
+    if (tasteProfile) contextParts.push(`[User Preferences]\n${tasteProfile}`);
+    contextParts.push('Instructions: Suggest a day-by-day lineup using wardrobe items where possible. Use [w:Item Name] for wardrobe items and [s:Item Description] for new suggestions.');
+
+    void sendChatMessage(userMsg, { skipSearch: true, extraContext: contextParts.join('\n\n') });
     setTimeout(() => textInputRef.current?.focus(), 120);
-  }, [sendQuickMessage]);
+  }, [sendChatMessage, user?.id, appendMessage, persistSessionMessage]);
+
+  const OCCASIONS = useMemo(() => [
+    { id: 'work', label: 'Work / Office', Icon: Briefcase, prompt: 'Help me put together a polished office outfit.' },
+    { id: 'party', label: 'Party / Night Out', Icon: PartyPopper, prompt: 'Style me for a night out, something fun and eye-catching.' },
+    { id: 'wedding', label: 'Wedding', Icon: Heart, prompt: 'I need an outfit for a wedding, elegant but not upstaging the couple.' },
+    { id: 'vacation', label: 'Vacation', Icon: Plane, prompt: 'Help me build a vacation outfit that is stylish and comfortable.' },
+    { id: 'date', label: 'Date Night', Icon: GlassWater, prompt: 'Style me for a date night, confident and put-together.' },
+    { id: 'formal', label: 'Formal Event', Icon: GraduationCap, prompt: 'I have a formal event coming up, help me dress appropriately.' },
+    { id: 'athleisure', label: 'Athleisure', Icon: Dumbbell, prompt: 'Put together a sporty athleisure look I can wear casually.' },
+    { id: 'casual', label: 'Casual Weekend', Icon: Sun, prompt: 'Help me with a relaxed weekend outfit, effortless but stylish.' }
+  ], []);
+
+  const handleOccasionSelect = useCallback(async (occasion: typeof OCCASIONS[number]) => {
+    setShowOccasionPicker(false);
+    Keyboard.dismiss();
+
+    // Wardrobe context goes through contextSummary, not the user message
+    const wardrobeSummary = user?.id
+      ? await wardrobeContextService.getSummary(user.id).catch(() => null)
+      : null;
+
+    const extraContext = wardrobeSummary
+      ? `[Wardrobe]\n${wardrobeSummary}\n\nUse [w:Item Name] for wardrobe items and [s:Item Description] for new suggestions.`
+      : undefined;
+
+    void sendChatMessage(occasion.prompt, { skipSearch: true, extraContext });
+    setTimeout(() => textInputRef.current?.focus(), 120);
+  }, [sendChatMessage, user?.id]);
 
   const quickActions = useMemo(() => [
     {
       id: 'scan-outfit',
-      title: 'Scan my outfit',
-      description: 'Upload a look for instant styling tips.',
-      Icon: Camera,
+      title: 'View trending outfits this week',
+      description: 'See what styles are hot right now.',
+      Icon: TrendingUp,
       onPress: () => {
         Keyboard.dismiss();
-        handleAddPhoto();
+        navigation.navigate('SearchScreen', { mode: 'trending' });
       }
     },
     {
@@ -1568,12 +2216,12 @@ User asks: "${trimmed}"`;
     },
     {
       id: 'trend-search',
-      title: 'Find pieces by trend',
-      description: 'Discover trending items to shop right now.',
-      Icon: TrendingUp,
+      title: 'Find pieces',
+      description: 'Search and discover items to shop right now.',
+      Icon: SearchIcon,
       onPress: () => {
         Keyboard.dismiss();
-        navigation.navigate('SearchScreen');
+        navigation.navigate('SearchScreen', { mode: 'search' });
       }
     },
     {
@@ -1582,12 +2230,10 @@ User asks: "${trimmed}"`;
       description: 'Get outfit advice for any event or setting.',
       Icon: Sparkles,
       onPress: () => {
-        Keyboard.dismiss();
-        setInputText('Help me with an outfit for an upcoming wedding.');
-        setTimeout(() => textInputRef.current?.focus(), 100);
+        setShowOccasionPicker(prev => !prev);
       }
     }
-  ], [handleAddPhoto, navigation, startWeeklyPlanChat]);
+  ], [handleAddPhoto, navigation, personalizationProfile, startWeeklyPlanChat]);
 
   const renderMessage = useCallback(({ item }: { item: ChatMessage }) => {
     const lines = item.text.split('\n');
@@ -1597,12 +2243,72 @@ User asks: "${trimmed}"`;
       ? item.searchResults.slice(0, item.visibleSearchResultCount ?? item.searchResults.length)
       : [];
 
+    // Hide empty placeholder messages (streaming not yet started)
+    const hasContent = item.text.trim().length > 0
+      || item.isWeeklyPlan
+      || item.outfitData
+      || item.productReference
+      || item.quickPrompts?.length
+      || item.styleSuggestions?.length
+      || visibleResults.length > 0;
+    if (!hasContent) return null;
+
+    // Hide the raw streaming text while the skeleton loader is showing
+    // (prevents the raw plan markdown from flashing before cards render)
+    if (streamingMessageIdRef.current === item.id && streamingStatus) return null;
+
+    // Weekly plan cards render outside the message bubble
+    if (item.isWeeklyPlan && item.weeklyPlanData && !item.isUser) {
+      return (
+        <WeeklyPlanCollages
+          weeklyPlanData={item.weeklyPlanData}
+          onEditDay={(dateKey) => setEditingDay({ messageId: item.id, dateKey })}
+          onSaveDay={(dateKey) => handleSaveDayToPlanner(item.id, dateKey)}
+          onSuggestionPress={(outfitItem) => {
+            sendQuickMessage(`Find me a ${outfitItem.name}`);
+          }}
+        />
+      );
+    }
+
+    // Single outfit card renders outside the message bubble
+    if (item.outfitData && !item.isUser) {
+      return (
+        <View>
+          {item.text.trim() ? (
+            <View style={[styles.messageContainer, styles.aiMessage]}>
+              <Text style={styles.messageText}>{item.text}</Text>
+            </View>
+          ) : null}
+          <View style={{ marginTop: 8 }}>
+            <OutfitCollage
+              outfit={item.outfitData}
+              dateLabel="today"
+              whiteBackground
+              onSave={() => handleSaveOutfitToPlanner(item.id)}
+              isSaved={!!item.outfitSaved}
+            />
+          </View>
+        </View>
+      );
+    }
+
     return (
       <View style={[styles.messageContainer, item.isUser ? styles.userMessage : styles.aiMessage]}>
-        <Text style={[styles.messageText, item.isUser ? styles.userMessageText : styles.aiMessageText, item.isError && styles.errorMessage]}>
-          {contentText}
-        </Text>
-        {shouldTruncate && (
+        {item.isUser ? (
+          <Text style={[styles.messageText, styles.userMessageText]}>
+            {contentText}
+          </Text>
+        ) : (
+          <RichMessageText
+            text={contentText}
+            isUser={false}
+            isError={item.isError}
+            onWardrobeItemPress={handleWardrobeChipPress}
+            onSuggestionPress={handleSuggestionChipPress}
+          />
+        )}
+        {shouldTruncate && !item.weeklyPlanData && (
           <TouchableOpacity onPress={() => setMessages(prev => prev.map(msg => msg.id === item.id ? { ...msg, isExpanded: !msg.isExpanded } : msg))}>
             <Text style={styles.showMoreText}>Show {item.isExpanded ? 'less' : 'more'}</Text>
           </TouchableOpacity>
@@ -1643,7 +2349,7 @@ User asks: "${trimmed}"`;
           </View>
         ) : null}
 
-        {item.styleSuggestions?.length ? (
+        {item.styleSuggestions?.length && !item.weeklyPlanData ? (
           <View style={styles.styleSuggestionGroup}>
             {item.styleSuggestions.map(suggestion => (
               <TouchableOpacity
@@ -1737,8 +2443,8 @@ User asks: "${trimmed}"`;
             {item.complementarySuggestions.map(suggestion => (
               <View key={`${item.id}-comp-${suggestion.searchTerm}`} style={styles.complementarySuggestion}>
                 <Text style={styles.complementaryTitle}>{suggestion.searchTerm}</Text>
-                {suggestion.reason ? (
-                  <Text style={styles.complementarySubtitle}>{suggestion.reason}</Text>
+                {suggestion.context ? (
+                  <Text style={styles.complementarySubtitle}>{suggestion.context}</Text>
                 ) : null}
               </View>
             ))}
@@ -1746,7 +2452,7 @@ User asks: "${trimmed}"`;
         ) : null}
       </View>
     );
-  }, [formatProductPrice, handleComplementaryChoice, handleProductPreview, handleQuickPromptPress, handleSearchFeedback, handleShowMoreInline, handleStyleSuggestionSearch, sendQuickMessage]);
+  }, [formatProductPrice, handleComplementaryChoice, handleProductPreview, handleQuickPromptPress, handleSearchFeedback, handleShowMoreInline, handleStyleSuggestionSearch, handleWardrobeChipPress, handleSuggestionChipPress, handleSaveDayToPlanner, handleSaveOutfitToPlanner, sendQuickMessage]);
 
   return (
     <SafeAreaView style={styles.container} edges={['left', 'right']}>
@@ -1813,6 +2519,25 @@ User asks: "${trimmed}"`;
                 </TouchableOpacity>
               ))}
             </View>
+
+            {showOccasionPicker && (
+              <View style={styles.occasionPickerContainer}>
+                <Text style={styles.occasionPickerTitle}>What's the occasion?</Text>
+                <View style={styles.occasionGrid}>
+                  {OCCASIONS.map((occasion) => (
+                    <TouchableOpacity
+                      key={occasion.id}
+                      style={styles.occasionTile}
+                      onPress={() => handleOccasionSelect(occasion)}
+                      activeOpacity={0.85}
+                    >
+                      <occasion.Icon size={20} color={colors.primary} />
+                      <Text style={styles.occasionTileLabel}>{occasion.label}</Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              </View>
+            )}
           </ScrollView>
         ) : (
           <FlatList
@@ -1963,6 +2688,32 @@ User asks: "${trimmed}"`;
         </View>
       </Modal>
       <PlannerSheet />
+      <FeatureTip id="tip_chat_planner" />
+      {editingDay && (() => {
+        const msg = messages.find(m => m.id === editingDay.messageId);
+        const outfit = msg?.weeklyPlanData?.outfits[editingDay.dateKey];
+        if (!outfit) return null;
+        return (
+          <OutfitEditModal
+            visible
+            dateKey={editingDay.dateKey}
+            outfit={outfit}
+            wardrobeItems={wardrobeItemsRef.current}
+            onClose={() => setEditingDay(null)}
+            onSwapItem={(itemIndex, newItem) =>
+              handleSwapOutfitItem(editingDay.messageId, editingDay.dateKey, itemIndex, newItem)
+            }
+            onSave={() => {
+              handleSaveDayToPlanner(editingDay.messageId, editingDay.dateKey);
+            }}
+            onSearchForItem={(name) => {
+              setEditingDay(null);
+              sendQuickMessage(`Find me a ${name}`);
+            }}
+            isSaved={!!msg?.weeklyPlanData?.savedDays[editingDay.dateKey]}
+          />
+        );
+      })()}
     </SafeAreaView>
   );
 };
@@ -2026,6 +2777,18 @@ const styles = StyleSheet.create({
     backgroundColor: colors.primary,
     opacity: 0.3
   },
+  streamingStatusWrapper: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 20,
+    paddingVertical: 12
+  },
+  streamingStatusText: {
+    fontSize: 13,
+    color: colors.text.secondary,
+    fontStyle: 'italic'
+  },
   headerTitle: {
     fontSize: 18,
     fontWeight: '600',
@@ -2043,13 +2806,13 @@ const styles = StyleSheet.create({
   },
   quickActionCard: {
     width: '48%',
-    backgroundColor: 'rgba(121, 40, 202, 0.04)',
+    backgroundColor: 'rgba(17, 24, 39, 0.04)',
     borderRadius: 20,
     padding: 20,
     marginBottom: 16,
     borderWidth: 1,
-    borderColor: 'rgba(121, 40, 202, 0.15)',
-    shadowColor: '#7928CA',
+    borderColor: 'rgba(17, 24, 39, 0.15)',
+    shadowColor: '#111827',
     shadowOffset: { width: 0, height: 6 },
     shadowOpacity: 0.08,
     shadowRadius: 12,
@@ -2059,7 +2822,7 @@ const styles = StyleSheet.create({
     width: 44,
     height: 44,
     borderRadius: 22,
-    backgroundColor: 'rgba(121, 40, 202, 0.12)',
+    backgroundColor: 'rgba(17, 24, 39, 0.12)',
     alignItems: 'center',
     justifyContent: 'center'
   },
@@ -2076,6 +2839,40 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: colors.text.secondary,
     lineHeight: 18
+  },
+  occasionPickerContainer: {
+    marginTop: 8,
+    paddingHorizontal: 4
+  },
+  occasionPickerTitle: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: colors.text.primary,
+    marginBottom: 12
+  },
+  occasionGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10
+  },
+  occasionTile: {
+    width: '23%',
+    backgroundColor: 'rgba(17, 24, 39, 0.04)',
+    borderRadius: 14,
+    paddingVertical: 14,
+    paddingHorizontal: 6,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: 'rgba(17, 24, 39, 0.1)',
+    gap: 6
+  },
+  occasionTileLabel: {
+    fontSize: 11,
+    fontWeight: '500',
+    color: colors.text.primary,
+    textAlign: 'center',
+    lineHeight: 14
   },
   messagesContent: {
     paddingHorizontal: 20,
@@ -2113,6 +2910,30 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '600',
     color: colors.primary
+  },
+  savePlanButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    marginTop: 14,
+    paddingVertical: 12,
+    paddingHorizontal: 20,
+    borderRadius: 16,
+    backgroundColor: colors.primary
+  },
+  savePlanButtonSaved: {
+    backgroundColor: 'rgba(76, 175, 80, 0.1)',
+    borderWidth: 1,
+    borderColor: '#4CAF50'
+  },
+  savePlanButtonText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#fff'
+  },
+  savePlanButtonTextSaved: {
+    color: '#4CAF50'
   },
   resultsContainer: {
     marginTop: 12,
@@ -2158,7 +2979,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 8,
     borderRadius: 18,
-    backgroundColor: 'rgba(121, 40, 202, 0.08)'
+    backgroundColor: 'rgba(17, 24, 39, 0.08)'
   },
   showMoreButtonText: {
     fontSize: 13,
@@ -2217,7 +3038,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 8,
     borderRadius: 16,
-    backgroundColor: 'rgba(121, 40, 202, 0.08)'
+    backgroundColor: 'rgba(17, 24, 39, 0.08)'
   },
   quickPromptText: {
     fontSize: 13,
@@ -2387,7 +3208,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 8,
     borderRadius: 18,
-    backgroundColor: 'rgba(121, 40, 202, 0.12)'
+    backgroundColor: 'rgba(17, 24, 39, 0.12)'
   },
   feedbackChoiceText: {
     fontSize: 13,
@@ -2449,7 +3270,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'flex-end',
     borderWidth: 1,
-    borderColor: 'rgba(121, 40, 202, 0.24)',
+    borderColor: 'rgba(17, 24, 39, 0.24)',
     borderRadius: 24,
     paddingHorizontal: 12,
     paddingVertical: 12,
@@ -2459,7 +3280,7 @@ const styles = StyleSheet.create({
     width: 32,
     height: 32,
     borderRadius: 16,
-    backgroundColor: 'rgba(121, 40, 202, 0.08)',
+    backgroundColor: 'rgba(17, 24, 39, 0.08)',
     alignItems: 'center',
     justifyContent: 'center',
     marginRight: 8
@@ -2482,7 +3303,7 @@ const styles = StyleSheet.create({
     marginLeft: 8
   },
   sendButtonDisabled: {
-    backgroundColor: 'rgba(121, 40, 202, 0.2)'
+    backgroundColor: 'rgba(17, 24, 39, 0.2)'
   },
 });
 

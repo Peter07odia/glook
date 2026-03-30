@@ -139,24 +139,35 @@ class ChatSessionService {
         updated_at: new Date().toISOString()
       };
 
+      let currentSessionRecord:
+        | {
+            messages?: ChatSessionMessage[];
+            user_context?: any;
+          }
+        | null = null;
+
+      const needsCurrentSession =
+        (!!data.newMessage && !data.existingMessagesSnapshot) || data.userContext !== undefined;
+
+      if (needsCurrentSession) {
+        const { data: currentSession, error: fetchError } = await supabase
+          .from('ai_chat_sessions')
+          .select('messages, user_context')
+          .eq('id', data.sessionId)
+          .single();
+
+        if (fetchError) {
+          console.error('❌ Failed to fetch current session data:', fetchError);
+          return { success: false, error: fetchError.message };
+        }
+
+        currentSessionRecord = currentSession;
+      }
+
       // Append new message if provided
       if (data.newMessage) {
-        let existingMessages = data.existingMessagesSnapshot;
-
-        if (!existingMessages) {
-          const { data: currentSession, error: fetchError } = await supabase
-            .from('ai_chat_sessions')
-            .select('messages')
-            .eq('id', data.sessionId)
-            .single();
-
-          if (fetchError) {
-            console.error('❌ Failed to fetch current session messages:', fetchError);
-            return { success: false, error: fetchError.message };
-          }
-
-          existingMessages = currentSession?.messages || [];
-        }
+        const existingMessages =
+          data.existingMessagesSnapshot || currentSessionRecord?.messages || [];
 
         updateData.messages = [...existingMessages, data.newMessage];
         console.log('📨 Adding new message, total messages:', updateData.messages.length);
@@ -176,7 +187,25 @@ class ChatSessionService {
         updateData.satisfaction_rating = data.satisfactionRating;
       }
       if (data.userContext !== undefined) {
-        updateData.user_context = data.userContext;
+        if (
+          data.userContext &&
+          typeof data.userContext === 'object' &&
+          !Array.isArray(data.userContext)
+        ) {
+          const existingUserContext =
+            currentSessionRecord?.user_context &&
+            typeof currentSessionRecord.user_context === 'object' &&
+            !Array.isArray(currentSessionRecord.user_context)
+              ? currentSessionRecord.user_context
+              : {};
+
+          updateData.user_context = {
+            ...existingUserContext,
+            ...data.userContext
+          };
+        } else {
+          updateData.user_context = data.userContext;
+        }
       }
 
       const { error: updateError } = await supabase

@@ -1,4 +1,4 @@
-// Colors of Life Landing Page Animations
+// Glook Landing Page Animations
 // Using Anime.js 4.0 for sophisticated animations
 
 class LandingPageAnimations {
@@ -26,7 +26,7 @@ class LandingPageAnimations {
     this.initNavigationScroll();
     this.initMobileMenu();
     this.initHeaderAnimations();
-    console.log('🎬 Colors of Life animations initialized');
+    console.log('🎬 Glook animations initialized');
   }
 
   // Hero Section Animations
@@ -696,7 +696,7 @@ class LandingPageAnimations {
 const landingAnimations = new LandingPageAnimations();
 
 // Export for potential use in other scripts
-window.ColorsOfLifeAnimations = landingAnimations;
+window.GlookAnimations = landingAnimations;
 
 class HowItWorksScroller {
   constructor() {

@@ -41,6 +41,7 @@ import { SubscriptionPlansContent, UsageSnapshot } from './SubscriptionModal';
 import { SubscriptionTierKey } from '../../constants/subscriptions';
 import { colors } from '../../constants/colors';
 import { useUserStore } from '../../lib/store/userStore';
+import { useAppFlowStore } from '../../lib/store/appFlowStore';
 import {
   extractStylePreferences,
   extractClothingSizes,
@@ -79,6 +80,7 @@ interface SettingsModalProps {
   subscriptionIntroActive: boolean;
   subscriptionUsage: UsageSnapshot;
   onSelectSubscriptionPlan: (tier: SubscriptionTierKey) => void;
+  onSubscriptionUpdated?: () => void | Promise<void>;
   subscriptionEntryRequest: number;
 }
 
@@ -222,6 +224,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   subscriptionIntroActive,
   subscriptionUsage,
   onSelectSubscriptionPlan,
+  onSubscriptionUpdated,
   subscriptionEntryRequest,
 }) => {
   const [currentScreen, setCurrentScreen] = useState<SettingsScreen>('main');
@@ -230,6 +233,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const completionPercentage = useUserStore((state) => state.getOnboardingCompletionPercentage());
   const updateOnboardingProgressStore = useUserStore((state) => state.updateOnboardingProgress);
   const resetOnboardingProgress = useUserStore((state) => state.resetOnboardingProgress);
+  const requestOnboardingRestart = useAppFlowStore((state) => state.requestOnboardingRestart);
   const totalPreferenceSteps = preferenceSections.reduce((sum, section) => sum + section.items.length, 0);
 
   // Profile editing state
@@ -262,53 +266,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     subscription: 3,
   };
 
-  // Reset to main screen when modal closes
-  useEffect(() => {
-    if (!visible) {
-      setCurrentScreen('main');
-      slideAnim.setValue(0);
-      setSubscriptionLoading(false);
-      setPendingSubscriptionNav(false);
-    }
-  }, [visible]);
-
-  useEffect(() => {
-    if (subscriptionEntryRequest === subscriptionTriggerRef.current) {
-      return;
-    }
-
-    subscriptionTriggerRef.current = subscriptionEntryRequest;
-
-    if (!visible) {
-      setPendingSubscriptionNav(true);
-      return;
-    }
-
-    void handleSubscriptionPress();
-  }, [subscriptionEntryRequest, visible, handleSubscriptionPress]);
-
-  useEffect(() => {
-    if (visible && pendingSubscriptionNav) {
-      setPendingSubscriptionNav(false);
-      void handleSubscriptionPress();
-    }
-  }, [visible, pendingSubscriptionNav, handleSubscriptionPress]);
-
-  // Load profile data when entering edit profile screen
-  useEffect(() => {
-    if (currentScreen === 'editProfile' && user && getProfile) {
-      console.log('🔄 Loading profile data for edit screen...');
-      loadProfileData();
-    }
-  }, [currentScreen, user]);
-
-  useEffect(() => {
-    if (currentScreen === 'preferences') {
-      loadPreferencesSummary();
-    }
-  }, [currentScreen, loadPreferencesSummary]);
-
-  const loadProfileData = async () => {
+  async function loadProfileData() {
     if (!getProfile) {
       console.log('❌ No getProfile function available');
       return;
@@ -334,9 +292,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     } finally {
       setLoading(false);
     }
-  };
+  }
 
-  const loadPreferencesSummary = useCallback(async () => {
+  async function loadPreferencesSummary() {
     if (!getProfile) {
       return;
     }
@@ -397,7 +355,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     } finally {
       setPreferencesLoading(false);
     }
-  }, [getProfile, resetOnboardingProgress, updateOnboardingProgressStore]);
+  }
 
   const animateToScreen = useCallback((screen: SettingsScreen) => {
     const targetValue = screenPositions[screen];
@@ -435,7 +393,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     animateToScreen('main');
   };
 
-  const handleSubscriptionPress = useCallback(async () => {
+  async function handleSubscriptionPress() {
     if (subscriptionLoading) {
       return;
     }
@@ -451,7 +409,58 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     } finally {
       setSubscriptionLoading(false);
     }
-  }, [animateToScreen, onSubscription, subscriptionLoading]);
+  }
+
+  // Reset to main screen when modal closes
+  useEffect(() => {
+    if (!visible) {
+      setCurrentScreen('main');
+      slideAnim.setValue(0);
+      setSubscriptionLoading(false);
+      setPendingSubscriptionNav(false);
+    }
+  }, [visible, slideAnim]);
+
+  useEffect(() => {
+    if (subscriptionEntryRequest === subscriptionTriggerRef.current) {
+      return;
+    }
+
+    subscriptionTriggerRef.current = subscriptionEntryRequest;
+
+    if (!visible) {
+      setPendingSubscriptionNav(true);
+      return;
+    }
+
+    void handleSubscriptionPress();
+  }, [subscriptionEntryRequest, visible, subscriptionLoading, onSubscription, animateToScreen]);
+
+  useEffect(() => {
+    if (visible && pendingSubscriptionNav) {
+      setPendingSubscriptionNav(false);
+      void handleSubscriptionPress();
+    }
+  }, [visible, pendingSubscriptionNav, subscriptionLoading, onSubscription, animateToScreen]);
+
+  // Load profile data when entering edit profile screen
+  useEffect(() => {
+    if (currentScreen === 'editProfile' && user && getProfile) {
+      console.log('🔄 Loading profile data for edit screen...');
+      void loadProfileData();
+    }
+  }, [currentScreen, user, getProfile]);
+
+  useEffect(() => {
+    if (currentScreen === 'preferences') {
+      void loadPreferencesSummary();
+    }
+  }, [
+    currentScreen,
+    getProfile,
+    resetOnboardingProgress,
+    updateOnboardingProgressStore,
+  ]);
 
   const handlePreferenceRowPress = (item: PreferenceSectionItem, isComplete: boolean) => {
     const message = isComplete
@@ -463,7 +472,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const handleResetPreferences = () => {
     Alert.alert(
       'Reset preferences',
-      'This will clear your onboarding selections so you can start fresh. You can redo onboarding later from the home screen.',
+      'This will clear your onboarding selections and reopen the questionnaire right away.',
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -502,6 +511,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               await AsyncStorage.setItem('hasCompletedOnboarding', 'false');
 
               resetOnboardingProgress();
+              updateOnboardingProgressStore({
+                gender: false,
+                sizes: false,
+                styles: false,
+                budget: false,
+                brands: false,
+                welcome: false,
+                completed: false,
+              });
               setPreferenceStatus({
                 gender: false,
                 sizes: false,
@@ -510,8 +528,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 brands: false,
               });
               setCompletedPreferences(0);
-              await loadPreferencesSummary();
-              Alert.alert('Preferences reset', 'All onboarding preferences have been cleared.');
+              onClose();
+              requestOnboardingRestart();
             } catch (error) {
               console.error('Error resetting preferences:', error);
               Alert.alert('Error', 'We could not reset your preferences. Please try again.');
@@ -1045,6 +1063,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 introPeriodActive={subscriptionIntroActive}
                 usage={subscriptionUsage}
                 onSelectPlan={onSelectSubscriptionPlan}
+                onSubscriptionUpdated={onSubscriptionUpdated}
                 onDismiss={handleBackToMainFromSubscription}
               />
             )}

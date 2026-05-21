@@ -977,6 +977,19 @@ class VirtualTryOnService {
         }
 
         if (
+          errorCode === 'GEMINI_CONTENT_BLOCKED' ||
+          normalizedMessage.includes('request blocked') ||
+          normalizedMessage.includes('safety_settings') ||
+          normalizedMessage.includes('prohibited_content')
+        ) {
+          throw new TryOnServiceError(
+            "This photo can't be used for try-on.",
+            'GEMINI_CONTENT_BLOCKED',
+            statusCode || 422
+          );
+        }
+
+        if (
           normalizedMessage.includes('quota exceeded') ||
           normalizedMessage.includes('exceeded your current quota') ||
           normalizedMessage.includes('rate limit') ||

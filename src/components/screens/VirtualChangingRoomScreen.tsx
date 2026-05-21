@@ -16,6 +16,7 @@ import {
   ImageSourcePropType,
   Platform,
   RefreshControl,
+  Linking,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BlurView } from 'expo-blur';
@@ -66,7 +67,13 @@ import { colors } from '../../constants/colors';
 import { useTryOnContext } from '../../contexts/TryOnContext';
 import { supabaseEdgeFunctionService } from '../../lib/services/supabaseEdgeFunctionService';
 import { supabase } from '../../lib/supabase';
-import { TryOnResult, TryOnVariation, virtualTryOnService } from '../../services/virtualTryOnService';
+import { TryOnResult, TryOnServiceError, TryOnVariation, virtualTryOnService } from '../../services/virtualTryOnService';
+import {
+  getTryOnErrorUX,
+  type TryOnErrorAction,
+  type TryOnErrorUX,
+} from '../../lib/tryOnErrors';
+import { useUsageBalance } from '../../hooks/useUsageBalance';
 import { BackgroundTryOnService } from '../../services/backgroundTryOnService';
 import { PhotoUploadScreen } from '../tryOn/PhotoUploadScreen';
 import LottieLoader from '../common/LottieLoader';
@@ -223,7 +230,10 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
     clearBackgroundJob
   } = useTryOnContext();
   const { user: authUser, isAuthenticated } = useAuth();
-  
+  const { data: usage } = useUsageBalance();
+  const showLowCreditsBanner =
+    !!usage && usage.status === 'critical' && usage.tryOnCreditsRemaining > 0;
+
   // State management
   const [wardrobeItems, setWardrobeItems] = useState([]);
   const [isLeftSidebarCollapsed, setIsLeftSidebarCollapsed] = useState(true);
@@ -1342,70 +1352,6 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
     });
   }, [resolveColorName]);
 
-  // Helper function to categorize errors
-  const categorizeError = (error: any): string => {
-    if (!error) return 'unknown';
-
-    const errorStr = error.toString().toLowerCase();
-    const message = error?.message?.toLowerCase() || '';
-    const errorCode = String(error?.code || '').toUpperCase();
-
-    if (errorStr.includes('network') || errorStr.includes('fetch') || message.includes('network')) {
-      return 'network';
-    }
-    if (errorStr.includes('timeout') || message.includes('timeout')) {
-      return 'timeout';
-    }
-    if (errorStr.includes('avatar') || message.includes('avatar')) {
-      return 'avatar';
-    }
-    if (errorStr.includes('auth') || message.includes('unauthorized')) {
-      return 'auth';
-    }
-    if (errorStr.includes('validation') || message.includes('invalid')) {
-      return 'validation';
-    }
-    if (errorStr.includes('storage') || errorStr.includes('upload')) {
-      return 'storage';
-    }
-    if (errorCode === 'FRAME_LOCK_MISMATCH' ||
-        errorStr.includes('frame_lock_mismatch') ||
-        message.includes('preserve your original frame')) {
-      return 'frame_lock';
-    }
-    if (errorCode === 'IDENTITY_LOCK_MISMATCH' ||
-        errorStr.includes('identity_lock_mismatch') ||
-        message.includes('selected avatar identity')) {
-      return 'identity_lock';
-    }
-    if (errorCode === 'GEMINI_HIGH_DEMAND' ||
-        message.includes('high demand') ||
-        message.includes('busy right now')) {
-      return 'high_demand';
-    }
-
-    return 'processing';
-  };
-
-  // Helper function to get user-friendly error messages
-  const getUserFriendlyErrorMessage = (errorType: string, error: any): string => {
-    const baseMessages = {
-      network: 'Network connection error. Please check your internet and try again.',
-      timeout: 'The request timed out. Please try again with a stable connection.',
-      avatar: 'Avatar processing error. Please ensure you have created an avatar first.',
-      auth: 'Authentication error. Please sign in again.',
-      validation: 'Invalid input data. Please check your selections and try again.',
-      storage: 'Image upload error. Please try selecting different items.',
-      frame_lock: 'Try-on couldn\'t preserve your original frame. Please try again.',
-      identity_lock: 'Try-on changed your selected avatar identity. Result was rejected. Please retry.',
-      high_demand: 'Try-on model is temporarily busy. Please retry in a few seconds.',
-      processing: 'AI processing error. Our servers may be busy, please try again.',
-      unknown: 'An unexpected error occurred. Please try again.'
-    };
-
-    return baseMessages[errorType] || baseMessages.unknown;
-  };
-
   // One-shot outfit apply: stage all categories first, then run a single generation
   const handleVirtualTryOn = async () => {
     if (!showTryOnButton) {
@@ -1653,12 +1599,13 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
         setContextIsProcessing(false);
         setShowTryOnLoadingModal(false);
         setIsLoadingModalMinimized(false);
-        Alert.alert('Try-On Error', 'Failed to retrieve try-on result. Please try again.', [{ text: 'OK' }]);
+        presentTryOnError(getTryOnErrorUX('EDGE_FUNCTION_TIMEOUT', 504));
       }
     } catch (error) {
       console.error('Virtual try-on error:', error);
-      const errorType = categorizeError(error);
-      const userMessage = getUserFriendlyErrorMessage(errorType, error);
+      const code = error instanceof TryOnServiceError ? error.code : undefined;
+      const status = error instanceof TryOnServiceError ? error.status : undefined;
+      const ux = getTryOnErrorUX(code, status, (error as Error)?.message);
 
       if (initialTimeoutRef.current) {
         clearTimeout(initialTimeoutRef.current);
@@ -1675,19 +1622,62 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
       setShowTryOnLoadingModal(false);
       setIsLoadingModalMinimized(false);
 
-      Alert.alert('Try-On Error', userMessage, [
-        { text: 'Try Again', onPress: () => console.log('User chose to retry') },
-        { text: 'Cancel', style: 'cancel' }
-      ]);
-
-      console.log('Enhanced error details:', {
-        type: errorType,
-        message: error?.message,
-        error: error?.error,
-        userMessage,
-        full: error
-      });
+      presentTryOnError(ux);
     }
+  };
+
+  const presentTryOnError = (ux: TryOnErrorUX) => {
+    const deferToProfile = () => {
+      // Raise the existing Profile tab badge so the user knows there's
+      // something waiting for them. ProfileScreen auto-reloads the
+      // virtual_tryon_results table on focus, so a completed background
+      // try-on will surface there without the user needing to retry.
+      setShowProfileBadge(true);
+      setProfileBadgeCount((prev: number) => prev + 1);
+    };
+
+    const dispatch = (a: TryOnErrorAction) => {
+      switch (a.kind) {
+        case 'open_paywall':
+          void Linking.openURL('https://glook.store/pricing').catch(() => {
+            Alert.alert(
+              'Manage subscription',
+              'Visit https://glook.store/pricing to manage your plan.',
+            );
+          });
+          return;
+        case 'retry':
+          void handleVirtualTryOn();
+          return;
+        case 'change_photo':
+          Alert.alert(
+            'Use a different photo',
+            'Open your Profile to upload a new avatar photo, then try again.',
+          );
+          return;
+        case 'defer_to_profile':
+          deferToProfile();
+          return;
+        case 'wait':
+        case 'dismiss':
+        default:
+          return;
+      }
+    };
+
+    const buttons = [
+      { text: ux.primary.label, onPress: () => dispatch(ux.primary.action) },
+      ...(ux.secondary
+        ? [
+            {
+              text: ux.secondary.label,
+              style: 'cancel' as const,
+              onPress: () => dispatch(ux.secondary!.action),
+            },
+          ]
+        : []),
+    ];
+    Alert.alert(ux.title, ux.body, buttons);
   };
 
   // NEW: Handle pose variation with Gemini
@@ -2383,6 +2373,26 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
                 </View>
               ))}
             </View>
+          )}
+
+          {showLowCreditsBanner && showTryOnButton && !isProcessingTryOn && (
+            <TouchableOpacity
+              style={styles.lowCreditsBanner}
+              onPress={() => {
+                void Linking.openURL('https://glook.store/pricing').catch(() => {
+                  Alert.alert(
+                    'Manage subscription',
+                    'Visit https://glook.store/pricing to manage your plan.',
+                  );
+                });
+              }}
+              activeOpacity={0.85}
+            >
+              <Text style={styles.lowCreditsBannerText}>
+                {usage!.tryOnCreditsRemaining} try-on
+                {usage!.tryOnCreditsRemaining === 1 ? '' : 's'} left this month · Upgrade
+              </Text>
+            </TouchableOpacity>
           )}
 
           {/* NEW: Floating Try-On Action Button - Show based on showTryOnButton state */}
@@ -3825,6 +3835,24 @@ const styles = StyleSheet.create({
   floatingTryOnButtonText: {
     color: '#fff',
     fontSize: 16,
+    fontWeight: '600',
+  },
+
+  lowCreditsBanner: {
+    position: 'absolute',
+    top: '50%',
+    left: '50%',
+    transform: [{ translateX: -110 }, { translateY: -70 }],
+    backgroundColor: 'rgba(0, 0, 0, 0.75)',
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 18,
+    zIndex: 101,
+  },
+
+  lowCreditsBannerText: {
+    color: '#fff',
+    fontSize: 12,
     fontWeight: '600',
   },
 

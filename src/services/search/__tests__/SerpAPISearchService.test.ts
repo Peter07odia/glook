@@ -1,0 +1,71 @@
+jest.mock('@react-native-async-storage/async-storage', () =>
+  require('@react-native-async-storage/async-storage/jest/async-storage-mock'),
+);
+jest.mock('../../../lib/supabase', () => ({
+  supabase: { functions: { invoke: jest.fn() } },
+}));
+
+import { mapFashionSearchResults } from '../SerpAPISearchService';
+
+describe('fashion search result mapping', () => {
+  it('retains product facts used by inline similar-product cards', () => {
+    const [result] = mapFashionSearchResults([{
+      title: 'Tailored Jacket',
+      brand: 'Label',
+      price: '$129.00',
+      priceNumeric: 129,
+      image: 'https://images.example/jacket.jpg',
+      url: 'https://shop.example/jacket',
+      merchant: 'Retailer',
+      source: 'google_shopping',
+      rating: 4.7,
+      reviewCount: 42,
+      delivery: 'Free delivery',
+    }], 'jacket');
+
+    expect(result).toMatchObject({
+      merchant: 'Retailer',
+      source: 'google_shopping',
+      priceNumeric: 129,
+      rating: 4.7,
+      reviewCount: 42,
+      delivery: 'Free delivery',
+    });
+  });
+});
+
+describe('mapFashionSearchResults', () => {
+  describe('with shopping-source items', () => {
+    it('falls back to "Unknown" when brand is missing', () => {
+      const results = mapFashionSearchResults(
+        [{ title: 'Black Tee', url: 'https://shop.example/tee', source: 'google_shopping' }],
+        'tee',
+      );
+      expect(results[0].brand).toBe('Unknown');
+    });
+  });
+
+  describe('with image-source items', () => {
+    it('preserves empty brand for google_images results', () => {
+      const results = mapFashionSearchResults(
+        [{ title: 'Outfit', url: 'https://vogue.com/article', source: 'google_images', brand: '' }],
+        'outfit',
+      );
+      expect(results[0].brand).toBe('');
+    });
+
+    it('produces unique ids even when items share the same url', () => {
+      const sharedUrl = 'https://vogue.com/best-outfits';
+      const results = mapFashionSearchResults(
+        [
+          { title: 'A', url: sharedUrl, image: 'https://img/a.jpg', source: 'google_images' },
+          { title: 'B', url: sharedUrl, image: 'https://img/b.jpg', source: 'google_images' },
+          { title: 'C', url: sharedUrl, image: 'https://img/c.jpg', source: 'google_images' },
+        ],
+        'outfits',
+      );
+      const ids = results.map((r) => r.id);
+      expect(new Set(ids).size).toBe(3);
+    });
+  });
+});

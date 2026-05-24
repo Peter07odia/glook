@@ -20,22 +20,38 @@ export function mapFashionSearchResults(
   items: Array<Record<string, unknown>>,
   query: string,
 ): SearchResult[] {
-  return items.map((item, index) => ({
-    id: `serp_${hashString(item.url as string || `${query}_${index}`)}`,
-    title: (item.title as string) || '',
-    brand: (item.brand as string) || 'Unknown',
-    price: (item.price as string) || undefined,
-    priceNumeric: typeof item.priceNumeric === 'number' ? item.priceNumeric : null,
-    image: (item.image as string) || undefined,
-    url: (item.url as string) || '',
-    description: (item.title as string) || undefined,
-    siteName: (item.merchant as string) || (item.source as string) || '',
-    merchant: (item.merchant as string) || undefined,
-    source: (item.source as SearchResult['source']) || undefined,
-    rating: typeof item.rating === 'number' ? item.rating : null,
-    reviewCount: typeof item.reviewCount === 'number' ? item.reviewCount : null,
-    delivery: (item.delivery as string) || undefined,
-  }));
+  return items.map((item, index) => {
+    const source = (item.source as SearchResult['source'] | undefined);
+    const isImageResult = source === 'google_images';
+    const rawUrl = (item.url as string) || '';
+    const rawImage = (item.image as string) || '';
+    // Image-source results frequently repeat the same page URL across many
+    // images scraped from one article. Fold image URL + index into the hash
+    // so FlatList keyExtractor never sees duplicates.
+    const idSeed = isImageResult
+      ? `${rawUrl}|${rawImage}|${index}`
+      : rawUrl || `${query}_${index}`;
+    const rawBrand = (item.brand as string | undefined) ?? '';
+    return {
+      id: `serp_${hashString(idSeed)}`,
+      title: (item.title as string) || '',
+      // For image-source items, preserve empty brand so the UI can hide
+      // the caption row. For shopping items, keep the "Unknown" fallback
+      // to preserve existing Search UI behavior.
+      brand: isImageResult ? rawBrand : (rawBrand || 'Unknown'),
+      price: (item.price as string) || undefined,
+      priceNumeric: typeof item.priceNumeric === 'number' ? item.priceNumeric : null,
+      image: rawImage || undefined,
+      url: rawUrl,
+      description: (item.title as string) || undefined,
+      siteName: (item.merchant as string) || (item.source as string) || '',
+      merchant: (item.merchant as string) || undefined,
+      source,
+      rating: typeof item.rating === 'number' ? item.rating : null,
+      reviewCount: typeof item.reviewCount === 'number' ? item.reviewCount : null,
+      delivery: (item.delivery as string) || undefined,
+    };
+  });
 }
 
 function hashString(str: string): number {

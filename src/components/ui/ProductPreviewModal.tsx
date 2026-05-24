@@ -1,4 +1,25 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useReducer } from 'react';
+import { useNavigation } from '@react-navigation/native';
+import HotspotImageView from './HotspotImageView';
+import AdjustableCropOverlay from './AdjustableCropOverlay';
+import VisualResultCard from './VisualResultCard';
+import { hotspotService, type Hotspot } from '../../services/hotspotService';
+import { getHotspotCapabilities } from '../../services/hotspotCapabilities';
+import {
+  buildCustomCropPreparationRequest,
+  buildFullImagePreparationRequest,
+  buildHotspotPreparationRequest,
+  type GarmentPreparationRequest,
+} from '../../services/garmentPreparationModel';
+import { googleCustomSearchService, type SearchResult } from '../../services/search';
+import { searchItemToWardrobeService } from '../../services/searchItemToWardrobeService';
+import {
+  buildSimilarResultRows,
+  getInspectorPresentation,
+  initialInspectorState,
+  inspectorReducer,
+  selectInitialHotspot,
+} from './inspectorState';
 import {
   View,
   Modal,
@@ -10,20 +31,26 @@ import {
   Share,
   Linking,
   Alert,
+  ActivityIndicator,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as WebBrowser from 'expo-web-browser';
-import { 
-  X, 
-  Heart, 
-  Share2, 
-  ExternalLink, 
-  ShoppingBag, 
+import {
+  X,
+  Heart,
+  Share2,
+  ExternalLink,
+  ShoppingBag,
   Eye,
   Star,
   Plus,
   Bookmark,
-  Camera
+  Camera,
+  Search,
+  Sparkles,
+  ArrowLeft,
+  Maximize2,
+  ChevronLeft,
 } from 'lucide-react-native';
 
 import { Heading, AppText } from './Typography';
@@ -82,6 +109,7 @@ interface ProductPreviewModalProps {
   hideBuyNowButton?: boolean;
   hideAddToWardrobeButton?: boolean;
   hidePrice?: boolean;
+  enableHotspotInspection?: boolean;
 }
 
 export default function ProductPreviewModal({
@@ -97,21 +125,211 @@ export default function ProductPreviewModal({
   hideBuyNowButton = false,
   hideAddToWardrobeButton = false,
   hidePrice = false,
+  enableHotspotInspection = false,
 }: ProductPreviewModalProps) {
+  const navigation = useNavigation();
   const [imageError, setImageError] = useState(false);
   const [loadingUrl, setLoadingUrl] = useState(false);
   const [selectedImageIndex, setSelectedImageIndex] = useState(0);
   const [selectedVariant, setSelectedVariant] = useState<string | null>(null);
   const [variantSizes, setVariantSizes] = useState<{[variantId: string]: number}>({});
   const [isZoomed, setIsZoomed] = useState(false);
+  const [inspector, dispatchInspector] = useReducer(inspectorReducer, initialInspectorState);
+  const [itemAction, setItemAction] = useState<'tryon' | 'wardrobe' | null>(null);
+  const [savedSimilarIds, setSavedSimilarIds] = useState<Set<string>>(() => new Set());
+  const [customSelection, setCustomSelection] = useState<Hotspot | null>(null);
+  const [isAdjustingSelection, setIsAdjustingSelection] = useState(false);
+
+  // Hotspot state — modal owns the entire dot interaction. Fetched lazily
+  // when the modal opens; hidden when the user is zoomed in so dot
+  // positions don't drift with the ZoomableImage's pan/scale transform.
+  const [hotspots, setHotspots] = useState<Hotspot[]>([]);
+  const selectedHotspot = inspector.hotspot;
+  const images = product.enrichedData?.images || (product.image ? [product.image] : []);
+  const currentImage = images[selectedImageIndex] || product.image;
+  const inspectorPresentation = getInspectorPresentation({
+    hasSelection: Boolean(selectedHotspot),
+    expanded: inspector.mode === 'expanded',
+  });
 
   useEffect(() => {
     if (!visible) {
       setSelectedImageIndex(0);
       setImageError(false);
       setIsZoomed(false);
+      setHotspots([]);
+      dispatchInspector({ type: 'clear' });
+      setItemAction(null);
+      setSavedSimilarIds(new Set());
+      setCustomSelection(null);
+      setIsAdjustingSelection(false);
     }
   }, [visible]);
+
+  // Load hotspots for the currently-displayed image. Re-runs when the
+  // user navigates between product images via the modal's arrows.
+  useEffect(() => {
+    if (!visible || !enableHotspotInspection) {
+      setHotspots([]);
+      dispatchInspector({ type: 'clear' });
+      setCustomSelection(null);
+      setIsAdjustingSelection(false);
+      return;
+    }
+    if (!currentImage) {
+      setHotspots([]);
+      dispatchInspector({ type: 'clear' });
+      setCustomSelection(null);
+      setIsAdjustingSelection(false);
+      return;
+    }
+    setHotspots([]);
+    dispatchInspector({ type: 'clear' });
+    setCustomSelection(null);
+    setIsAdjustingSelection(false);
+    let cancelled = false;
+    hotspotService.getHotspotsForImage(currentImage).then((hs) => {
+      if (!cancelled) {
+        setHotspots(hs);
+        const initialHotspot = selectInitialHotspot(hs, product.title);
+        if (initialHotspot) {
+          dispatchInspector({ type: 'select', hotspot: initialHotspot });
+        }
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [visible, enableHotspotInspection, currentImage, product.title]);
+
+  const clearSelection = () => {
+    setItemAction(null);
+    setCustomSelection(null);
+    setIsAdjustingSelection(false);
+    dispatchInspector({ type: 'clear' });
+  };
+
+  const handleModalControl = () => {
+    if (isAdjustingSelection) {
+      setIsAdjustingSelection(false);
+      return;
+    }
+    if (inspector.mode === 'expanded') {
+      dispatchInspector({ type: 'closeExpanded' });
+      return;
+    }
+    if (selectedHotspot) {
+      clearSelection();
+      return;
+    }
+    onClose();
+  };
+
+  const getPreparationRequest = (h: Hotspot): GarmentPreparationRequest | null => {
+    if (!currentImage) return null;
+    return customSelection
+      ? buildCustomCropPreparationRequest(currentImage, product.title, customSelection.bbox)
+      : buildHotspotPreparationRequest(currentImage, product.title, h);
+  };
+
+  const handleHotspotTryOn = async (h: Hotspot) => {
+    if (!currentImage || itemAction) return;
+    const preparation = getPreparationRequest(h);
+    if (!preparation) return;
+    clearSelection();
+    onClose();
+    (navigation as any).navigate('Main', {
+      screen: 'TryOn',
+      params: { preparation },
+    });
+  };
+
+  const handleHotspotAddToWardrobe = async (h: Hotspot) => {
+    if (!currentImage || itemAction) return;
+    const preparation = getPreparationRequest(h);
+    if (!preparation) return;
+    setItemAction('wardrobe');
+    try {
+      const result = await searchItemToWardrobeService.saveDiscoverSelection(preparation);
+      Alert.alert(
+        result.success ? 'Added to Wardrobe' : 'Unable to Add Item',
+        result.message,
+      );
+    } catch (error) {
+      Alert.alert('Unable to Add Item', error instanceof Error ? error.message : 'Please try again.');
+    } finally {
+      setItemAction(null);
+    }
+  };
+
+  const handleConfirmCustomCrop = (bbox: Hotspot['bbox']) => {
+    const selection: Hotspot = {
+      label: 'custom_outfit',
+      description: product.title,
+      bbox,
+      confidence: 1,
+      kind: 'piece',
+      detectionVersion: 2,
+    };
+    setCustomSelection(selection);
+    setIsAdjustingSelection(false);
+    dispatchInspector({ type: 'select', hotspot: selection });
+  };
+
+  const handleHotspotShopSimilar = async (h: Hotspot) => {
+    dispatchInspector({ type: 'similarLoading' });
+    try {
+      const matches = await googleCustomSearchService.searchFashionItems(
+        h.description || h.label,
+        { limit: 8, cacheEnabled: true, surface: 'search' },
+      );
+      dispatchInspector({ type: 'similarResults', matches });
+    } catch {
+      dispatchInspector({
+        type: 'similarError',
+        error: 'Similar items could not be loaded. Try again.',
+      });
+    }
+  };
+
+  const handleSimilarWardrobe = async (match: SearchResult) => {
+    setItemAction('wardrobe');
+    try {
+      const result = await searchItemToWardrobeService.saveToWardrobe({
+        id: match.id,
+        title: match.title,
+        brand: match.brand,
+        price: match.price,
+        image: match.image,
+        source: 'web',
+        url: match.url,
+      });
+      if (result.success) {
+        setSavedSimilarIds((previous) => new Set(previous).add(match.id));
+      }
+      Alert.alert(result.success ? 'Added to Wardrobe' : 'Unable to Add Item', result.message);
+    } catch (error) {
+      Alert.alert('Unable to Add Item', error instanceof Error ? error.message : 'Please try again.');
+    } finally {
+      setItemAction(null);
+    }
+  };
+
+  const handleSimilarTryOn = (match: SearchResult) => {
+    if (!match.image) return;
+    onClose();
+    (navigation as any).navigate('Main', {
+      screen: 'TryOn',
+      params: {
+        preparation: buildFullImagePreparationRequest({
+          sourceImageUrl: match.image,
+          sourceTitle: match.title,
+          sourceType: 'search',
+          label: match.title,
+        }),
+      },
+    });
+  };
 
   const handleShare = async () => {
     try {
@@ -187,30 +405,87 @@ export default function ProductPreviewModal({
   };
 
   const renderImageSection = () => {
-    const images = product.enrichedData?.images || (product.image ? [product.image] : []);
-    const currentImage = images[selectedImageIndex] || product.image;
-
     return (
       <View style={styles.imageSection}>
-        {/* Close button */}
+        {/* Look exits to Discover; an active inspection closes before the modal does. */}
         <TouchableOpacity
-          style={styles.closeButtonOverlay}
-          onPress={onClose}
+          style={[
+            styles.closeButtonOverlay,
+            !selectedHotspot && styles.backButtonOverlay,
+          ]}
+          onPress={handleModalControl}
           activeOpacity={0.7}
+          accessibilityRole="button"
+          accessibilityLabel={selectedHotspot ? 'Close selected item' : 'Back to Discover'}
         >
-          <X size={28} color="#666" />
+          {selectedHotspot ? (
+            <X size={24} color={colors.text.primary} />
+          ) : (
+            <ArrowLeft size={23} color={colors.text.primary} />
+          )}
         </TouchableOpacity>
 
+        {inspectorPresentation.showExpandControl ? (
+          <TouchableOpacity
+            style={[styles.closeButtonOverlay, styles.backButtonOverlay]}
+            activeOpacity={0.7}
+            onPress={() => dispatchInspector({ type: 'expand' })}
+            accessibilityRole="button"
+            accessibilityLabel="View full picture"
+          >
+            <Maximize2 size={22} color={colors.text.primary} />
+          </TouchableOpacity>
+        ) : null}
+
         {currentImage && !imageError ? (
-          <ZoomableImage
-            uri={currentImage}
-            width={width}
-            height={width * 1.2}
-            resizeMode="contain"
-            onZoomChange={setIsZoomed}
-            resetKey={`${product.id}-${selectedImageIndex}-${visible ? 'open' : 'closed'}`}
-            onError={() => setImageError(true)}
-          />
+          <View>
+            <ZoomableImage
+              uri={currentImage}
+              width={width}
+              height={width * 1.2}
+              resizeMode="contain"
+              onZoomChange={setIsZoomed}
+              resetKey={`${product.id}-${selectedImageIndex}-${visible ? 'open' : 'closed'}`}
+              onError={() => setImageError(true)}
+            />
+            {/* Hotspot dots layered over the hero image. Hidden while the
+                user is mid-zoom so dot positions don't drift with the
+                ZoomableImage transform. HotspotImageView re-renders its own
+                Image transparently underneath; we keep ZoomableImage as the
+                visible image and use HotspotImageView purely for the
+                positioned dot overlay (the Image inside it is invisible
+                because the ZoomableImage above is opaque). */}
+            {inspectorPresentation.showHotspotOverlay && !isZoomed && (hotspots.length > 0 || customSelection) && !isAdjustingSelection && (
+              <View
+                pointerEvents="box-none"
+                style={[
+                  StyleSheet.absoluteFillObject,
+                  { width, height: width * 1.2 },
+                ]}
+              >
+                <HotspotImageView
+                  imageUrl={currentImage}
+                  hotspots={hotspots}
+                  selectedHotspot={selectedHotspot}
+                  hideImage
+                  onHotspotPress={(hotspot) => {
+                    setCustomSelection(null);
+                    dispatchInspector({ type: 'select', hotspot });
+                  }}
+                  style={{ width, height: width * 1.2, backgroundColor: 'transparent' }}
+                  aspectRatio={width / (width * 1.2)}
+                />
+              </View>
+            )}
+            {enableHotspotInspection && isAdjustingSelection && currentImage ? (
+              <AdjustableCropOverlay
+                imageUrl={currentImage}
+                initialBbox={selectedHotspot?.bbox}
+                onCancel={() => setIsAdjustingSelection(false)}
+                onConfirm={handleConfirmCustomCrop}
+              />
+            ) : null}
+          </View>
         ) : (
           <View style={styles.imagePlaceholder}>
             <Camera size={48} color={colors.text.secondary} />
@@ -329,6 +604,188 @@ export default function ProductPreviewModal({
     return 'Fashion Item';
   };
 
+  const renderSelectedPanel = () => {
+    if (!selectedHotspot) return null;
+    const isCustomOutfit = Boolean(customSelection);
+    const capabilities = isCustomOutfit
+      ? { selectable: true, tryOnSupported: true, shopSimilarSupported: true }
+      : getHotspotCapabilities(selectedHotspot.label);
+    const isSet = selectedHotspot.kind === 'set';
+    const members = selectedHotspot.members?.join(' + ');
+    const match = inspector.selectedMatch;
+
+    if (match) {
+      return (
+        <View style={styles.detectedItemPanel}>
+          <TouchableOpacity
+            onPress={() => dispatchInspector({ type: 'backToSelection' })}
+            style={styles.panelBackAction}
+            activeOpacity={0.78}
+          >
+            <ChevronLeft size={16} color={colors.text.secondary} />
+            <AppText style={styles.panelBackText}>Detected selection</AppText>
+          </TouchableOpacity>
+          <AppText style={styles.detectedItemKicker}>SIMILAR PRODUCT</AppText>
+          <Heading level={3} style={styles.detectedItemTitle}>{match.title}</Heading>
+          <View style={styles.productFacts}>
+            {match.merchant ? <AppText style={styles.productFact}>{match.merchant}</AppText> : null}
+            {match.price ? <AppText style={styles.productPrice}>{match.price}</AppText> : null}
+            {typeof match.rating === 'number' ? (
+              <AppText style={styles.productFact}>
+                {match.rating.toFixed(1)} rating{typeof match.reviewCount === 'number' ? ` (${match.reviewCount} reviews)` : ''}
+              </AppText>
+            ) : null}
+            {match.delivery ? <AppText style={styles.productFact}>{match.delivery}</AppText> : null}
+          </View>
+          <View style={styles.detectedItemActions}>
+            <TouchableOpacity
+              style={styles.detectedItemPrimaryAction}
+              onPress={() => void openInAppBrowser(match.url)}
+              activeOpacity={0.85}
+            >
+              <ExternalLink size={15} color="#FFFFFF" />
+              <AppText style={styles.detectedItemPrimaryText}>Buy Now</AppText>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.detectedItemSecondaryAction}
+              onPress={() => handleSimilarTryOn(match)}
+              activeOpacity={0.85}
+            >
+              <Sparkles size={15} color={colors.text.primary} />
+              <AppText style={styles.detectedItemSecondaryText}>Try On</AppText>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.detectedItemSecondaryAction}
+              onPress={() => void handleSimilarWardrobe(match)}
+              activeOpacity={0.85}
+              disabled={itemAction === 'wardrobe'}
+            >
+              {itemAction === 'wardrobe' ? (
+                <ActivityIndicator size="small" color={colors.text.primary} />
+              ) : (
+                <Plus size={15} color={colors.text.primary} />
+              )}
+              <AppText style={styles.detectedItemSecondaryText}>Add to Wardrobe</AppText>
+            </TouchableOpacity>
+          </View>
+        </View>
+      );
+    }
+
+    return (
+      <>
+        <View style={styles.detectedItemPanel}>
+          <AppText style={styles.detectedItemKicker}>
+            {isCustomOutfit ? 'CUSTOM OUTFIT SELECTION' : isSet ? 'COORDINATED SET DETECTED' : 'SELECTED FROM THIS LOOK'}
+          </AppText>
+          <Heading level={3} style={styles.detectedItemTitle}>
+            {selectedHotspot.description || selectedHotspot.label}
+          </Heading>
+          {members ? (
+            <AppText style={styles.detectedItemMessage}>Includes {members}.</AppText>
+          ) : null}
+          <AppText style={styles.detectedItemMessage}>
+            {capabilities.tryOnSupported
+              ? `${isCustomOutfit ? 'This selection' : isSet ? 'This set' : 'This piece'} can be saved or tried on.`
+              : 'This item can be saved or matched with shoppable products.'}
+          </AppText>
+          <View style={styles.detectedItemActions}>
+          {capabilities.tryOnSupported ? (
+            <TouchableOpacity
+              style={styles.detectedItemPrimaryAction}
+              activeOpacity={0.85}
+              disabled={itemAction !== null}
+              onPress={() => void handleHotspotTryOn(selectedHotspot)}
+            >
+              {itemAction === 'tryon' ? (
+                <ActivityIndicator size="small" color="#FFFFFF" />
+              ) : (
+                <Sparkles size={15} color="#FFFFFF" />
+              )}
+              <AppText style={styles.detectedItemPrimaryText}>Try On</AppText>
+            </TouchableOpacity>
+          ) : null}
+          <TouchableOpacity
+            style={styles.detectedItemSecondaryAction}
+            activeOpacity={0.85}
+            disabled={itemAction !== null}
+            onPress={() => void handleHotspotAddToWardrobe(selectedHotspot)}
+          >
+            {itemAction === 'wardrobe' ? (
+              <ActivityIndicator size="small" color={colors.text.primary} />
+            ) : (
+              <Plus size={15} color={colors.text.primary} />
+            )}
+            <AppText style={styles.detectedItemSecondaryText}>Wardrobe</AppText>
+          </TouchableOpacity>
+          {capabilities.shopSimilarSupported ? (
+            <TouchableOpacity
+              style={styles.detectedItemSecondaryAction}
+              activeOpacity={0.85}
+              onPress={() => void handleHotspotShopSimilar(selectedHotspot)}
+            >
+              <Search size={15} color={colors.text.primary} />
+              <AppText style={styles.detectedItemSecondaryText}>Shop Similar</AppText>
+            </TouchableOpacity>
+          ) : null}
+          </View>
+          <TouchableOpacity
+            style={styles.adjustSelectionAction}
+            activeOpacity={0.85}
+            disabled={itemAction !== null}
+            onPress={() => setIsAdjustingSelection(true)}
+          >
+            <AppText style={styles.adjustSelectionText}>
+              {isCustomOutfit ? 'Adjust crop' : 'Adjust selection'}
+            </AppText>
+          </TouchableOpacity>
+          {inspector.mode === 'similarLoading' ? (
+            <View style={styles.similarStatus}>
+              <ActivityIndicator color={colors.text.primary} />
+              <AppText style={styles.similarStatusText}>Finding similar products...</AppText>
+            </View>
+          ) : null}
+          {inspector.mode === 'similarResults' && inspector.similarError ? (
+            <View style={styles.similarStatus}>
+              <AppText style={styles.similarStatusText}>{inspector.similarError}</AppText>
+              <TouchableOpacity onPress={() => void handleHotspotShopSimilar(selectedHotspot)}>
+                <AppText style={styles.retryText}>Retry</AppText>
+              </TouchableOpacity>
+            </View>
+          ) : null}
+          {inspector.mode === 'similarResults' && !inspector.similarError && inspector.matches.length === 0 ? (
+            <AppText style={styles.similarStatusText}>No close product matches found.</AppText>
+          ) : null}
+        </View>
+        {inspector.matches.length > 0 ? (
+          <View style={styles.similarResultsGrid}>
+            {buildSimilarResultRows(inspector.matches).map((row, rowIndex) => (
+              <View key={`similar-row-${rowIndex}`} style={styles.similarResultsRow}>
+                {row.map((candidate) => (
+                  <VisualResultCard
+                    key={candidate.id}
+                    id={candidate.id}
+                    title={candidate.title}
+                    brand={candidate.merchant || candidate.brand}
+                    price={candidate.price}
+                    image={candidate.image}
+                    source="web"
+                    isLiked={savedSimilarIds.has(candidate.id)}
+                    url={candidate.url}
+                    onPress={() => dispatchInspector({ type: 'selectMatch', match: candidate })}
+                    onTryOn={() => handleSimilarTryOn(candidate)}
+                    onWardrobe={() => void handleSimilarWardrobe(candidate)}
+                    onLike={() => void handleSimilarWardrobe(candidate)}
+                  />
+                ))}
+              </View>
+            ))}
+          </View>
+        ) : null}
+      </>
+    );
+  };
+
   const renderProductInfo = () => {
     const actualBrand = extractActualBrand(product.brand, product.title);
 
@@ -342,6 +799,10 @@ export default function ProductPreviewModal({
       variants: product.enrichedData?.variants || [],
       sizes: product.enrichedData?.sizes,
     };
+
+    if (selectedHotspot) {
+      return <View style={styles.productInfo}>{renderSelectedPanel()}</View>;
+    }
 
     return (
       <View style={styles.productInfo}>
@@ -372,12 +833,24 @@ export default function ProductPreviewModal({
           </View>
         )}
 
+        {enableHotspotInspection && currentImage ? (
+          <TouchableOpacity
+            style={styles.unselectedAdjustAction}
+            onPress={() => setIsAdjustingSelection(true)}
+            activeOpacity={0.84}
+          >
+            <AppText style={styles.adjustSelectionText}>Adjust selection for Try On</AppText>
+          </TouchableOpacity>
+        ) : null}
+
         {/* Details Section */}
         <View style={styles.detailsSection}>
           <AppText style={styles.sectionHeader}>Details</AppText>
-          <AppText style={styles.detailsText}>
-            {displayData.description || `Stylish ${displayData.brand || 'fashion'} piece perfect for any occasion. Available in multiple sizes with quality materials and modern design.`}
-          </AppText>
+          {displayData.description ? (
+            <AppText style={styles.detailsText}>{displayData.description}</AppText>
+          ) : (
+            <AppText style={styles.detailsText}>No additional product details available.</AppText>
+          )}
         </View>
 
         {displayData.features.length > 0 && (
@@ -512,20 +985,39 @@ export default function ProductPreviewModal({
 
   const renderActionButtons = () => (
     <View style={styles.actionButtonsNew}>
-      {!hideBuyNowButton && (
-        <TouchableOpacity
-          style={styles.buyNowButton}
-          onPress={handleOpenWebsite}
-          activeOpacity={0.8}
-        >
-          <AppText style={styles.buyNowText}>
-            Buy Now
-          </AppText>
-          <ExternalLink size={18} color={colors.background.main} style={styles.buyNowIcon} />
-        </TouchableOpacity>
-      )}
+      <View style={styles.primaryActionRow}>
+        {onTryOn && (
+          <TouchableOpacity
+            style={styles.tryOnPrimaryButton}
+            onPress={onTryOn}
+            activeOpacity={0.85}
+          >
+            <Sparkles size={17} color="#FFFFFF" style={styles.tryOnPrimaryIcon} />
+            <AppText style={styles.tryOnPrimaryText}>
+              Try On Look
+            </AppText>
+          </TouchableOpacity>
+        )}
 
-      {!hideAddToWardrobeButton && (
+        {!hideBuyNowButton && (
+          <TouchableOpacity
+            style={onTryOn ? styles.buyNowButtonSecondary : styles.buyNowButton}
+            onPress={handleOpenWebsite}
+            activeOpacity={0.8}
+          >
+            <AppText style={onTryOn ? styles.buyNowTextSecondary : styles.buyNowText}>
+              Buy Now
+            </AppText>
+            <ExternalLink
+              size={16}
+              color={onTryOn ? colors.text.primary : colors.background.main}
+              style={styles.buyNowIcon}
+            />
+          </TouchableOpacity>
+        )}
+      </View>
+
+      {!hideAddToWardrobeButton && onAddToWardrobe && (
         <TouchableOpacity
           style={styles.wardrobeButtonNew}
           onPress={onAddToWardrobe}
@@ -554,12 +1046,37 @@ export default function ProductPreviewModal({
     </View>
   );
 
+  const renderExpandedPhoto = () => {
+    if (inspector.mode !== 'expanded' || !currentImage || !selectedHotspot) return null;
+
+    return (
+      <Modal visible animationType="fade" presentationStyle="fullScreen" onRequestClose={handleModalControl}>
+        <SafeAreaView style={styles.expandedContainer}>
+          <Image
+            source={{ uri: currentImage }}
+            style={styles.expandedImage}
+            resizeMode="contain"
+          />
+          <TouchableOpacity
+            style={styles.expandedClose}
+            activeOpacity={0.82}
+            onPress={() => dispatchInspector({ type: 'closeExpanded' })}
+            accessibilityRole="button"
+            accessibilityLabel="Close full picture"
+          >
+            <X size={24} color="#111827" />
+          </TouchableOpacity>
+        </SafeAreaView>
+      </Modal>
+    );
+  };
+
   return (
     <Modal
       visible={visible}
       animationType="slide"
-      presentationStyle="pageSheet"
-      onRequestClose={onClose}
+      presentationStyle="fullScreen"
+      onRequestClose={handleModalControl}
     >
       <SafeAreaView style={styles.containerNew}>
         {/* Content */}
@@ -567,7 +1084,7 @@ export default function ProductPreviewModal({
           style={styles.contentNew} 
           contentContainerStyle={styles.scrollContent}
           showsVerticalScrollIndicator={false}
-          scrollEnabled={!isZoomed}
+          scrollEnabled={!isZoomed && !isAdjustingSelection}
           bounces={true}
           alwaysBounceVertical={false}
           contentInsetAdjustmentBehavior="automatic"
@@ -576,8 +1093,9 @@ export default function ProductPreviewModal({
           {renderProductInfo()}
         </ScrollView>
 
-        {/* Fixed Action Buttons */}
-        {renderActionButtons()}
+        {/* Whole-look actions step aside during focused inspection. */}
+        {!selectedHotspot && renderActionButtons()}
+        {renderExpandedPhoto()}
       </SafeAreaView>
     </Modal>
   );
@@ -617,6 +1135,10 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.1,
     shadowRadius: 4,
     elevation: 3,
+  },
+  backButtonOverlay: {
+    left: 16,
+    right: undefined,
   },
   productImage: {
     width: width,
@@ -671,7 +1193,154 @@ const styles = StyleSheet.create({
   },
   productInfo: {
     padding: 20,
-    paddingBottom: 180, // Much more space for fixed buttons
+    paddingBottom: 132,
+  },
+  detectedItemPanel: {
+    backgroundColor: colors.background.off,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: colors.border.light,
+    padding: 16,
+    marginBottom: 20,
+  },
+  detectedItemKicker: {
+    color: colors.text.secondary,
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 1.1,
+    marginBottom: 8,
+  },
+  detectedItemTitle: {
+    color: colors.text.primary,
+    fontSize: 20,
+    lineHeight: 25,
+    marginBottom: 7,
+    textTransform: 'capitalize',
+  },
+  detectedItemMessage: {
+    color: colors.text.secondary,
+    fontSize: 13,
+    lineHeight: 19,
+    marginBottom: 14,
+  },
+  detectedItemActions: {
+    flexDirection: 'row',
+    gap: 6,
+  },
+  panelBackAction: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    marginBottom: 14,
+    marginLeft: -4,
+  },
+  panelBackText: {
+    color: colors.text.secondary,
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  detectedItemPrimaryAction: {
+    backgroundColor: colors.primary,
+    borderRadius: 22,
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingHorizontal: 8,
+    minHeight: 44,
+  },
+  detectedItemPrimaryText: {
+    color: colors.white,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  detectedItemSecondaryAction: {
+    backgroundColor: colors.background.main,
+    borderRadius: 22,
+    borderWidth: 1,
+    borderColor: colors.border.light,
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingHorizontal: 8,
+    minHeight: 44,
+  },
+  detectedItemSecondaryText: {
+    color: colors.text.primary,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  adjustSelectionAction: {
+    marginTop: 12,
+    alignSelf: 'flex-start',
+    minHeight: 38,
+    justifyContent: 'center',
+    paddingHorizontal: 4,
+  },
+  adjustSelectionText: {
+    color: colors.text.primary,
+    fontSize: 13,
+    fontWeight: '700',
+    textDecorationLine: 'underline',
+  },
+  unselectedAdjustAction: {
+    alignSelf: 'flex-start',
+    marginTop: 4,
+    marginBottom: 18,
+    minHeight: 40,
+    justifyContent: 'center',
+  },
+  productFacts: {
+    gap: 5,
+    marginBottom: 16,
+  },
+  productFact: {
+    color: colors.text.secondary,
+    fontSize: 13,
+    lineHeight: 18,
+  },
+  productPrice: {
+    color: colors.text.primary,
+    fontSize: 18,
+    fontWeight: '700',
+  },
+  similarStatus: {
+    minHeight: 52,
+    marginTop: 16,
+    borderTopWidth: 1,
+    borderTopColor: colors.border.light,
+    paddingTop: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 9,
+  },
+  similarStatusText: {
+    color: colors.text.secondary,
+    fontSize: 13,
+    lineHeight: 19,
+    marginTop: 13,
+  },
+  retryText: {
+    color: colors.text.primary,
+    fontSize: 13,
+    fontWeight: '700',
+    marginTop: 13,
+  },
+  similarResultsGrid: {
+    marginHorizontal: -12,
+  },
+  similarResultsRow: {
+    flexDirection: 'row',
+  },
+  originalItemKicker: {
+    color: colors.text.tertiary,
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 1,
+    marginBottom: 12,
   },
   brandText: {
     fontSize: 14,
@@ -829,8 +1498,8 @@ const styles = StyleSheet.create({
     right: 0,
     backgroundColor: colors.background.main,
     paddingHorizontal: 20,
-    paddingTop: 20,
-    paddingBottom: 40,
+    paddingTop: 12,
+    paddingBottom: 22,
     borderTopWidth: 1,
     borderTopColor: colors.background.off,
     gap: 12,
@@ -840,19 +1509,80 @@ const styles = StyleSheet.create({
     shadowRadius: 4,
     elevation: 5,
   },
-  buyNowButton: {
+  expandedContainer: {
+    flex: 1,
     backgroundColor: '#111827',
+    justifyContent: 'center',
+  },
+  expandedImage: {
+    width,
+    height: height - 40,
+    backgroundColor: '#111827',
+  },
+  expandedClose: {
+    position: 'absolute',
+    top: 58,
+    right: 16,
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    backgroundColor: 'rgba(255,255,255,0.96)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  primaryActionRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  tryOnPrimaryButton: {
+    backgroundColor: '#111827',
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 16,
-    borderRadius: 8,
+    minHeight: 50,
+    borderRadius: 25,
+    gap: 8,
+  },
+  tryOnPrimaryText: {
+    color: '#FFFFFF',
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  tryOnPrimaryIcon: {
+    marginRight: 2,
+  },
+  buyNowButton: {
+    backgroundColor: '#111827',
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    minHeight: 50,
+    borderRadius: 25,
+    gap: 8,
+  },
+  buyNowButtonSecondary: {
+    backgroundColor: colors.background.main,
+    flex: 1,
+    borderWidth: 1,
+    borderColor: colors.text.primary,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    minHeight: 50,
+    borderRadius: 25,
     gap: 8,
   },
   buyNowText: {
     color: colors.background.main,
     fontSize: 16,
     fontWeight: '700',
+  },
+  buyNowTextSecondary: {
+    color: colors.text.primary,
+    fontSize: 16,
+    fontWeight: '600',
   },
   buyNowIcon: {
     marginLeft: 4,
@@ -901,16 +1631,6 @@ const styles = StyleSheet.create({
   imagePlaceholder: {
     width: width,
     height: width * 1.2,
-    justifyContent: 'center',
-    alignItems: 'center',
-    backgroundColor: colors.background.off,
-  },
-  placeholderText: {
-    marginTop: 8,
-  },
-  imagePlaceholder: {
-    width: width,
-    height: width,
     justifyContent: 'center',
     alignItems: 'center',
     backgroundColor: colors.background.off,
@@ -967,9 +1687,6 @@ const styles = StyleSheet.create({
   discountText: {
     color: colors.background.main,
     fontWeight: '700',
-  },
-  productInfo: {
-    padding: 20,
   },
   brand: {
     marginBottom: 4,
@@ -1086,19 +1803,6 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     alignItems: 'center',
-  },
-  imageDots: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  imageDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: 'rgba(255, 255, 255, 0.5)',
-  },
-  imageDotActive: {
-    backgroundColor: colors.background.main,
   },
   featuresSection: {
     marginBottom: 16,

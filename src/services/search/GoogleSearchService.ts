@@ -25,6 +25,12 @@ export interface SearchResult {
   url: string;
   description?: string;
   siteName?: string;
+  merchant?: string;
+  source?: 'google_shopping' | 'amazon' | 'google_images' | string;
+  priceNumeric?: number | null;
+  rating?: number | null;
+  reviewCount?: number | null;
+  delivery?: string;
   isCollection?: boolean;
   genderSignal?: ItemTarget;
   personalizationDebug?: {
@@ -52,7 +58,6 @@ export interface SearchResponse {
 export interface SearchOptions {
   limit?: number;
   startIndex?: number;
-  enableFirecrawl?: boolean;
   cacheEnabled?: boolean;
   includePricing?: boolean;
   personalization?: PersonalizationProfile | null;
@@ -129,7 +134,6 @@ export class GoogleSearchService {
   getPlatformInfo() {
     return {
       platform: 'mobile',
-      firecrawlEnabled: false,
       cacheEnabled: true,
       configured: true,
     };

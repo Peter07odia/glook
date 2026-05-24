@@ -16,6 +16,37 @@ import type { SearchResult, SearchResponse, SearchOptions } from './GoogleSearch
 const CACHE_PREFIX = 'serpapi_search_';
 const CACHE_TTL = 60 * 60 * 1000; // 1 hour
 
+export function mapFashionSearchResults(
+  items: Array<Record<string, unknown>>,
+  query: string,
+): SearchResult[] {
+  return items.map((item, index) => ({
+    id: `serp_${hashString(item.url as string || `${query}_${index}`)}`,
+    title: (item.title as string) || '',
+    brand: (item.brand as string) || 'Unknown',
+    price: (item.price as string) || undefined,
+    priceNumeric: typeof item.priceNumeric === 'number' ? item.priceNumeric : null,
+    image: (item.image as string) || undefined,
+    url: (item.url as string) || '',
+    description: (item.title as string) || undefined,
+    siteName: (item.merchant as string) || (item.source as string) || '',
+    merchant: (item.merchant as string) || undefined,
+    source: (item.source as SearchResult['source']) || undefined,
+    rating: typeof item.rating === 'number' ? item.rating : null,
+    reviewCount: typeof item.reviewCount === 'number' ? item.reviewCount : null,
+    delivery: (item.delivery as string) || undefined,
+  }));
+}
+
+function hashString(str: string): number {
+  let hash = 0;
+  for (let i = 0; i < str.length; i++) {
+    hash = (hash << 5) - hash + str.charCodeAt(i);
+    hash |= 0;
+  }
+  return Math.abs(hash);
+}
+
 export class SerpAPISearchService {
   /**
    * Main search method — matches GoogleSearchService.search() signature.
@@ -27,20 +58,21 @@ export class SerpAPISearchService {
     options?: SearchOptions
   ): Promise<SearchResponse> {
     const cacheEnabled = options?.cacheEnabled !== false;
+    const surface = options?.surface ?? 'search';
 
-    // Check cache
+    // Check cache (keyed by surface so discover and search results don't collide)
     if (cacheEnabled) {
-      const cached = await this.getCachedResults(query, startIndex, limit);
+      const cached = await this.getCachedResults(query, startIndex, limit, surface);
       if (cached) {
         console.log('✅ SerpAPI: Returning cached results');
         return cached;
       }
     }
 
-    console.log(`🔍 SerpAPI search: "${query}" (limit=${limit})`);
+    console.log(`🔍 SerpAPI search: "${query}" (limit=${limit}, surface=${surface})`);
 
     const { data, error } = await supabase.functions.invoke('fashion-search', {
-      body: { query, num: limit },
+      body: { query, num: limit, surface },
     });
 
     if (error) {
@@ -53,20 +85,7 @@ export class SerpAPISearchService {
       throw new Error(data?.error || 'SerpAPI search failed');
     }
 
-    const results: SearchResult[] = (data.results || []).map(
-      (item: Record<string, unknown>, index: number) => ({
-        id: `serp_${this.hashString(item.url as string || `${query}_${index}`)}`,
-        title: (item.title as string) || '',
-        brand: (item.brand as string) || 'Unknown',
-        price: (item.price as string) || undefined,
-        image: (item.image as string) || undefined,
-        url: (item.url as string) || '',
-        description: item.delivery
-          ? `${item.merchant || ''} — ${item.delivery}`
-          : (item.merchant as string) || undefined,
-        siteName: (item.merchant as string) || (item.source as string) || '',
-      })
-    );
+    const results = mapFashionSearchResults(data.results || [], query);
 
     const response: SearchResponse = {
       query,
@@ -82,7 +101,7 @@ export class SerpAPISearchService {
 
     // Cache results
     if (cacheEnabled && results.length > 0) {
-      await this.cacheResults(query, startIndex, limit, response);
+      await this.cacheResults(query, startIndex, limit, surface, response);
     }
 
     return response;
@@ -104,17 +123,18 @@ export class SerpAPISearchService {
 
   // ── Cache helpers ────────────────────────────────────────
 
-  private cacheKey(query: string, startIndex: number, limit: number): string {
-    return `${CACHE_PREFIX}${query}_${startIndex}_${limit}`;
+  private cacheKey(query: string, startIndex: number, limit: number, surface: string): string {
+    return `${CACHE_PREFIX}${surface}_${query}_${startIndex}_${limit}`;
   }
 
   private async getCachedResults(
     query: string,
     startIndex: number,
-    limit: number
+    limit: number,
+    surface: string
   ): Promise<SearchResponse | null> {
     try {
-      const raw = await AsyncStorage.getItem(this.cacheKey(query, startIndex, limit));
+      const raw = await AsyncStorage.getItem(this.cacheKey(query, startIndex, limit, surface));
       if (!raw) return null;
 
       const cached = JSON.parse(raw) as { ts: number; data: SearchResponse };
@@ -132,11 +152,12 @@ export class SerpAPISearchService {
     query: string,
     startIndex: number,
     limit: number,
+    surface: string,
     data: SearchResponse
   ): Promise<void> {
     try {
       await AsyncStorage.setItem(
-        this.cacheKey(query, startIndex, limit),
+        this.cacheKey(query, startIndex, limit, surface),
         JSON.stringify({ ts: Date.now(), data })
       );
     } catch (err) {
@@ -144,14 +165,6 @@ export class SerpAPISearchService {
     }
   }
 
-  private hashString(str: string): number {
-    let hash = 0;
-    for (let i = 0; i < str.length; i++) {
-      hash = (hash << 5) - hash + str.charCodeAt(i);
-      hash |= 0;
-    }
-    return Math.abs(hash);
-  }
 }
 
 export const serpAPISearchService = new SerpAPISearchService();

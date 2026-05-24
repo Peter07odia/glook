@@ -147,6 +147,12 @@ export default function ProductPreviewModal({
   const selectedHotspot = inspector.hotspot;
   const images = product.enrichedData?.images || (product.image ? [product.image] : []);
   const currentImage = images[selectedImageIndex] || product.image;
+  // Lifestyle items (Discover feed, google_images source) arrive without
+  // price or brand and with a page URL instead of a product URL. We hide
+  // price/brand chips and the "Open product page" CTA in that case so the
+  // modal doesn't render misleading empty rows. Hotspot inspection (which
+  // is the whole point of opening this modal from Discover) is unaffected.
+  const isLifestyleItem = !product.price && !product.brand;
   const inspectorPresentation = getInspectorPresentation({
     hasSelection: Boolean(selectedHotspot),
     expanded: inspector.mode === 'expanded',
@@ -807,7 +813,7 @@ export default function ProductPreviewModal({
     return (
       <View style={styles.productInfo}>
         {/* Brand */}
-        {displayData.brand && (
+        {!isLifestyleItem && displayData.brand && (
           <AppText style={styles.brandText}>
             {displayData.brand.toUpperCase()}
           </AppText>
@@ -818,7 +824,7 @@ export default function ProductPreviewModal({
           {displayData.title}
         </Heading>
 
-        {!hidePrice && (
+        {!isLifestyleItem && !hidePrice && (
           <View style={styles.priceSection}>
             {displayData.price && (
               <AppText style={styles.priceText}>
@@ -999,7 +1005,7 @@ export default function ProductPreviewModal({
           </TouchableOpacity>
         )}
 
-        {!hideBuyNowButton && (
+        {!isLifestyleItem && !hideBuyNowButton && (
           <TouchableOpacity
             style={onTryOn ? styles.buyNowButtonSecondary : styles.buyNowButton}
             onPress={handleOpenWebsite}

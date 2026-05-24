@@ -77,7 +77,7 @@ All boxes in this diagram exist. The spec covers:
 2. **Bust the legacy client cache** — bump `CACHE_KEY` to `discover_feed_cache_v2` so existing installs don't keep serving stale Shopping results.
 3. **Fix the card UI for lifestyle shape** — hide the caption when the item has no meaningful title (or when `source === 'google_images'`).
 4. **Audit `ProductPreviewModal` rendering for missing fields** — fix any broken-looking empty states. Add a `source: 'lifestyle'` discriminator only if the modal genuinely needs branching layout.
-5. **Decide Try-On affordance on lifestyle cards** — either hide the sparkle badge for lifestyle items, or confirm Try-On tolerates missing brand/price/url and a non-product URL.
+5. **Hide the Try-On sparkle badge on lifestyle cards** — see "Try-On Affordance" below.
 6. **Fix the ID collision risk** — when the URL repeats across results, fall back to hashing `image + index` to keep keys unique.
 
 ### Components & Files Touched
@@ -86,7 +86,7 @@ All boxes in this diagram exist. The spec covers:
 |---|---|---|
 | `supabase/functions/fashion-search/index.ts` | Verify deployed state; redeploy if drift | Low (verify-only path) |
 | `src/services/discoverFeedService.ts` | Bump `CACHE_KEY` to `_v2` | Trivial |
-| `src/components/screens/DiscoverScreen.tsx` | Hide caption for lifestyle items; decide sparkle badge behavior | Low (presentation only) |
+| `src/components/screens/DiscoverScreen.tsx` | Hide caption for lifestyle items; hide sparkle badge for `source === 'google_images'` | Low (presentation only) |
 | `src/components/ui/ProductPreviewModal.tsx` | Audit rendering for empty price/brand/url; tighten empty-state handling if needed | Low–Medium (touch-test against existing Search modal usage) |
 | `src/services/search/SerpAPISearchService.ts` | Strengthen `id` generation to handle URL collisions across image-engine results | Low |
 
@@ -129,14 +129,11 @@ No new error paths. The existing `Promise.allSettled` in `discoverFeedService.do
 
 Unchanged. Tapping an image opens `ProductPreviewModal` with `enableHotspotInspection`. Hotspot pre-warm has already populated detections in the background. Tapping a hotspot dot inside the modal triggers a downstream Shopping query for that detected garment — which is the bridge from inspiration (lifestyle photo) to buyable SKU.
 
-### Try-On Affordance Decision
+### Try-On Affordance
 
-Open question to resolve during implementation. Two viable answers:
+Hide the sparkle (Try-On) badge for cards where `item.source === 'google_images'`. Rationale: the existing Try-On flow expects a single garment SKU with brand and product URL; a lifestyle image is a composed outfit with neither. Surfacing a Try-On affordance on a lifestyle card promises an interaction the current Try-On path cannot fulfill cleanly.
 
-- **Option 1 (recommended):** Hide the sparkle badge for `source === 'google_images'` cards. Rationale: try-on against a full outfit photo is conceptually different from try-on against a single product; without a SKU, the Try-On flow has to use the lifestyle image as a reference, which is a different prompt to Gemini. Hiding the badge prevents a confused-state interaction until a real "try the whole outfit" flow exists.
-- **Option 2:** Keep the badge; verify Try-On tolerates lifestyle-shape items and routes the image as a reference outfit. Higher coverage but requires verifying the Try-On code path.
-
-The implementation plan should test Option 2 first; fall back to Option 1 if Try-On breaks on missing fields.
+A future "try the whole outfit" flow (Gemini prompted with the lifestyle image as a reference) is the right way to bring the badge back, but it is out of scope here. In the meantime, lifestyle cards are tap → hotspot modal → tap a detected garment → Shopping result → existing Try-On. The Try-On entrypoint stays on the per-garment hotspot, not on the lifestyle photo.
 
 ---
 

@@ -174,34 +174,44 @@ export default function DiscoverScreen() {
         refreshControl={
           <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} tintColor="#FFFFFF" />
         }
-        renderItem={({ item }) => (
-          <View style={styles.cardWrap}>
-            <View style={styles.cardMedia}>
-              <HotspotImageView
-                imageUrl={item.image}
-                // The grid remains a clean browse surface. Hotspot dots are
-                // reserved for the product inspection view.
-                hotspots={[]}
-                onImagePress={() => handleImagePress(item)}
-                style={{ width: CARD_WIDTH }}
-              />
-              <TouchableOpacity
-                accessibilityRole="button"
-                accessibilityLabel={`Try on ${item.title}`}
-                activeOpacity={0.82}
-                onPress={() => handleTryOnPress(item)}
-                style={styles.tryOnBadge}
-              >
-                <Sparkles size={17} color={colors.text.primary} />
-              </TouchableOpacity>
+        renderItem={({ item }) => {
+          // Lifestyle items (google_images) have no SKU — no brand, no price,
+          // and the url points at a publisher article rather than a product.
+          // Render image-only: no caption, no Try-On affordance. Buyability
+          // still happens via tap -> ProductPreviewModal -> hotspot dot.
+          const isLifestyle = item.source === 'google_images';
+          const showCaption = !isLifestyle && Boolean(item.title);
+          return (
+            <View style={styles.cardWrap}>
+              <View style={styles.cardMedia}>
+                <HotspotImageView
+                  imageUrl={item.image}
+                  // The grid remains a clean browse surface. Hotspot dots are
+                  // reserved for the product inspection view.
+                  hotspots={[]}
+                  onImagePress={() => handleImagePress(item)}
+                  style={{ width: CARD_WIDTH }}
+                />
+                {isLifestyle ? null : (
+                  <TouchableOpacity
+                    accessibilityRole="button"
+                    accessibilityLabel={`Try on ${item.title}`}
+                    activeOpacity={0.82}
+                    onPress={() => handleTryOnPress(item)}
+                    style={styles.tryOnBadge}
+                  >
+                    <Sparkles size={17} color={colors.text.primary} />
+                  </TouchableOpacity>
+                )}
+              </View>
+              {showCaption ? (
+                <AppText variant="small" color="secondary" style={styles.cardCaption} numberOfLines={1}>
+                  {item.title}
+                </AppText>
+              ) : null}
             </View>
-            {item.title ? (
-              <AppText variant="small" color="secondary" style={styles.cardCaption} numberOfLines={1}>
-                {item.title}
-              </AppText>
-            ) : null}
-          </View>
-        )}
+          );
+        }}
         ListEmptyComponent={
           loading ? null : (
             <View style={styles.empty}>

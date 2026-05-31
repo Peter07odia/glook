@@ -11,7 +11,12 @@
  */
 import { serve } from 'https://deno.land/std@0.177.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
-import { consumeTryOnCredit, refundTryOnCredit } from '../_shared/subscription.ts';
+import {
+  consumeTryOnCredit,
+  refundTryOnCredit,
+  consumeVariationCredit,
+  refundVariationCredit,
+} from '../_shared/subscription.ts';
 import {
   buildQueuedTryOnMetadata,
   buildTryOnPrompt,
@@ -875,6 +880,7 @@ serve(async (req)=>{
     });
   }
   let creditReservation = null;
+  let variationReservation = null;
   let supabase = null;
   try {
     // --- Authentication: verify the caller's JWT ---
@@ -1239,6 +1245,24 @@ serve(async (req)=>{
       if (!baseImageUrl) {
         throw new Error('baseImageUrl is required for generate_variation operation');
       }
+      if (allowUnlimitedTryOns) {
+        console.log('🧪 ALLOW_UNLIMITED_TRYONS — skipping variation credit');
+      } else {
+        try {
+          variationReservation = await consumeVariationCredit(supabase, userId);
+          console.log('✅ Reserved variation credit, remaining:', variationReservation.remainingCredits);
+        } catch (creditError) {
+          const msg = creditError instanceof Error ? creditError.message : 'VARIATION_CREDIT_ERROR';
+          const status = (msg === 'VARIATION_LIMIT_EXCEEDED' || msg === 'NO_USAGE_BALANCE') ? 402 : 500;
+          const userMsg = status === 402
+            ? 'Variations are a Pro feature. Upgrade to change scene, pose, or color.'
+            : 'Unable to reserve variation credit. Please try again later.';
+          return new Response(JSON.stringify({ success: false, error: msg, message: userMsg }), {
+            status,
+            headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' },
+          });
+        }
+      }
       console.log('🔄 Generating variation');
       const baseImageBase64 = await urlToBase64(baseImageUrl);
       const baseImagePart = createImagePart(baseImageBase64);
@@ -1300,6 +1324,11 @@ serve(async (req)=>{
       await refundTryOnCredit(supabase, creditReservation);
       console.log('💰 Refunded try-on credit due to error');
       creditReservation = null;
+    }
+    if (variationReservation && supabase) {
+      await refundVariationCredit(supabase, variationReservation);
+      console.log('💰 Refunded variation credit due to error');
+      variationReservation = null;
     }
     const errorMessage = error instanceof Error ? error.message : String(error || 'Unknown error');
     const normalizedMessage = errorMessage.toLowerCase();

@@ -35,6 +35,8 @@ export type TryOnCreditReservation = CreditReservation & {
 
 const TEST_MODE_FALLBACK_CREDITS = 999_999; // Effectively unlimited for test environments
 
+const FREE_TIER_CREDITS = { tryon: 5, variation: 0, video: 0 } as const;
+
 const FIELD_COLUMNS: Record<CreditField, { used: string; total: string; errorCode: string }> = {
   tryon: {
     used: 'tryon_credits_used',
@@ -73,47 +75,77 @@ async function consumeCredit(
     console.warn(`⚠️ usage_balances fetch error (${field}), falling back to test allowance:`, error.message);
   }
 
-  if (!usage) {
+  let usageRow = usage;
+
+  if (!usageRow) {
     const allowTestFallback =
       (Deno.env.get('ALLOW_TEST_CREDIT_FALLBACK') || '').toLowerCase() === 'true';
-    if (!allowTestFallback) {
-      // Production: no balance row means no entitlement. Do not grant credits.
+    if (allowTestFallback) {
+      return {
+        tier: 'unknown',
+        field,
+        remainingCredits: TEST_MODE_FALLBACK_CREDITS,
+        introPeriodActive: false,
+        creditsUsed: 0,
+        creditsTotal: TEST_MODE_FALLBACK_CREDITS,
+      };
+    }
+
+    // Auto-provision a free-tier usage row for the current month (self-healing).
+    // Free users are never seeded elsewhere; without this they'd be blocked.
+    const now = new Date();
+    const periodStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+    const periodEnd = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
+
+    const { data: created, error: provisionError } = await supabaseClient
+      .from('usage_balances')
+      .upsert({
+        user_id: userId,
+        tier: 'free',
+        period_start: periodStart.toISOString(),
+        period_end: periodEnd.toISOString(),
+        tryon_credits_total: FREE_TIER_CREDITS.tryon,
+        tryon_credits_used: 0,
+        variation_credits_total: FREE_TIER_CREDITS.variation,
+        variation_credits_used: 0,
+        video_credits_total: FREE_TIER_CREDITS.video,
+        video_credits_used: 0,
+      }, { onConflict: 'user_id,period_start' })
+      .select(`id, ${columns.total}, ${columns.used}, period_start, period_end`)
+      .maybeSingle();
+
+    if (provisionError || !created) {
+      console.warn('⚠️ Failed to auto-provision free usage row:', provisionError?.message);
       throw new Error('NO_USAGE_BALANCE');
     }
-    return {
-      tier: 'unknown',
-      field,
-      remainingCredits: TEST_MODE_FALLBACK_CREDITS,
-      introPeriodActive: false,
-      creditsUsed: 0,
-      creditsTotal: TEST_MODE_FALLBACK_CREDITS,
-    };
+    usageRow = created;
   }
 
-  const total = (usage as Record<string, number | null>)[columns.total] ?? 0;
-  const used = (usage as Record<string, number | null>)[columns.used] ?? 0;
+  const total = (usageRow as Record<string, number | null>)[columns.total] ?? 0;
+  const used = (usageRow as Record<string, number | null>)[columns.used] ?? 0;
 
-  if (total > 0 && used >= total) {
+  // total === 0 means zero credits for this field (e.g. free tier variations/videos) → blocked.
+  if (used >= total) {
     throw new Error(columns.errorCode);
   }
 
   const { error: updateError } = await supabaseClient
     .from('usage_balances')
     .update({ [columns.used]: used + 1 })
-    .eq('id', usage.id);
+    .eq('id', usageRow.id);
 
   if (updateError) {
     console.warn(`⚠️ Failed to update ${field} usage; proceeding anyway:`, updateError.message);
   }
 
-  const remaining = total > 0 ? Math.max(total - (used + 1), 0) : TEST_MODE_FALLBACK_CREDITS;
+  const remaining = Math.max(total - (used + 1), 0);
 
   return {
     tier: 'unknown',
     field,
     remainingCredits: remaining,
     introPeriodActive: false,
-    usageBalanceId: usage.id,
+    usageBalanceId: usageRow.id,
     creditsUsed: used + 1,
     creditsTotal: total || TEST_MODE_FALLBACK_CREDITS,
   };

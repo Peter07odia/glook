@@ -9,6 +9,7 @@
  */
 import { serve } from 'https://deno.land/std@0.177.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { consumeVideoCredit, refundVideoCredit } from '../_shared/subscription.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -172,6 +173,21 @@ const handleStart = async (
     throw createJsonError('Try-on result not found', 404, 'TRYON_RESULT_NOT_FOUND');
   }
 
+  const allowUnlimited = (Deno.env.get('ALLOW_UNLIMITED_TRYONS') || '').toLowerCase() === 'true';
+  let videoReservation = null;
+  if (!allowUnlimited) {
+    try {
+      videoReservation = await consumeVideoCredit(supabaseAdmin, userId);
+    } catch (creditError) {
+      const msg = creditError instanceof Error ? creditError.message : 'VIDEO_CREDIT_ERROR';
+      const status = (msg === 'VIDEO_LIMIT_EXCEEDED' || msg === 'NO_USAGE_BALANCE') ? 402 : 500;
+      const userMsg = status === 402
+        ? 'AI videos are a Pro feature. Upgrade or grab a Video Pack to continue.'
+        : 'Unable to reserve a video credit. Please try again later.';
+      throw createJsonError(userMsg, status, msg);
+    }
+  }
+
   const geminiApiKey = Deno.env.get('GEMINI_API_KEY') ?? '';
   if (!geminiApiKey) {
     throw createJsonError('GEMINI_API_KEY is not configured', 500, 'GEMINI_ENV_MISSING');
@@ -230,6 +246,8 @@ const handleStart = async (
       video_generation_status: 'failed',
       video_generation_error: msg,
     }, { processing_status: 'failed', error_message: msg });
+
+    if (videoReservation) await refundVideoCredit(supabaseAdmin, videoReservation);
 
     throw createJsonError(`Veo API error: ${msg}`, 502, 'VEO_START_FAILED', errBody);
   }

@@ -13,9 +13,12 @@ import { serve } from 'https://deno.land/std@0.177.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { consumeTryOnCredit, refundTryOnCredit } from '../_shared/subscription.ts';
 import {
+  buildQueuedTryOnMetadata,
   buildTryOnPrompt,
+  buildTryOnVariationPrompt,
   extractFinalImageFromResponse,
   planTryOnPasses,
+  selectTryOnModelRouting,
   sortGarmentsForLayering,
   validateFrameLock,
 } from './tryon-helpers.ts';
@@ -342,14 +345,15 @@ function parseJsonFromGeminiText(text) {
   const dimensionGuidelines = `**CRITICAL OUTPUT DIMENSIONS (HIGHEST PRIORITY):**
 - Aspect Ratio:** The final image MUST have a 2:3 portrait aspect ratio. This is the most important rule`;
   const requirements = `MANDATORY REQUIREMENTS:
-1. FULL BODY - The output image must show the complete full body from head to feet with a little space above the head and below the feet, fitting perfectly within the 2:3 aspect ratio.
-2. BACKGROUND - Use a clean, neutral studio backdrop (light gray, #f0f0f0) with even lighting.
-3. OUTFIT - ${clothingInstruction}
-4. IDENTITY - Preserve the person's exact face, hair, body shape, and skin tone.
-5. POSE - Maintain a standard relaxed standing pose with natural arms positioning and straight posture.
-6. QUALITY - Produce photorealistic, professional e-commerce quality imagery.
-7. HANDLE CROPPED IMAGES - If the input image is cropped (e.g., only shows the upper body), you MUST realistically generate the missing parts of the body (legs, feet, etc.) to create a complete full-body image.
-8. OUTPUT - Return only the final image with no text or extra elements.`;
+1. FULL BODY - The output image must show the complete full body from head to feet within the 2:3 aspect ratio.
+2. CAMERA DISTANCE - Use a realistic fashion-photo full-body composition with the camera positioned 10-15 feet away. The person should occupy roughly 55-65% of the image height with visible space above the head, below the feet, and around both sides.
+3. BACKGROUND - Use a clean, neutral studio backdrop (light gray, #f0f0f0) with even lighting.
+4. OUTFIT - ${clothingInstruction}
+5. IDENTITY - Preserve the person's exact face, hair, body shape, and skin tone.
+6. POSE - Maintain a standard relaxed standing pose with natural arms positioning and straight posture.
+7. QUALITY - Produce photorealistic, professional e-commerce quality imagery.
+8. HANDLE CROPPED IMAGES - If the input image is cropped (e.g., only shows the upper body), you MUST realistically generate the missing parts of the body (legs, feet, etc.) to create a complete full-body image.
+9. OUTPUT - Return only the final image with no text or extra elements.`;
   if (override && override.trim().length > 0) {
     return `${override.trim()}
 
@@ -435,9 +439,259 @@ function buildTryOnErrorResponse(error) {
   });
 }
 
+const AVAILABLE_TRYON_POSES = [
+  'Standing, hands on hips',
+  'Walking towards camera',
+  'Leaning against a wall',
+  'Sitting on a stool',
+  'Jumping in the air',
+  'Side profile view',
+  'Arms crossed',
+  'Hand in pocket, casual stance',
+  'Looking over shoulder',
+  'Dynamic contrapposto pose',
+  'Power stance, feet shoulder-width apart',
+  'Candid laughing, looking away from camera'
+];
+
+const AVAILABLE_TRYON_SCENES = [
+  'Neutral Studio',
+  'Sunlit Loft Apartment',
+  'Chic Boutique Fitting Room',
+  'Misty Mountain Morning',
+  'Urban Street',
+  'Lush Garden',
+  'Beach at Sunset',
+  'Modern Cafe',
+  'Rooftop Overlooking City',
+  'Cozy Library',
+  'Neon-lit Alleyway',
+  'Minimalist Art Gallery',
+  'Ancient Ruins',
+  'Futuristic Cityscape',
+  'Quaint European Village',
+  'Snowy Mountain Peak',
+  'Rainy Downtown Street at Night',
+  'Grand Staircase in a Parisian Building',
+  'Sun-drenched Moroccan Riad',
+  'Brutalist Concrete Architecture'
+];
+
+function buildUsageSummary(creditReservation, allowUnlimitedTryOns) {
+  if (creditReservation) {
+    return {
+      tier: creditReservation.tier,
+      remainingTryOns: creditReservation.remainingCredits,
+      introPeriodActive: creditReservation.introPeriodActive
+    };
+  }
+  if (allowUnlimitedTryOns) {
+    return {
+      tier: 'test-mode',
+      remainingTryOns: 'unlimited',
+      introPeriodActive: false
+    };
+  }
+  return undefined;
+}
+
+function normalizeTryOnJobError(error) {
+  const message = error instanceof Error ? error.message : String(error || 'Unknown error');
+  const code = error?.code || (
+    message.toLowerCase().includes('high demand') ||
+    message.toLowerCase().includes('spikes in demand are usually temporary')
+      ? 'GEMINI_HIGH_DEMAND'
+      : undefined
+  );
+  const status = error?.status || (code === 'GEMINI_HIGH_DEMAND' ? 503 : 500);
+  return { message, code, status };
+}
+
+async function processVirtualTryOnJob({
+  supabase,
+  userId,
+  tryonResultId,
+  creditReservation,
+  geminiApiKey,
+  tryonModel,
+  tryonImageSize,
+  tryonModelRouting,
+  validatorModel,
+  baseFrame,
+  baseFrameLockTarget,
+  targetAspectRatio,
+  identityReferenceBase64,
+  workingBaseImageBase64,
+  workingBaseImageUrl,
+  identityReferenceUrl,
+  identityLockEnabled,
+  identityLockStrict,
+  identityLockThreshold,
+  orderedClothingItems,
+  executionPlan,
+  resolvedWorkflowMode,
+  requestMetadata,
+}) {
+  let finalTryonImageData = workingBaseImageBase64;
+  let finalOutputFrame = baseFrame;
+  let finalIdentityLockMetadata = {
+    enabled: identityLockEnabled,
+    strict: identityLockStrict,
+    threshold: identityLockThreshold,
+    same_person: null,
+    confidence: null,
+    reason: null,
+    validator_model: validatorModel,
+    validated: false
+  };
+  const garmentInputs = [];
+  const passValidationSummary = [];
+
+  try {
+    console.log('🧵 Async virtual try-on job started:', tryonResultId);
+    for (const pass of executionPlan.passes){
+      const passResult = await executeTryOnPass({
+        apiKey: geminiApiKey,
+        model: tryonModel,
+        imageSize: tryonImageSize,
+        validatorModel,
+        baseImageData: finalTryonImageData,
+        baseFrame,
+        targetAspectRatio,
+        identityReferenceBase64,
+        identityLockEnabled,
+        identityLockStrict,
+        identityLockThreshold,
+        garments: pass.garments,
+        passIndex: pass.passIndex,
+        passCount: executionPlan.passCount,
+        baseImageRole: pass.passIndex === 1 && workingBaseImageUrl === identityReferenceUrl ? 'avatar_reference' : 'tryon_canvas'
+      });
+      finalTryonImageData = passResult.imageData;
+      finalOutputFrame = passResult.outputFrame;
+      finalIdentityLockMetadata = passResult.identityLockMetadata;
+      garmentInputs.push(...passResult.garmentInputs);
+      passValidationSummary.push({
+        passLabel: pass.passLabel,
+        ...passResult.passSummary
+      });
+    }
+
+    const timestamp = Date.now();
+    const filename = `${userId}/tryon_${timestamp}.png`;
+    const base64Data = finalTryonImageData.split(',')[1];
+    const binaryData = Uint8Array.from(atob(base64Data), (c)=>c.charCodeAt(0));
+    const { error: uploadError } = await supabase.storage.from('tryon-results').upload(filename, binaryData, {
+      contentType: 'image/png',
+      upsert: false
+    });
+    if (uploadError) {
+      throw new Error(`Failed to upload try-on result: ${uploadError.message}`);
+    }
+
+    const { data: { publicUrl } } = supabase.storage.from('tryon-results').getPublicUrl(filename);
+    const { error: updateError } = await supabase.from('virtual_tryon_results').update({
+      result_image_url: publicUrl,
+      processing_status: 'completed',
+      gemini_model_used: tryonModel,
+      processing_metadata: {
+        async_job: {
+          status: 'completed',
+          completed_at: new Date().toISOString()
+        },
+        base_frame: {
+          width: baseFrame.width,
+          height: baseFrame.height,
+          ratio: toRatio(baseFrame.width, baseFrame.height)
+        },
+        output_frame: {
+          width: finalOutputFrame.width,
+          height: finalOutputFrame.height,
+          ratio: toRatio(finalOutputFrame.width, finalOutputFrame.height)
+        },
+        garment_inputs: garmentInputs,
+        processingStrategy: executionPlan.processingStrategy,
+        passCount: executionPlan.passCount,
+        pass_validation_summary: passValidationSummary,
+        frame_lock: {
+          ...baseFrameLockTarget,
+          validated: true
+        },
+        identity_lock: finalIdentityLockMetadata,
+        workflow_mode: resolvedWorkflowMode,
+        gemini_aspect_ratio: targetAspectRatio,
+        gemini_image_size: tryonImageSize || null,
+        gemini_model_routing: tryonModelRouting || null,
+        source_avatar_url: workingBaseImageUrl,
+        identity_reference_avatar_url: identityReferenceUrl,
+        request_metadata: requestMetadata || null
+      }
+    }).eq('id', tryonResultId).eq('user_id', userId);
+
+    if (updateError) {
+      throw new Error(`Failed to update try-on result: ${updateError.message}`);
+    }
+
+    console.log('✅ Async virtual try-on job completed:', tryonResultId);
+  } catch (error) {
+    const normalized = normalizeTryOnJobError(error);
+    console.error('❌ Async virtual try-on job failed:', {
+      tryonResultId,
+      error: normalized.message,
+      code: normalized.code,
+      status: normalized.status
+    });
+
+    if (creditReservation) {
+      try {
+        await refundTryOnCredit(supabase, creditReservation);
+        console.log('💰 Refunded try-on credit due to async job failure');
+      } catch (refundError) {
+        console.error('❌ Failed to refund try-on credit after async job failure:', refundError);
+      }
+    }
+
+    await supabase.from('virtual_tryon_results').update({
+      processing_status: 'failed',
+      processing_metadata: {
+        async_job: {
+          status: 'failed',
+          failed_at: new Date().toISOString(),
+          error: normalized.message,
+          code: normalized.code,
+          http_status: normalized.status
+        },
+        base_frame: {
+          width: baseFrame.width,
+          height: baseFrame.height,
+          ratio: toRatio(baseFrame.width, baseFrame.height)
+        },
+        output_frame: null,
+        garment_inputs: [],
+        processingStrategy: executionPlan.processingStrategy,
+        passCount: executionPlan.passCount,
+        pass_validation_summary: passValidationSummary,
+        frame_lock: {
+          ...baseFrameLockTarget,
+          validated: true
+        },
+        identity_lock: finalIdentityLockMetadata,
+        workflow_mode: resolvedWorkflowMode,
+        gemini_aspect_ratio: targetAspectRatio,
+        gemini_image_size: tryonImageSize || null,
+        gemini_model_routing: tryonModelRouting || null,
+        source_avatar_url: workingBaseImageUrl,
+        identity_reference_avatar_url: identityReferenceUrl,
+        request_metadata: requestMetadata || null
+      }
+    }).eq('id', tryonResultId).eq('user_id', userId);
+  }
+}
+
 async function executeTryOnPass({
   apiKey,
   model,
+  imageSize,
   validatorModel,
   baseImageData,
   baseFrame,
@@ -507,14 +761,12 @@ async function executeTryOnPass({
     }
   ], apiKey, model, {
     aspectRatio: targetAspectRatio || undefined,
+    imageSize: imageSize || undefined,
     responseModalities: [
       'IMAGE'
     ],
     candidateCount: 1,
-    temperature: 0.1,
-    thinkingConfig: {
-      includeThoughts: false
-    }
+    temperature: 0.1
   });
 
   const tryonImageData = extractFinalImageFromResponse(geminiResp);
@@ -604,8 +856,13 @@ serve(async (req)=>{
   const allowUnlimitedTryOns = (Deno.env.get('ALLOW_UNLIMITED_TRYONS') || '').toLowerCase() === 'true';
   const DEFAULT_IMAGE_MODEL = (Deno.env.get('GEMINI_IMAGE_MODEL') || 'gemini-3.1-flash-image-preview').trim();
   const DEFAULT_TRYON_MODEL = (Deno.env.get('GEMINI_TRYON_MODEL') || DEFAULT_IMAGE_MODEL).trim();
-  const DEFAULT_AVATAR_MODEL = (Deno.env.get('GEMINI_AVATAR_MODEL') || DEFAULT_IMAGE_MODEL).trim();
-  const DEFAULT_VARIATION_MODEL = (Deno.env.get('GEMINI_VARIATION_MODEL') || DEFAULT_IMAGE_MODEL).trim();
+  const SINGLE_ITEM_TRYON_MODEL = (Deno.env.get('GEMINI_SINGLE_ITEM_TRYON_MODEL') || Deno.env.get('GEMINI_TRYON_MODEL') || 'gemini-2.5-flash-image').trim();
+  const HIGH_QUALITY_TRYON_MODEL = (Deno.env.get('GEMINI_HIGH_QUALITY_TRYON_MODEL') || DEFAULT_TRYON_MODEL).trim();
+  const SET_TRYON_MODEL = (Deno.env.get('GEMINI_SET_TRYON_MODEL') || HIGH_QUALITY_TRYON_MODEL).trim();
+  const MULTI_ITEM_TRYON_MODEL = (Deno.env.get('GEMINI_MULTI_ITEM_TRYON_MODEL') || HIGH_QUALITY_TRYON_MODEL).trim();
+  const HIGH_QUALITY_IMAGE_SIZE = (Deno.env.get('GEMINI_HIGH_QUALITY_IMAGE_SIZE') || '2K').trim();
+  const DEFAULT_AVATAR_MODEL = (Deno.env.get('GEMINI_AVATAR_MODEL') || 'gemini-2.5-flash-image').trim();
+  const DEFAULT_VARIATION_MODEL = (Deno.env.get('GEMINI_VARIATION_MODEL') || 'gemini-2.5-flash-image').trim();
   // CORS headers
   if (req.method === 'OPTIONS') {
     return new Response(null, {
@@ -695,10 +952,7 @@ serve(async (req)=>{
           'IMAGE'
         ],
         candidateCount: 1,
-        temperature: 0.1,
-        thinkingConfig: {
-          includeThoughts: false
-        }
+        temperature: 0.1
       });
       const avatarImageData = extractFinalImageFromResponse(geminiResp);
       // Upload avatar to Supabase Storage
@@ -760,7 +1014,7 @@ serve(async (req)=>{
       const identityLockThresholdRaw = Number(identityLock?.minConfidence);
       const identityLockThreshold = Number.isFinite(identityLockThresholdRaw) ? Math.max(0, Math.min(1, identityLockThresholdRaw)) : 0.85;
       const identityValidatorModel = (Deno.env.get('GEMINI_IDENTITY_VALIDATOR_MODEL') || '').trim() || 'gemini-2.5-flash';
-      console.log(`🎯 Performing virtual try-on with ${clothingItems.length} items using ${DEFAULT_TRYON_MODEL}`);
+      console.log(`🎯 Performing virtual try-on with ${clothingItems.length} items`);
       // ✅ Consume try-on credit (unless test-mode override is enabled)
       if (allowUnlimitedTryOns) {
         console.log('🧪 ALLOW_UNLIMITED_TRYONS enabled — skipping credit reservation');
@@ -782,6 +1036,9 @@ serve(async (req)=>{
           } else if (errorMessage === 'TRYON_DAILY_RATE_LIMIT') {
             status = 429;
             userFacingMessage = 'You have reached today\'s try-on limit. Come back tomorrow or upgrade your plan.';
+          } else if (errorMessage === 'NO_USAGE_BALANCE') {
+            status = 402;
+            userFacingMessage = 'No active plan found. Please subscribe or wait for your plan to activate.';
           }
           return new Response(JSON.stringify({
             success: false,
@@ -820,6 +1077,17 @@ serve(async (req)=>{
       const targetAspectRatio = mapAspectRatioForGemini(baseFrame.width, baseFrame.height);
       const orderedClothingItems = sortGarmentsForLayering(clothingItems);
       const executionPlan = planTryOnPasses(orderedClothingItems);
+      const tryonModelRouting = selectTryOnModelRouting({
+        garments: orderedClothingItems,
+        qualityMode: body.qualityMode === 'high_quality' ? 'high_quality' : 'fast',
+        config: {
+          singleItemModel: SINGLE_ITEM_TRYON_MODEL,
+          highQualityModel: HIGH_QUALITY_TRYON_MODEL,
+          setModel: SET_TRYON_MODEL,
+          multiItemModel: MULTI_ITEM_TRYON_MODEL,
+          highQualityImageSize: HIGH_QUALITY_IMAGE_SIZE
+        }
+      });
       const baseFrameLockTarget = validateFrameLock({
         source: baseFrame,
         output: baseFrame,
@@ -839,6 +1107,7 @@ serve(async (req)=>{
         geminiAspectRatio: targetAspectRatio,
         processingStrategy: executionPlan.processingStrategy,
         passCount: executionPlan.passCount,
+        modelRouting: tryonModelRouting,
         identityLock: {
           enabled: identityLockEnabled,
           strict: identityLockStrict,
@@ -849,6 +1118,7 @@ serve(async (req)=>{
       console.log('🧭 Try-on execution plan:', {
         processingStrategy: executionPlan.processingStrategy,
         passCount: executionPlan.passCount,
+        modelRouting: tryonModelRouting,
         passes: executionPlan.passes.map((pass)=>({
           passIndex: pass.passIndex,
           passLabel: pass.passLabel,
@@ -856,9 +1126,7 @@ serve(async (req)=>{
         }))
       });
 
-      let finalTryonImageData = workingBaseImageBase64;
-      let finalOutputFrame = baseFrame;
-      let finalIdentityLockMetadata = {
+      const initialIdentityLockMetadata = {
         enabled: identityLockEnabled,
         strict: identityLockStrict,
         threshold: identityLockThreshold,
@@ -868,62 +1136,9 @@ serve(async (req)=>{
         validator_model: identityValidatorModel,
         validated: false
       };
-      const garmentInputs = [];
-      const passValidationSummary = [];
 
-      try {
-        for (const pass of executionPlan.passes){
-          const passResult = await executeTryOnPass({
-            apiKey: geminiApiKey,
-            model: DEFAULT_TRYON_MODEL,
-            validatorModel: identityValidatorModel,
-            baseImageData: finalTryonImageData,
-            baseFrame,
-            targetAspectRatio,
-            identityReferenceBase64,
-            identityLockEnabled,
-            identityLockStrict,
-            identityLockThreshold,
-            garments: pass.garments,
-            passIndex: pass.passIndex,
-            passCount: executionPlan.passCount,
-            baseImageRole: pass.passIndex === 1 && !avatarUrl ? 'avatar_reference' : 'tryon_canvas'
-          });
-          finalTryonImageData = passResult.imageData;
-          finalOutputFrame = passResult.outputFrame;
-          finalIdentityLockMetadata = passResult.identityLockMetadata;
-          garmentInputs.push(...passResult.garmentInputs);
-          passValidationSummary.push({
-            passLabel: pass.passLabel,
-            ...passResult.passSummary
-          });
-        }
-      } catch (error) {
-        if (error?.code && error?.status) {
-          if (creditReservation && supabase) {
-            await refundTryOnCredit(supabase, creditReservation);
-            console.log(`💰 Refunded try-on credit due to ${error.code}`);
-            creditReservation = null;
-          }
-          return buildTryOnErrorResponse(error);
-        }
-        throw error;
-      }
-
-      // Upload result to Supabase Storage
-      const timestamp = Date.now();
-      const filename = `${userId}/tryon_${timestamp}.png`;
-      const base64Data = finalTryonImageData.split(',')[1];
-      const binaryData = Uint8Array.from(atob(base64Data), (c)=>c.charCodeAt(0));
-      const { data: uploadData, error: uploadError } = await supabase.storage.from('tryon-results').upload(filename, binaryData, {
-        contentType: 'image/png',
-        upsert: false
-      });
-      if (uploadError) {
-        throw new Error(`Failed to upload try-on result: ${uploadError.message}`);
-      }
-      const { data: { publicUrl } } = supabase.storage.from('tryon-results').getPublicUrl(filename);
-      // Save result to database
+      // Create a durable row before the long Gemini work starts. The client can
+      // poll this row instead of holding a foreground HTTP request open.
       const { data: tryonData, error: dbError } = await supabase.from('virtual_tryon_results').insert({
         user_id: userId,
         avatar_id: avatarId,
@@ -932,96 +1147,78 @@ serve(async (req)=>{
           items: orderedClothingItems,
           totalItems: orderedClothingItems.length
         },
-        result_image_url: publicUrl,
-        processing_status: 'completed',
-        gemini_model_used: DEFAULT_TRYON_MODEL,
-        processing_metadata: {
-          base_frame: {
-            width: baseFrame.width,
-            height: baseFrame.height,
-            ratio: toRatio(baseFrame.width, baseFrame.height)
+        result_image_url: null,
+        processing_status: 'processing',
+        gemini_model_used: tryonModelRouting.model,
+        processing_metadata: buildQueuedTryOnMetadata({
+          baseFrame,
+          executionPlan,
+          frameLockTarget: baseFrameLockTarget,
+          identityLock: initialIdentityLockMetadata,
+          workflowMode: resolvedWorkflowMode,
+          targetAspectRatio,
+          sourceAvatarUrl: workingBaseImageUrl,
+          identityReferenceAvatarUrl: identityReferenceUrl,
+          requestMetadata: {
+            ...(body.requestMetadata || {}),
+            modelRouting: tryonModelRouting,
           },
-          output_frame: {
-            width: finalOutputFrame.width,
-            height: finalOutputFrame.height,
-            ratio: toRatio(finalOutputFrame.width, finalOutputFrame.height)
-          },
-          garment_inputs: garmentInputs,
-          processingStrategy: executionPlan.processingStrategy,
-          passCount: executionPlan.passCount,
-          pass_validation_summary: passValidationSummary,
-          frame_lock: {
-            ...baseFrameLockTarget,
-            validated: true
-          },
-          identity_lock: finalIdentityLockMetadata,
-          workflow_mode: resolvedWorkflowMode,
-          gemini_aspect_ratio: targetAspectRatio,
-          source_avatar_url: workingBaseImageUrl,
-          identity_reference_avatar_url: identityReferenceUrl,
-          request_metadata: body.requestMetadata || null
-        },
+        }),
         supports_variations: true,
-        available_poses: [
-          'Standing, hands on hips',
-          'Walking towards camera',
-          'Leaning against a wall',
-          'Sitting on a stool',
-          'Jumping in the air',
-          'Side profile view',
-          'Arms crossed',
-          'Hand in pocket, casual stance',
-          'Looking over shoulder',
-          'Dynamic contrapposto pose',
-          'Power stance, feet shoulder-width apart',
-          'Candid laughing, looking away from camera'
-        ],
-        available_scenes: [
-          'Neutral Studio',
-          'Sunlit Loft Apartment',
-          'Chic Boutique Fitting Room',
-          'Misty Mountain Morning',
-          'Urban Street',
-          'Lush Garden',
-          'Beach at Sunset',
-          'Modern Cafe',
-          'Rooftop Overlooking City',
-          'Cozy Library',
-          'Neon-lit Alleyway',
-          'Minimalist Art Gallery',
-          'Ancient Ruins',
-          'Futuristic Cityscape',
-          'Quaint European Village',
-          'Snowy Mountain Peak',
-          'Rainy Downtown Street at Night',
-          'Grand Staircase in a Parisian Building',
-          'Sun-drenched Moroccan Riad',
-          'Brutalist Concrete Architecture'
-        ]
+        available_poses: AVAILABLE_TRYON_POSES,
+        available_scenes: AVAILABLE_TRYON_SCENES
       }).select().single();
       if (dbError) {
-        throw new Error(`Failed to save try-on result: ${dbError.message}`);
+        throw new Error(`Failed to queue try-on result: ${dbError.message}`);
       }
-      console.log('✅ Virtual try-on completed successfully');
-      // Prepare usage summary for response
-      const usageSummary = creditReservation ? {
-        tier: creditReservation.tier,
-        remainingTryOns: creditReservation.remainingCredits,
-        introPeriodActive: creditReservation.introPeriodActive
-      } : allowUnlimitedTryOns ? {
-        tier: 'test-mode',
-        remainingTryOns: 'unlimited',
-        introPeriodActive: false
-      } : undefined;
+
+      const backgroundJob = processVirtualTryOnJob({
+        supabase,
+        userId,
+        tryonResultId: tryonData.id,
+        creditReservation,
+        geminiApiKey,
+        tryonModel: tryonModelRouting.model,
+        tryonImageSize: tryonModelRouting.imageSize,
+        tryonModelRouting,
+        validatorModel: identityValidatorModel,
+        baseFrame,
+        baseFrameLockTarget,
+        targetAspectRatio,
+        identityReferenceBase64,
+        workingBaseImageBase64,
+        workingBaseImageUrl,
+        identityReferenceUrl,
+        identityLockEnabled,
+        identityLockStrict,
+        identityLockThreshold,
+        orderedClothingItems,
+        executionPlan,
+        resolvedWorkflowMode,
+        requestMetadata: {
+          ...(body.requestMetadata || {}),
+          modelRouting: tryonModelRouting,
+        },
+      });
+
+      const edgeRuntime = (globalThis as any).EdgeRuntime;
+      if (edgeRuntime?.waitUntil) {
+        edgeRuntime.waitUntil(backgroundJob);
+      } else {
+        backgroundJob.catch((error)=>console.error('❌ Unhandled async try-on job error:', error));
+      }
+
+      const usageSummary = buildUsageSummary(creditReservation, allowUnlimitedTryOns);
       const responseData: any = {
         success: true,
-        message: 'Virtual try-on completed successfully',
+        message: 'Virtual try-on queued successfully',
         data: {
           tryonResultId: tryonData.id,
-          resultImageUrl: publicUrl,
+          processingStatus: 'processing',
+          background: true,
           processingStrategy: executionPlan.processingStrategy,
           passCount: executionPlan.passCount,
-          passValidationSummary,
+          modelRouting: tryonModelRouting,
           tryonData
         }
       };
@@ -1031,7 +1228,7 @@ serve(async (req)=>{
       // Clear credit reservation after successful completion
       creditReservation = null;
       return new Response(JSON.stringify(responseData), {
-        status: 200,
+        status: 202,
         headers: {
           'Content-Type': 'application/json',
           'Access-Control-Allow-Origin': '*'
@@ -1045,71 +1242,14 @@ serve(async (req)=>{
       console.log('🔄 Generating variation');
       const baseImageBase64 = await urlToBase64(baseImageUrl);
       const baseImagePart = createImagePart(baseImageBase64);
-      let prompt = `You are an expert fashion photographer AI. Take this image and regenerate it with the following modifications.
-
-**CRITICAL PRESERVATION RULES:**
-1. The person's identity MUST remain 100% identical
-2. All clothing items, patterns, and details MUST stay exactly the same (unless color change specified)
-3. Maintain the exact garment fit and style
-4. Preserve all garment graphics, logos, textures, and patterns
-
-**FULL BODY FRAMING (NO CROPPING):**
-- Output MUST show COMPLETE full body from head to feet
-- Include entire head, torso, arms, legs, and feet
-- DO NOT crop any part
-- Maintain proper framing with space above head and below feet
-- Frame should match the original image framing exactly
-`;
-      if (targetScene) {
-        prompt += `\n**Scene Change:** Generate the image in this new scene: "${targetScene}"
-- Change only the background environment
-- Adjust lighting to match the new scene naturally
-- Keep the person and clothing identical`;
-      }
-      if (targetPose) {
-        prompt += `\n**Pose Change:** Adjust the person's pose to: "${targetPose}"
-- Change only the body positioning
-- Keep all clothing details and fit intact
-- Maintain natural body proportions`;
-      }
-      if (targetAngle) {
-        prompt += `\n**Camera Angle Change:** Capture from this angle: "${targetAngle}"
-- Change only the camera perspective
-- Keep person, clothing, and scene details identical`;
-      }
-      if (targetColor) {
-        // NEW: Scoped color change when targetCategory is specified
-        if (targetCategory && targetItemName) {
-          const categoryDisplayNames = {
-            tops: 'top',
-            bottoms: 'bottom/pants',
-            dress: 'dress',
-            outerwear: 'jacket/outerwear',
-            shoes: 'shoes',
-            accessories: 'accessory'
-          };
-          const itemTypeText = categoryDisplayNames[targetCategory] || targetCategory;
-          prompt += `\n**Scoped Color Change:** Change ONLY the ${itemTypeText} (${targetItemName}) to: "${targetColor}"
-- CRITICAL: Change ONLY the ${itemTypeText}, keep ALL other clothing items in their original colors
-- Do NOT change the color of any other garment in the image
-- Maintain all patterns, textures, and style details of the ${itemTypeText}
-- Keep all graphics and logos on the ${itemTypeText} intact
-- All other clothing items must remain completely unchanged in color`;
-        } else {
-          // Legacy: Change all clothing colors (backward compatibility)
-          prompt += `\n**Color Change:** Change the clothing color to: "${targetColor}"
-- Maintain all patterns, textures, and style details
-- Only change the base color of the garment
-- Keep all graphics and logos intact`;
-        }
-      }
-      prompt += `\n\n**Output Requirements:**
-- FULL body visible (head to feet) in frame
-- Photorealistic, professional quality
-- Seamless, natural-looking result
-- Return ONLY the final image, no text
-
-CRITICAL: Do not crop. Do not zoom in. Show the complete person from head to toe.`;
+      const prompt = buildTryOnVariationPrompt({
+        targetPose,
+        targetScene,
+        targetAngle,
+        targetColor,
+        targetCategory,
+        targetItemName
+      });
       const geminiResp = await callGeminiAPI([
         baseImagePart,
         {
@@ -1120,10 +1260,7 @@ CRITICAL: Do not crop. Do not zoom in. Show the complete person from head to toe
           'IMAGE'
         ],
         candidateCount: 1,
-        temperature: 0.1,
-        thinkingConfig: {
-          includeThoughts: false
-        }
+        temperature: 0.1
       });
       const variationImageData = extractFinalImageFromResponse(geminiResp);
       // Upload variation to Supabase Storage

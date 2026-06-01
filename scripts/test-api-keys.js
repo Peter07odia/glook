@@ -94,104 +94,6 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = 15000) {
   }
 }
 
-async function validateOpenAI(envVarName, apiKey) {
-  if (!apiKey) {
-    return {
-      provider: 'openai',
-      envVarName,
-      maskedKey: maskKey(apiKey),
-      status: 'missing',
-      httpStatus: null,
-      detail: 'Variable is not set'
-    };
-  }
-
-  if (isPlaceholder(apiKey)) {
-    return {
-      provider: 'openai',
-      envVarName,
-      maskedKey: maskKey(apiKey),
-      status: 'placeholder',
-      httpStatus: null,
-      detail: 'Value looks like a template placeholder'
-    };
-  }
-
-  try {
-    const response = await fetchWithTimeout('https://api.openai.com/v1/models', {
-      method: 'GET',
-      headers: {
-        Authorization: `Bearer ${apiKey}`
-      }
-    });
-
-    const body = await safeJson(response);
-    const detail = extractErrorMessage(body);
-
-    if (response.ok) {
-      return {
-        provider: 'openai',
-        envVarName,
-        maskedKey: maskKey(apiKey),
-        status: 'valid',
-        httpStatus: response.status,
-        detail: 'Authenticated successfully'
-      };
-    }
-
-    if (response.status === 401) {
-      return {
-        provider: 'openai',
-        envVarName,
-        maskedKey: maskKey(apiKey),
-        status: 'invalid_or_revoked',
-        httpStatus: response.status,
-        detail
-      };
-    }
-
-    if (response.status === 429) {
-      return {
-        provider: 'openai',
-        envVarName,
-        maskedKey: maskKey(apiKey),
-        status: 'quota_limited',
-        httpStatus: response.status,
-        detail
-      };
-    }
-
-    if (response.status === 403) {
-      return {
-        provider: 'openai',
-        envVarName,
-        maskedKey: maskKey(apiKey),
-        status: 'restricted',
-        httpStatus: response.status,
-        detail
-      };
-    }
-
-    return {
-      provider: 'openai',
-      envVarName,
-      maskedKey: maskKey(apiKey),
-      status: 'error',
-      httpStatus: response.status,
-      detail
-    };
-  } catch (error) {
-    return {
-      provider: 'openai',
-      envVarName,
-      maskedKey: maskKey(apiKey),
-      status: 'network_error',
-      httpStatus: null,
-      detail: error instanceof Error ? error.message : String(error)
-    };
-  }
-}
-
 function classifyGoogleError(response, detail) {
   const text = String(detail || '').toLowerCase();
 
@@ -631,10 +533,6 @@ function printResults(results) {
 }
 
 async function main() {
-  const openAIVars = listEnvVars(/OPENAI.*API_KEY/i, [
-    'EXPO_PUBLIC_OPENAI_API_KEY',
-    'OPENAI_API_KEY'
-  ]);
   const geminiVars = listEnvVars(/(GEMINI|GOOGLE_GENAI|GOOGLE_GEMINI).*API_KEY/i, [
     'EXPO_PUBLIC_GEMINI_API_KEY',
     'EXPO_PUBLIC_GOOGLE_GENAI_API_KEY',
@@ -647,7 +545,6 @@ async function main() {
   const supabaseApiVars = listEnvVars(/SUPABASE.*(ANON|SERVICE|PUBLISHABLE|SECRET).*KEY/i, [
     'EXPO_PUBLIC_SUPABASE_ANON_KEY',
     'SUPABASE_ANON_KEY',
-    'EXPO_PUBLIC_SUPABASE_SERVICE_ROLE_KEY',
     'SUPABASE_SERVICE_ROLE_KEY',
     'SUPABASE_PUBLISHABLE_KEY',
     'SUPABASE_SECRET_KEY'
@@ -660,10 +557,6 @@ async function main() {
   const searchEngineId = process.env.EXPO_PUBLIC_GOOGLE_SEARCH_ENGINE_ID || '';
   const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL || '';
   const results = [];
-
-  for (const name of openAIVars) {
-    results.push(await validateOpenAI(name, process.env[name]));
-  }
 
   for (const name of geminiVars) {
     results.push(await validateGemini(name, process.env[name]));

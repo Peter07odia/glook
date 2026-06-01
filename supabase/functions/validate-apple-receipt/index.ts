@@ -9,13 +9,18 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
  */
 
 const PRODUCT_TIER_MAP: Record<string, string> = {
-  'com.colorsoflife.starter.monthly': 'starter',
-  'com.colorsoflife.creatorpro.monthly': 'creator_pro',
+  'com.glook.pro.monthly': 'pro',
+  'com.glook.pro.yearly': 'pro',
+};
+
+const PRODUCT_BILLING_PERIOD: Record<string, 'monthly' | 'yearly'> = {
+  'com.glook.pro.monthly': 'monthly',
+  'com.glook.pro.yearly': 'yearly',
 };
 
 const ADD_ON_CREDITS: Record<string, { tryOns?: number; videos?: number }> = {
-  'com.colorsoflife.tryonpack': { tryOns: 100 },
-  'com.colorsoflife.videopack': { videos: 5 },
+  'com.glook.tryonpack': { tryOns: 100 },
+  'com.glook.videopack': { videos: 5 },
 };
 
 const CORS_HEADERS = {
@@ -172,11 +177,14 @@ serve(async (req: Request) => {
       const periodStart = startOfUtcMonth(now);
       const periodEnd = endOfUtcMonth(now);
 
+      const billingPeriod = PRODUCT_BILLING_PERIOD[productId] ?? 'monthly';
+
       const { error: profileError } = await supabase
         .from('profiles')
         .update({
           subscription_tier: tier,
           subscription_source: 'apple_iap',
+          subscription_billing_period: billingPeriod,
           current_plan_started_at: now.toISOString(),
         })
         .eq('id', userId);
@@ -187,12 +195,11 @@ serve(async (req: Request) => {
       }
 
       // Ensure usage_balances row exists for the new tier
-      const TIER_CREDITS: Record<string, { tryOns: number; videos: number }> = {
-        starter: { tryOns: 60, videos: 2 },
-        creator_pro: { tryOns: 200, videos: 10 },
+      const TIER_CREDITS: Record<string, { tryOns: number; variations: number; videos: number }> = {
+        pro: { tryOns: 50, variations: 30, videos: 2 },
       };
 
-      const credits = TIER_CREDITS[tier] ?? { tryOns: 5, videos: 0 };
+      const credits = TIER_CREDITS[tier] ?? { tryOns: 5, variations: 0, videos: 0 };
 
       const { data: existingUsage } = await supabase
         .from('usage_balances')
@@ -211,6 +218,10 @@ serve(async (req: Request) => {
               credits.tryOns,
               existingUsage.tryon_credits_used ?? 0,
             ),
+            variation_credits_total: Math.max(
+              credits.variations,
+              (existingUsage as { variation_credits_used?: number }).variation_credits_used ?? 0,
+            ),
             video_credits_total: Math.max(
               credits.videos,
               existingUsage.video_credits_used ?? 0,
@@ -226,6 +237,8 @@ serve(async (req: Request) => {
           period_end: periodEnd.toISOString(),
           tryon_credits_total: credits.tryOns,
           tryon_credits_used: 0,
+          variation_credits_total: credits.variations,
+          variation_credits_used: 0,
           video_credits_total: credits.videos,
           video_credits_used: 0,
           hourly_tryon_counters: {},
@@ -234,13 +247,14 @@ serve(async (req: Request) => {
         });
       }
 
-      console.log(`✅ Subscription activated: ${tier} for user ${userId}`);
+      console.log(`✅ Subscription activated: tier=${tier} period=${billingPeriod} user=${userId}`);
 
       return new Response(
         JSON.stringify({
           success: true,
           tier,
-          message: `${tier === 'starter' ? 'Starter' : 'Creator Pro'} plan activated successfully.`,
+          billingPeriod,
+          message: `Glook Pro (${billingPeriod}) activated successfully.`,
         }),
         { status: 200, headers: CORS_HEADERS },
       );

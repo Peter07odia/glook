@@ -21,6 +21,7 @@ import {
   buildQueuedTryOnMetadata,
   buildTryOnPrompt,
   buildTryOnVariationPrompt,
+  checkFetchedImageResponse,
   extractFinalImageFromResponse,
   planTryOnPasses,
   selectTryOnModelRouting,
@@ -33,11 +34,47 @@ import {
 /**
  * Fetch image from URL and convert to base64
  * FIXED: Process in chunks to avoid stack overflow for large images
+ *
+ * Validates that the URL actually returns an image. Without these guards a
+ * stale/expired/404 storage URL returns a JSON or HTML error body that would
+ * otherwise be base64-encoded and sent to Gemini as "image" bytes, producing
+ * the opaque "Unable to process input image" failure. Throw SOURCE_IMAGE_*
+ * codes instead so callers can surface an accurate, actionable message.
  */ async function urlToBase64(url) {
+  let response;
   try {
-    const response = await fetch(url);
+    response = await fetch(url);
+  } catch (error) {
+    console.error('URL to base64 fetch failed:', error);
+    throw new Error(`SOURCE_IMAGE_FETCH_FAILED: ${error.message}`);
+  }
+
+  const headerCheck = checkFetchedImageResponse({
+    status: response.status,
+    ok: response.ok,
+    contentType: response.headers.get('content-type'),
+  });
+  if (headerCheck) {
+    let detail = '';
+    try {
+      detail = (await response.text()).slice(0, 200);
+    } catch (_) {}
+    console.error(`URL to base64 rejected ${url}: ${headerCheck}${detail ? ` | body: ${detail}` : ''}`);
+    throw new Error(headerCheck);
+  }
+
+  try {
     const arrayBuffer = await response.arrayBuffer();
     const bytes = new Uint8Array(arrayBuffer);
+    const sizeCheck = checkFetchedImageResponse({
+      status: response.status,
+      ok: response.ok,
+      contentType: response.headers.get('content-type'),
+      byteLength: bytes.length,
+    });
+    if (sizeCheck) {
+      throw new Error(sizeCheck);
+    }
     // Process in chunks to avoid "Maximum call stack size exceeded" error
     let binary = '';
     const chunkSize = 0x8000; // 32KB chunks
@@ -49,6 +86,7 @@ import {
     return base64;
   } catch (error) {
     console.error('URL to base64 conversion failed:', error);
+    if (error?.message?.startsWith('SOURCE_IMAGE_')) throw error;
     throw new Error(`Failed to convert URL to base64: ${error.message}`);
   }
 }
@@ -1346,6 +1384,25 @@ serve(async (req)=>{
           'Content-Type': 'application/json',
           'Access-Control-Allow-Origin': '*',
           'Retry-After': '15'
+        }
+      });
+    }
+    // Source image could not be fetched/validated (stale/expired/404 URL or a
+    // non-image body). This is a bad-input condition, not a server fault — return
+    // 422 with a clear code so the client can prompt a re-run instead of showing
+    // an opaque "non-2xx status code" error.
+    if (errorMessage.startsWith('SOURCE_IMAGE_')) {
+      return new Response(JSON.stringify({
+        success: false,
+        message: 'The source image is no longer available. Please re-run the try-on and try again.',
+        error: errorMessage,
+        code: 'SOURCE_IMAGE_UNAVAILABLE',
+        status: 422
+      }), {
+        status: 422,
+        headers: {
+          'Content-Type': 'application/json',
+          'Access-Control-Allow-Origin': '*'
         }
       });
     }

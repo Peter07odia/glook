@@ -1,4 +1,4 @@
-export type TryOnCategory = 'top' | 'bottom' | 'dress' | 'outerwear' | 'shoes' | 'bag';
+export type TryOnCategory = 'outfit_set' | 'top' | 'bottom' | 'dress' | 'outerwear' | 'shoes' | 'bag';
 
 export interface TryOnGarmentInput {
   category: TryOnCategory;
@@ -22,6 +22,23 @@ export interface TryOnExecutionPlan {
   passes: TryOnPassPlan[];
 }
 
+export type TryOnQualityMode = 'fast' | 'high_quality';
+
+export interface TryOnModelRoutingConfig {
+  singleItemModel: string;
+  highQualityModel: string;
+  setModel: string;
+  multiItemModel: string;
+  highQualityImageSize: string;
+}
+
+export interface TryOnModelRoutingResult {
+  model: string;
+  imageSize: string | null;
+  reason: 'single_item_fast' | 'single_item_high_quality' | 'outfit_set' | 'multi_item';
+  qualityMode: TryOnQualityMode;
+}
+
 export interface FrameLockValidation {
   valid: boolean;
   mode: 'exact_pixels' | 'uniform_scale_preserved' | 'mismatch';
@@ -34,7 +51,26 @@ export interface FrameLockValidation {
   scaleDelta: number;
 }
 
-const LAYER_ORDER: TryOnCategory[] = ['dress', 'bottom', 'top', 'outerwear', 'shoes', 'bag'];
+export interface QueuedTryOnMetadataInput {
+  baseFrame: { width: number; height: number };
+  executionPlan: Pick<TryOnExecutionPlan, 'processingStrategy' | 'passCount'>;
+  frameLockTarget: unknown;
+  identityLock: Record<string, unknown>;
+  workflowMode: string;
+  targetAspectRatio?: string | null;
+  sourceAvatarUrl?: string | null;
+  identityReferenceAvatarUrl?: string | null;
+  requestMetadata?: Record<string, unknown> | null;
+}
+
+const LAYER_ORDER: TryOnCategory[] = ['outfit_set', 'dress', 'bottom', 'top', 'outerwear', 'shoes', 'bag'];
+
+const REALISTIC_FULL_BODY_COMPOSITION = `Composition requirements:
+- Use a realistic fashion/editorial full-body composition, not a tight catalog crop.
+- Subject should occupy roughly 55-65% of the image height, with visible space above the head, below the feet, and around both sides.
+- Use an eye-level or slight waist-level camera positioned 10-15 feet away with a natural lens perspective.
+- Keep the complete body visible from head to feet without enlarged head, torso, legs, or shoes.
+- Make the location feel physically real around the person with plausible ground contact, shadows, scale, and depth.`;
 
 function categoryOrder(category: TryOnCategory): number {
   const index = LAYER_ORDER.indexOf(category);
@@ -48,6 +84,8 @@ function ordinalLabel(position: number): string {
 
 function categoryInstruction(category: TryOnCategory): string {
   switch (category) {
+    case 'outfit_set':
+      return 'Apply all coordinated pieces together as one complete set, preserving their relationship, styling, and coverage.';
     case 'dress':
       return 'Place it as a full-body dress layer, replacing any separate top or bottom in the edited result.';
     case 'bottom':
@@ -136,12 +174,59 @@ export function validateFrameLock({
   };
 }
 
+export function buildQueuedTryOnMetadata({
+  baseFrame,
+  executionPlan,
+  frameLockTarget,
+  identityLock,
+  workflowMode,
+  targetAspectRatio,
+  sourceAvatarUrl,
+  identityReferenceAvatarUrl,
+  requestMetadata,
+}: QueuedTryOnMetadataInput): Record<string, unknown> {
+  return {
+    async_job: {
+      status: 'processing',
+      queued_at: new Date().toISOString(),
+    },
+    base_frame: {
+      width: baseFrame.width,
+      height: baseFrame.height,
+      ratio: Number((baseFrame.width / baseFrame.height).toFixed(4)),
+    },
+    output_frame: null,
+    garment_inputs: [],
+    processingStrategy: executionPlan.processingStrategy,
+    passCount: executionPlan.passCount,
+    pass_validation_summary: [],
+    frame_lock: {
+      ...(frameLockTarget && typeof frameLockTarget === 'object' ? frameLockTarget : {}),
+      validated: true,
+    },
+    identity_lock: identityLock,
+    workflow_mode: workflowMode,
+    gemini_aspect_ratio: targetAspectRatio ?? null,
+    source_avatar_url: sourceAvatarUrl ?? null,
+    identity_reference_avatar_url: identityReferenceAvatarUrl ?? null,
+    request_metadata: requestMetadata ?? null,
+  };
+}
+
 export function sortGarmentsForLayering<T extends { category: TryOnCategory }>(garments: T[]): T[] {
   return [...garments].sort((left, right) => categoryOrder(left.category) - categoryOrder(right.category));
 }
 
 export function planTryOnPasses<T extends { category: TryOnCategory }>(garments: T[]): TryOnExecutionPlan {
   const ordered = sortGarmentsForLayering(garments);
+
+  if (ordered.some((garment) => garment.category === 'outfit_set')) {
+    return {
+      processingStrategy: 'single_pass',
+      passCount: 1,
+      passes: [{ passIndex: 1, passLabel: 'single_pass', garments: ordered }],
+    };
+  }
 
   if (ordered.length <= 2) {
     return {
@@ -209,6 +294,53 @@ export function planTryOnPasses<T extends { category: TryOnCategory }>(garments:
   };
 }
 
+export function selectTryOnModelRouting<T extends { category: TryOnCategory }>({
+  garments,
+  qualityMode = 'fast',
+  config,
+}: {
+  garments: T[];
+  qualityMode?: TryOnQualityMode | null;
+  config: TryOnModelRoutingConfig;
+}): TryOnModelRoutingResult {
+  const resolvedQualityMode: TryOnQualityMode = qualityMode === 'high_quality' ? 'high_quality' : 'fast';
+  const hasOutfitSet = garments.some((garment) => garment.category === 'outfit_set');
+
+  if (hasOutfitSet) {
+    return {
+      model: config.setModel,
+      imageSize: config.highQualityImageSize,
+      reason: 'outfit_set',
+      qualityMode: 'high_quality',
+    };
+  }
+
+  if (garments.length > 1) {
+    return {
+      model: config.multiItemModel,
+      imageSize: config.highQualityImageSize,
+      reason: 'multi_item',
+      qualityMode: 'high_quality',
+    };
+  }
+
+  if (resolvedQualityMode === 'high_quality') {
+    return {
+      model: config.highQualityModel,
+      imageSize: config.highQualityImageSize,
+      reason: 'single_item_high_quality',
+      qualityMode: 'high_quality',
+    };
+  }
+
+  return {
+    model: config.singleItemModel,
+    imageSize: null,
+    reason: 'single_item_fast',
+    qualityMode: 'fast',
+  };
+}
+
 export function buildTryOnPrompt({
   garments,
   baseFrame,
@@ -253,15 +385,102 @@ ${garmentRoleLines}
 
 Editing requirements:
 - Put the garments from the garment reference images onto the person in the first image.
-- Preserve the same face, hair, skin tone, body shape, pose, background, framing, crop, and camera angle from the first image.
+- Preserve the same face, hair, skin tone, body shape, pose, and background from the first image.
 - Preserve any garment already visible in the first image unless it is explicitly replaced by a garment reference in this pass.
-- Output must match the first image dimensions exactly: ${baseFrame.width}x${baseFrame.height}. Do not crop, zoom, rotate, or reframe.
+- Output must match the first image dimensions exactly: ${baseFrame.width}x${baseFrame.height}. Do not rotate or change aspect ratio.
 - Maintain photorealistic texture, seams, folds, drape, shadows, and lighting continuity.
-- Layer garments in this exact order when relevant: dress -> bottom -> top -> outerwear -> shoes -> bag/accessory.
+- Layer garments in this exact order when relevant: outfit_set -> dress -> bottom -> top -> outerwear -> shoes -> bag/accessory.
 - For this pass, the garments to apply are: ${passItemList}.
 - Stable layer order for the garments in this pass: ${layerSequence}.
 - Do not invent extra accessories, extra garments, or alternate body parts.
+
+${REALISTIC_FULL_BODY_COMPOSITION}
+
 - Return only the final edited image. No text.`;
+}
+
+export function buildTryOnVariationPrompt({
+  targetPose,
+  targetScene,
+  targetAngle,
+  targetColor,
+  targetCategory,
+  targetItemName,
+}: {
+  targetPose?: string | null;
+  targetScene?: string | null;
+  targetAngle?: string | null;
+  targetColor?: string | null;
+  targetCategory?: string | null;
+  targetItemName?: string | null;
+}): string {
+  let prompt = `You are an expert fashion photographer AI. Take this image and regenerate it with the following modifications.
+
+**CRITICAL PRESERVATION RULES:**
+1. The person's identity MUST remain 100% identical
+2. All clothing items, patterns, and details MUST stay exactly the same (unless color change specified)
+3. Maintain the exact garment fit and style
+4. Preserve all garment graphics, logos, textures, and patterns
+
+**FULL BODY FRAMING (NO CROPPING):**
+- Output MUST show COMPLETE full body from head to feet
+- Include entire head, torso, arms, legs, and feet
+- DO NOT crop any part
+- Maintain proper framing with space above head and below feet
+- Keep the original image dimensions and aspect ratio
+
+${REALISTIC_FULL_BODY_COMPOSITION}
+`;
+
+  if (targetScene) {
+    prompt += `\n**Scene Change:** Generate the image in this new scene: "${targetScene}"
+- Change only the background environment
+- Adjust lighting to match the new scene naturally
+- Keep the person and clothing identical
+- Make the location feel physically real around the person instead of like a pasted backdrop`;
+  }
+
+  if (targetPose) {
+    prompt += `\n**Pose Change:** Adjust the person's pose to: "${targetPose}"
+- Change only the body positioning
+- Keep all clothing details and fit intact
+- Maintain natural body proportions`;
+  }
+
+  if (targetAngle) {
+    prompt += `\n**Camera Angle Change:** Capture from this angle: "${targetAngle}"
+- Change only the camera perspective
+- Keep person, clothing, and scene details identical
+- Use a realistic full-body fashion-photo distance, not a close-up portrait crop`;
+  }
+
+  if (targetColor) {
+    if (targetCategory && targetItemName) {
+      const categoryDisplayNames: Record<string, string> = {
+        tops: 'top',
+        bottoms: 'bottom/pants',
+        dress: 'dress',
+        outerwear: 'jacket/outerwear',
+        shoes: 'shoes',
+        accessories: 'accessory',
+      };
+      const itemTypeText = categoryDisplayNames[targetCategory] || targetCategory;
+      prompt += `\n**Scoped Color Change:** Change ONLY the ${itemTypeText} (${targetItemName}) to: "${targetColor}"
+- CRITICAL: Change ONLY the ${itemTypeText}, keep ALL other clothing items in their original colors
+- Do NOT change the color of any other garment in the image
+- Maintain all patterns, textures, and style details of the ${itemTypeText}
+- Keep all graphics and logos on the ${itemTypeText} intact
+- All other clothing items must remain completely unchanged in color`;
+    } else {
+      prompt += `\n**Color Change:** Change the clothing color to: "${targetColor}"
+- Maintain fabric texture and lighting
+- Keep all patterns and details visible`;
+    }
+  }
+
+  prompt += `\n\nReturn only the final image. No text or explanations.`;
+
+  return prompt;
 }
 
 export function extractFinalImageFromResponse(response: any): string {
@@ -291,4 +510,40 @@ export function extractFinalImageFromResponse(response: any): string {
   }
 
   throw new Error('No rendered image returned in first candidate');
+}
+
+export interface FetchedImageCheck {
+  status: number;
+  ok: boolean;
+  contentType?: string | null;
+  byteLength?: number;
+}
+
+/**
+ * Validate that an HTTP response actually carries image bytes before we encode
+ * it for Gemini. Returns a `SOURCE_IMAGE_*` error code string when the response
+ * is not a usable image, or null when it is valid.
+ *
+ * Rationale: a stale/expired/404 storage URL returns an error body (often
+ * `application/json`) that, if base64-encoded and sent to Gemini, surfaces as
+ * the opaque "Unable to process input image" 500. Catching it here lets the
+ * caller emit an accurate, actionable error instead.
+ */
+export function checkFetchedImageResponse({
+  status,
+  ok,
+  contentType,
+  byteLength,
+}: FetchedImageCheck): string | null {
+  if (!ok) {
+    return `SOURCE_IMAGE_UNAVAILABLE: source image returned HTTP ${status}`;
+  }
+  const normalizedType = (contentType || '').toLowerCase().trim();
+  if (normalizedType && !normalizedType.startsWith('image/')) {
+    return `SOURCE_IMAGE_NOT_AN_IMAGE: source returned content-type ${normalizedType}`;
+  }
+  if (byteLength === 0) {
+    return 'SOURCE_IMAGE_EMPTY: source image was empty';
+  }
+  return null;
 }

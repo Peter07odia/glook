@@ -16,7 +16,8 @@ import { useEntryTheme } from '@/contexts/EntryThemeContext';
 import { useStripePaymentSheet } from '@/hooks/useStripePaymentSheet';
 import { useAppleIAP } from '@/hooks/useAppleIAP';
 import { SUBSCRIPTION_TIERS } from '@/constants/subscriptions';
-import type { SubscriptionTierKey } from '@/constants/subscriptions';
+import type { BillingPeriod, SubscriptionTierKey } from '@/constants/subscriptions';
+import { getStoreProductIdForTier } from '@/services/payments/storePurchaseModel';
 import { useUserStore } from '@/lib/store/userStore';
 import { Button } from '../ui/Button';
 
@@ -24,9 +25,16 @@ const TERMS_URL = 'https://glook.store/terms.html';
 const PRIVACY_URL = 'https://glook.store/privacy.html';
 
 const isIOS = Platform.OS === 'ios';
+const isAndroid = Platform.OS === 'android';
+// Native store billing (Apple IAP / Google Play Billing) applies on device.
+// Google Play policy requires digital subscriptions to use Play Billing, so
+// Android routes through the same store-purchase path as iOS rather than Stripe.
+const useStoreBillingFlow = isIOS || isAndroid;
+const storeName = isAndroid ? 'Google Play' : 'App Store';
 
 interface PurchaseFlowProps {
-  tier: 'starter' | 'creator_pro';
+  tier: 'pro';
+  billingPeriod?: BillingPeriod;
   onSuccess?: (tier: SubscriptionTierKey) => void;
   onError?: (error: Error) => void;
   onCancel?: () => void;
@@ -34,6 +42,7 @@ interface PurchaseFlowProps {
 
 export default function PurchaseFlow({
   tier,
+  billingPeriod = 'monthly',
   onSuccess,
   onError,
   onCancel,
@@ -41,10 +50,7 @@ export default function PurchaseFlow({
   const { user: authUser } = useAuth();
   const { palette, fonts } = useEntryTheme();
   const tierConfig = useMemo(() => SUBSCRIPTION_TIERS[tier], [tier]);
-  const sectionTitle = useMemo(
-    () => (tier === 'starter' ? 'What you unlock:' : 'Everything in Starter, plus:'),
-    [tier],
-  );
+  const sectionTitle = 'What you unlock:';
   const [stripeProcessing, setStripeProcessing] = useState(false);
 
   const {
@@ -68,23 +74,30 @@ export default function PurchaseFlow({
     onCancel,
   });
 
-  const useAppleIAPFlow = isIOS;
-
   const iapProduct = useMemo(() => {
-    if (!useAppleIAPFlow || iapProducts.length === 0) return null;
-    const sku =
-      tier === 'starter'
-        ? 'com.colorsoflife.starter.monthly'
-        : 'com.colorsoflife.creatorpro.monthly';
+    if (!useStoreBillingFlow || iapProducts.length === 0) return null;
+    // Resolve the platform-correct SKU: Apple uses com.glook.* IDs, Google Play
+    // uses glook_pro_* IDs. getStoreProductIdForTier owns that mapping.
+    const sku = getStoreProductIdForTier(
+      isAndroid ? 'android' : 'ios',
+      tier,
+      billingPeriod,
+    );
+    if (!sku) return null;
     return iapProducts.find((p) => p.id === sku) ?? null;
-  }, [useAppleIAPFlow, iapProducts, tier]);
+  }, [iapProducts, tier, billingPeriod]);
+
+  const stripeChargeAmount = useMemo(
+    () => (billingPeriod === 'yearly' ? tierConfig.priceYearlyUsd : tierConfig.priceMonthlyUsd),
+    [billingPeriod, tierConfig.priceMonthlyUsd, tierConfig.priceYearlyUsd],
+  );
 
   const displayPrice = useMemo(() => {
     if (iapProduct?.displayPrice) {
       return iapProduct.displayPrice;
     }
-    return `$${tierConfig.priceMonthlyUsd}`;
-  }, [iapProduct, tierConfig.priceMonthlyUsd]);
+    return `$${stripeChargeAmount.toFixed(2)}`;
+  }, [iapProduct, stripeChargeAmount]);
 
   const handleStripeCheckout = useCallback(async () => {
     if (!authUser) {
@@ -96,10 +109,11 @@ export default function PurchaseFlow({
       setStripeProcessing(true);
 
       const initialised = await initializePaymentSheet({
-        amount: tierConfig.priceMonthlyUsd,
+        amount: stripeChargeAmount,
         customerEmail: authUser.email ?? undefined,
         metadata: {
           tier,
+          billingPeriod,
           source: 'stripe_payment_sheet',
         },
       });
@@ -136,21 +150,21 @@ export default function PurchaseFlow({
     } finally {
       setStripeProcessing(false);
     }
-  }, [authUser, initializePaymentSheet, onCancel, onError, onSuccess, presentPaymentSheet, tier, tierConfig.name, tierConfig.priceMonthlyUsd]);
+  }, [authUser, billingPeriod, initializePaymentSheet, onCancel, onError, onSuccess, presentPaymentSheet, stripeChargeAmount, tier, tierConfig.name]);
 
-  const handleAppleIAPCheckout = useCallback(() => {
-    iapBuy(tier);
-  }, [iapBuy, tier]);
+  const handleStoreCheckout = useCallback(() => {
+    iapBuy(billingPeriod);
+  }, [iapBuy, billingPeriod]);
 
-  const processing = useAppleIAPFlow
+  const processing = useStoreBillingFlow
     ? iapPurchasing || iapLoading
     : stripeProcessing || stripeLoading;
-  const applePurchaseReady = Boolean(iapAvailable && iapProduct);
-  const applePrimaryButtonTitle = processing
-    ? 'Loading App Store purchase…'
-    : applePurchaseReady
+  const storePurchaseReady = Boolean(iapAvailable && iapProduct);
+  const storePrimaryButtonTitle = processing
+    ? `Loading ${storeName} purchase…`
+    : storePurchaseReady
       ? `Get ${tierConfig.name} plan`
-      : 'App Store subscription unavailable';
+      : `${storeName} subscription unavailable`;
 
   return (
     <View style={styles.container}>
@@ -187,18 +201,18 @@ export default function PurchaseFlow({
         Limits apply
       </Text>
 
-      {useAppleIAPFlow ? (
+      {useStoreBillingFlow ? (
         <>
           <Button
-            title={applePrimaryButtonTitle}
-            onPress={handleAppleIAPCheckout}
-            disabled={processing || !applePurchaseReady}
+            title={storePrimaryButtonTitle}
+            onPress={handleStoreCheckout}
+            disabled={processing || !storePurchaseReady}
             isLoading={processing}
             style={[styles.ctaButton, { backgroundColor: palette.ink }]}
             textStyle={[styles.ctaButtonText, { fontFamily: fonts.bodyStrong }]}
           />
 
-          {!applePurchaseReady && !iapLoading && (
+          {!storePurchaseReady && !iapLoading && (
             <Text
               style={[
                 styles.iapUnavailableText,
@@ -206,7 +220,7 @@ export default function PurchaseFlow({
               ]}
             >
               {iapError ??
-                'App Store subscription products could not be loaded in this build.'}
+                `${storeName} subscription products could not be loaded in this build.`}
             </Text>
           )}
 
@@ -219,12 +233,12 @@ export default function PurchaseFlow({
                   { color: palette.textMuted, fontFamily: fonts.bodyMedium },
                 ]}
               >
-                Loading App Store subscription options…
+                {`Loading ${storeName} subscription options…`}
               </Text>
             </View>
           )}
 
-          {!applePurchaseReady && !iapLoading && (
+          {!storePurchaseReady && !iapLoading && (
             <TouchableOpacity
               onPress={refreshIapProducts}
               style={styles.retryButton}
@@ -236,7 +250,7 @@ export default function PurchaseFlow({
                   { color: palette.ink, fontFamily: fonts.bodyStrong },
                 ]}
               >
-                Retry App Store Products
+                {`Retry ${storeName} Products`}
               </Text>
             </TouchableOpacity>
           )}
@@ -308,9 +322,11 @@ export default function PurchaseFlow({
           { color: palette.textSoft, fontFamily: fonts.body },
         ]}
       >
-        {useAppleIAPFlow
+        {isIOS
           ? 'Cancel anytime in Settings > Apple Account at least a day before each renewal date. Plan automatically renews until cancelled.'
-          : `Cancel anytime. Plan automatically renews at ${displayPrice}/month until cancelled.`}
+          : isAndroid
+            ? 'Cancel anytime in the Google Play Store under Subscriptions at least a day before each renewal date. Plan automatically renews until cancelled.'
+            : `Cancel anytime. Plan automatically renews at ${displayPrice} per ${billingPeriod === 'yearly' ? 'year' : 'month'} until cancelled.`}
       </Text>
     </View>
   );

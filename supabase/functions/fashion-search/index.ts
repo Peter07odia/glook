@@ -1,7 +1,18 @@
-import { serve } from "https://deno.land/std@0.168.0/http/server.ts"
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import { createClient } from 'npm:@supabase/supabase-js@2.49.8'
+import {
+  buildFashionSearchCacheKey,
+  deduplicateResults,
+  normalizeHasDataShopping,
+  normalizeSerpAmazon,
+  normalizeSerpGoogleShopping,
+  parseSerpApiKeys,
+  resolveSearchEndpoint,
+  scoreSearchResults,
+  type FashionSearchProvider,
+  type FashionSearchSurface,
+  type UnifiedSearchItem,
+} from './searchModel.ts'
 
-// Secure CORS configuration - only allow specific origins
 const ALLOWED_ORIGINS = [
   'https://colorsoflife.app',
   'https://www.colorsoflife.app',
@@ -12,133 +23,316 @@ const ALLOWED_ORIGINS = [
   'http://localhost:8081',
 ]
 
+const DEFAULT_MARKET = 'us'
+
 function getCorsHeaders(origin: string | null): Record<string, string> {
-  const isAllowed = origin && ALLOWED_ORIGINS.some(allowed => {
-    if (allowed.includes('192.168')) {
-      return origin.startsWith('exp://192.168')
-    }
-    return origin === allowed || origin.startsWith(allowed)
-  })
+  const isAllowed =
+    !!origin &&
+    ALLOWED_ORIGINS.some((allowed) => {
+      if (allowed === 'exp://192.168') return origin.startsWith('exp://192.168')
+      return origin === allowed || origin.startsWith(allowed)
+    })
 
   return {
     'Access-Control-Allow-Origin': isAllowed && origin ? origin : 'https://colorsoflife.app',
     'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
     'Access-Control-Allow-Methods': 'POST, OPTIONS',
     'Access-Control-Allow-Credentials': 'true',
+    Vary: 'Origin',
   }
 }
 
 interface SearchRequest {
   query: string
   num?: number
+  surface?: FashionSearchSurface
+  market?: string
 }
 
-interface UnifiedProduct {
-  title: string
-  price: string
-  priceNumeric: number | null
-  brand: string
-  merchant: string
-  image: string
-  url: string
-  rating: number | null
-  reviewCount: number | null
-  source: 'google_shopping' | 'amazon'
-  delivery: string
+interface ProviderSearchResult {
+  provider: FashionSearchProvider
+  results: UnifiedSearchItem[]
+  sources: Record<string, number>
+  debug?: Record<string, unknown>
 }
 
-/** Parse a price string like "$110.00" or "110" into a number */
-function parsePrice(raw: string | number | undefined | null): { display: string; numeric: number | null } {
-  if (raw == null) return { display: '', numeric: null }
-  if (typeof raw === 'number') return { display: `$${raw.toFixed(2)}`, numeric: raw }
-
-  const str = String(raw)
-  const match = str.match(/[\d,]+\.?\d*/)
-  if (!match) return { display: str, numeric: null }
-
-  const numeric = parseFloat(match[0].replace(/,/g, ''))
-  return { display: str.startsWith('$') ? str : `$${numeric.toFixed(2)}`, numeric }
+function resolveProvider(): FashionSearchProvider {
+  const configured = (Deno.env.get('FASHION_SEARCH_PROVIDER') || Deno.env.get('SEARCH_PROVIDER') || 'serpapi')
+    .trim()
+    .toLowerCase()
+  return configured === 'hasdata' ? 'hasdata' : 'serpapi'
 }
 
-/** Normalize Google Shopping results into unified format */
-function normalizeGoogleShopping(data: Record<string, unknown>): UnifiedProduct[] {
-  const items = (data.shopping_results || []) as Record<string, unknown>[]
-  return items.map(item => {
-    const { display, numeric } = parsePrice(item.extracted_price as string | number ?? item.price as string)
-    const merchant = (item.source as string) || (item.merchant as string) || ''
-    const title = (item.title as string) || ''
-    return {
-      title,
-      price: display,
-      priceNumeric: numeric,
-      brand: (item.brand as string) || extractBrand(title),
-      merchant,
-      image: (item.thumbnail as string) || '',
-      url: (item.link as string) || (item.product_link as string) || '',
-      rating: (item.rating as number) || null,
-      reviewCount: (item.reviews as number) || null,
-      source: 'google_shopping' as const,
-      delivery: (item.delivery as string) || '',
-    }
-  })
+function shouldFallbackToSerpAPI(): boolean {
+  return ['true', '1', 'yes'].includes(
+    (Deno.env.get('FASHION_SEARCH_ENABLE_SERPAPI_FALLBACK') || Deno.env.get('SERPAPI_FALLBACK_ENABLED') || '')
+      .trim()
+      .toLowerCase(),
+  )
 }
 
-/** Normalize Amazon results into unified format */
-function normalizeAmazon(data: Record<string, unknown>): UnifiedProduct[] {
-  const items = (data.organic_results || []) as Record<string, unknown>[]
-  return items.map(item => {
-    // Amazon uses extracted_price (number) and price (string like "$13.60")
-    const extractedPrice = item.extracted_price as number | undefined
-    const priceStr = item.price as string | undefined
-    const numeric = extractedPrice ?? parsePrice(priceStr).numeric
-    const display = priceStr || (numeric != null ? `$${numeric.toFixed(2)}` : '')
-
-    // Delivery can be a string or an array of strings
-    const rawDelivery = item.delivery
-    const delivery = Array.isArray(rawDelivery)
-      ? rawDelivery[0] || ''
-      : (rawDelivery as string) || ((item.prime as boolean) ? 'Prime delivery' : '')
-
-    return {
-      title: (item.title as string) || '',
-      price: display,
-      priceNumeric: numeric ?? null,
-      brand: (item.brand as string) || extractBrand(item.title as string),
-      merchant: 'Amazon',
-      image: (item.thumbnail as string) || '',
-      url: (item.link as string) || '',
-      rating: (item.rating as number) || null,
-      reviewCount: (item.reviews as number) || null,
-      source: 'amazon' as const,
-      delivery,
-    }
-  })
+function shouldIncludeAmazon(): boolean {
+  return ['true', '1', 'yes'].includes((Deno.env.get('SERPAPI_INCLUDE_AMAZON') || '').trim().toLowerCase())
 }
 
-/** Best-effort brand extraction from product title */
-function extractBrand(title: string): string {
-  if (!title) return ''
-  const knownBrands = ['Nike', 'Adidas', 'Zara', 'H&M', 'Gucci', 'Prada', 'Levi\'s', 'Gap', 'Uniqlo', 'Puma', 'Reebok', 'New Balance', 'Under Armour', 'Calvin Klein', 'Ralph Lauren', 'Tommy Hilfiger', 'Versace', 'Balenciaga', 'Chanel', 'Dior', 'Louis Vuitton', 'Burberry', 'Fendi', 'Coach', 'Michael Kors']
-  for (const brand of knownBrands) {
-    if (title.toLowerCase().includes(brand.toLowerCase())) return brand
+function getCacheTtlMs(surface: FashionSearchSurface): number {
+  switch (surface) {
+    case 'discover':
+      return 7 * 24 * 60 * 60 * 1000
+    case 'trending':
+      return 24 * 60 * 60 * 1000
+    case 'similar':
+      return 12 * 60 * 60 * 1000
+    case 'search':
+    default:
+      return 24 * 60 * 60 * 1000
   }
-  // Fallback: first word is often the brand
-  return title.split(' ')[0]
 }
 
-/** Simple title-based deduplication — keeps the first occurrence */
-function deduplicateResults(results: UnifiedProduct[]): UnifiedProduct[] {
-  const seen = new Set<string>()
-  return results.filter(item => {
-    // Normalize: lowercase, strip non-alphanumeric, take first 40 chars
-    const key = item.title.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 40)
-    if (!key || seen.has(key)) return false
-    seen.add(key)
-    return true
-  })
+function getMinimumUsefulResults(surface: FashionSearchSurface, requestedCount: number): number {
+  if (surface !== 'discover') return 1
+  if (requestedCount <= 4) return 1
+  return Math.min(6, Math.ceil(requestedCount / 2))
 }
 
-serve(async (req) => {
+async function fetchJsonWithTimeout(
+  url: string,
+  init: RequestInit = {},
+  timeoutMs = 12000,
+): Promise<Record<string, unknown> | null> {
+  const controller = new AbortController()
+  const timeout = setTimeout(() => controller.abort(), timeoutMs)
+  try {
+    const res = await fetch(url, { ...init, signal: controller.signal })
+    const body = await res.json()
+    if (!res.ok || body?.error) {
+      console.error('Upstream API error:', res.status, JSON.stringify(body))
+      return null
+    }
+    return body
+  } catch (err) {
+    console.error('Upstream fetch failed:', err instanceof Error ? err.message : String(err))
+    return null
+  } finally {
+    clearTimeout(timeout)
+  }
+}
+
+function buildHasDataUrl(endpoint: 'shopping', query: string, market: string): string {
+  const url = new URL(`https://api.hasdata.com/scrape/google/${endpoint}`)
+  url.searchParams.set('q', query)
+  url.searchParams.set('location', market === 'us' ? 'United States' : market)
+  url.searchParams.set('domain', 'google.com')
+  url.searchParams.set('gl', market)
+  url.searchParams.set('hl', 'en')
+  url.searchParams.set('deviceType', 'desktop')
+  return url.toString()
+}
+
+async function searchHasData(
+  query: string,
+  num: number,
+  surface: FashionSearchSurface,
+  market: string,
+): Promise<ProviderSearchResult> {
+  const apiKey = Deno.env.get('HASDATA_API_KEY')
+  if (!apiKey) throw new Error('HASDATA_API_KEY not configured')
+
+  const endpoint = resolveSearchEndpoint(surface)
+  const data = await fetchJsonWithTimeout(
+    buildHasDataUrl(endpoint, query, market),
+    { headers: { 'x-api-key': apiKey, 'Content-Type': 'application/json' } },
+  )
+  if (!data) throw new Error(`HasData ${endpoint} request failed`)
+
+  const results = normalizeHasDataShopping(data, { query, limit: num })
+
+  return {
+    provider: 'hasdata',
+    results: deduplicateResults(results),
+    sources: { [`hasdata_${endpoint}`]: results.length },
+  }
+}
+
+async function searchSerpAPI(
+  query: string,
+  num: number,
+  surface: FashionSearchSurface,
+  market: string,
+): Promise<ProviderSearchResult> {
+  const apiKeys = parseSerpApiKeys(
+    Deno.env.get('SERP_API_KEYS'),
+    Deno.env.get('SERP_API_KEY'),
+    Deno.env.get('SERPAPI_KEY'),
+  )
+  if (apiKeys.length === 0) throw new Error('SERP_API_KEY not configured')
+
+  for (const [index, apiKey] of apiKeys.entries()) {
+    const googleUrl = new URL('https://serpapi.com/search.json')
+    googleUrl.searchParams.set('engine', 'google_shopping')
+    googleUrl.searchParams.set('q', query)
+    googleUrl.searchParams.set('api_key', apiKey)
+    googleUrl.searchParams.set('gl', market)
+    googleUrl.searchParams.set('hl', 'en')
+    googleUrl.searchParams.set('num', String(num))
+
+    const requests = [fetchJsonWithTimeout(googleUrl.toString())]
+    if (shouldIncludeAmazon()) {
+      const amazonUrl = new URL('https://serpapi.com/search.json')
+      amazonUrl.searchParams.set('engine', 'amazon')
+      amazonUrl.searchParams.set('k', query)
+      amazonUrl.searchParams.set('api_key', apiKey)
+      requests.push(fetchJsonWithTimeout(amazonUrl.toString()))
+    }
+
+    const [googleRes, amazonRes] = await Promise.all(requests)
+    if (!googleRes && index < apiKeys.length - 1) {
+      console.warn('SerpAPI key failed; retrying with fallback key')
+      continue
+    }
+
+    const googleResults = googleRes ? normalizeSerpGoogleShopping(googleRes, { query, limit: num }) : []
+    const amazonResults = amazonRes ? normalizeSerpAmazon(amazonRes, { query, limit: num }) : []
+    const merged = interleaveResults(googleResults, amazonResults).slice(0, num)
+
+    return {
+      provider: 'serpapi',
+      results: deduplicateResults(merged),
+      sources: {
+        google_shopping: googleResults.length,
+        amazon: amazonResults.length,
+        serpapi_key_index: index + 1,
+      },
+    }
+  }
+
+  throw new Error('SerpAPI request failed for all configured keys')
+}
+
+function interleaveResults(a: UnifiedSearchItem[], b: UnifiedSearchItem[]): UnifiedSearchItem[] {
+  const merged: UnifiedSearchItem[] = []
+  const maxLen = Math.max(a.length, b.length)
+  for (let i = 0; i < maxLen; i++) {
+    if (i < a.length) merged.push(a[i])
+    if (i < b.length) merged.push(b[i])
+  }
+  return merged
+}
+
+async function readExactCache(
+  serviceClient: ReturnType<typeof createClient> | null,
+  cacheKey: string,
+  surface: FashionSearchSurface,
+  requestedCount: number,
+): Promise<UnifiedSearchItem[] | null> {
+  if (!serviceClient) return null
+  const { data, error } = await serviceClient
+    .from('fashion_search_cache')
+    .select('results')
+    .eq('cache_key', cacheKey)
+    .eq('approved', true)
+    .gt('expires_at', new Date().toISOString())
+    .maybeSingle()
+
+  if (error) {
+    console.warn('fashion_search_cache exact read failed:', error.message)
+    return null
+  }
+  const results = Array.isArray(data?.results) ? data.results as UnifiedSearchItem[] : null
+  if (!results?.length) return null
+  return results.length >= getMinimumUsefulResults(surface, requestedCount) ? results : null
+}
+
+async function readBestFallbackCache(
+  serviceClient: ReturnType<typeof createClient> | null,
+  surface: FashionSearchSurface,
+  market: string,
+  query: string,
+  requestedCount: number,
+): Promise<UnifiedSearchItem[] | null> {
+  if (!serviceClient) return null
+
+  const now = new Date().toISOString()
+  const exact = await serviceClient
+    .from('fashion_search_cache')
+    .select('results')
+    .eq('surface', surface)
+    .eq('market', market)
+    .eq('query', query)
+    .eq('approved', true)
+    .gt('expires_at', now)
+    .order('quality_score', { ascending: false })
+    .order('updated_at', { ascending: false })
+    .limit(1)
+    .maybeSingle()
+
+  if (Array.isArray(exact.data?.results)) {
+    const results = exact.data.results as UnifiedSearchItem[]
+    if (results.length >= getMinimumUsefulResults(surface, requestedCount)) return results
+  }
+  if (exact.error) console.warn('fashion_search_cache fallback exact read failed:', exact.error.message)
+
+  const latest = await serviceClient
+    .from('fashion_search_cache')
+    .select('results')
+    .eq('surface', surface)
+    .eq('market', market)
+    .eq('approved', true)
+    .gt('expires_at', now)
+    .order('quality_score', { ascending: false })
+    .order('updated_at', { ascending: false })
+    .limit(1)
+    .maybeSingle()
+
+  if (latest.error) {
+    console.warn('fashion_search_cache fallback latest read failed:', latest.error.message)
+    return null
+  }
+  if (!Array.isArray(latest.data?.results)) return null
+  const results = latest.data.results as UnifiedSearchItem[]
+  return results.length >= getMinimumUsefulResults(surface, requestedCount) ? results : null
+}
+
+async function writeCache(
+  serviceClient: ReturnType<typeof createClient> | null,
+  params: {
+    cacheKey: string
+    surface: FashionSearchSurface
+    query: string
+    provider: FashionSearchProvider
+    market: string
+    results: UnifiedSearchItem[]
+    requestedCount: number
+  },
+): Promise<void> {
+  if (!serviceClient || params.results.length === 0) return
+  if (params.results.length < getMinimumUsefulResults(params.surface, params.requestedCount)) {
+    console.warn(
+      `fashion_search_cache skipped low-result ${params.surface} payload: ${params.results.length}/${params.requestedCount}`,
+    )
+    return
+  }
+
+  const expiresAt = new Date(Date.now() + getCacheTtlMs(params.surface)).toISOString()
+  const { error } = await serviceClient
+    .from('fashion_search_cache')
+    .upsert({
+      cache_key: params.cacheKey,
+      surface: params.surface,
+      query: params.query,
+      provider: params.provider,
+      market: params.market,
+      results: params.results,
+      quality_score: scoreSearchResults(params.results, params.requestedCount),
+      approved: true,
+      expires_at: expiresAt,
+      updated_at: new Date().toISOString(),
+    }, { onConflict: 'cache_key' })
+
+  if (error) console.warn('fashion_search_cache write failed:', error.message)
+}
+
+Deno.serve(async (req: Request) => {
   const origin = req.headers.get('origin')
   const corsHeaders = getCorsHeaders(origin)
 
@@ -147,116 +341,141 @@ serve(async (req) => {
   }
 
   try {
-    // Authenticate user
     const authHeader = req.headers.get('Authorization')
     if (!authHeader || authHeader === 'Bearer null' || authHeader === 'Bearer undefined') {
       return new Response(
         JSON.stringify({ success: false, error: 'Authentication required' }),
-        { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 401 }
+        { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 401 },
       )
     }
 
     const supabaseUrl = Deno.env.get('SUPABASE_URL') ?? ''
     const supabaseAnonKey = Deno.env.get('SUPABASE_ANON_KEY') ?? ''
+    const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
 
     const authClient = createClient(supabaseUrl, supabaseAnonKey, {
       global: { headers: { Authorization: authHeader } },
       auth: { persistSession: false, autoRefreshToken: false },
     })
+    const serviceClient = serviceRoleKey
+      ? createClient(supabaseUrl, serviceRoleKey, { auth: { persistSession: false, autoRefreshToken: false } })
+      : null
 
     const { data: { user }, error: userError } = await authClient.auth.getUser()
     if (userError || !user) {
       return new Response(
         JSON.stringify({ success: false, error: 'Authentication invalid or expired' }),
-        { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 401 }
+        { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 401 },
       )
     }
 
-    console.log('✅ Authenticated user for fashion search:', user.id)
-
-    // Parse request
-    const { query, num = 20 }: SearchRequest = await req.json()
+    const body = (await req.json()) as SearchRequest
+    const query = body?.query?.trim()
+    const surface = body?.surface ?? 'search'
+    const num = Math.min(Math.max(Number(body?.num ?? 20), 1), 50)
+    const market = (body?.market ?? DEFAULT_MARKET).trim().toLowerCase()
     if (!query || typeof query !== 'string') {
       return new Response(
         JSON.stringify({ success: false, error: 'Missing required field: query' }),
-        { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 400 }
+        { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 400 },
       )
     }
 
-    const serpApiKey = Deno.env.get('SERP_API_KEY') || Deno.env.get('SERPAPI_KEY')
-    if (!serpApiKey) {
+    const provider = resolveProvider()
+    const cacheKey = buildFashionSearchCacheKey({ provider, surface, market, query, limit: num })
+    const cached = await readExactCache(serviceClient, cacheKey, surface, num)
+    if (cached?.length) {
       return new Response(
-        JSON.stringify({ success: false, error: 'SERP_API_KEY not configured' }),
-        { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 500 }
+        JSON.stringify({
+          success: true,
+          results: cached,
+          totalResults: cached.length,
+          query,
+          surface,
+          provider,
+          cacheHit: true,
+          sources: { cache: cached.length },
+        }),
+        { headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
       )
     }
 
-    console.log(`🔍 Fashion search: "${query}" (num=${num})`)
-
-    // Call Google Shopping and Amazon in parallel
-    const googleUrl = `https://serpapi.com/search.json?engine=google_shopping&q=${encodeURIComponent(query)}&api_key=${serpApiKey}&num=${num}`
-    const amazonUrl = `https://serpapi.com/search.json?engine=amazon&k=${encodeURIComponent(query)}&api_key=${serpApiKey}`
-
-    const [googleRes, amazonRes] = await Promise.all([
-      fetch(googleUrl).then(async r => {
-        const body = await r.json()
-        if (!r.ok || body.error) {
-          console.error('❌ Google Shopping API error:', r.status, JSON.stringify(body))
-          return null
-        }
-        return body
-      }).catch(err => {
-        console.error('❌ Google Shopping fetch error:', err.message)
-        return null
-      }),
-      fetch(amazonUrl).then(async r => {
-        const body = await r.json()
-        if (!r.ok || body.error) {
-          console.error('❌ Amazon API error:', r.status, JSON.stringify(body))
-          return null
-        }
-        return body
-      }).catch(err => {
-        console.error('❌ Amazon fetch error:', err.message)
-        return null
-      }),
-    ])
-
-    // Normalize results from both sources
-    const googleResults = googleRes ? normalizeGoogleShopping(googleRes) : []
-    const amazonResults = amazonRes ? normalizeAmazon(amazonRes) : []
-
-    console.log(`📊 Raw results — Google Shopping: ${googleResults.length}, Amazon: ${amazonResults.length}`)
-
-    // Interleave results so users see both sources throughout the list
-    const merged: UnifiedProduct[] = []
-    const maxLen = Math.max(googleResults.length, amazonResults.length)
-    for (let i = 0; i < maxLen; i++) {
-      if (i < googleResults.length) merged.push(googleResults[i])
-      if (i < amazonResults.length) merged.push(amazonResults[i])
+    let providerResult: ProviderSearchResult | null = null
+    let providerError: string | null = null
+    try {
+      providerResult = provider === 'hasdata'
+        ? await searchHasData(query, num, surface, market)
+        : await searchSerpAPI(query, num, surface, market)
+    } catch (err) {
+      providerError = err instanceof Error ? err.message : String(err)
+      console.error('Primary fashion search provider failed:', providerError)
     }
-    const results = deduplicateResults(merged)
 
-    console.log(`✅ Fashion search complete: ${results.length} unique results for "${query}"`)
+    if ((!providerResult || providerResult.results.length === 0) && provider === 'hasdata' && shouldFallbackToSerpAPI()) {
+      try {
+        providerResult = await searchSerpAPI(query, num, surface, market)
+      } catch (err) {
+        providerError = err instanceof Error ? err.message : String(err)
+        console.error('SerpAPI fallback failed:', providerError)
+      }
+    }
+
+    if (providerResult?.results.length) {
+      await writeCache(serviceClient, {
+        cacheKey,
+        surface,
+        query,
+        provider: providerResult.provider,
+        market,
+        results: providerResult.results,
+        requestedCount: num,
+      })
+
+      return new Response(
+        JSON.stringify({
+          success: true,
+          results: providerResult.results,
+          totalResults: providerResult.results.length,
+          query,
+          surface,
+          provider: providerResult.provider,
+          cacheHit: false,
+          sources: providerResult.sources,
+          debug: providerResult.debug,
+        }),
+        { headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+      )
+    }
+
+    const fallback = await readBestFallbackCache(serviceClient, surface, market, query, num)
+    if (fallback?.length) {
+      return new Response(
+        JSON.stringify({
+          success: true,
+          results: fallback,
+          totalResults: fallback.length,
+          query,
+          surface,
+          provider,
+          cacheHit: true,
+          fallback: true,
+          sources: { cache: fallback.length },
+          debug: { providerError },
+        }),
+        { headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+      )
+    }
 
     return new Response(
-      JSON.stringify({
-        success: true,
-        results,
-        totalResults: results.length,
-        query,
-        sources: {
-          google_shopping: googleResults.length,
-          amazon: amazonResults.length,
-        },
-      }),
-      { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      JSON.stringify({ success: false, error: providerError || 'No fashion search results found' }),
+      { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 502 },
     )
   } catch (error) {
-    console.error('❌ Fashion search error:', error.message)
+    const message = error instanceof Error ? error.message : 'Unknown error'
+    console.error('Fashion search error:', message)
     return new Response(
-      JSON.stringify({ success: false, error: error.message || 'Unknown error' }),
-      { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 500 }
+      JSON.stringify({ success: false, error: message }),
+      { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 500 },
     )
   }
 })

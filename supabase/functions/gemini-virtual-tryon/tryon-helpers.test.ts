@@ -1,14 +1,18 @@
 import {
+  buildQueuedTryOnMetadata,
   buildTryOnPrompt,
+  buildTryOnVariationPrompt,
+  checkFetchedImageResponse,
   extractFinalImageFromResponse,
   planTryOnPasses,
+  selectTryOnModelRouting,
   validateFrameLock,
 } from './tryon-helpers';
 
 describe('try-on helpers', () => {
   const threeItemScenarios: Array<{
     name: string;
-    garments: Array<{ category: 'top' | 'bottom' | 'dress' | 'outerwear' | 'shoes' | 'bag' }>;
+    garments: Array<{ category: 'outfit_set' | 'top' | 'bottom' | 'dress' | 'outerwear' | 'shoes' | 'bag' }>;
     expectedPasses: string[][];
   }> = [
     {
@@ -98,6 +102,80 @@ describe('try-on helpers', () => {
     expect(prompt).toContain('The fourth image is garment reference 3: Leather Boots (shoes).');
     expect(prompt).toContain('Stable layer order for the garments in this pass: bottom -> top -> shoes.');
     expect(prompt).toContain('Output must match the first image dimensions exactly: 1200x1800.');
+    expect(prompt).toContain('Subject should occupy roughly 55-65% of the image height');
+    expect(prompt).toContain('camera positioned 10-15 feet away');
+  });
+
+  it('treats a coordinated outfit set as one combined garment input', () => {
+    const prompt = buildTryOnPrompt({
+      garments: [{ category: 'outfit_set', name: 'Coordinated linen set' }],
+      baseFrame: { width: 1200, height: 1800 },
+      passIndex: 1,
+      passCount: 1,
+      baseImageRole: 'avatar_reference',
+    });
+    const plan = planTryOnPasses([{ category: 'outfit_set' }]);
+
+    expect(plan.passes[0].garments.map((garment) => garment.category)).toEqual(['outfit_set']);
+    expect(prompt).toContain('Coordinated linen set (outfit_set)');
+    expect(prompt).toContain('Apply all coordinated pieces together as one complete set');
+  });
+
+  it('builds scene variation prompts with realistic wider camera composition', () => {
+    const prompt = buildTryOnVariationPrompt({ targetScene: 'Urban Street' });
+
+    expect(prompt).toContain('Generate the image in this new scene: "Urban Street"');
+    expect(prompt).toContain('Subject should occupy roughly 55-65% of the image height');
+    expect(prompt).toContain('camera positioned 10-15 feet away');
+    expect(prompt).toContain('Make the location feel physically real around the person');
+  });
+
+  it('routes a single regular item to the fast 1K model', () => {
+    const routing = selectTryOnModelRouting({
+      garments: [{ category: 'top' }],
+      config: {
+        singleItemModel: 'gemini-2.5-flash-image',
+        highQualityModel: 'gemini-3.1-flash-image-preview',
+        setModel: 'gemini-3.1-flash-image-preview',
+        multiItemModel: 'gemini-3.1-flash-image-preview',
+        highQualityImageSize: '2K',
+      },
+    });
+
+    expect(routing).toEqual({
+      model: 'gemini-2.5-flash-image',
+      imageSize: null,
+      reason: 'single_item_fast',
+      qualityMode: 'fast',
+    });
+  });
+
+  it('routes outfit sets and separate multi-item outfits to the 2K quality model', () => {
+    const config = {
+      singleItemModel: 'gemini-2.5-flash-image',
+      highQualityModel: 'gemini-3.1-flash-image-preview',
+      setModel: 'gemini-3.1-flash-image-preview',
+      multiItemModel: 'gemini-3.1-flash-image-preview',
+      highQualityImageSize: '2K',
+    };
+
+    expect(selectTryOnModelRouting({
+      garments: [{ category: 'outfit_set' }],
+      config,
+    })).toMatchObject({
+      model: 'gemini-3.1-flash-image-preview',
+      imageSize: '2K',
+      reason: 'outfit_set',
+    });
+
+    expect(selectTryOnModelRouting({
+      garments: [{ category: 'top' }, { category: 'bottom' }],
+      config,
+    })).toMatchObject({
+      model: 'gemini-3.1-flash-image-preview',
+      imageSize: '2K',
+      reason: 'multi_item',
+    });
   });
 
   it.each(threeItemScenarios)('plans two-pass execution for $name', ({ garments, expectedPasses }) => {
@@ -128,5 +206,93 @@ describe('try-on helpers', () => {
 
     expect(validation.valid).toBe(false);
     expect(validation.mode).toBe('mismatch');
+  });
+
+  it('builds queued metadata before async try-on generation finishes', () => {
+    const metadata = buildQueuedTryOnMetadata({
+      baseFrame: { width: 832, height: 1248 },
+      executionPlan: {
+        processingStrategy: 'single_pass',
+        passCount: 1,
+      },
+      frameLockTarget: { valid: true, mode: 'exact', reason: 'same frame' },
+      identityLock: {
+        enabled: true,
+        strict: true,
+        threshold: 0.85,
+        validator_model: 'gemini-2.5-flash',
+        validated: false,
+      },
+      workflowMode: 'one_shot_outfit',
+      targetAspectRatio: '2:3',
+      sourceAvatarUrl: 'https://example.com/base.png',
+      identityReferenceAvatarUrl: 'https://example.com/avatar.png',
+      requestMetadata: { attempt_number: 1 },
+    });
+
+    expect((metadata.async_job as any).status).toBe('processing');
+    expect(metadata.processingStrategy).toBe('single_pass');
+    expect(metadata.passCount).toBe(1);
+    expect(metadata.pass_validation_summary).toEqual([]);
+    expect(metadata.output_frame).toBeNull();
+    expect(metadata.request_metadata).toEqual({ attempt_number: 1 });
+  });
+});
+
+describe('checkFetchedImageResponse', () => {
+  it('rejects non-OK responses (stale/expired/404 source URL)', () => {
+    // A 404 storage URL: the body is a JSON error, not an image. Before the fix
+    // this body was base64-encoded and sent to Gemini, producing the opaque
+    // "Unable to process input image" 500.
+    expect(
+      checkFetchedImageResponse({
+        status: 400,
+        ok: false,
+        contentType: 'application/json; charset=utf-8',
+      }),
+    ).toMatch(/^SOURCE_IMAGE_UNAVAILABLE: source image returned HTTP 400/);
+  });
+
+  it('rejects a 200 response whose body is not an image', () => {
+    expect(
+      checkFetchedImageResponse({
+        status: 200,
+        ok: true,
+        contentType: 'application/json',
+      }),
+    ).toMatch(/^SOURCE_IMAGE_NOT_AN_IMAGE/);
+  });
+
+  it('rejects an empty image body', () => {
+    expect(
+      checkFetchedImageResponse({
+        status: 200,
+        ok: true,
+        contentType: 'image/png',
+        byteLength: 0,
+      }),
+    ).toMatch(/^SOURCE_IMAGE_EMPTY/);
+  });
+
+  it('accepts a valid image/png response with bytes', () => {
+    expect(
+      checkFetchedImageResponse({
+        status: 200,
+        ok: true,
+        contentType: 'image/png',
+        byteLength: 1500520,
+      }),
+    ).toBeNull();
+  });
+
+  it('accepts an image response when content-type header is absent', () => {
+    expect(
+      checkFetchedImageResponse({
+        status: 200,
+        ok: true,
+        contentType: null,
+        byteLength: 1024,
+      }),
+    ).toBeNull();
   });
 });

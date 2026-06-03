@@ -28,6 +28,10 @@ screenshots/
 *.gif
 !assets/**/*.png
 !assets/**/*.jpg
+# Keep native resource images required by the Android/iOS builds
+!android/app/src/main/res/**
+!ios/**/*.png
+!ios/**/*.jpg
 
 # Playwright MCP
 .playwright-mcp/
@@ -41,6 +45,7 @@ ios/build/
 # Videos
 coloroflifevideos/
 *.mp4
+!assets/**/*.mp4
 *.mov
 *.avi
 

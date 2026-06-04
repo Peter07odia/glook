@@ -1,11 +1,10 @@
 /**
  * discoverFeedService
  *
- * Personalized "For You" lifestyle feed for the Discover tab.
+ * Personalized product feed for the Discover tab.
  *
  * Modeled after trendingItemsService.ts:
- *   - AsyncStorage cache (12h TTL, longer than trending — lifestyle imagery
- *     ages slower than e-com inventory)
+ *   - AsyncStorage cache (12h TTL)
  *   - Profile-hash invalidation (cache busts when the user's onboarding
  *     style/brand preferences change)
  *   - Week-key rotation (gives the feed a weekly refresh even if nothing
@@ -41,7 +40,7 @@ export const DISCOVER_CATEGORIES: DiscoverCategory[] = [
   'jackets',
 ];
 
-const CACHE_KEY = 'discover_feed_cache_v2';
+const CACHE_KEY = 'discover_feed_cache_v13';
 const CACHE_TTL = 12 * 60 * 60 * 1000; // 12 hours
 
 interface DiscoverCache {
@@ -51,9 +50,6 @@ interface DiscoverCache {
   profileHash: string;
 }
 
-// Mirror of trendingItemsService noise filters; copy-pasted intentionally so
-// the two services can diverge without coupling. If/when these grow in
-// complexity, extract to src/services/searchUtils.ts.
 const EXCLUDED_DOMAINS = [
   'pinterest.com',
   'buzzfeed.com',
@@ -80,10 +76,9 @@ const NOISE_TITLE_PATTERNS = [
 function isNoiseResult(result: SearchResult): boolean {
   const urlLower = (result.url || '').toLowerCase();
   const titleLower = (result.title || '').toLowerCase();
-  if (EXCLUDED_DOMAINS.some((d) => urlLower.includes(d))) return true;
-  if (NOISE_TITLE_PATTERNS.some((p) => p.test(titleLower))) return true;
-  if (!result.image) return true;
-  return false;
+  if (EXCLUDED_DOMAINS.some((domain) => urlLower.includes(domain))) return true;
+  if (NOISE_TITLE_PATTERNS.some((pattern) => pattern.test(titleLower))) return true;
+  return !result.image;
 }
 
 function deduplicateByUrl(items: SearchResult[]): SearchResult[] {
@@ -93,14 +88,6 @@ function deduplicateByUrl(items: SearchResult[]): SearchResult[] {
     seen.add(item.url);
     return true;
   });
-}
-
-function getCurrentSeason(): string {
-  const m = new Date().getMonth();
-  if (m >= 2 && m <= 4) return 'spring';
-  if (m >= 5 && m <= 7) return 'summer';
-  if (m >= 8 && m <= 10) return 'fall';
-  return 'winter';
 }
 
 function getWeekKey(): string {
@@ -118,31 +105,62 @@ function hashProfile(profile: User | null): string {
 }
 
 /**
- * Build the base lifestyle query for a category. Personalization (gender +
- * primary style + rotating brand) is added by augmentSearchQuery downstream.
+ * Resolve the gender possessive used to lead each Discover query.
+ *
+ * Discover is a browse surface, so the ONLY narrowing we want is the shopper's
+ * department — never their style or brand. Male/female users get a possessive
+ * ("men's"/"women's"); non-binary, prefer-not-to-say, and unset users get an
+ * empty token so they receive a broad cross-gender mix rather than a forced
+ * department.
+ *
+ * Because the resulting base query already carries an explicit gender word,
+ * augmentSearchQuery's `hasExplicitGender` guard suppresses its own gender
+ * append — there is no "men men's" doubling.
  */
-function categoryQuery(category: DiscoverCategory, profile: User | null): string {
-  const season = getCurrentSeason();
-  const year = new Date().getFullYear();
-  const primaryStyle = profile?.styles?.[0];
+function discoverGenderPossessive(profile: User | null): string {
+  switch (profile?.gender) {
+    case 'male':
+      return "men's";
+    case 'female':
+      return "women's";
+    default:
+      return '';
+  }
+}
+
+/**
+ * Build the base product query for a category.
+ *
+ * These are intentionally broad, sales-led shopping prompts. Discover's job is
+ * breadth + freshness, not preference matching, so the only personalization we
+ * apply is the gender possessive above. We deliberately do NOT append the
+ * user's onboarding style word or a preferred brand here — doing so collapsed
+ * the entire feed into a single brand/style (every chip became "... New
+ * Balance"). Style/brand personalization stays on the narrower trending/search
+ * surfaces (see augmentSearchQuery).
+ */
+export function buildDiscoverCategoryQuery(category: DiscoverCategory, profile: User | null): string {
+  const g = discoverGenderPossessive(profile);
+  // Compose with the possessive when present; fall back to a clean,
+  // gender-neutral phrasing otherwise. collapseSpaces keeps the query tidy
+  // when `g` is empty.
+  const compose = (parts: string): string => `${g} ${parts}`.replace(/\s+/g, ' ').trim();
 
   switch (category) {
     case 'for you':
-      return primaryStyle
-        ? `${primaryStyle} outfit inspiration ${season} ${year}`
-        : `fashion outfit inspiration ${season} ${year}`;
+      return g ? `popular ${g} clothing` : 'popular clothing';
     case "trendin'":
-      return `trending streetstyle outfits ${season} ${year}`;
+      return compose('clothing best sellers');
     case 'tops':
-      return `stylish tops outfit ${season} ${year}`;
+      return compose('tops best sellers');
     case 'trousers':
-      return `trousers outfit ${season} ${year}`;
+      return compose('trousers pants best sellers');
     case 'jeans':
-      return `jeans outfit lookbook ${year}`;
+      return g ? `popular ${g} denim jeans` : 'popular denim jeans';
     case 'hoodies':
-      return `hoodie outfit streetstyle ${year}`;
+      return compose('hoodies sweatshirts best sellers');
     case 'jackets':
-      return `jacket outfit ${season} ${year}`;
+      return compose('jackets best sellers');
   }
 }
 
@@ -160,7 +178,12 @@ class DiscoverFeedService {
   async refreshFeed(): Promise<Record<DiscoverCategory, SearchResult[]>> {
     await AsyncStorage.removeItem(CACHE_KEY);
     await hotspotService.clearLocalCache();
-    return this.fetchAndCache();
+    try {
+      await useUserStore.getState().refreshProfile();
+    } catch (err) {
+      console.warn('discoverFeedService: profile refresh failed before feed refresh', err);
+    }
+    return this.fetchAndCache({ bypassSearchCache: true });
   }
 
   /**
@@ -172,9 +195,9 @@ class DiscoverFeedService {
     return feed[category] ?? [];
   }
 
-  private async fetchAndCache(): Promise<Record<DiscoverCategory, SearchResult[]>> {
+  private async fetchAndCache(options: { bypassSearchCache?: boolean } = {}): Promise<Record<DiscoverCategory, SearchResult[]>> {
     if (this.fetchInProgress) return this.fetchInProgress;
-    this.fetchInProgress = this.doFetch();
+    this.fetchInProgress = this.doFetch(options);
     try {
       return await this.fetchInProgress;
     } finally {
@@ -182,18 +205,18 @@ class DiscoverFeedService {
     }
   }
 
-  private async doFetch(): Promise<Record<DiscoverCategory, SearchResult[]>> {
+  private async doFetch(options: { bypassSearchCache?: boolean } = {}): Promise<Record<DiscoverCategory, SearchResult[]>> {
     const profile = useUserStore.getState().user;
     const personalization = profile ? buildPersonalizationProfile(profile) : null;
 
     const settled = await Promise.allSettled(
       DISCOVER_CATEGORIES.map(async (category) => {
-        const base = categoryQuery(category, profile);
+        const base = buildDiscoverCategoryQuery(category, profile);
         const augmented = augmentSearchQuery(base, personalization, 'discover');
         const items = await googleCustomSearchService.searchFashionItems(augmented, {
           surface: 'discover',
-          limit: 12,
-          cacheEnabled: true,
+          limit: 60,
+          cacheEnabled: !options.bypassSearchCache,
           personalization,
         });
         return [category, items] as const;
@@ -204,7 +227,7 @@ class DiscoverFeedService {
     for (const result of settled) {
       if (result.status !== 'fulfilled') continue;
       const [category, items] = result.value;
-      const cleaned = deduplicateByUrl(items.filter((i) => !isNoiseResult(i)));
+      const cleaned = deduplicateByUrl(items.filter((item) => !isNoiseResult(item)));
       itemsByCategory[category] = cleaned;
     }
     // Fill any missing keys with empty arrays so callers don't have to guard.
@@ -235,9 +258,8 @@ class DiscoverFeedService {
   private preWarmHotspots(itemsByCategory: Record<DiscoverCategory, SearchResult[]>): void {
     const allImages = Object.values(itemsByCategory)
       .flat()
-      .map((i) => i.image)
-      .filter((u): u is string => Boolean(u));
-    // Deduplicate; cap at 24 to match the Edge Function's MAX_BATCH.
+      .map((item) => item.image)
+      .filter((url): url is string => Boolean(url));
     const unique = Array.from(new Set(allImages)).slice(0, 24);
     if (!unique.length) return;
 

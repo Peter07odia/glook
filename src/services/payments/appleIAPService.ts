@@ -2,8 +2,19 @@ import { Linking, NativeModules, Platform, TurboModuleRegistry } from 'react-nat
 import type { ProductOrSubscription, Purchase } from 'react-native-iap';
 
 import { IOS_PRODUCT_IDS } from '@/constants/stripeProducts';
-import type { SubscriptionTierKey } from '@/constants/subscriptions';
+import type { BillingPeriod, SubscriptionTierKey } from '@/constants/subscriptions';
 import { supabase } from '@/lib/supabase';
+import {
+  ANDROID_STORE_PRODUCT_IDS,
+  buildStorePurchaseRequest,
+  getAddOnSkus,
+  getBillingPeriodFromStoreProductId,
+  getStoreProductIdForTier,
+  getSubscriptionSkus,
+  getTierFromStoreProductId,
+  isConsumableStoreProductId,
+  type StorePlatform,
+} from './storePurchaseModel';
 
 type ReactNativeIAPModule = typeof import('react-native-iap');
 type LoadedIAPModule = Pick<
@@ -20,22 +31,14 @@ type LoadedIAPModule = Pick<
   | 'deepLinkToSubscriptions'
 >;
 
-const SUBSCRIPTION_SKUS = [
-  IOS_PRODUCT_IDS.starter,
-  IOS_PRODUCT_IDS.creatorPro,
-];
-
-const ADD_ON_SKUS = [
-  IOS_PRODUCT_IDS.tryOnPowerPack,
-  IOS_PRODUCT_IDS.videoPack,
-];
+const GOOGLE_PLAY_PACKAGE_NAME = 'com.glook.mobile';
 
 let connectionInitialized = false;
 let iapModulePromise: Promise<LoadedIAPModule | null> | null = null;
 let didLogLoadFailure = false;
 
 export const IAP_UNAVAILABLE_MESSAGE =
-  'Apple in-app purchases are unavailable in this build. Rebuild the app to enable them.';
+  'Store purchases are unavailable in this build. Rebuild the app to enable them.';
 
 function createIAPUnavailableError(): Error {
   return new Error(IAP_UNAVAILABLE_MESSAGE);
@@ -46,13 +49,19 @@ function logIAPLoadFailure(error: unknown): void {
   didLogLoadFailure = true;
 
   console.warn(
-    'Apple IAP runtime is unavailable. Falling back until the native app is rebuilt.',
+    'Store purchase runtime is unavailable. Falling back until the native app is rebuilt.',
     error,
   );
 }
 
+function getStorePlatform(): StorePlatform | null {
+  if (Platform.OS === 'ios') return 'ios';
+  if (Platform.OS === 'android') return 'android';
+  return null;
+}
+
 function hasNitroModulesSupport(): boolean {
-  if (Platform.OS !== 'ios') {
+  if (!getStorePlatform()) {
     return false;
   }
 
@@ -118,14 +127,14 @@ function normalizeIAPModule(moduleValue: unknown): LoadedIAPModule | null {
 }
 
 async function loadIAPModule(): Promise<LoadedIAPModule | null> {
-  if (Platform.OS !== 'ios') return null;
+  if (!getStorePlatform()) return null;
 
   if (!iapModulePromise) {
     iapModulePromise = Promise.resolve().then(() => {
       if (!hasNitroModulesSupport()) {
         logIAPLoadFailure(
           new Error(
-            'NitroModules native bridge is unavailable in this iOS build.',
+            'NitroModules native bridge is unavailable in this native build.',
           ),
         );
         return null;
@@ -171,7 +180,7 @@ export async function addPurchaseListeners(callbacks: {
 }
 
 export async function initializeIAP(): Promise<boolean> {
-  if (Platform.OS !== 'ios') return false;
+  if (!getStorePlatform()) return false;
   if (connectionInitialized) return true;
 
   try {
@@ -207,9 +216,11 @@ export async function fetchSubscriptionProducts(): Promise<ProductOrSubscription
 
     const iap = await loadIAPModule();
     if (!iap) return [];
+    const platform = getStorePlatform();
+    if (!platform) return [];
 
     const products = await iap.fetchProducts({
-      skus: SUBSCRIPTION_SKUS,
+      skus: getSubscriptionSkus(platform),
       type: 'subs',
     });
     return products as ProductOrSubscription[];
@@ -226,9 +237,11 @@ export async function fetchAddOnProducts(): Promise<ProductOrSubscription[]> {
 
     const iap = await loadIAPModule();
     if (!iap) return [];
+    const platform = getStorePlatform();
+    if (!platform) return [];
 
     const products = await iap.fetchProducts({
-      skus: ADD_ON_SKUS,
+      skus: getAddOnSkus(platform),
       type: 'in-app',
     });
     return products as ProductOrSubscription[];
@@ -244,23 +257,48 @@ export async function purchaseSubscription(
 ): Promise<void> {
   const connected = await initializeIAP();
   const iap = await loadIAPModule();
+  const platform = getStorePlatform();
 
-  if (!connected || !iap) {
+  if (!connected || !iap || !platform) {
     throw createIAPUnavailableError();
   }
 
-  await iap.requestPurchase({
-    request: {
-      apple: {
-        sku,
-        appAccountToken: userId,
-      },
-      google: {
-        skus: [sku],
-      },
-    },
-    type: 'subs',
-  });
+  const products = platform === 'android'
+    ? await iap.fetchProducts({ skus: [sku], type: 'subs' })
+    : [];
+  const product = products.find((entry) => entry.id === sku);
+
+  await iap.requestPurchase(
+    buildStorePurchaseRequest({
+      platform,
+      productId: sku,
+      productType: 'subs',
+      userId,
+      product,
+    }),
+  );
+}
+
+export async function purchaseConsumable(
+  sku: string,
+  userId: string,
+): Promise<void> {
+  const connected = await initializeIAP();
+  const iap = await loadIAPModule();
+  const platform = getStorePlatform();
+
+  if (!connected || !iap || !platform) {
+    throw createIAPUnavailableError();
+  }
+
+  await iap.requestPurchase(
+    buildStorePurchaseRequest({
+      platform,
+      productId: sku,
+      productType: 'in-app',
+      userId,
+    }),
+  );
 }
 
 export async function completeTransaction(
@@ -281,7 +319,48 @@ export async function completeTransaction(
 export async function validateAndActivateSubscription(
   purchase: Purchase,
   userId: string,
-): Promise<{ success: boolean; tier: SubscriptionTierKey; message: string }> {
+): Promise<{ success: boolean; tier: SubscriptionTierKey | 'add_on'; message: string }> {
+  const isAndroidPurchase =
+    Platform.OS === 'android' ||
+    String(purchase.store) === 'play-store' ||
+    purchase.platform === 'android' ||
+    (getTierFromStoreProductId(purchase.productId) !== null &&
+      (purchase.productId === ANDROID_STORE_PRODUCT_IDS.proMonthly ||
+        purchase.productId === ANDROID_STORE_PRODUCT_IDS.proYearly));
+
+  if (isAndroidPurchase) {
+    const transactionId = purchase.transactionId ?? purchase.id;
+    const { data, error } = await supabase.functions.invoke(
+      'validate-google-play-purchase',
+      {
+        body: JSON.stringify({
+          productId: purchase.productId,
+          transactionId,
+          purchaseToken: purchase.purchaseToken ?? null,
+          transactionDate: purchase.transactionDate,
+          packageName: GOOGLE_PLAY_PACKAGE_NAME,
+          platform: 'android',
+        }),
+        headers: { 'Content-Type': 'application/json' },
+      },
+    );
+
+    if (error) {
+      console.error('Google Play validation error:', error);
+      throw new Error('Failed to validate purchase with server');
+    }
+
+    if (!data?.success) {
+      throw new Error(data?.message ?? 'Google Play validation rejected by server');
+    }
+
+    return {
+      success: true,
+      tier: (data.tier ?? getTierFromStoreProductId(purchase.productId) ?? 'pro') as SubscriptionTierKey | 'add_on',
+      message: data.message ?? 'Subscription activated',
+    };
+  }
+
   const originalTransactionId =
     'originalTransactionIdentifierIOS' in purchase
       ? purchase.originalTransactionIdentifierIOS ?? null
@@ -314,7 +393,7 @@ export async function validateAndActivateSubscription(
 
   return {
     success: true,
-    tier: data.tier as SubscriptionTierKey,
+    tier: data.tier as SubscriptionTierKey | 'add_on',
     message: data.message ?? 'Subscription activated',
   };
 }
@@ -343,7 +422,7 @@ export async function restoreAndValidatePurchases(
     }
 
     await validateAndActivateSubscription(purchase, userId);
-    await completeTransaction(purchase, false);
+    await completeTransaction(purchase, isConsumableStoreProductId(purchase.productId));
     restoredTiers.add(tier);
   }
 
@@ -360,7 +439,10 @@ export async function checkActiveSubscriptions(): Promise<
     return [];
   }
 
-  const active = await iap.getActiveSubscriptions(SUBSCRIPTION_SKUS);
+  const platform = getStorePlatform();
+  if (!platform) return [];
+
+  const active = await iap.getActiveSubscriptions(getSubscriptionSkus(platform));
   return active.map((sub) => ({
     productId: sub.productId,
     isActive: sub.isActive,
@@ -372,18 +454,26 @@ export async function openSubscriptionManagement(): Promise<boolean> {
 
   if (iap) {
     try {
-      iap.deepLinkToSubscriptions({});
+      iap.deepLinkToSubscriptions(
+        Platform.OS === 'android'
+          ? { packageNameAndroid: GOOGLE_PLAY_PACKAGE_NAME }
+          : {},
+      );
       return true;
     } catch (error) {
-      console.error('Failed to deep-link to Apple subscription settings:', error);
+      console.error('Failed to deep-link to subscription settings:', error);
     }
   }
 
   try {
-    await Linking.openURL('https://apps.apple.com/account/subscriptions');
+    await Linking.openURL(
+      Platform.OS === 'android'
+        ? 'https://play.google.com/store/account/subscriptions'
+        : 'https://apps.apple.com/account/subscriptions',
+    );
     return true;
   } catch (error) {
-    console.error('Failed to open Apple subscription settings:', error);
+    console.error('Failed to open subscription settings:', error);
     return false;
   }
 }
@@ -391,17 +481,20 @@ export async function openSubscriptionManagement(): Promise<boolean> {
 export function getTierFromProductId(
   productId: string,
 ): SubscriptionTierKey | null {
-  if (productId === IOS_PRODUCT_IDS.starter) return 'starter';
-  if (productId === IOS_PRODUCT_IDS.creatorPro) return 'creator_pro';
-  return null;
+  return getTierFromStoreProductId(productId);
+}
+
+export function getBillingPeriodFromProductId(
+  productId: string,
+): BillingPeriod | null {
+  return getBillingPeriodFromStoreProductId(productId);
 }
 
 export function getProductIdForTier(
-  tier: 'starter' | 'creator_pro',
-): string {
-  return tier === 'starter'
-    ? IOS_PRODUCT_IDS.starter
-    : IOS_PRODUCT_IDS.creatorPro;
+  tier: SubscriptionTierKey,
+  period: BillingPeriod = 'monthly',
+): string | null {
+  return getStoreProductIdForTier(getStorePlatform() ?? 'ios', tier, period);
 }
 
 export function isIOSPlatform(): boolean {

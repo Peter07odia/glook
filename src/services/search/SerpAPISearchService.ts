@@ -13,7 +13,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '../../lib/supabase';
 import type { SearchResult, SearchResponse, SearchOptions } from './GoogleSearchService';
 
-const CACHE_PREFIX = 'serpapi_search_';
+const CACHE_PREFIX = 'serpapi_search_v7_';
 const CACHE_TTL = 60 * 60 * 1000; // 1 hour
 
 export function mapFashionSearchResults(
@@ -42,11 +42,18 @@ export function mapFashionSearchResults(
       price: (item.price as string) || undefined,
       priceNumeric: typeof item.priceNumeric === 'number' ? item.priceNumeric : null,
       image: rawImage || undefined,
+      hotspotImage: (item.hotspotImage as string) || undefined,
+      hotspotSource: (item.hotspotSource as SearchResult['hotspotSource']) || undefined,
+      originalImageUrl: (item.originalImageUrl as string) || undefined,
       url: rawUrl,
       description: (item.title as string) || undefined,
       siteName: (item.merchant as string) || (item.source as string) || '',
       merchant: (item.merchant as string) || undefined,
       source,
+      provider: (item.provider as string) || undefined,
+      productId: (item.productId as string) || undefined,
+      immersiveProductPageToken: (item.immersiveProductPageToken as string) || undefined,
+      detailLookupUrl: (item.detailLookupUrl as string) || undefined,
       rating: typeof item.rating === 'number' ? item.rating : null,
       reviewCount: typeof item.reviewCount === 'number' ? item.reviewCount : null,
       delivery: (item.delivery as string) || undefined,

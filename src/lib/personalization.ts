@@ -7,6 +7,8 @@ export type PersonalizationSurface =
   | 'chat-search'
   | 'trending'
   | 'feed'
+  | 'discover'
+  | 'similar'
   | 'recommendation';
 
 export interface PersonalizationProfileSource {
@@ -369,7 +371,10 @@ export const shouldKeepExternalTarget = (
 export const augmentSearchQuery = (
   query: string,
   profile: PersonalizationProfile | null | undefined,
-  surface: PersonalizationSurface
+  // Retained for API compatibility (every caller passes a surface) and for
+  // future surface-specific tuning. Currently every surface gets identical
+  // treatment: gender token only. See the note below.
+  _surface: PersonalizationSurface
 ): string => {
   const baseQuery = query.trim();
   if (!baseQuery || !profile) {
@@ -383,17 +388,15 @@ export const augmentSearchQuery = (
     additions.push(profile.queryGenderToken);
   }
 
-  if (surface === 'trending' || surface === 'feed') {
-    const primaryStyle = profile.preferredStyles[0];
-    if (primaryStyle && !baseQuery.toLowerCase().includes(primaryStyle.toLowerCase())) {
-      additions.push(primaryStyle);
-    }
-
-    const rotatingBrand = getRotatingHint(profile.preferredBrands);
-    if (rotatingBrand && !baseQuery.toLowerCase().includes(rotatingBrand.toLowerCase())) {
-      additions.push(rotatingBrand);
-    }
-  }
+  // Style/brand injection has been removed for ALL surfaces. It previously ran
+  // for 'trending'/'feed' and collapsed those browse feeds into a single
+  // brand/style (every result became "... casual New Balance"). The gender
+  // token above is the only narrowing applied. If a future surface wants
+  // preference-weighted queries, branch on `_surface` here.
+  //
+  // Note: GoogleSearchService.search calls this on EVERY search using
+  // options.surface, so this function — not the calling service — is the single
+  // point that controls what gets appended.
 
   if (additions.length === 0) {
     return baseQuery;

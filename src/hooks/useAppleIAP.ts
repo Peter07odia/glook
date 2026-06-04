@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Platform } from 'react-native';
 import type { ProductOrSubscription, Purchase } from 'react-native-iap';
 
-import type { SubscriptionTierKey } from '@/constants/subscriptions';
+import type { BillingPeriod, SubscriptionTierKey } from '@/constants/subscriptions';
 import { useUserStore } from '@/lib/store/userStore';
 
 import {
@@ -19,12 +19,13 @@ import {
   getProductIdForTier,
   isIAPAvailable,
 } from '@/services/payments/appleIAPService';
+import { isConsumableStoreProductId } from '@/services/payments/storePurchaseModel';
 
 interface UseAppleIAPReturn {
   products: ProductOrSubscription[];
   loading: boolean;
   purchasing: boolean;
-  buy: (tier: 'starter' | 'creator_pro') => Promise<void>;
+  buy: (period: BillingPeriod) => Promise<void>;
   restore: () => Promise<void>;
   available: boolean;
   error: string | null;
@@ -44,6 +45,7 @@ export function useAppleIAP(
   const [purchasing, setPurchasing] = useState(false);
   const [available, setAvailable] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const storePurchasesSupported = Platform.OS === 'ios' || Platform.OS === 'android';
 
   const callbacksRef = useRef(callbacks);
   callbacksRef.current = callbacks;
@@ -51,7 +53,7 @@ export function useAppleIAP(
   userIdRef.current = userId;
 
   useEffect(() => {
-    if (Platform.OS !== 'ios') {
+    if (!storePurchasesSupported) {
       setAvailable(false);
       setError(null);
       return;
@@ -99,7 +101,10 @@ export function useAppleIAP(
                 currentUserId,
               );
 
-              await completeTransaction(purchase, false);
+              await completeTransaction(
+                purchase,
+                isConsumableStoreProductId(purchase.productId),
+              );
 
               await useUserStore.getState().refreshProfile();
 
@@ -110,9 +115,11 @@ export function useAppleIAP(
 
               if (mounted) {
                 Alert.alert(
-                  'Subscription Active',
+                  getTierFromProductId(purchase.productId)
+                    ? 'Subscription Active'
+                    : 'Credits Added',
                   result.message ||
-                    'Your subscription has been activated successfully.',
+                    'Your purchase has been processed successfully.',
                 );
               }
             } catch (error) {
@@ -166,7 +173,7 @@ export function useAppleIAP(
           setError(
             subs.length > 0
               ? null
-              : 'App Store subscription products are not available right now. Please try again.',
+              : 'Store subscription products are not available right now. Please try again.',
           );
         }
       } catch (error) {
@@ -177,7 +184,7 @@ export function useAppleIAP(
           setError(
             error instanceof Error
               ? error.message
-              : 'Failed to load App Store subscription products.',
+              : 'Failed to load store subscription products.',
           );
         }
       } finally {
@@ -192,10 +199,10 @@ export function useAppleIAP(
       listeners?.remove();
       void cleanupIAP();
     };
-  }, []);
+  }, [storePurchasesSupported]);
 
   const refreshProducts = useCallback(async () => {
-    if (Platform.OS !== 'ios') {
+    if (!storePurchasesSupported) {
       setAvailable(false);
       setProducts([]);
       setError(null);
@@ -226,24 +233,24 @@ export function useAppleIAP(
       setError(
         subs.length > 0
           ? null
-          : 'App Store subscription products are not available right now. Please try again.',
+          : 'Store subscription products are not available right now. Please try again.',
       );
     } catch (error) {
-      console.error('Failed to refresh App Store products:', error);
+      console.error('Failed to refresh store products:', error);
       setProducts([]);
       setAvailable(false);
       setError(
         error instanceof Error
           ? error.message
-          : 'Failed to refresh App Store subscription products.',
+          : 'Failed to refresh store subscription products.',
       );
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [storePurchasesSupported]);
 
   const buy = useCallback(
-    async (tier: 'starter' | 'creator_pro') => {
+    async (period: BillingPeriod) => {
       if (!available) {
         const error = new Error(IAP_UNAVAILABLE_MESSAGE);
         callbacksRef.current?.onError?.(error);
@@ -259,9 +266,16 @@ export function useAppleIAP(
         return;
       }
 
+      const sku = getProductIdForTier('pro', period);
+      if (!sku) {
+        const err = new Error('Unable to find a matching store product.');
+        callbacksRef.current?.onError?.(err);
+        Alert.alert('Purchase Unavailable', err.message);
+        return;
+      }
+
       try {
         setPurchasing(true);
-        const sku = getProductIdForTier(tier);
         await purchaseSubscription(sku, userId);
       } catch (error) {
         setPurchasing(false);

@@ -81,15 +81,6 @@ export class LocalEmmaService {
     let progressSession: ProgressSession | null = null;
 
     try {
-      // Validate feature flag
-      if (!AIServiceConfig.FEATURE_FLAGS.ENABLE_LOCAL_EMMA_CHAT) {
-        throw new LocalEmmaServiceError(
-          'Local Emma chat is disabled. Enable EXPO_PUBLIC_ENABLE_LOCAL_EMMA_CHAT to turn it on.',
-          null,
-          'validation'
-        );
-      }
-
       // Validate request
       this.validateConversationRequest(request);
 
@@ -204,14 +195,6 @@ export class LocalEmmaService {
     const executionId = AIServiceConfig.generateRequestId('chat_stream');
 
     try {
-      if (!AIServiceConfig.FEATURE_FLAGS.ENABLE_LOCAL_EMMA_CHAT) {
-        throw new LocalEmmaServiceError(
-          'Local Emma chat is disabled.',
-          null,
-          'validation'
-        );
-      }
-
       this.validateConversationRequest(request);
       const startTime = Date.now();
 
@@ -634,10 +617,10 @@ export class LocalEmmaService {
    */
   async healthCheck(): Promise<boolean> {
     try {
-      const openAIHealthy = await this.geminiService.healthCheck();
+      const geminiHealthy = await this.geminiService.healthCheck();
       const dataHealthy = await this.dataService.healthCheck();
 
-      return openAIHealthy && dataHealthy;
+      return geminiHealthy && dataHealthy;
     } catch (error) {
       console.warn('⚠️ Emma service health check failed:', error.message);
       return false;

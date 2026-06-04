@@ -28,6 +28,13 @@ import {
   sortGarmentsForLayering,
   validateFrameLock,
 } from './tryon-helpers.ts';
+import {
+  buildAvatarSourceAnalysisPrompt,
+  getAvatarBaseClothingInstruction,
+  normalizeAvatarImageSize,
+  normalizeAvatarSourceAnalysis,
+  resolveAvatarPromptGender,
+} from './avatar-analysis.ts';
 // =====================================
 // Helper Functions
 // =====================================
@@ -381,10 +388,15 @@ function parseJsonFromGeminiText(text) {
   throw new Error('Unable to parse JSON from Gemini text response');
 }
 /**
- * Build gender-specific avatar prompt with strict framing requirements
- */ function buildAvatarPrompt(gender, override) {
-  const normalizedGender = gender === 'male' ? 'male' : 'female';
-  const clothingInstruction = normalizedGender === 'male' ? 'Replace the clothing with a plain fitted t-shirt and gym shorts. Keep the shirt untucked. Use neutral, unbranded colors that work well for digital outfit overlays.' : 'Replace the clothing with a fitted slim top paired with a short skirt. Use neutral, unbranded colors that work well for digital outfit overlays.';
+ * Build presentation-aware avatar prompt with strict framing requirements.
+ */ function buildAvatarPrompt(gender, override, sourceAnalysis = null) {
+  const normalizedGender = gender === 'male' || gender === 'female' ? gender : 'neutral';
+  const clothingInstruction = getAvatarBaseClothingInstruction(normalizedGender);
+  const analysisGuidance = sourceAnalysis ? `SOURCE PHOTO ANALYSIS:
+- detected presentation: ${sourceAnalysis.detected_presentation}
+- confidence: ${sourceAnalysis.confidence}
+- image quality: ${sourceAnalysis.image_quality}
+- key issues: ${Array.isArray(sourceAnalysis.issues) && sourceAnalysis.issues.length > 0 ? sourceAnalysis.issues.join('; ') : 'none reported'}` : '';
   const dimensionGuidelines = `**CRITICAL OUTPUT DIMENSIONS (HIGHEST PRIORITY):**
 - Aspect Ratio:** The final image MUST have a 2:3 portrait aspect ratio. This is the most important rule`;
   const requirements = `MANDATORY REQUIREMENTS:
@@ -392,13 +404,16 @@ function parseJsonFromGeminiText(text) {
 2. CAMERA DISTANCE - Use a realistic fashion-photo full-body composition with the camera positioned 10-15 feet away. The person should occupy roughly 55-65% of the image height with visible space above the head, below the feet, and around both sides.
 3. BACKGROUND - Use a clean, neutral studio backdrop (light gray, #f0f0f0) with even lighting.
 4. OUTFIT - ${clothingInstruction}
-5. IDENTITY - Preserve the person's exact face, hair, body shape, and skin tone.
+5. IDENTITY - Preserve the person's exact face, hair, body shape, skin tone, and visual gender presentation from the source photo. Do not feminize or masculinize the person.
 6. POSE - Maintain a standard relaxed standing pose with natural arms positioning and straight posture.
 7. QUALITY - Produce photorealistic, professional e-commerce quality imagery.
-8. HANDLE CROPPED IMAGES - If the input image is cropped (e.g., only shows the upper body), you MUST realistically generate the missing parts of the body (legs, feet, etc.) to create a complete full-body image.
-9. OUTPUT - Return only the final image with no text or extra elements.`;
+8. LOWER BODY BASE CLOTHING - The lower garment must visibly remain full-length pants with two separate pant legs and a clear inseam.
+9. HANDLE CROPPED IMAGES - If the input image is cropped (e.g., only shows the upper body), you MUST realistically generate the missing parts of the body (legs, feet, etc.) to create a complete full-body image.
+10. OUTPUT - Return only the final image with no text or extra elements.`;
   if (override && override.trim().length > 0) {
     return `${override.trim()}
+
+${analysisGuidance}
 
 ${dimensionGuidelines}
 
@@ -406,9 +421,33 @@ ${requirements}`;
   }
   return `You are an expert fashion photographer AI. Transform the person in this image into a full-body fashion model photo suitable for an e-commerce website.
 
+${analysisGuidance}
+
 ${dimensionGuidelines}
 
 ${requirements}`;
+}
+
+async function analyzeAvatarSourcePhoto({
+  apiKey,
+  model,
+  photoBase64,
+  profileGender
+}) {
+  const analysisResponse = await callGeminiAPI([
+    createImagePart(photoBase64),
+    {
+      text: buildAvatarSourceAnalysisPrompt(profileGender)
+    }
+  ], apiKey, model, {
+    responseModalities: [
+      'TEXT'
+    ],
+    candidateCount: 1,
+    temperature: 0.1
+  });
+  const analysisText = extractFirstTextResponse(analysisResponse);
+  return normalizeAvatarSourceAnalysis(parseJsonFromGeminiText(analysisText));
 }
 
 async function performIdentityValidation({
@@ -898,13 +937,15 @@ serve(async (req)=>{
   // 🧪 Test-mode override: set ALLOW_UNLIMITED_TRYONS=true in secrets to bypass credit limits
   const allowUnlimitedTryOns = (Deno.env.get('ALLOW_UNLIMITED_TRYONS') || '').toLowerCase() === 'true';
   const DEFAULT_IMAGE_MODEL = (Deno.env.get('GEMINI_IMAGE_MODEL') || 'gemini-3.1-flash-image-preview').trim();
-  const DEFAULT_TRYON_MODEL = (Deno.env.get('GEMINI_TRYON_MODEL') || DEFAULT_IMAGE_MODEL).trim();
+  const DEFAULT_TRYON_MODEL = (Deno.env.get('GEMINI_TRYON_MODEL') || 'gemini-2.5-flash-image').trim();
   const SINGLE_ITEM_TRYON_MODEL = (Deno.env.get('GEMINI_SINGLE_ITEM_TRYON_MODEL') || Deno.env.get('GEMINI_TRYON_MODEL') || 'gemini-2.5-flash-image').trim();
   const HIGH_QUALITY_TRYON_MODEL = (Deno.env.get('GEMINI_HIGH_QUALITY_TRYON_MODEL') || DEFAULT_TRYON_MODEL).trim();
   const SET_TRYON_MODEL = (Deno.env.get('GEMINI_SET_TRYON_MODEL') || HIGH_QUALITY_TRYON_MODEL).trim();
-  const MULTI_ITEM_TRYON_MODEL = (Deno.env.get('GEMINI_MULTI_ITEM_TRYON_MODEL') || HIGH_QUALITY_TRYON_MODEL).trim();
+  const MULTI_ITEM_TRYON_MODEL = (Deno.env.get('GEMINI_MULTI_ITEM_TRYON_MODEL') || 'gemini-3.1-flash-image-preview').trim();
   const HIGH_QUALITY_IMAGE_SIZE = (Deno.env.get('GEMINI_HIGH_QUALITY_IMAGE_SIZE') || '2K').trim();
-  const DEFAULT_AVATAR_MODEL = (Deno.env.get('GEMINI_AVATAR_MODEL') || 'gemini-2.5-flash-image').trim();
+  const DEFAULT_AVATAR_MODEL = (Deno.env.get('GEMINI_AVATAR_MODEL') || 'gemini-3.1-flash-image-preview').trim();
+  const AVATAR_IMAGE_SIZE = normalizeAvatarImageSize(Deno.env.get('GEMINI_AVATAR_IMAGE_SIZE'));
+  const AVATAR_ANALYSIS_MODEL = (Deno.env.get('GEMINI_AVATAR_ANALYSIS_MODEL') || Deno.env.get('GEMINI_IDENTITY_VALIDATOR_MODEL') || 'gemini-2.5-flash').trim();
   const DEFAULT_VARIATION_MODEL = (Deno.env.get('GEMINI_VARIATION_MODEL') || 'gemini-2.5-flash-image').trim();
   // CORS headers
   if (req.method === 'OPTIONS') {
@@ -962,6 +1003,56 @@ serve(async (req)=>{
     const { operation } = body;
     console.log(`🚀 Processing ${operation} for user ${userId}`);
     // =====================================
+    // Operation: Analyze Avatar Source
+    // =====================================
+    if (operation === 'analyze_avatar_source') {
+      const { userPhotoBase64, userPhotoUrl } = body;
+      if (!userPhotoBase64 && !userPhotoUrl) {
+        throw new Error('Either userPhotoBase64 or userPhotoUrl is required for analyze_avatar_source operation');
+      }
+
+      let photoBase64;
+      if (userPhotoUrl) {
+        console.log('📥 Fetching avatar source for analysis:', userPhotoUrl.substring(0, 60) + '...');
+        photoBase64 = await urlToBase64(userPhotoUrl);
+      } else {
+        photoBase64 = userPhotoBase64;
+      }
+
+      const { data: profile } = await supabase
+        .from('profiles')
+        .select('gender')
+        .eq('id', userId)
+        .maybeSingle();
+      const avatarSourceAnalysis = await analyzeAvatarSourcePhoto({
+        apiKey: geminiApiKey,
+        model: AVATAR_ANALYSIS_MODEL,
+        photoBase64,
+        profileGender: profile?.gender
+      });
+      const resolvedPromptGender = resolveAvatarPromptGender({
+        profileGender: profile?.gender,
+        detectedPresentation: avatarSourceAnalysis.detected_presentation,
+        confidence: avatarSourceAnalysis.confidence
+      });
+
+      return new Response(JSON.stringify({
+        success: true,
+        data: {
+          avatarSourceAnalysis,
+          resolvedPromptGender,
+          profileGender: profile?.gender ?? null,
+          avatarAnalysisModel: AVATAR_ANALYSIS_MODEL
+        }
+      }), {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/json',
+          'Access-Control-Allow-Origin': '*'
+        }
+      });
+    }
+    // =====================================
     // Operation: Create Avatar
     // =====================================
     if (operation === 'create_avatar') {
@@ -979,12 +1070,34 @@ serve(async (req)=>{
         photoBase64 = userPhotoBase64;
       }
       const userImagePart = createImagePart(photoBase64);
-      const gender = body.gender === 'male' ? 'male' : 'female';
-      console.log('🚻 Avatar gender requested:', gender);
+      const { data: profile } = await supabase
+        .from('profiles')
+        .select('gender')
+        .eq('id', userId)
+        .maybeSingle();
+      const avatarSourceAnalysis = body.avatarSourceAnalysis
+        ? normalizeAvatarSourceAnalysis(body.avatarSourceAnalysis)
+        : await analyzeAvatarSourcePhoto({
+          apiKey: geminiApiKey,
+          model: AVATAR_ANALYSIS_MODEL,
+          photoBase64,
+          profileGender: profile?.gender
+        });
+      const gender = resolveAvatarPromptGender({
+        profileGender: profile?.gender,
+        detectedPresentation: avatarSourceAnalysis.detected_presentation,
+        confidence: avatarSourceAnalysis.confidence
+      });
+      console.log('🚻 Avatar presentation resolved:', {
+        gender,
+        profileGender: profile?.gender ?? null,
+        detectedPresentation: avatarSourceAnalysis.detected_presentation,
+        confidence: avatarSourceAnalysis.confidence
+      });
       if (body.modelPrompt) {
         console.log('📝 Custom model prompt provided, merging with gender-specific requirements');
       }
-      const prompt = buildAvatarPrompt(gender, body.modelPrompt);
+      const prompt = buildAvatarPrompt(gender, body.modelPrompt, avatarSourceAnalysis);
       console.log('🧾 Final avatar prompt preview:', prompt.substring(0, 120) + '...');
       const geminiResp = await callGeminiAPI([
         userImagePart,
@@ -996,7 +1109,9 @@ serve(async (req)=>{
           'IMAGE'
         ],
         candidateCount: 1,
-        temperature: 0.1
+        temperature: 0.1,
+        aspectRatio: '2:3',
+        imageSize: AVATAR_IMAGE_SIZE
       });
       const avatarImageData = extractFinalImageFromResponse(geminiResp);
       // Upload avatar to Supabase Storage
@@ -1021,7 +1136,14 @@ serve(async (req)=>{
         avatar_type: 'ai_generated',
         is_primary: false,
         processing_status: 'completed',
-        gemini_model_used: DEFAULT_AVATAR_MODEL
+        gemini_model_used: DEFAULT_AVATAR_MODEL,
+        enhancement_metadata: {
+          avatar_source_analysis: avatarSourceAnalysis,
+          profile_gender: profile?.gender ?? null,
+          resolved_prompt_gender: gender,
+          avatar_analysis_model: AVATAR_ANALYSIS_MODEL,
+          avatar_image_size: AVATAR_IMAGE_SIZE
+        }
       }).select().single();
       let finalAvatarId;
       if (dbError) {
@@ -1038,7 +1160,10 @@ serve(async (req)=>{
         message: 'Avatar created successfully',
         data: {
           avatarId: finalAvatarId,
-          avatarUrl: publicUrl
+          avatarUrl: publicUrl,
+          avatarSourceAnalysis,
+          resolvedPromptGender: gender,
+          avatarImageSize: AVATAR_IMAGE_SIZE
         }
       }), {
         status: 200,

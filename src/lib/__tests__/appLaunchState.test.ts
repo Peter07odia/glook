@@ -21,14 +21,14 @@ describe('resolveLaunchState', () => {
     ).toBe('auth');
   });
 
-  it('routes incomplete users with a seen intro back to onboarding', () => {
+  it('routes incomplete unauthenticated users with a seen intro to auth', () => {
     expect(
       resolveLaunchState({
         hasCompletedOnboarding: false,
         isAuthenticated: false,
         hasSeenValueIntro: true,
       })
-    ).toBe('onboarding');
+    ).toBe('auth');
   });
 
   it('routes incomplete users without a seen intro to intro', () => {

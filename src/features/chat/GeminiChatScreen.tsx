@@ -1,13 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator,
   Alert,
   Animated,
   Easing,
   FlatList,
   Dimensions,
   Image,
-  Modal,
   Keyboard,
   KeyboardAvoidingView,
   Platform,
@@ -23,7 +21,6 @@ import * as ImagePicker from 'expo-image-picker';
 import {
   Camera,
   Calendar,
-  Menu,
   Search as SearchIcon,
   Send,
   Sparkles,
@@ -32,7 +29,6 @@ import {
   ThumbsUp,
   X,
   Pencil,
-  ChevronRight,
   Briefcase,
   PartyPopper,
   Heart,
@@ -58,11 +54,16 @@ import { FashionSuggestion } from '../../services/fashionSuggestionsService';
 import { VisionAnalysisResult, OutfitAnalysis } from '../../types/vision';
 import { useUserStore } from '../../lib/store/userStore';
 import { usePlannerStore } from '../../lib/store/plannerStore';
-import { chatSessionService, ChatSession, ChatSessionMessage } from '../../services/chatSessionService';
+import { chatSessionService, ChatSessionMessage } from '../../services/chatSessionService';
 import { RootStackParamList, RootTabParamList } from '../../types/navigation';
 
 import { ChatMessage } from './types';
-import { detectSearchIntent } from './utils';
+import {
+  CHAT_OCCASIONS,
+  classifyExpectedResponseKind,
+  detectSearchIntent,
+  getChatFailureMessage
+} from './utils';
 import { buildIntentSummary } from './intentSummary';
 import { stripItemTags, hasItemChips, extractAllChips } from './itemChipParser';
 import { isWeeklyPlanResponse, parseWeeklyPlan } from './weeklyPlanParser';
@@ -70,6 +71,7 @@ import { enrichOutfitItems, buildOutfitFromChips, enrichSuggestionItemsFromWeb }
 import RichMessageText from './RichMessageText';
 import WeeklyPlanCollages from './components/WeeklyPlanCollages';
 import { OutfitCollage } from '../planner/components/OutfitCollage';
+import type { OutfitItem } from '../planner/types';
 import OutfitEditModal from './components/OutfitEditModal';
 import { ItemChip } from './itemChipParser';
 import PlannerSheet from '../planner/PlannerSheet';
@@ -80,6 +82,7 @@ import { buildStylingConstraints } from '../../services/styleRulesEngine';
 import { weeklyPlanPipeline, PipelineStage } from '../../services/weeklyPlanPipeline';
 import { useFeedbackStore } from '../../lib/store/feedbackStore';
 import { getWardrobeGraph, formatGapAnalysis } from '../../services/wardrobeGraphService';
+import { AppSpinner } from '../../components/ui/FashionLoader';
 import {
   augmentSearchQuery,
   buildAiUserPreferences,
@@ -91,23 +94,19 @@ const RESULTS_INCREMENT = 3;
 const SHOW_ALL_COMMANDS = new Set(['show it', 'show them', 'show everything']);
 const SHOW_MORE_COMMANDS = new Set<string>();
 const styleSuggestionCache = new Map<string, string>();
-const HISTORY_DRAWER_WIDTH = Math.min(Dimensions.get('window').width * 0.8, 340);
+const OCCASION_ICON_BY_ID: Record<typeof CHAT_OCCASIONS[number]['id'], React.ComponentType<any>> = {
+  work: Briefcase,
+  party: PartyPopper,
+  wedding: Heart,
+  vacation: Plane,
+  date: GlassWater,
+  formal: GraduationCap,
+  athleisure: Dumbbell,
+  casual: Sun
+};
 const isUuid = (value?: string) => {
   if (!value) return false;
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
-};
-const deriveHeadingFromMessages = (messages?: ChatSessionMessage[]) => {
-  if (!messages || messages.length === 0) return 'Chat with Gem';
-  const firstUser = messages.find(m => m.role === 'user')?.content?.trim();
-  const firstAssistant = messages.find(m => m.role === 'assistant')?.content?.trim();
-  const source = firstUser || firstAssistant;
-  if (!source) return 'Chat with Gem';
-  if (/(style|outfit|look|fit|dress|wear)/i.test(source)) return 'Styling advice';
-  if (/(event|wedding|party|date|interview)/i.test(source)) return 'Occasion styling';
-  if (/(trend|trending|new arrivals|what's new)/i.test(source)) return 'Trend hunt';
-  if (/(wardrobe|closet|plan)/i.test(source)) return 'Wardrobe planning';
-  const trimmed = source.replace(/\s+/g, ' ').trim();
-  return trimmed.length > 40 ? `${trimmed.slice(0, 37)}…` : trimmed;
 };
 
 const summarizeTryOnContext = (context: any): string => {
@@ -489,7 +488,7 @@ const chatSkeletonStyles = StyleSheet.create({
   },
 });
 
-const StreamingStatusFooter: React.FC<{ text: string }> = ({ text }) => {
+const StreamingStatusFooter: React.FC<{ text: string; showCollageSkeleton?: boolean }> = ({ text, showCollageSkeleton = false }) => {
   const pulse = React.useRef(new Animated.Value(0.4)).current;
 
   React.useEffect(() => {
@@ -513,7 +512,7 @@ const StreamingStatusFooter: React.FC<{ text: string }> = ({ text }) => {
         </View>
         <Text style={styles.streamingStatusText}>{text}</Text>
       </View>
-      <ChatCollageSkeleton />
+      {showCollageSkeleton ? <ChatCollageSkeleton /> : null}
     </View>
   );
 };
@@ -571,11 +570,6 @@ const GeminiChatScreen: React.FC = () => {
   const [isLoadingModalVisible, setIsLoadingModalVisible] = useState(false);
   const [selectedProduct, setSelectedProduct] = useState<any>(null);
   const [conversationId, setConversationId] = useState<string | null>(null);
-  const [historyVisible, setHistoryVisible] = useState(false);
-  const [historyLoading, setHistoryLoading] = useState(false);
-  const [historyError, setHistoryError] = useState<string | null>(null);
-  const [historySessions, setHistorySessions] = useState<ChatSession[]>([]);
-  const historySlideAnim = useRef(new Animated.Value(-HISTORY_DRAWER_WIDTH)).current;
   const [chatHeading, setChatHeading] = useState('Chat with Gem');
   const lastHandledProductIdRef = useRef<string | null>(null);
 
@@ -586,19 +580,9 @@ const GeminiChatScreen: React.FC = () => {
   // Weekly plan editing state
   const wardrobeItemsRef = useRef<any[]>([]);
   const [editingDay, setEditingDay] = useState<{ messageId: string; dateKey: string } | null>(null);
+  const [editingSingleOutfit, setEditingSingleOutfit] = useState<{ messageId: string } | null>(null);
 
   const conversationStarted = messages.length > 0;
-
-  const closeHistory = useCallback(() => {
-    Animated.timing(historySlideAnim, {
-      toValue: -HISTORY_DRAWER_WIDTH,
-      duration: 200,
-      easing: Easing.out(Easing.ease),
-      useNativeDriver: true
-    }).start(() => {
-      setHistoryVisible(false);
-    });
-  }, [historySlideAnim]);
 
   const buildSessionUserContext = useCallback(
     (extra: Record<string, any> = {}) => ({
@@ -631,7 +615,7 @@ const GeminiChatScreen: React.FC = () => {
     try {
       const result = await chatSessionService.getSession(sessionId);
       if (!result.success || !result.session) {
-        Alert.alert('Chat history', result.error || 'Unable to open this conversation.');
+        Alert.alert('Chat', result.error || 'Unable to open this conversation.');
         return;
       }
       const restoredMessages = mapSessionMessagesToChatMessages(result.session.messages || []);
@@ -649,7 +633,7 @@ const GeminiChatScreen: React.FC = () => {
       styleSuggestionCache.clear();
     } catch (error) {
       console.error('❌ Failed to hydrate chat session', error);
-      Alert.alert('Chat history', 'Unable to open this conversation right now.');
+      Alert.alert('Chat', 'Unable to open this conversation right now.');
     }
   }, [mapSessionMessagesToChatMessages]);
 
@@ -715,35 +699,6 @@ const GeminiChatScreen: React.FC = () => {
     }
   }, [buildSessionUserContext, conversationId, user?.id]);
 
-  const loadHistory = useCallback(async () => {
-    if (!user?.id) {
-      Alert.alert('Sign in required', 'Please sign in to view your chat history.');
-      return;
-    }
-
-    setHistoryVisible(true);
-    setHistoryLoading(true);
-    setHistoryError(null);
-    try {
-      const result = await chatSessionService.getUserSessions(user.id, 25);
-      if (result.success && result.sessions) {
-        setHistorySessions(result.sessions);
-      } else {
-        setHistoryError(result.error || 'Unable to load chat history.');
-      }
-    } catch (error) {
-      console.error('❌ Failed to load chat history', error);
-      setHistoryError('Unable to load chat history.');
-    } finally {
-      setHistoryLoading(false);
-    }
-  }, [user?.id]);
-
-  const handleSelectHistory = useCallback(async (session: ChatSession) => {
-    closeHistory();
-    await hydrateSessionById(session.id);
-  }, [closeHistory, hydrateSessionById]);
-
   useEffect(() => {
     const bootstrap = async () => {
       try {
@@ -772,18 +727,6 @@ const GeminiChatScreen: React.FC = () => {
         .catch(() => {});
     }
   }, [user?.id]);
-
-  useEffect(() => {
-    if (historyVisible) {
-      historySlideAnim.setValue(-HISTORY_DRAWER_WIDTH);
-      Animated.timing(historySlideAnim, {
-        toValue: 0,
-        duration: 240,
-        easing: Easing.out(Easing.ease),
-        useNativeDriver: true
-      }).start();
-    }
-  }, [historyVisible, historySlideAnim]);
 
   const scrollToBottom = useCallback((animated = true) => {
     flatListRef.current?.scrollToEnd({ animated });
@@ -833,13 +776,22 @@ const GeminiChatScreen: React.FC = () => {
 
   const listFooterComponent = useMemo(() => {
     if (streamingStatus) {
-      return () => <StreamingStatusFooter text={streamingStatus} />;
+      const streamingMessage = messages.find(msg => msg.id === streamingMessageIdRef.current);
+      const showCollageSkeleton =
+        streamingMessage?.expectedResponseKind === 'outfit' ||
+        streamingMessage?.expectedResponseKind === 'weekly_plan';
+      return () => (
+        <StreamingStatusFooter
+          text={streamingStatus}
+          showCollageSkeleton={showCollageSkeleton}
+        />
+      );
     }
     if (isTyping) {
       return () => <TypingIndicator />;
     }
     return undefined;
-  }, [isTyping, streamingStatus]);
+  }, [isTyping, messages, streamingStatus]);
 
   const handleAddPhoto = useCallback(async () => {
     try {
@@ -945,14 +897,11 @@ const GeminiChatScreen: React.FC = () => {
     messagesRef.current = [];
     resetIntent();
     resetOutfitPlan();
-    if (historyVisible) {
-      closeHistory();
-    }
     void chatSessionService.clearCurrentSession();
     setConversationId(null);
     lastHandledProductIdRef.current = null;
     styleSuggestionCache.clear();
-  }, [closeHistory, historyVisible, resetIntent, resetOutfitPlan]);
+  }, [resetIntent, resetOutfitPlan]);
 
   const handleAddToWardrobe = useCallback(async (product: any) => {
     if (!user?.id) {
@@ -988,6 +937,16 @@ const GeminiChatScreen: React.FC = () => {
     if (!product) return;
     navigation.navigate('VirtualChangingRoom');
   }, [navigation]);
+
+  const mapOutfitItemToProduct = useCallback((item: OutfitItem) => ({
+    id: item.id,
+    title: item.name,
+    brand: item.brand,
+    price: typeof item.price === 'number' ? `$${item.price.toFixed(2)}` : undefined,
+    image: item.image,
+    url: item.url,
+    source: 'web' as const
+  }), []);
 
   function sendQuickMessage(text: string, options: { skipSearch?: boolean } = {}) {
     void sendChatMessage(text, { skipSearch: options.skipSearch });
@@ -1323,6 +1282,23 @@ const GeminiChatScreen: React.FC = () => {
     }));
   }, []);
 
+  const handleSwapSingleOutfitItem = useCallback((messageId: string, itemIndex: number, newItem: OutfitItem) => {
+    setMessages(prev => prev.map(msg => {
+      if (msg.id !== messageId || !msg.outfitData) return msg;
+      const items = [...msg.outfitData.items];
+      const originalItem = items[itemIndex];
+      if (originalItem) {
+        useFeedbackStore.getState().recordSwap({
+          originalName: originalItem.name,
+          replacementName: newItem.name,
+          timestamp: Date.now(),
+        });
+      }
+      items[itemIndex] = newItem;
+      return { ...msg, outfitData: { ...msg.outfitData, items } };
+    }));
+  }, []);
+
   // Save a single day to planner
   const handleSaveDayToPlanner = useCallback((messageId: string, dateKey: string) => {
     setMessages(prev => prev.map(msg => {
@@ -1408,6 +1384,7 @@ const GeminiChatScreen: React.FC = () => {
 
     const searchIntent = options.skipSearch ? 'inspiration' : detectSearchIntent(trimmed);
     const autoSearch = searchIntent === 'direct_search';
+    const expectedResponseKind = classifyExpectedResponseKind(trimmed, autoSearch);
 
     if (autoSearch) {
       setMessages(prev => prev.map(msg => msg.id === messageId ? { ...msg, isSearching: true } : msg));
@@ -1440,7 +1417,11 @@ User asks: "${trimmed}"`;
       // Create a placeholder message for streaming
       const assistantMessageId = `${Date.now()}-assistant`;
       streamingMessageIdRef.current = assistantMessageId;
-      setStreamingStatus('Gem is styling your look…');
+      setStreamingStatus(
+        expectedResponseKind === 'outfit' || expectedResponseKind === 'weekly_plan'
+          ? 'Gem is styling your look...'
+          : null
+      );
 
       const streamingPlaceholder: ChatMessage = {
         id: assistantMessageId,
@@ -1450,7 +1431,8 @@ User asks: "${trimmed}"`;
         searchResults,
         visibleSearchResultCount: searchResults.length ? Math.min(searchResults.length, INITIAL_VISIBLE_RESULTS) : undefined,
         showSearchFeedback: false,
-        searchFeedbackGiven: false
+        searchFeedbackGiven: false,
+        expectedResponseKind
       };
       appendMessage(streamingPlaceholder);
 
@@ -1492,7 +1474,7 @@ User asks: "${trimmed}"`;
       setStreamingStatus(null);
 
       if (!response.success) {
-        throw new Error(response.error || 'Gem is offline right now.');
+        throw new Error(getChatFailureMessage(response));
       }
 
       const responseText = response.message;
@@ -1675,7 +1657,7 @@ User asks: "${trimmed}"`;
       setStreamingStatus(null);
       appendMessage({
         id: `${Date.now()}-error`,
-        text: error.message || 'Something went wrong. Please try again.',
+        text: getChatFailureMessage(error),
         isUser: false,
         timestamp: new Date(),
         isError: true
@@ -2168,16 +2150,10 @@ User asks: "${trimmed}"`;
     setTimeout(() => textInputRef.current?.focus(), 120);
   }, [sendChatMessage, user?.id, appendMessage, persistSessionMessage]);
 
-  const OCCASIONS = useMemo(() => [
-    { id: 'work', label: 'Work / Office', Icon: Briefcase, prompt: 'Help me put together a polished office outfit.' },
-    { id: 'party', label: 'Party / Night Out', Icon: PartyPopper, prompt: 'Style me for a night out, something fun and eye-catching.' },
-    { id: 'wedding', label: 'Wedding', Icon: Heart, prompt: 'I need an outfit for a wedding, elegant but not upstaging the couple.' },
-    { id: 'vacation', label: 'Vacation', Icon: Plane, prompt: 'Help me build a vacation outfit that is stylish and comfortable.' },
-    { id: 'date', label: 'Date Night', Icon: GlassWater, prompt: 'Style me for a date night, confident and put-together.' },
-    { id: 'formal', label: 'Formal Event', Icon: GraduationCap, prompt: 'I have a formal event coming up, help me dress appropriately.' },
-    { id: 'athleisure', label: 'Athleisure', Icon: Dumbbell, prompt: 'Put together a sporty athleisure look I can wear casually.' },
-    { id: 'casual', label: 'Casual Weekend', Icon: Sun, prompt: 'Help me with a relaxed weekend outfit, effortless but stylish.' }
-  ], []);
+  const OCCASIONS = useMemo(() => CHAT_OCCASIONS.map(occasion => ({
+    ...occasion,
+    Icon: OCCASION_ICON_BY_ID[occasion.id]
+  })), []);
 
   const handleOccasionSelect = useCallback(async (occasion: typeof OCCASIONS[number]) => {
     setShowOccasionPicker(false);
@@ -2285,6 +2261,7 @@ User asks: "${trimmed}"`;
               outfit={item.outfitData}
               dateLabel="today"
               whiteBackground
+              onCollagePress={() => setEditingSingleOutfit({ messageId: item.id })}
               onSave={() => handleSaveOutfitToPlanner(item.id)}
               isSaved={!!item.outfitSaved}
             />
@@ -2462,18 +2439,7 @@ User asks: "${trimmed}"`;
         keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 0}
       >
         <View style={[styles.header, { paddingTop: insets.top + 4 }]}>
-          <TouchableOpacity
-            style={styles.headerButton}
-            onPress={() => {
-              Keyboard.dismiss();
-              void loadHistory();
-            }}
-            accessibilityRole="button"
-            accessibilityLabel="Open chat history"
-            accessibilityHint="View and resume previous conversations"
-          >
-            <Menu size={20} color={colors.text.primary} />
-          </TouchableOpacity>
+          <View style={styles.headerButtonPlaceholder} />
           <Text style={styles.headerTitle}>{chatHeading}</Text>
           <View style={styles.headerActions}>
             <TouchableOpacity
@@ -2578,7 +2544,7 @@ User asks: "${trimmed}"`;
           <View style={styles.inputContainer}>
             <TouchableOpacity style={styles.addPhotoButtonInput} onPress={handleAddPhoto}>
               {isAnalyzingImage ? (
-                <ActivityIndicator size="small" color={colors.primary} />
+                <AppSpinner size={18} color={colors.primary} />
               ) : (
                 <Camera size={18} color={colors.text.secondary} />
               )}
@@ -2618,75 +2584,6 @@ User asks: "${trimmed}"`;
         />
       ) : null}
 
-      <Modal
-        visible={historyVisible}
-        transparent
-        onRequestClose={closeHistory}
-      >
-        <View style={styles.historyOverlay}>
-          <Animated.View
-            style={[
-              styles.historySheet,
-              {
-                width: HISTORY_DRAWER_WIDTH,
-                paddingTop: insets.top + 10,
-                height: '100%',
-                transform: [{ translateX: historySlideAnim }]
-              }
-            ]}
-          >
-            <View style={styles.historyHeader}>
-              <View style={styles.historyHeaderText}>
-                <Text style={styles.historyTitle}>Chat history</Text>
-              </View>
-            </View>
-            <View style={styles.historyAccent} />
-
-            {historyLoading ? (
-              <View style={styles.historyPlaceholder}>
-                <ActivityIndicator size="small" color={colors.primary} />
-                <Text style={styles.historyPlaceholderText}>Loading your past chats…</Text>
-              </View>
-            ) : historyError ? (
-              <View style={styles.historyPlaceholder}>
-                <Text style={styles.historyPlaceholderText}>{historyError}</Text>
-              </View>
-            ) : historySessions.length === 0 ? (
-              <View style={styles.historyPlaceholder}>
-                <Text style={styles.historyPlaceholderTitle}>No conversations yet</Text>
-                <Text style={styles.historyPlaceholderText}>Start chatting and your sessions will appear here.</Text>
-              </View>
-            ) : (
-              <FlatList
-                data={historySessions}
-                keyExtractor={item => item.id}
-                renderItem={({ item }) => {
-                  const preview =
-                    item.messages?.find(msg => msg.role === 'assistant')?.content ||
-                    item.messages?.[0]?.content ||
-                    'Tap to resume this chat';
-
-                  return (
-                    <TouchableOpacity style={styles.historyRow} onPress={() => handleSelectHistory(item)}>
-                      <View style={styles.historyTextGroup}>
-                        <Text style={styles.historyRowTitle} numberOfLines={1}>
-                          {item.session_topic || deriveHeadingFromMessages(item.messages)}
-                        </Text>
-                        <Text style={styles.historyRowMeta} numberOfLines={1}>
-                          {preview}
-                        </Text>
-                      </View>
-                      <ChevronRight size={16} color={colors.text.secondary} />
-                    </TouchableOpacity>
-                  );
-                }}
-                ItemSeparatorComponent={() => <View style={styles.historyDivider} />}
-              />
-            )}
-          </Animated.View>
-          <TouchableOpacity style={styles.historyBackdrop} activeOpacity={1} onPress={closeHistory} />
-        </View>
-      </Modal>
       <PlannerSheet />
       <FeatureTip id="tip_chat_planner" />
       {editingDay && (() => {
@@ -2711,6 +2608,56 @@ User asks: "${trimmed}"`;
               sendQuickMessage(`Find me a ${name}`);
             }}
             isSaved={!!msg?.weeklyPlanData?.savedDays[editingDay.dateKey]}
+          />
+        );
+      })()}
+      {editingSingleOutfit && (() => {
+        const msg = messages.find(m => m.id === editingSingleOutfit.messageId);
+        const outfit = msg?.outfitData;
+        if (!outfit) return null;
+        const closeSheet = () => setEditingSingleOutfit(null);
+        const openPreview = (item: OutfitItem) => {
+          closeSheet();
+          handleProductPreview(mapOutfitItemToProduct(item));
+        };
+
+        return (
+          <OutfitEditModal
+            visible
+            dateKey={new Date().toISOString().split('T')[0]}
+            title={outfit.name || 'Suggested Outfit'}
+            outfit={outfit}
+            wardrobeItems={wardrobeItemsRef.current}
+            onClose={closeSheet}
+            onSwapItem={(itemIndex, newItem) =>
+              handleSwapSingleOutfitItem(editingSingleOutfit.messageId, itemIndex, newItem)
+            }
+            onSave={() => {
+              handleSaveOutfitToPlanner(editingSingleOutfit.messageId);
+            }}
+            onSearchForItem={(name) => {
+              closeSheet();
+              sendQuickMessage(`Find me a ${name}`);
+            }}
+            isSaved={!!msg?.outfitSaved}
+            showItemActions
+            onViewItem={openPreview}
+            onShopSimilar={(item) => {
+              closeSheet();
+              sendQuickMessage(`Show me similar options for ${item.name}`);
+            }}
+            onShopItem={(item) => {
+              if (item.url) {
+                openPreview(item);
+                return;
+              }
+              closeSheet();
+              sendQuickMessage(`Find me ${item.name} to shop`);
+            }}
+            onTryOnItem={(item) => {
+              closeSheet();
+              handleTryOn(mapOutfitItemToProduct(item));
+            }}
           />
         );
       })()}
@@ -2744,6 +2691,10 @@ const styles = StyleSheet.create({
     backgroundColor: colors.background.off,
     alignItems: 'center',
     justifyContent: 'center'
+  },
+  headerButtonPlaceholder: {
+    width: 36,
+    height: 36
   },
   startNewChatButton: {
     width: 'auto',
@@ -2903,7 +2854,7 @@ const styles = StyleSheet.create({
     color: colors.text.primary
   },
   errorMessage: {
-    color: '#f55'
+    color: colors.text.secondary
   },
   showMoreText: {
     marginTop: 8,
@@ -3044,89 +2995,6 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '500',
     color: colors.primary
-  },
-  historyOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.35)',
-    flexDirection: 'row',
-    justifyContent: 'flex-start',
-    alignItems: 'stretch'
-  },
-  historySheet: {
-    backgroundColor: '#fff',
-    borderTopLeftRadius: 0,
-    borderBottomLeftRadius: 0,
-    borderTopRightRadius: 20,
-    borderBottomRightRadius: 20,
-    paddingHorizontal: 16,
-    paddingTop: 12,
-    paddingBottom: 20
-  },
-  historyHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 12,
-    paddingRight: 4
-  },
-  historyAccent: {
-    height: 3,
-    backgroundColor: colors.primary,
-    borderRadius: 999,
-    marginBottom: 12,
-    marginRight: 12
-  },
-  historyHeaderText: {
-    flex: 1,
-    marginRight: 12
-  },
-  historyTitle: {
-    fontSize: 18,
-    fontWeight: '700',
-    color: colors.text.primary
-  },
-  historyBackdrop: {
-    flex: 1
-  },
-  historyPlaceholder: {
-    paddingVertical: 24,
-    alignItems: 'center',
-    justifyContent: 'center'
-  },
-  historyPlaceholderTitle: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: colors.text.primary,
-    marginBottom: 4
-  },
-  historyPlaceholderText: {
-    fontSize: 14,
-    color: colors.text.secondary,
-    textAlign: 'center'
-  },
-  historyRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: 12
-  },
-  historyTextGroup: {
-    flex: 1,
-    marginRight: 8
-  },
-  historyRowTitle: {
-    fontSize: 15,
-    fontWeight: '600',
-    color: colors.text.primary
-  },
-  historyRowMeta: {
-    marginTop: 2,
-    fontSize: 12,
-    color: colors.text.secondary
-  },
-  historyDivider: {
-    height: 1,
-    backgroundColor: 'rgba(0,0,0,0.05)'
   },
   styleSuggestionGroup: {
     gap: 12,

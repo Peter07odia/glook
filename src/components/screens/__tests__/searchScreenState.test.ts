@@ -1,0 +1,96 @@
+import {
+  getNextVisibleTrendingCount,
+  getVisibleTrendingResults,
+  isDatabaseFavoriteItemId,
+  mergeLikedProfileItems,
+  removeLikedProfileItem,
+  toggleLikedId,
+} from '../searchScreenState';
+
+describe('search screen state helpers', () => {
+  it('reveals trending results in fixed show-more pages', () => {
+    const results = Array.from({ length: 18 }, (_, index) => ({ id: `item-${index}` }));
+
+    expect(getVisibleTrendingResults(results, 8)).toHaveLength(8);
+    expect(getNextVisibleTrendingCount(8, results.length, 8)).toBe(16);
+    expect(getNextVisibleTrendingCount(16, results.length, 8)).toBe(18);
+  });
+
+  it('toggles liked ids without mutating the previous set', () => {
+    const original = new Set(['a']);
+    const removed = toggleLikedId(original, 'a');
+    const added = toggleLikedId(original, 'b');
+
+    expect(original.has('a')).toBe(true);
+    expect(removed.has('a')).toBe(false);
+    expect(added.has('a')).toBe(true);
+    expect(added.has('b')).toBe(true);
+  });
+
+  it('normalizes and dedupes locally saved liked items before database favorites', () => {
+    const merged = mergeLikedProfileItems(
+      [
+        {
+          id: 'same',
+          title: 'Local Jacket',
+          brand: 'Local Brand',
+          image: 'local.jpg',
+          savedAt: '2026-05-31T00:00:00.000Z',
+        },
+      ],
+      [
+        {
+          id: 'favorite-row',
+          item_id: 'same',
+          fashion_items: {
+            id: 'same',
+            name: 'Database Jacket',
+            images: ['database.jpg'],
+            brands: { name: 'Database Brand' },
+          },
+        },
+      ]
+    );
+
+    expect(merged).toHaveLength(1);
+    expect(merged[0]).toMatchObject({
+      id: 'same',
+      title: 'Local Jacket',
+      image: 'local.jpg',
+    });
+  });
+
+  it('coerces saved string prices into numbers for the liked item details modal', () => {
+    const merged = mergeLikedProfileItems(
+      [
+        {
+          id: 'priced',
+          title: 'Priced Dress',
+          price: '$129.50',
+          originalPrice: '$180.00',
+          savedAt: '2026-05-31T00:00:00.000Z',
+        },
+      ],
+      []
+    );
+
+    expect(merged[0].price).toBe(129.5);
+    expect(merged[0].originalPrice).toBe(180);
+  });
+
+  it('removes a liked profile item by id', () => {
+    const items = [
+      { id: 'keep', title: 'Keep' },
+      { id: 'remove', title: 'Remove' },
+    ];
+
+    expect(removeLikedProfileItem(items, 'remove')).toEqual([
+      { id: 'keep', title: 'Keep' },
+    ]);
+  });
+
+  it('only treats uuid item ids as database favorites', () => {
+    expect(isDatabaseFavoriteItemId('550e8400-e29b-41d4-a716-446655440000')).toBe(true);
+    expect(isDatabaseFavoriteItemId('serp_1603747722')).toBe(false);
+  });
+});

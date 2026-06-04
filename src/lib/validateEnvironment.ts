@@ -1,25 +1,18 @@
 // Environment Validation Utility
-// Validates API keys and configuration at app startup to catch issues early
+// Validates active app configuration at startup.
 
 export interface EnvironmentConfig {
   supabase: {
     url: string;
     anonKey: string;
   };
-  openai: {
-    apiKey: string;
-  };
   gemini: {
     apiKey: string;
-  };
-  n8n: {
-    webhookUrl: string;
   };
   google: {
     apiKey: string;
     searchEngineId: string;
     enabled: boolean;
-    // OAuth configuration (simplified)
     webClientId: string;
     iosClientId: string;
     androidClientId: string;
@@ -27,11 +20,10 @@ export interface EnvironmentConfig {
   brave: {
     apiKey: string;
   };
-  firecrawl: {
-    apiKey: string;
-    enabled: boolean;
+  stripe: {
+    publishableKey: string;
   };
-  fal: {
+  weather: {
     apiKey: string;
   };
 }
@@ -43,16 +35,15 @@ export interface ValidationResult {
   config: Partial<EnvironmentConfig>;
 }
 
-/**
- * Validates that all required environment variables are present and properly formatted
- */
+const isPlaceholder = (value: string) =>
+  value.includes('XXXXX') || value.includes('your_') || value.includes('_here');
+
 export function validateEnvironment(): ValidationResult {
   const errors: string[] = [];
   const warnings: string[] = [];
 
-  // Supabase validation
-  const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL;
-  const supabaseAnonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
+  const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL || '';
+  const supabaseAnonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY || '';
 
   if (!supabaseUrl) {
     errors.push('Missing EXPO_PUBLIC_SUPABASE_URL');
@@ -63,158 +54,104 @@ export function validateEnvironment(): ValidationResult {
   if (!supabaseAnonKey) {
     errors.push('Missing EXPO_PUBLIC_SUPABASE_ANON_KEY');
   } else if (!supabaseAnonKey.startsWith('eyJ')) {
-    errors.push('EXPO_PUBLIC_SUPABASE_ANON_KEY appears to be invalid (should start with eyJ)');
+    errors.push('EXPO_PUBLIC_SUPABASE_ANON_KEY appears to be invalid');
   }
 
-  // Gemini validation (primary chat engine)
   const geminiKey =
     process.env.EXPO_PUBLIC_GEMINI_API_KEY ||
     process.env.EXPO_PUBLIC_GOOGLE_GENAI_API_KEY ||
-    process.env.EXPO_PUBLIC_GOOGLE_GEMINI_API_KEY;
+    process.env.EXPO_PUBLIC_GOOGLE_GEMINI_API_KEY ||
+    '';
+
   if (!geminiKey) {
-    errors.push('Missing Gemini API key (set EXPO_PUBLIC_GEMINI_API_KEY or EXPO_PUBLIC_GOOGLE_GEMINI_API_KEY) - AI stylist chat will not work');
-  } else if (geminiKey.includes('XXXXX') || geminiKey.length < 30) {
-    errors.push('EXPO_PUBLIC_GEMINI_API_KEY appears to be a placeholder');
+    errors.push('Missing Gemini API key (set EXPO_PUBLIC_GOOGLE_GEMINI_API_KEY)');
+  } else if (isPlaceholder(geminiKey) || geminiKey.length < 30) {
+    errors.push('Gemini API key appears to be a placeholder');
   } else if (!geminiKey.startsWith('AI') && !geminiKey.startsWith('AIza')) {
     warnings.push('Gemini API key format is unusual; expected to start with AI... or AIza...');
   }
 
-  // OpenAI validation (legacy features)
-  const openaiKey = process.env.EXPO_PUBLIC_OPENAI_API_KEY;
-  if (!openaiKey) {
-    warnings.push('EXPO_PUBLIC_OPENAI_API_KEY not configured - legacy OpenAI features will be disabled');
-  } else if (!openaiKey.startsWith('sk-')) {
-    warnings.push('EXPO_PUBLIC_OPENAI_API_KEY appears to be invalid (should start with sk-)');
-  } else if (openaiKey.includes('XXXXX') || openaiKey.length < 40) {
-    warnings.push('EXPO_PUBLIC_OPENAI_API_KEY appears to be a placeholder');
-  }
-
-  // N8N validation (optional if local processing is enabled)
-  const n8nUrl = process.env.EXPO_PUBLIC_N8N_WEBHOOK_URL;
-  const localEmmaEnabled = process.env.EXPO_PUBLIC_ENABLE_LOCAL_EMMA_CHAT === 'true';
-  const localTryOnEnabled = process.env.EXPO_PUBLIC_ENABLE_LOCAL_VIRTUAL_TRYON === 'true';
-
-  if (!n8nUrl && !localEmmaEnabled) {
-    warnings.push('Missing EXPO_PUBLIC_N8N_WEBHOOK_URL - AI stylist will use local processing only');
-  } else if (n8nUrl && !n8nUrl.startsWith('https://')) {
-    warnings.push('EXPO_PUBLIC_N8N_WEBHOOK_URL should be HTTPS if used');
-  } else if (n8nUrl && !n8nUrl.includes('/webhook/personal-stylist')) {
-    warnings.push('EXPO_PUBLIC_N8N_WEBHOOK_URL should include /personal-stylist endpoint if used');
-  }
-
-  if (localEmmaEnabled && localTryOnEnabled) {
-    console.log('✅ Local AI processing enabled - n8n webhook optional');
-  }
-
-  // Google Search validation
-  const googleApiKey = process.env.EXPO_PUBLIC_GOOGLE_SHOPPING_API_KEY;
-  const googleEngineId = process.env.EXPO_PUBLIC_GOOGLE_SEARCH_ENGINE_ID;
+  const googleApiKey = process.env.EXPO_PUBLIC_GOOGLE_SHOPPING_API_KEY || '';
+  const googleEngineId = process.env.EXPO_PUBLIC_GOOGLE_SEARCH_ENGINE_ID || '';
   const googleEnabled = process.env.EXPO_PUBLIC_GOOGLE_SHOPPING_ENABLED === 'true';
 
   if (!googleApiKey) {
-    errors.push('Missing EXPO_PUBLIC_GOOGLE_SHOPPING_API_KEY - Search will not work');
+    warnings.push('Missing legacy EXPO_PUBLIC_GOOGLE_SHOPPING_API_KEY - active search is handled by the fashion-search Edge Function');
   } else if (!googleApiKey.startsWith('AIza')) {
-    errors.push('EXPO_PUBLIC_GOOGLE_SHOPPING_API_KEY appears to be invalid (should start with AIza)');
-  } else if (googleApiKey.includes('XXXXX') || googleApiKey.length < 30) {
-    errors.push('EXPO_PUBLIC_GOOGLE_SHOPPING_API_KEY appears to be a placeholder');
+    warnings.push('EXPO_PUBLIC_GOOGLE_SHOPPING_API_KEY format is unusual');
+  } else if (isPlaceholder(googleApiKey)) {
+    warnings.push('EXPO_PUBLIC_GOOGLE_SHOPPING_API_KEY appears to be a placeholder');
   }
 
   if (!googleEngineId) {
-    errors.push('Missing EXPO_PUBLIC_GOOGLE_SEARCH_ENGINE_ID - Search will not work');
+    warnings.push('Missing legacy EXPO_PUBLIC_GOOGLE_SEARCH_ENGINE_ID - active search is handled by the fashion-search Edge Function');
   }
 
   if (!googleEnabled) {
     warnings.push('Google Shopping search is disabled');
   }
 
-  // Google OAuth validation (for Google Sign-In)
-  const googleWebClientId = process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID;
-  const googleIosClientId = process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID;
-  const googleAndroidClientId = process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID;
+  const googleWebClientId = process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID || '';
+  const googleIosClientId = process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID || '';
+  const googleAndroidClientId = process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID || '';
 
   if (!googleWebClientId) {
     errors.push('Missing EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID - Google Sign-In will not work');
-  } else if (!googleWebClientId.includes('.apps.googleusercontent.com')) {
-    errors.push('EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID appears to be invalid (should end with .apps.googleusercontent.com)');
-  } else if (googleWebClientId.includes('your_') || googleWebClientId.includes('_here')) {
-    errors.push('EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID appears to be a placeholder');
+  } else if (!googleWebClientId.includes('.apps.googleusercontent.com') || isPlaceholder(googleWebClientId)) {
+    errors.push('EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID appears to be invalid');
   }
 
   if (!googleIosClientId) {
     errors.push('Missing EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID - iOS Google Sign-In will not work');
-  } else if (!googleIosClientId.includes('.apps.googleusercontent.com')) {
-    errors.push('EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID appears to be invalid (should end with .apps.googleusercontent.com)');
+  } else if (!googleIosClientId.includes('.apps.googleusercontent.com') || isPlaceholder(googleIosClientId)) {
+    errors.push('EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID appears to be invalid');
   }
 
   if (!googleAndroidClientId) {
     warnings.push('Missing EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID - Android Google Sign-In will not work');
-  } else if (!googleAndroidClientId.includes('.apps.googleusercontent.com')) {
-    warnings.push('EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID appears to be invalid (should end with .apps.googleusercontent.com)');
+  } else if (!googleAndroidClientId.includes('.apps.googleusercontent.com') || isPlaceholder(googleAndroidClientId)) {
+    warnings.push('EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID appears to be invalid');
   }
 
-  // Note: GOOGLE_CLIENT_SECRET no longer needed for simplified OAuth
-  // Supabase handles server-side OAuth operations automatically
-
-  // Brave Search validation
-  const braveApiKey = process.env.EXPO_PUBLIC_BRAVE_API_KEY;
+  const braveApiKey = process.env.EXPO_PUBLIC_BRAVE_API_KEY || '';
   if (!braveApiKey) {
     warnings.push('Missing EXPO_PUBLIC_BRAVE_API_KEY - Brave search fallback unavailable');
   }
 
-  // Firecrawl validation
-  const firecrawlKey = process.env.EXPO_PUBLIC_FIRECRAWL_API_KEY;
-  const firecrawlEnabled = process.env.EXPO_PUBLIC_ENABLE_FIRECRAWL_ENHANCEMENT === 'true';
-
-  if (!firecrawlKey && firecrawlEnabled) {
-    warnings.push('Firecrawl enhancement enabled but EXPO_PUBLIC_FIRECRAWL_API_KEY missing');
-  } else if (firecrawlKey && !firecrawlKey.startsWith('fc-')) {
-    warnings.push('EXPO_PUBLIC_FIRECRAWL_API_KEY should start with fc-');
+  const stripePublishableKey = process.env.EXPO_PUBLIC_STRIPE_PUBLISHABLE_KEY || '';
+  if (!stripePublishableKey) {
+    warnings.push('Missing EXPO_PUBLIC_STRIPE_PUBLISHABLE_KEY - Stripe PaymentSheet unavailable');
   }
 
-  // FAL validation
-  const falApiKey = process.env.EXPO_PUBLIC_FAL_API_KEY;
-  if (!falApiKey) {
-    warnings.push('Missing EXPO_PUBLIC_FAL_API_KEY - Avatar creation may not work');
-  } else if (!falApiKey.includes('Key ') && !falApiKey.includes(':')) {
-    warnings.push('EXPO_PUBLIC_FAL_API_KEY format may be incorrect (expected: Key xxx:xxx or xxx-xxx-xxx)');
+  const weatherApiKey = process.env.EXPO_PUBLIC_WEATHER_API_KEY || '';
+  if (!weatherApiKey) {
+    warnings.push('Missing EXPO_PUBLIC_WEATHER_API_KEY - weather-aware planning unavailable');
   }
 
   const config: Partial<EnvironmentConfig> = {
     supabase: {
-      url: supabaseUrl || '',
-      anonKey: supabaseAnonKey || '',
-    },
-    openai: {
-      apiKey: openaiKey || '',
+      url: supabaseUrl,
+      anonKey: supabaseAnonKey,
     },
     gemini: {
-      apiKey:
-        process.env.EXPO_PUBLIC_GEMINI_API_KEY ||
-        process.env.EXPO_PUBLIC_GOOGLE_GENAI_API_KEY ||
-        process.env.EXPO_PUBLIC_GOOGLE_GEMINI_API_KEY ||
-        '',
-    },
-    n8n: {
-      webhookUrl: n8nUrl || '',
+      apiKey: geminiKey,
     },
     google: {
-      apiKey: googleApiKey || '',
-      searchEngineId: googleEngineId || '',
+      apiKey: googleApiKey,
+      searchEngineId: googleEngineId,
       enabled: googleEnabled,
-      // OAuth configuration (simplified)
-      webClientId: googleWebClientId || '',
-      iosClientId: googleIosClientId || '',
-      androidClientId: googleAndroidClientId || '',
+      webClientId: googleWebClientId,
+      iosClientId: googleIosClientId,
+      androidClientId: googleAndroidClientId,
     },
     brave: {
-      apiKey: braveApiKey || '',
+      apiKey: braveApiKey,
     },
-    firecrawl: {
-      apiKey: firecrawlKey || '',
-      enabled: firecrawlEnabled,
+    stripe: {
+      publishableKey: stripePublishableKey,
     },
-    fal: {
-      apiKey: falApiKey || '',
+    weather: {
+      apiKey: weatherApiKey,
     },
   };
 
@@ -226,9 +163,6 @@ export function validateEnvironment(): ValidationResult {
   };
 }
 
-/**
- * Logs validation results to console with appropriate styling
- */
 export function logValidationResults(result: ValidationResult): void {
   console.log('\n🔍 Environment Validation Results:');
 
@@ -236,38 +170,25 @@ export function logValidationResults(result: ValidationResult): void {
     console.log('✅ All required environment variables are present');
   } else {
     console.log('❌ Environment validation failed');
-    result.errors.forEach(error => {
-      console.error(`  ❌ ${error}`);
-    });
+    result.errors.forEach(error => console.error(`  ❌ ${error}`));
   }
 
   if (result.warnings.length > 0) {
     console.log('\n⚠️ Warnings:');
-    result.warnings.forEach(warning => {
-      console.warn(`  ⚠️ ${warning}`);
-    });
+    result.warnings.forEach(warning => console.warn(`  ⚠️ ${warning}`));
   }
 
   console.log('\n📊 Configuration Summary:');
   console.log(`  Supabase: ${result.config.supabase?.url ? '✅' : '❌'}`);
   console.log(`  Gemini: ${result.config.gemini?.apiKey ? '✅' : '❌'}`);
-  console.log(`  OpenAI: ${result.config.openai?.apiKey ? '✅' : '⚠️'}`);
-  const localEmmaEnabled = process.env.EXPO_PUBLIC_ENABLE_LOCAL_EMMA_CHAT === 'true';
-  const localTryOnEnabled = process.env.EXPO_PUBLIC_ENABLE_LOCAL_VIRTUAL_TRYON === 'true';
-  const n8nStatus = result.config.n8n?.webhookUrl ? '✅' : (localEmmaEnabled && localTryOnEnabled ? '⚠️ (local)' : '❌');
-  console.log(`  N8N: ${n8nStatus}`);
   console.log(`  Google Search: ${result.config.google?.apiKey ? '✅' : '❌'}`);
   console.log(`  Google OAuth: ${result.config.google?.webClientId ? '✅' : '❌'}`);
   console.log(`  Brave Search: ${result.config.brave?.apiKey ? '✅' : '⚠️'}`);
-  console.log(`  Firecrawl: ${result.config.firecrawl?.apiKey ? '✅' : '⚠️'} (${result.config.firecrawl?.enabled ? 'enabled' : 'disabled'})`);
-  console.log(`  FAL: ${result.config.fal?.apiKey ? '✅' : '⚠️'}`);
+  console.log(`  Stripe: ${result.config.stripe?.publishableKey ? '✅' : '⚠️'}`);
+  console.log(`  Weather: ${result.config.weather?.apiKey ? '✅' : '⚠️'}`);
   console.log('');
 }
 
-/**
- * Validates environment on app startup and returns validation result
- * This should be called early in the app initialization process
- */
 export function initializeEnvironmentValidation(): ValidationResult {
   const result = validateEnvironment();
   logValidationResults(result);
@@ -280,24 +201,25 @@ export function initializeEnvironmentValidation(): ValidationResult {
   return result;
 }
 
-/**
- * Quick validation function for specific services
- */
 export function validateService(service: keyof EnvironmentConfig): boolean {
   const result = validateEnvironment();
   const serviceConfig = result.config[service];
 
   switch (service) {
     case 'gemini':
-      return !!(serviceConfig as any)?.apiKey;
-    case 'openai':
-      return !!(serviceConfig as any)?.apiKey?.startsWith('sk-');
+      return !!(serviceConfig as EnvironmentConfig['gemini'])?.apiKey;
     case 'google':
-      return !!(serviceConfig as any)?.apiKey?.startsWith('AIza') && !!(serviceConfig as any)?.searchEngineId;
-    case 'n8n':
-      return !!(serviceConfig as any)?.webhookUrl?.startsWith('https://');
+      return !!(serviceConfig as EnvironmentConfig['google'])?.apiKey?.startsWith('AIza') &&
+        !!(serviceConfig as EnvironmentConfig['google'])?.searchEngineId;
     case 'supabase':
-      return !!(serviceConfig as any)?.url?.startsWith('https://') && !!(serviceConfig as any)?.anonKey?.startsWith('eyJ');
+      return !!(serviceConfig as EnvironmentConfig['supabase'])?.url?.startsWith('https://') &&
+        !!(serviceConfig as EnvironmentConfig['supabase'])?.anonKey?.startsWith('eyJ');
+    case 'brave':
+      return !!(serviceConfig as EnvironmentConfig['brave'])?.apiKey;
+    case 'stripe':
+      return !!(serviceConfig as EnvironmentConfig['stripe'])?.publishableKey;
+    case 'weather':
+      return !!(serviceConfig as EnvironmentConfig['weather'])?.apiKey;
     default:
       return !!serviceConfig;
   }

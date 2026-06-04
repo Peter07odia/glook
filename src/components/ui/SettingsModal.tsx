@@ -1042,11 +1042,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <ChevronLeft size={28} color={colors.text.primary} strokeWidth={2} />
               </TouchableOpacity>
 
-              <View style={styles.headerCenter}>
-                <Heading level={4} style={styles.headerTitle}>
-                  My subscription
-                </Heading>
-              </View>
+              <View style={styles.headerCenter} />
 
               <View style={styles.headerRight} />
             </View>

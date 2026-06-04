@@ -24,9 +24,10 @@ import {
   isReusableDetectionVersion,
   normalizeHotspots,
   type Hotspot,
+  type HotspotDetectionSource,
 } from './hotspotModel';
 
-export type { Hotspot, HotspotBbox, HotspotKind } from './hotspotModel';
+export type { Hotspot, HotspotBbox, HotspotKind, HotspotDetectionSource } from './hotspotModel';
 
 interface DetectionRecord {
   imageUrl: string;
@@ -118,11 +119,11 @@ async function readRemoteTable(imageUrls: string[]): Promise<Map<string, Hotspot
 }
 
 /** Invoke garment-detection Edge Function for the given URLs (cache miss path). */
-async function invokeDetection(imageUrls: string[]): Promise<DetectionRecord[]> {
-  if (!imageUrls.length) return [];
+async function invokeDetection(sources: HotspotDetectionSource[]): Promise<DetectionRecord[]> {
+  if (!sources.length) return [];
   try {
     const { data, error } = await supabase.functions.invoke('garment-detection', {
-      body: { imageUrls },
+      body: { sources },
     });
     if (error) {
       console.warn('hotspotService: edge fn error', error.message);
@@ -145,8 +146,9 @@ async function invokeDetection(imageUrls: string[]): Promise<DetectionRecord[]> 
 
 class HotspotService {
   /** Single-image API. Prefer the batched version for feed loads. */
-  async getHotspotsForImage(imageUrl: string): Promise<Hotspot[]> {
-    const map = await this.getHotspotsForImages([imageUrl]);
+  async getHotspotsForImage(source: string | HotspotDetectionSource): Promise<Hotspot[]> {
+    const imageUrl = typeof source === 'string' ? source : source.imageUrl;
+    const map = await this.getHotspotsForImages([source]);
     return map.get(imageUrl) ?? [];
   }
 
@@ -154,12 +156,19 @@ class HotspotService {
    * Batched API. Returns a Map<imageUrl, Hotspot[]>; any URL that fails or
    * has no detected garments returns an empty array (not omitted).
    */
-  async getHotspotsForImages(imageUrls: string[]): Promise<Map<string, Hotspot[]>> {
+  async getHotspotsForImages(
+    inputs: Array<string | HotspotDetectionSource>,
+  ): Promise<Map<string, Hotspot[]>> {
     const out = new Map<string, Hotspot[]>();
-    if (!imageUrls.length) return out;
+    if (!inputs.length) return out;
 
     // Deduplicate input so we don't multi-fetch the same URL.
-    const unique = Array.from(new Set(imageUrls.filter(Boolean)));
+    const sourcesByUrl = new Map<string, HotspotDetectionSource>();
+    for (const input of inputs) {
+      const source = typeof input === 'string' ? { imageUrl: input } : input;
+      if (source.imageUrl) sourcesByUrl.set(source.imageUrl, source);
+    }
+    const unique = Array.from(sourcesByUrl.keys());
 
     // Layer 1: AsyncStorage
     const stillNeeded: string[] = [];
@@ -186,7 +195,9 @@ class HotspotService {
     if (!remaining.length) return out;
 
     // Layer 3: Edge Function. Cap to MAX_BATCH (mirrors the server cap).
-    const detectionResults = await invokeDetection(remaining.slice(0, 24));
+    const detectionResults = await invokeDetection(
+      remaining.slice(0, 24).map((url) => sourcesByUrl.get(url)!),
+    );
     for (const rec of detectionResults) {
       out.set(rec.imageUrl, filterSelectableHotspots(rec.hotspots));
       writeLocal(rec.imageUrl, rec.hotspots); // cache raw — filter happens at read time

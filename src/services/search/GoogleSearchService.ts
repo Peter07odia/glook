@@ -14,6 +14,7 @@ import type {
   PersonalizationSurface,
   ItemTarget,
 } from '../../lib/personalization';
+import type { HotspotDetectionSource } from '../hotspotModel';
 
 // ===== INTERFACES =====
 export interface SearchResult {
@@ -22,11 +23,18 @@ export interface SearchResult {
   brand: string;
   price?: string;
   image?: string;
+  hotspotImage?: string;
+  hotspotSource?: HotspotDetectionSource;
+  originalImageUrl?: string;
   url: string;
   description?: string;
   siteName?: string;
   merchant?: string;
   source?: 'google_shopping' | 'amazon' | 'google_images' | string;
+  provider?: 'hasdata' | 'serpapi' | string;
+  productId?: string;
+  immersiveProductPageToken?: string;
+  detailLookupUrl?: string;
   priceNumeric?: number | null;
   rating?: number | null;
   reviewCount?: number | null;

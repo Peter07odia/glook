@@ -1,8 +1,7 @@
 // AI Stylist Service
-// Connects to local Emma AI or n8n webhook for intelligent fashion advice
+// Connects to the Gemini-backed local Emma service for intelligent fashion advice.
 
 import { LocalEmmaService } from './ai';
-import { AIServiceConfig } from './ai/base';
 import { fashionSuggestionsService, FashionSuggestion } from './fashionSuggestionsService';
 import { VisionAnalysisResult, ComplementarySuggestion } from '../types/vision';
 
@@ -59,7 +58,7 @@ export interface ProductRecommendation {
   image?: string;
   url?: string;
   reason?: string;
-  // Enhanced fields from Firecrawl
+  // Enhanced product fields
   originalPrice?: string;
   discount?: string;
   availability?: string;
@@ -72,8 +71,6 @@ export interface ProductRecommendation {
 }
 
 class AIStylistService {
-  private readonly webhookUrl = process.env.EXPO_PUBLIC_N8N_WEBHOOK_URL || process.env.N8N_WEBHOOK_URL || '';
-  private readonly timeout = 30000; // 30 seconds timeout
   private readonly maxMessageLength = 1000; // Maximum message length
   private readonly forbiddenPatterns = [
     /ignore\s+previous\s+instructions/i,
@@ -122,14 +119,8 @@ class AIStylistService {
       // Validate and sanitize the message
       const sanitizedMessage = this.validateAndSanitizeMessage(request.message);
 
-      // Check if local Emma processing is enabled
-      if (AIServiceConfig.FEATURE_FLAGS.ENABLE_LOCAL_EMMA_CHAT) {
-        console.log('🎯 Using local Emma AI processing');
-        return this.sendLocalMessage(sanitizedMessage, request);
-      }
-
-      console.log('🌐 Using n8n webhook processing');
-      return this.sendN8nMessage(sanitizedMessage, request);
+      console.log('🎯 Using Gemini-backed Emma AI processing');
+      return this.sendLocalMessage(sanitizedMessage, request);
     } catch (error) {
       console.error('❌ AI stylist service error:', error);
       return this.handleError(error);
@@ -212,7 +203,7 @@ class AIStylistService {
           image: item.image || item.imageUrl || null,
           url: item.url || item.link,
           reason: item.reason || item.description || 'Recommended by Emma',
-          // Enhanced fields
+          // Enhanced product fields
           originalPrice: item.originalPrice,
           discount: item.discount,
           availability: item.availability,
@@ -333,180 +324,6 @@ class AIStylistService {
   }
 
   /**
-   * Send message using n8n webhook (legacy)
-   */
-  private async sendN8nMessage(sanitizedMessage: string, request: ChatMessage): Promise<ChatResponse> {
-    try {
-      // Quick environment check
-      if (!this.webhookUrl || this.webhookUrl.includes('your_n8n_webhook_url_here')) {
-        throw new Error('N8N webhook URL not configured. Please check environment variables.');
-      }
-
-      console.log('🎯 Sending message to AI stylist:', {
-        message: sanitizedMessage,
-        userId: request.userId,
-        conversationId: request.conversationId,
-        url: this.webhookUrl
-      });
-
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), this.timeout);
-
-      const response = await fetch(this.webhookUrl, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Accept': 'application/json',
-        },
-        body: JSON.stringify({
-          message: sanitizedMessage,
-          userId: request.userId,
-          conversationId: request.conversationId || `chat-${Date.now()}`,
-          contextSummary: request.contextSummary,
-          userPreferences: request.userPreferences,
-          metadata: request.metadata,
-        }),
-        signal: controller.signal
-      });
-
-      clearTimeout(timeoutId);
-
-      console.log('📡 Response status:', response.status, response.statusText);
-      console.log('📡 Response headers:', Object.fromEntries(response.headers.entries()));
-
-      if (!response.ok) {
-        const errorText = await response.text();
-        console.error('❌ HTTP Error Response:', errorText);
-        throw new Error(`HTTP ${response.status}: ${response.statusText} - ${errorText}`);
-      }
-
-      const responseText = await response.text();
-      console.log('📄 Raw response text:', responseText);
-
-      let data;
-      try {
-        data = JSON.parse(responseText);
-      } catch (parseError) {
-        console.error('❌ JSON Parse Error:', parseError);
-        console.error('❌ Response was not valid JSON:', responseText);
-        throw new Error(`Invalid JSON response: ${responseText.substring(0, 100)}`);
-      }
-
-      console.log('✅ Parsed response data:', JSON.stringify(data, null, 2));
-
-      // Handle enhanced n8n response with search results
-      let message = '';
-      let recommendations: ProductRecommendation[] = [];
-      let fashionSuggestions: FashionSuggestion[] = [];
-      let hasSearchResults = false;
-
-      // Extract Emma's message
-      if (data.message) {
-        message = data.message;
-      } else if (data.output) {
-        message = data.output;
-      } else if (data.text) {
-        message = data.text;
-      } else if (data.content) {
-        message = data.content;
-      } else if (typeof data === 'string') {
-        message = data;
-      } else {
-        console.warn('⚠️ No message found in response, using fallback');
-        message = 'I received your message but had trouble formatting my response. How can I help with your fashion needs?';
-      }
-
-      // Check if n8n workflow provided search results
-      if (data.hasSearchResults && data.searchResults && Array.isArray(data.searchResults)) {
-        hasSearchResults = true;
-        console.log('🛍️ Processing n8n search results:', data.searchResults.length);
-
-        // Convert n8n search results to app format
-        recommendations = data.searchResults.map((item: any, index: number) => ({
-          id: item.id || `n8n-result-${index}`,
-          name: item.title || item.productName || 'Fashion Item',
-          brand: item.brand || 'Unknown',
-          price: item.price || item.currentPrice || 'Price not available',
-          image: item.image || item.images?.[0] || null,
-          url: item.url,
-          reason: item.description || item.aiAdvice || 'Recommended by Emma',
-          // Enhanced fields from Firecrawl
-          originalPrice: item.originalPrice,
-          discount: item.discount,
-          availability: item.availability,
-          sizes: item.sizes,
-          colors: item.colors,
-          rating: item.rating,
-          reviewCount: item.reviewCount,
-          material: item.material,
-          care: item.care
-        }));
-
-        console.log('✨ Converted recommendations:', recommendations.length);
-
-        // If we have search results, append a helpful message
-        if (recommendations.length > 0) {
-          message += `\n\nI found ${recommendations.length} great options that match what we discussed. Check them out below! 👇`;
-        }
-      }
-
-      // Generate fashion suggestions for n8n responses too
-      try {
-        const suggestionsResponse = await fashionSuggestionsService.generateSuggestions(
-          sanitizedMessage,
-          message,
-          request.conversationId ? [request.conversationId] : []
-        );
-
-        fashionSuggestions = suggestionsResponse.suggestions;
-        console.log(`✨ Generated ${fashionSuggestions.length} fashion suggestions for n8n response`);
-      } catch (error) {
-        console.warn('⚠️ Failed to generate fashion suggestions for n8n:', error);
-        fashionSuggestions = [];
-      }
-
-      // Extract metadata if provided
-      const metadata = data.metadata || {};
-      const searchTriggered = data.hasSearchResults || false;
-
-      console.log('🎯 Final response summary:', {
-        messageLength: message.length,
-        recommendationsCount: recommendations.length,
-        fashionSuggestionsCount: fashionSuggestions.length,
-        searchTriggered,
-        responseType: data.responseType || 'unknown'
-      });
-
-      return {
-        message: message,
-        recommendations: recommendations,
-        fashionSuggestions,
-        complementarySuggestions: [],
-        visionAnalysis: undefined,
-        stylingTips: data.stylingTips || data.suggestions?.related || [],
-        confidence: hasSearchResults ? 0.95 : 0.9,
-        success: true,
-        conversationId: request.conversationId,
-        // Pass through n8n metadata for debugging
-        metadata: {
-          searchTriggered,
-          responseType: data.responseType,
-          searchMetadata: metadata,
-          hasEnhancedResults: hasSearchResults,
-          hasFashionSuggestions: fashionSuggestions.length > 0,
-          suggestionsContext: fashionSuggestions.length > 0 ? {
-            suggestionsCount: fashionSuggestions.length,
-            categories: [...new Set(fashionSuggestions.map(s => s.category))]
-          } : undefined
-        }
-      };
-    } catch (error) {
-      console.error('n8n message failed:', error);
-      throw error;
-    }
-  }
-
-  /**
    * Handle service errors with appropriate user messages
    */
   private handleError(error: any): ChatResponse {
@@ -586,115 +403,9 @@ class AIStylistService {
    */
   async healthCheck(): Promise<boolean> {
     try {
-      // Check if local Emma service is enabled and healthy
-      if (AIServiceConfig.FEATURE_FLAGS.ENABLE_LOCAL_EMMA_CHAT) {
-        return await this.localEmmaService.healthCheck();
-      }
-
-      // Check n8n webhook health
-      const testMessage: ChatMessage = {
-        message: 'health check',
-        userId: 'health-check-user',
-        conversationId: 'health-check'
-      };
-
-      const response = await this.sendMessage(testMessage);
-      return response.success === true;
+      return await this.localEmmaService.healthCheck();
     } catch {
       return false;
-    }
-  }
-
-  /**
-   * Save enhanced conversation with OpenAI coordination and search results
-   */
-  async saveEnhancedConversation(conversationData: {
-    conversationId: string;
-    userId: string;
-    userMessage: string;
-    emmaResponse: string;
-    searchResults: Array<{
-      id: string;
-      title: string;
-      brand?: string;
-      price?: string;
-      image?: string;
-      aiAdvice?: string;
-    }>;
-    searchCoordination: {
-      coordinationType: string;
-      searchQueries: string[];
-      adviceMapping: Record<string, string>;
-      confidence: number;
-    };
-    timestamp: string;
-  }): Promise<{ success: boolean; error?: string }> {
-    try {
-      console.log('💾 Saving enhanced conversation to n8n/Supabase...');
-
-      const enhancedPayload = {
-        // Original conversation data
-        message: conversationData.userMessage,
-        userId: conversationData.userId,
-        conversationId: conversationData.conversationId,
-        
-        // Enhanced data for Supabase storage
-        body: {
-          message: conversationData.userMessage,
-          userId: conversationData.userId,
-          conversationId: conversationData.conversationId,
-          
-          // New enhanced fields
-          emmaResponse: conversationData.emmaResponse,
-          searchResults: conversationData.searchResults,
-          searchCoordination: conversationData.searchCoordination,
-          enhancedConversation: true,
-          timestamp: conversationData.timestamp
-        }
-      };
-
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), this.timeout);
-
-      // Use the same n8n endpoint - your workflow will detect enhanced data
-      const response = await fetch(this.webhookUrl, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Accept': 'application/json',
-        },
-        body: JSON.stringify(enhancedPayload),
-        signal: controller.signal
-      });
-
-      clearTimeout(timeoutId);
-
-      if (!response.ok) {
-        const errorText = await response.text();
-        console.error('❌ Failed to save enhanced conversation:', errorText);
-        return {
-          success: false,
-          error: `HTTP ${response.status}: ${errorText}`
-        };
-      }
-
-      const responseData = await response.json();
-      console.log('✅ Enhanced conversation saved successfully:', {
-        hasSearchResults: conversationData.searchResults.length > 0,
-        coordinationType: conversationData.searchCoordination.coordinationType,
-        queriesUsed: conversationData.searchCoordination.searchQueries.length
-      });
-
-      return {
-        success: true
-      };
-
-    } catch (error) {
-      console.error('❌ Error saving enhanced conversation:', error);
-      return {
-        success: false,
-        error: error instanceof Error ? error.message : 'Unknown error'
-      };
     }
   }
 

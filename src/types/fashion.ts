@@ -4,6 +4,7 @@
 
 export type CategoryType = 
   | 'all'
+  | 'outfit_set'
   | 'tops'
   | 'bottoms'
   | 'dresses'
@@ -69,4 +70,3 @@ export interface ColorVariationResult {
   variation?: TryOnVariation;
   error?: string;
 }
-

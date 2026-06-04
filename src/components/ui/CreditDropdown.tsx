@@ -88,7 +88,7 @@ export const CreditDropdown: React.FC<CreditDropdownProps> = ({
   // Get tier icon
   const getTierIcon = () => {
     const iconSize = 16;
-    const iconColor = tier === 'creator_pro' ? '#FFD700' : colors.primary;
+    const iconColor = tier === 'pro' ? '#FFD700' : colors.primary;
 
     if (tier === 'free') {
       return <Sparkles size={iconSize} color={colors.text.secondary} />;

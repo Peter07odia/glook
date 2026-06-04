@@ -1,7 +1,9 @@
-export type SubscriptionTierKey = 'free' | 'starter' | 'creator_pro';
+export type SubscriptionTierKey = 'free' | 'pro';
+export type BillingPeriod = 'monthly' | 'yearly';
 
 export interface TierAllowance {
   monthlyTryOnCredits: number;
+  monthlyVariationCredits: number;
   monthlyVideoCredits: number;
   hourlyTryOnThrottle: number;
   dailyTryOnCap?: number;
@@ -12,6 +14,9 @@ export interface TierAllowance {
 export interface TierConfig extends TierAllowance {
   name: string;
   priceMonthlyUsd: number;
+  priceYearlyUsd: number;
+  yearlyEffectiveMonthlyUsd: number;
+  yearlyDiscountPercent: number;
   perks: string[];
   fairUseCopy: string;
 }
@@ -19,13 +24,22 @@ export interface TierConfig extends TierAllowance {
 export const INTRO_PERIOD_MONTHS = 1;
 export const FREE_TRYON_INTRO_CREDITS = 10;
 export const FREE_TRYON_STANDARD_CREDITS = 5;
-export const FREE_DAILY_PACE_CAP = 10; // Updated from 3 to 10 try-ons per day
+export const FREE_DAILY_PACE_CAP = 10;
+
+export const PRO_MONTHLY_PRICE_USD = 19.99;
+export const PRO_YEARLY_PRICE_USD = 99.99;
+export const PRO_YEARLY_EFFECTIVE_MONTHLY_USD = 8.33;
+export const PRO_YEARLY_DISCOUNT_PERCENT = 58;
 
 export const SUBSCRIPTION_TIERS: Record<SubscriptionTierKey, TierConfig> = {
   free: {
     name: 'Free',
     priceMonthlyUsd: 0,
+    priceYearlyUsd: 0,
+    yearlyEffectiveMonthlyUsd: 0,
+    yearlyDiscountPercent: 0,
     monthlyTryOnCredits: FREE_TRYON_STANDARD_CREDITS,
+    monthlyVariationCredits: 0,
     monthlyVideoCredits: 0,
     hourlyTryOnThrottle: FREE_DAILY_PACE_CAP,
     dailyTryOnCap: FREE_DAILY_PACE_CAP,
@@ -36,52 +50,43 @@ export const SUBSCRIPTION_TIERS: Record<SubscriptionTierKey, TierConfig> = {
       'Community support',
       'Queue-based processing',
     ],
-    fairUseCopy: 'Limited to 5 try-ons per month after intro period; 3 per day pace cap to manage demand.',
+    fairUseCopy: 'Limited to 5 try-ons per month after intro period; 10 per day pace cap to manage demand.',
   },
-  starter: {
-    name: 'Starter',
-    priceMonthlyUsd: 12,
-    monthlyTryOnCredits: 60,
+  pro: {
+    name: 'Glook Pro',
+    priceMonthlyUsd: PRO_MONTHLY_PRICE_USD,
+    priceYearlyUsd: PRO_YEARLY_PRICE_USD,
+    yearlyEffectiveMonthlyUsd: PRO_YEARLY_EFFECTIVE_MONTHLY_USD,
+    yearlyDiscountPercent: PRO_YEARLY_DISCOUNT_PERCENT,
+    monthlyTryOnCredits: 50,
+    monthlyVariationCredits: 30,
     monthlyVideoCredits: 2,
-    hourlyTryOnThrottle: 10,
-    storageLimit: 25,
-    includesVideos: true,
-    perks: [
-      'High-resolution stills without watermark',
-      'Priority queue over Free tier',
-      'Email support',
-    ],
-    fairUseCopy: 'Soft throttle of 10 try-ons per hour to prevent automated abuse; generous monthly allotment for hobbyists.',
-  },
-  creator_pro: {
-    name: 'Creator Pro',
-    priceMonthlyUsd: 29,
-    monthlyTryOnCredits: 200,
-    monthlyVideoCredits: 10,
     hourlyTryOnThrottle: 20,
     storageLimit: 'unlimited',
     includesVideos: true,
     perks: [
-      'Priority rendering and advanced editing',
-      'Watermark-free downloads & analytics',
-      'Chat support with faster response times',
+      'High-resolution stills, watermark-free',
+      'AI pose, scene, and color variations',
+      'Bring-to-life AI videos',
+      'Priority rendering queue',
+      'Email + chat support',
     ],
-    fairUseCopy: 'Fair-use guard triggers manual review beyond 250 try-ons/month; 20 per hour soft limit to curb automation.',
+    fairUseCopy: 'Generous monthly allotment for daily creators; soft throttle of 20 try-ons per hour to prevent automated abuse. Need more? Grab a Power Pack or Video Pack any time.',
   },
 };
 
 export const ADD_ON_PRODUCTS = {
   tryOnPowerPack: {
-    sku: 'addon_tryon_100',
+    sku: 'addon_tryon_25',
     name: 'Try-On Power Pack',
-    priceUsd: 9,
-    tryOnCredits: 100,
+    priceUsd: 8.99,
+    tryOnCredits: 25,
   },
   videoPack: {
-    sku: 'addon_video_5',
+    sku: 'addon_video_3',
     name: 'Video Pack',
-    priceUsd: 6,
-    videoCredits: 5,
+    priceUsd: 9.99,
+    videoCredits: 3,
   },
 } as const;
 
@@ -96,3 +101,11 @@ export function getTierVideoCredits(tier: SubscriptionTierKey): number {
   return SUBSCRIPTION_TIERS[tier].monthlyVideoCredits;
 }
 
+export function getTierVariationCredits(tier: SubscriptionTierKey): number {
+  return SUBSCRIPTION_TIERS[tier].monthlyVariationCredits;
+}
+
+export function getTierPriceForBillingPeriod(tier: SubscriptionTierKey, period: BillingPeriod): number {
+  const config = SUBSCRIPTION_TIERS[tier];
+  return period === 'yearly' ? config.priceYearlyUsd : config.priceMonthlyUsd;
+}

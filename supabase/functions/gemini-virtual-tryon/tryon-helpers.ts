@@ -35,7 +35,7 @@ export interface TryOnModelRoutingConfig {
 export interface TryOnModelRoutingResult {
   model: string;
   imageSize: string | null;
-  reason: 'single_item_fast' | 'single_item_high_quality' | 'outfit_set' | 'multi_item';
+  reason: 'single_item_fast' | 'single_item_high_quality' | 'two_item_fast' | 'outfit_set' | 'outfit_set_fast' | 'three_plus_item';
   qualityMode: TryOnQualityMode;
 }
 
@@ -85,17 +85,17 @@ function ordinalLabel(position: number): string {
 function categoryInstruction(category: TryOnCategory): string {
   switch (category) {
     case 'outfit_set':
-      return 'Apply all coordinated pieces together as one complete set, preserving their relationship, styling, and coverage.';
+      return 'This garment reference is a complete coordinated outfit set (for example a suit: jacket plus dress shirt plus tie plus matching trousers, or any multi-piece ensemble shown together). Dress the person in EVERY piece of this set at once, mapped to the correct body region: upper pieces (shirt, jacket, blazer, tie, vest) onto the torso and arms, and lower pieces (trousers, pants, skirt, shorts) onto the legs, with realistic layering, fit, drape, and length. You MUST fully remove and replace the original clothing the person is currently wearing on both the upper and lower body — eliminate the existing t-shirt/top and the existing shorts/pants completely so none of them remain visible underneath or beside the new set. The set is the only outfit on the body afterward. Do not return the person wearing their original clothes, and do not apply only part of the set: applying just the top or leaving the original bottoms is a failure. Preserve the styling relationship between the pieces exactly as shown in the reference.';
     case 'dress':
-      return 'Place it as a full-body dress layer, replacing any separate top or bottom in the edited result.';
+      return 'Replace the existing top and bottom garments completely. Remove or fully cover the original shirt and pants/skirt/shorts. The dress must be the main garment unless the dress reference intentionally includes visible separate layers.';
     case 'bottom':
-      return 'Place it on the lower body with natural waist alignment, drape, folds, and leg coverage.';
+      return 'Replace the existing lower-body garment completely. Remove or fully cover the original pants, skirt, or shorts, with natural waist alignment, drape, folds, and leg coverage.';
     case 'top':
-      return 'Place it on the upper body with natural sleeve, shoulder, and torso fit.';
+      return 'Replace the existing upper-body garment completely. Remove or fully cover the original shirt/top. Do not layer the new top over the old top unless the garment is explicitly outerwear.';
     case 'outerwear':
       return 'Place it as an outer layer above any top or dress already present in the first image.';
     case 'shoes':
-      return 'Place it on the feet with correct scale, angle, visibility, and ground contact.';
+      return 'Replace the existing shoes completely, with correct scale, angle, visibility, and ground contact.';
     case 'bag':
       return 'Place it as a bag/accessory in a natural worn or held position without obscuring the outfit.';
     default:
@@ -104,8 +104,7 @@ function categoryInstruction(category: TryOnCategory): string {
 }
 
 function buildGarmentDescriptor(garment: TryOnGarmentInput): string {
-  const name = garment.name?.trim();
-  return name ? `${name} (${garment.category})` : garment.category;
+  return garment.category;
 }
 
 function parseAspectRatio(aspectRatio: string | null | undefined): number | null {
@@ -157,9 +156,7 @@ export function validateFrameLock({
   const isUniformScalePreserved =
     sameOrientation &&
     ratioDelta <= 0.015 &&
-    scaleDelta <= 0.05 &&
-    Math.abs(scaleX - 1) <= 0.15 &&
-    Math.abs(scaleY - 1) <= 0.15;
+    scaleDelta <= 0.05;
 
   return {
     valid: isUniformScalePreserved,
@@ -307,6 +304,15 @@ export function selectTryOnModelRouting<T extends { category: TryOnCategory }>({
   const hasOutfitSet = garments.some((garment) => garment.category === 'outfit_set');
 
   if (hasOutfitSet) {
+    if (config.setModel === config.singleItemModel) {
+      return {
+        model: config.setModel,
+        imageSize: null,
+        reason: 'outfit_set_fast',
+        qualityMode: 'fast',
+      };
+    }
+
     return {
       model: config.setModel,
       imageSize: config.highQualityImageSize,
@@ -315,12 +321,21 @@ export function selectTryOnModelRouting<T extends { category: TryOnCategory }>({
     };
   }
 
-  if (garments.length > 1) {
+  if (garments.length > 2) {
     return {
       model: config.multiItemModel,
       imageSize: config.highQualityImageSize,
-      reason: 'multi_item',
+      reason: 'three_plus_item',
       qualityMode: 'high_quality',
+    };
+  }
+
+  if (garments.length === 2) {
+    return {
+      model: config.singleItemModel,
+      imageSize: null,
+      reason: 'two_item_fast',
+      qualityMode: 'fast',
     };
   }
 
@@ -369,7 +384,7 @@ export function buildTryOnPrompt({
   const garmentRoleLines = orderedGarments
     .map((garment, index) => {
       const imagePosition = ordinalLabel(index + 2);
-      return `- The ${imagePosition} image is garment reference ${index + 1}: ${buildGarmentDescriptor(garment)}. Use only the garment itself from that image. Remove its background, mannequin, model, props, shadow, and source framing. ${categoryInstruction(garment.category)}`;
+      return `- The ${imagePosition} image is garment reference ${index + 1}: ${buildGarmentDescriptor(garment)}. The garment image is the source of truth; ignore any product title or item label if it conflicts with the visible garment. Use only the garment itself from that image. Remove its background, mannequin, model, props, shadow, and source framing. ${categoryInstruction(garment.category)}`;
     })
     .join('\n');
 
@@ -387,6 +402,7 @@ Editing requirements:
 - Put the garments from the garment reference images onto the person in the first image.
 - Preserve the same face, hair, skin tone, body shape, pose, and background from the first image.
 - Preserve any garment already visible in the first image unless it is explicitly replaced by a garment reference in this pass.
+- Same-category garment references are replacements, not overlays: tops replace tops, bottoms replace bottoms, dresses replace both top and bottom, shoes replace shoes, and outfit sets replace every covered base garment.
 - Output must match the first image dimensions exactly: ${baseFrame.width}x${baseFrame.height}. Do not rotate or change aspect ratio.
 - Maintain photorealistic texture, seams, folds, drape, shadows, and lighting continuity.
 - Layer garments in this exact order when relevant: outfit_set -> dress -> bottom -> top -> outerwear -> shoes -> bag/accessory.
@@ -428,9 +444,11 @@ export function buildTryOnVariationPrompt({
 - DO NOT crop any part
 - Maintain proper framing with space above head and below feet
 - Keep the original image dimensions and aspect ratio
-
-${REALISTIC_FULL_BODY_COMPOSITION}
 `;
+
+  if (targetScene || targetAngle) {
+    prompt += `\n\n${REALISTIC_FULL_BODY_COMPOSITION}`;
+  }
 
   if (targetScene) {
     prompt += `\n**Scene Change:** Generate the image in this new scene: "${targetScene}"
@@ -443,6 +461,8 @@ ${REALISTIC_FULL_BODY_COMPOSITION}
   if (targetPose) {
     prompt += `\n**Pose Change:** Adjust the person's pose to: "${targetPose}"
 - Change only the body positioning
+- Keep the exact same background, environment, floor, walls, props, shadows, lighting, camera angle, and framing
+- Do not change the room, studio, outdoor setting, backdrop, weather, time of day, or location
 - Keep all clothing details and fit intact
 - Maintain natural body proportions`;
   }

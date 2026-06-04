@@ -28,7 +28,7 @@ import ModalSwipeBackHandler from '../shared/ModalSwipeBackHandler';
 interface PhotoUploadScreenProps {
   visible: boolean;
   onClose: () => void;
-  onPhotosUploaded: (photos: { front?: string; side?: string; back?: string }, gender: 'male' | 'female') => void;
+  onPhotosUploaded: (photos: { front?: string; side?: string; back?: string }) => void;
 }
 
 interface PhotoSlot {
@@ -45,7 +45,6 @@ export function PhotoUploadScreen({ visible, onClose, onPhotosUploaded }: PhotoU
   ]);
 
   const [showImagePicker, setShowImagePicker] = useState<string | null>(null);
-  const [selectedGender, setSelectedGender] = useState<'male' | 'female'>('female');
 
   // Example images for demonstration - showing different angles
   const frontViewImage = require('../../../assets/front-view.png');
@@ -125,7 +124,7 @@ export function PhotoUploadScreen({ visible, onClose, onPhotosUploaded }: PhotoU
       return acc;
     }, {} as { front?: string; side?: string; back?: string });
 
-    onPhotosUploaded(photoData, selectedGender);
+    onPhotosUploaded(photoData);
   };
 
   const renderPhotoSlot = (photo: PhotoSlot) => (
@@ -257,29 +256,6 @@ export function PhotoUploadScreen({ visible, onClose, onPhotosUploaded }: PhotoU
             </ScrollView>
           </View>
         </ScrollView>
-
-        {/* Gender Selection */}
-        <View style={styles.genderSection}>
-          <Text style={styles.genderLabel}>Select Gender:</Text>
-          <View style={styles.genderButtons}>
-            <TouchableOpacity
-              style={[styles.genderButton, selectedGender === 'female' && styles.genderButtonActive]}
-              onPress={() => setSelectedGender('female')}
-            >
-              <Text style={[styles.genderButtonText, selectedGender === 'female' && styles.genderButtonTextActive]}>
-                Female
-              </Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={[styles.genderButton, selectedGender === 'male' && styles.genderButtonActive]}
-              onPress={() => setSelectedGender('male')}
-            >
-              <Text style={[styles.genderButtonText, selectedGender === 'male' && styles.genderButtonTextActive]}>
-                Male
-              </Text>
-            </TouchableOpacity>
-          </View>
-        </View>
 
         {/* Process Button */}
         <View style={styles.footer}>
@@ -553,43 +529,5 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.25,
     shadowRadius: 4,
     elevation: 8,
-  },
-  // Gender Selection Styles
-  genderSection: {
-    paddingVertical: 16,
-    paddingHorizontal: 20,
-    alignItems: 'center',
-  },
-  genderLabel: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: colors.text.primary,
-    marginBottom: 16,
-    textAlign: 'center',
-  },
-  genderButtons: {
-    flexDirection: 'row',
-    gap: 16,
-  },
-  genderButton: {
-    paddingVertical: 12,
-    paddingHorizontal: 32,
-    borderRadius: 24,
-    borderWidth: 2,
-    borderColor: colors.primary,
-    backgroundColor: 'transparent',
-    minWidth: 120,
-    alignItems: 'center',
-  },
-  genderButtonActive: {
-    backgroundColor: colors.primary,
-  },
-  genderButtonText: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: colors.primary,
-  },
-  genderButtonTextActive: {
-    color: '#fff',
   },
 }); 

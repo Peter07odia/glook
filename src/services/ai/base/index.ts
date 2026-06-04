@@ -4,7 +4,6 @@
  */
 
 export { AIServiceConfig } from './ServiceConfig';
-export { FalService, type FalRequest, type FalResponse, type ProcessingResult, FalServiceError } from './FalService';
 export {
   GeminiService,
   GeminiServiceError,

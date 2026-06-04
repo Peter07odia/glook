@@ -1,4 +1,4 @@
-package com.colorsoflife.mobile
+package com.glook.mobile
 
 import android.app.Application
 import android.content.res.Configuration

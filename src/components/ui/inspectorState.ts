@@ -1,5 +1,5 @@
 import type { SearchResult } from '../../services/search';
-import type { Hotspot } from '../../services/hotspotModel';
+import type { Hotspot, HotspotDetectionSource } from '../../services/hotspotModel';
 
 export type InspectorMode =
   | 'look'
@@ -62,7 +62,7 @@ const DIRECT_TITLE_ALIASES: Record<string, string[]> = {
   dress: ['dress', 'dresses'],
   shorts: ['shorts', 'short'],
   skirt: ['skirt', 'skirts'],
-  shoes: ['shoe', 'shoes'],
+  shoes: ['shoe', 'shoes', 'loafer', 'loafers', 'flat', 'flats', 'pump', 'pumps', 'heel', 'heels'],
   boots: ['boot', 'boots'],
   sneakers: ['sneaker', 'sneakers'],
   sandals: ['sandal', 'sandals'],
@@ -128,6 +128,36 @@ export function selectInitialHotspot(hotspots: Hotspot[], productTitle: string):
   }
 
   return titleMatch ?? setHotspot ?? hotspots[0];
+}
+
+export function shouldEnableHotspotInspection({
+  source,
+  brand,
+  price,
+  image,
+}: {
+  source?: string | null;
+  brand?: string | null;
+  price?: string | null;
+  image?: string | null;
+}): boolean {
+  if (source === 'google_images') return true;
+  if (source === 'google_shopping' || source === 'amazon') return false;
+  return Boolean(image) && !brand && !price;
+}
+
+export function selectHotspotDetectionSource(
+  displayImage: string | undefined,
+  authorizedSource?: HotspotDetectionSource | null,
+): HotspotDetectionSource | undefined {
+  if (!displayImage) return undefined;
+  if (authorizedSource?.imageUrl === displayImage) return authorizedSource;
+  return { imageUrl: displayImage };
+}
+
+/** @deprecated Exact-image detection no longer permits a distinct overlay source. */
+export function selectHotspotDetectionImage(displayImage: string | undefined): string | undefined {
+  return displayImage;
 }
 
 export type InspectorAction =

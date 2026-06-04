@@ -16,7 +16,7 @@ export interface Brand {
   website_url?: string | null;
   is_verified?: boolean;
   created_at?: string;
-  // Additional metadata from n8n scraper
+  // Optional brand metadata stored in Supabase
   category?: string;
   tier?: 'budget' | 'mass-market' | 'premium' | 'luxury';
 }
@@ -145,52 +145,6 @@ export async function checkBrandsAvailability(): Promise<{
       available: false,
       count: 0,
       error: error.message
-    };
-  }
-}
-
-/**
- * Trigger n8n workflow to scrape brands
- * (Optional - for manual brand data refresh)
- */
-export async function triggerBrandScraper(): Promise<{
-  success: boolean;
-  message: string;
-}> {
-  try {
-    const n8nWebhookUrl = process.env.N8N_WEBHOOK_URL;
-
-    if (!n8nWebhookUrl) {
-      return {
-        success: false,
-        message: 'N8N_WEBHOOK_URL not configured'
-      };
-    }
-
-    const response = await fetch(`${n8nWebhookUrl}/webhook/fashion-brand-logos`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        trigger: 'app',
-        timestamp: new Date().toISOString()
-      })
-    });
-
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status}`);
-    }
-
-    return {
-      success: true,
-      message: 'Brand scraper triggered successfully'
-    };
-  } catch (error: any) {
-    console.error('Error triggering brand scraper:', error);
-    return {
-      success: false,
-      message: `Failed to trigger scraper: ${error.message}`
     };
   }
 }

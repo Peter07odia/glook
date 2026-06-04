@@ -194,53 +194,12 @@ services:
     environment:
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
       SUPABASE_URL: http://supabase-kong:8000
-      N8N_WEBHOOK_URL: http://n8n:5678/webhook
     volumes:
       - ./supabase/functions:/home/deno/functions:Z
     command:
       - start
       - --main-service
       - /home/deno/functions/main
-    networks:
-      - colorsoflife-network
-
-  # n8n Workflow Automation
-  n8n:
-    image: docker.n8n.io/n8nio/n8n:1.114.4
-    container_name: colorsoflife-n8n
-    restart: unless-stopped
-    ports:
-      - "5678:5678"
-    environment:
-      - N8N_BASIC_AUTH_ACTIVE=true
-      - N8N_BASIC_AUTH_USER=${N8N_BASIC_AUTH_USER:-admin}
-      - N8N_BASIC_AUTH_PASSWORD=${N8N_BASIC_AUTH_PASSWORD:?Set N8N_BASIC_AUTH_PASSWORD in .env}
-      - N8N_HOST=0.0.0.0
-      - N8N_PORT=5678
-      - N8N_PROTOCOL=http
-      - N8N_SECURE_COOKIE=false
-      - WEBHOOK_URL=http://localhost:5678/
-      - GENERIC_TIMEZONE=UTC
-      - N8N_LOG_LEVEL=info
-      # Supabase connection settings
-      - SUPABASE_URL=http://supabase-kong:8000
-      # fal.ai API settings (add your API key)
-      - FAL_KEY=your-fal-ai-api-key-here
-    volumes:
-      - n8n-data:/home/node/.n8n
-      - ./n8n-workflows:/home/node/.n8n/workflows
-    depends_on:
-      - supabase-kong
-    networks:
-      - colorsoflife-network
-
-  # Redis for n8n (optional but recommended for production)
-  redis:
-    image: redis:7-alpine
-    container_name: colorsoflife-redis
-    restart: unless-stopped
-    volumes:
-      - redis-data:/data
     networks:
       - colorsoflife-network
 
@@ -263,10 +222,6 @@ volumes:
   supabase-db-data:
     driver: local
   supabase-storage-data:
-    driver: local
-  n8n-data:
-    driver: local
-  redis-data:
     driver: local
 
 networks:

@@ -8,10 +8,9 @@ import {
   FlatList,
   StyleSheet,
   ScrollView,
-  SafeAreaView,
-  ActivityIndicator
+  SafeAreaView
 } from 'react-native';
-import { X, ArrowRightLeft, Search, Plus, Calendar, Check } from 'lucide-react-native';
+import { X, ArrowRightLeft, Search, Plus, Calendar, Check, Eye, ShoppingBag, Shirt } from 'lucide-react-native';
 import { colors } from '../../../constants/colors';
 import { PlannedOutfit, OutfitItem } from '../../planner/types';
 import { OutfitCollage } from '../../planner/components/OutfitCollage';
@@ -20,6 +19,7 @@ import { getDayNameForDate } from '../weeklyPlanParser';
 import { googleSearchService, SearchResult } from '../../../services/search/GoogleSearchService';
 import { braveSearchService } from '../../../services/search/BraveSearchService';
 import { searchItemToWardrobeService } from '../../../services/searchItemToWardrobeService';
+import { AppSpinner } from '../../../components/ui/FashionLoader';
 
 interface OutfitEditModalProps {
   visible: boolean;
@@ -31,6 +31,12 @@ interface OutfitEditModalProps {
   onSave: () => void;
   onSearchForItem: (itemName: string) => void;
   isSaved: boolean;
+  title?: string;
+  showItemActions?: boolean;
+  onViewItem?: (item: OutfitItem) => void;
+  onShopSimilar?: (item: OutfitItem) => void;
+  onShopItem?: (item: OutfitItem) => void;
+  onTryOnItem?: (item: OutfitItem) => void;
 }
 
 const OutfitEditModal: React.FC<OutfitEditModalProps> = ({
@@ -42,12 +48,19 @@ const OutfitEditModal: React.FC<OutfitEditModalProps> = ({
   onSwapItem,
   onSave,
   onSearchForItem,
-  isSaved
+  isSaved,
+  title,
+  showItemActions = false,
+  onViewItem,
+  onShopSimilar,
+  onShopItem,
+  onTryOnItem
 }) => {
   const [expandedIndex, setExpandedIndex] = useState<number | null>(null);
   const [searchResults, setSearchResults] = useState<Record<number, SearchResult[]>>({});
   const [searchingIndex, setSearchingIndex] = useState<number | null>(null);
   const dayName = getDayNameForDate(dateKey);
+  const headerTitle = title || dayName;
 
   // Search for replacement items when "Find" is tapped on a suggestion
   const handleFindItem = useCallback(async (index: number, itemName: string) => {
@@ -143,7 +156,7 @@ const OutfitEditModal: React.FC<OutfitEditModalProps> = ({
     <Modal visible={visible} animationType="slide" presentationStyle="pageSheet">
       <SafeAreaView style={styles.container}>
         <View style={styles.header}>
-          <Text style={styles.headerTitle}>{dayName}</Text>
+          <Text style={styles.headerTitle}>{headerTitle}</Text>
           <TouchableOpacity onPress={onClose} style={styles.closeButton} hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}>
             <X size={22} color={colors.text.primary} />
           </TouchableOpacity>
@@ -197,24 +210,62 @@ const OutfitEditModal: React.FC<OutfitEditModalProps> = ({
                     </Text>
                   </View>
 
-                  {isSuggestion ? (
-                    <TouchableOpacity
-                      style={styles.actionButton}
-                      onPress={() => handleFindItem(index, item.name)}
-                    >
-                      <Search size={14} color="#fff" />
-                      <Text style={styles.actionButtonText}>Find</Text>
-                    </TouchableOpacity>
-                  ) : (
-                    <TouchableOpacity
-                      style={[styles.actionButton, styles.swapButton]}
-                      onPress={() => setExpandedIndex(isExpanded ? null : index)}
-                    >
-                      <ArrowRightLeft size={14} color={colors.primary} />
-                      <Text style={[styles.actionButtonText, styles.swapButtonText]}>Swap</Text>
-                    </TouchableOpacity>
-                  )}
+                  {!showItemActions ? (
+                    isSuggestion ? (
+                      <TouchableOpacity
+                        style={styles.actionButton}
+                        onPress={() => handleFindItem(index, item.name)}
+                      >
+                        <Search size={14} color="#fff" />
+                        <Text style={styles.actionButtonText}>Find</Text>
+                      </TouchableOpacity>
+                    ) : (
+                      <TouchableOpacity
+                        style={[styles.actionButton, styles.swapButton]}
+                        onPress={() => setExpandedIndex(isExpanded ? null : index)}
+                      >
+                        <ArrowRightLeft size={14} color={colors.primary} />
+                        <Text style={[styles.actionButtonText, styles.swapButtonText]}>Swap</Text>
+                      </TouchableOpacity>
+                    )
+                  ) : null}
                 </View>
+
+                {showItemActions ? (
+                  <View style={styles.itemActions}>
+                    {onViewItem ? (
+                      <TouchableOpacity style={styles.itemActionChip} onPress={() => onViewItem(item)}>
+                        <Eye size={13} color={colors.text.primary} />
+                        <Text style={styles.itemActionChipText}>View</Text>
+                      </TouchableOpacity>
+                    ) : null}
+                    {onShopSimilar ? (
+                      <TouchableOpacity style={styles.itemActionChip} onPress={() => onShopSimilar(item)}>
+                        <Search size={13} color={colors.text.primary} />
+                        <Text style={styles.itemActionChipText}>Shop Similar</Text>
+                      </TouchableOpacity>
+                    ) : null}
+                    {onShopItem ? (
+                      <TouchableOpacity style={styles.itemActionChip} onPress={() => onShopItem(item)}>
+                        <ShoppingBag size={13} color={colors.text.primary} />
+                        <Text style={styles.itemActionChipText}>Shop</Text>
+                      </TouchableOpacity>
+                    ) : null}
+                    <TouchableOpacity
+                      style={styles.itemActionChip}
+                      onPress={() => isSuggestion ? handleFindItem(index, item.name) : setExpandedIndex(isExpanded ? null : index)}
+                    >
+                      <ArrowRightLeft size={13} color={colors.text.primary} />
+                      <Text style={styles.itemActionChipText}>Swap</Text>
+                    </TouchableOpacity>
+                    {onTryOnItem ? (
+                      <TouchableOpacity style={[styles.itemActionChip, styles.tryOnActionChip]} onPress={() => onTryOnItem(item)}>
+                        <Shirt size={13} color="#fff" />
+                        <Text style={[styles.itemActionChipText, styles.tryOnActionChipText]}>Try On</Text>
+                      </TouchableOpacity>
+                    ) : null}
+                  </View>
+                ) : null}
 
                 {isExpanded && isSuggestion && (
                   <View style={styles.wardrobePicker}>
@@ -223,7 +274,7 @@ const OutfitEditModal: React.FC<OutfitEditModalProps> = ({
                     </Text>
                     {searchingIndex === index ? (
                       <View style={styles.searchLoading}>
-                        <ActivityIndicator size="small" color={colors.primary} />
+                        <AppSpinner size={16} color={colors.primary} />
                         <Text style={styles.searchLoadingText}>Searching...</Text>
                       </View>
                     ) : searchResults[index]?.length ? (
@@ -361,6 +412,35 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: '#f0f0f0'
+  },
+  itemActions: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    paddingTop: 6,
+    paddingBottom: 10,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: '#f0f0f0'
+  },
+  itemActionChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingVertical: 7,
+    paddingHorizontal: 10,
+    borderRadius: 12,
+    backgroundColor: 'rgba(0,0,0,0.04)'
+  },
+  itemActionChipText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: colors.text.primary
+  },
+  tryOnActionChip: {
+    backgroundColor: colors.primary
+  },
+  tryOnActionChipText: {
+    color: '#fff'
   },
   itemThumb: {
     width: 44,

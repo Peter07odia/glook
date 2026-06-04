@@ -2,11 +2,11 @@ import React, { useRef, useEffect } from 'react';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRoute, useNavigation } from '@react-navigation/native';
-import { Animated, TouchableOpacity, View, Text, StyleSheet } from 'react-native';
+import { Animated, Image, TouchableOpacity, View, Text, StyleSheet } from 'react-native';
 import {
   MessageCircle,
-  Package,
   Shirt,
+  Sparkles,
   User,
 } from 'lucide-react-native';
 
@@ -19,8 +19,10 @@ import VirtualChangingRoomScreen from '../components/screens/VirtualChangingRoom
 import AIChatStylistScreen from '../components/screens/AIChatStylistScreen';
 import WardrobeScreen from '../components/screens/WardrobeScreen';
 import ProfileScreen from '../components/screens/ProfileScreen';
+import DiscoverScreen from '../components/screens/DiscoverScreen';
 
 const Tab = createBottomTabNavigator<RootTabParamList>();
+const wardrobeTabIcon = require('../../assets/wardrobe-tab-icon.png');
 
 // Animated Try On Icon Component
 const AnimatedTryOnIcon = ({ color, size, focused }: { color: string; size: number; focused: boolean }) => {
@@ -65,6 +67,23 @@ const AnimatedTryOnIcon = ({ color, size, focused }: { color: string; size: numb
     </Animated.View>
   );
 };
+
+const WardrobeTabIcon = ({ focused }: { focused: boolean }) => (
+  <View style={styles.wardrobeIconFrame}>
+    <Image
+      source={wardrobeTabIcon}
+      style={[
+        styles.wardrobeIconImage,
+        {
+          width: focused ? 28 : 25,
+          height: focused ? 28 : 25,
+          tintColor: colors.primary,
+        },
+      ]}
+      resizeMode="contain"
+    />
+  </View>
+);
 
 // Profile Icon with Badge Component
 const ProfileIconWithBadge = ({ color, size, focused }: { color: string; size: number; focused: boolean }) => {
@@ -134,6 +153,20 @@ export function TabNavigator() {
       }}
     >
       <Tab.Screen
+        name="Discover"
+        component={DiscoverScreen}
+        options={{
+          tabBarIcon: ({ color, size, focused }) => (
+            <Sparkles
+              color={focused ? colors.primary : colors.text.secondary}
+              size={focused ? 26 : 24}
+            />
+          ),
+          headerShown: false,
+          tabBarLabel: 'Discover',
+        }}
+      />
+      <Tab.Screen
         name="Search"
         component={AIChatStylistScreen}
         options={{
@@ -164,10 +197,7 @@ export function TabNavigator() {
         component={WardrobeScreen}
         options={{
           tabBarIcon: ({ color, size, focused }) => (
-            <Package 
-              color={focused ? colors.primary : colors.text.secondary} 
-              size={focused ? 26 : 24}
-            />
+            <WardrobeTabIcon focused={focused} />
           ),
           headerTitle: 'Your Wardrobe',
           headerShown: false,
@@ -191,6 +221,15 @@ export function TabNavigator() {
 const styles = StyleSheet.create({
   iconContainer: {
     position: 'relative',
+  },
+  wardrobeIconFrame: {
+    width: 30,
+    height: 30,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  wardrobeIconImage: {
+    borderRadius: 5,
   },
   badge: {
     position: 'absolute',

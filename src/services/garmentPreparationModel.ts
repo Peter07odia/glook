@@ -141,13 +141,3 @@ export function toFlatLayConversionPayload(
       : undefined,
   };
 }
-
-export function getPreparedSelectionPreviewUrl(
-  flatLayMetadata: Record<string, unknown> | null | undefined,
-  fallbackImageUrl: string,
-): string {
-  const selectedCropUrl = flatLayMetadata?.selected_crop_url;
-  return typeof selectedCropUrl === 'string' && selectedCropUrl.length > 0
-    ? selectedCropUrl
-    : fallbackImageUrl;
-}

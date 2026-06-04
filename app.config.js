@@ -84,36 +84,6 @@ module.exports = ({ config }) => {
                 NSIncludesSubdomains: false,
                 NSExceptionAllowsInsecureHTTPLoads: false
               },
-              "n8n.cloud": {
-                NSExceptionMinimumTLSVersion: "TLSv1.2",
-                NSExceptionRequiresForwardSecrecy: true,
-                NSIncludesSubdomains: true,
-                NSExceptionAllowsInsecureHTTPLoads: false
-              },
-              "jabaranks7.app.n8n.cloud": {
-                NSExceptionMinimumTLSVersion: "TLSv1.2",
-                NSExceptionRequiresForwardSecrecy: true,
-                NSIncludesSubdomains: false,
-                NSExceptionAllowsInsecureHTTPLoads: false
-              },
-              "fal.ai": {
-                NSExceptionMinimumTLSVersion: "TLSv1.2",
-                NSExceptionRequiresForwardSecrecy: true,
-                NSIncludesSubdomains: true,
-                NSExceptionAllowsInsecureHTTPLoads: false
-              },
-              "openai.com": {
-                NSExceptionMinimumTLSVersion: "TLSv1.2",
-                NSExceptionRequiresForwardSecrecy: true,
-                NSIncludesSubdomains: true,
-                NSExceptionAllowsInsecureHTTPLoads: false
-              },
-              "api.openai.com": {
-                NSExceptionMinimumTLSVersion: "TLSv1.2",
-                NSExceptionRequiresForwardSecrecy: true,
-                NSIncludesSubdomains: false,
-                NSExceptionAllowsInsecureHTTPLoads: false
-              },
               "googleapis.com": {
                 NSExceptionMinimumTLSVersion: "TLSv1.2",
                 NSExceptionRequiresForwardSecrecy: true,
@@ -132,19 +102,31 @@ module.exports = ({ config }) => {
         }
       },
       android: {
-        package: "com.colorsoflife.mobile",
+        package: "com.glook.mobile",
         adaptiveIcon: {
           foregroundImage: "./assets/adaptive-icon.png",
           backgroundColor: "#7928CA"
         },
         permissions: [
           "android.permission.CAMERA",
-          "android.permission.WRITE_EXTERNAL_STORAGE",
           "android.permission.INTERNET",
           "android.permission.ACCESS_NETWORK_STATE",
-          "android.permission.READ_EXTERNAL_STORAGE",
+          "android.permission.ACCESS_COARSE_LOCATION",
+          "android.permission.ACCESS_FINE_LOCATION",
+          "android.permission.READ_MEDIA_IMAGES",
+          "android.permission.READ_MEDIA_VIDEO",
+          "android.permission.READ_MEDIA_VISUAL_USER_SELECTED",
+          "android.permission.VIBRATE",
+          "com.android.vending.BILLING"
+        ],
+        blockedPermissions: [
           "android.permission.ACCESS_MEDIA_LOCATION",
-          "android.permission.RECORD_AUDIO"
+          "android.permission.MODIFY_AUDIO_SETTINGS",
+          "android.permission.READ_EXTERNAL_STORAGE",
+          "android.permission.READ_MEDIA_AUDIO",
+          "android.permission.RECORD_AUDIO",
+          "android.permission.SYSTEM_ALERT_WINDOW",
+          "android.permission.WRITE_EXTERNAL_STORAGE"
         ]
       },
       plugins: [
@@ -167,7 +149,7 @@ module.exports = ({ config }) => {
           {
             photosPermission: "Allow $(PRODUCT_NAME) to access your photos to save virtual try-on images.",
             savePhotosPermission: "Allow $(PRODUCT_NAME) to save photos.",
-            isAccessMediaLocationEnabled: true
+            isAccessMediaLocationEnabled: false
           }
         ],
         "expo-apple-authentication",
@@ -189,10 +171,6 @@ module.exports = ({ config }) => {
         // NOTE: Service role key must NEVER be in client bundle.
         // It is only used server-side in Supabase Edge Function secrets.
 
-        // AI Services
-        openaiApiKey: process.env.EXPO_PUBLIC_OPENAI_API_KEY,
-        falApiKey: process.env.EXPO_PUBLIC_FAL_API_KEY,
-
         // Search Providers
         braveApiKey: process.env.EXPO_PUBLIC_BRAVE_API_KEY,
         googleShoppingApiKey: process.env.EXPO_PUBLIC_GOOGLE_SHOPPING_API_KEY,
@@ -213,15 +191,9 @@ module.exports = ({ config }) => {
         stripeMerchantCountryCode,
         stripeUrlScheme: appScheme,
 
-        // n8n Workflow Integration
-        n8nWebhookUrl: process.env.EXPO_PUBLIC_N8N_WEBHOOK_URL,
-        n8nVideoWebhookUrl: process.env.EXPO_PUBLIC_N8N_VIDEO_WEBHOOK_URL,
-
-        // Local AI Processing Feature Flags
-        enableLocalAvatarCreation: process.env.EXPO_PUBLIC_ENABLE_LOCAL_AVATAR_CREATION === 'true',
-        enableLocalVirtualTryon: process.env.EXPO_PUBLIC_ENABLE_LOCAL_VIRTUAL_TRYON === 'true',
-        enableLocalVideoGeneration: process.env.EXPO_PUBLIC_ENABLE_LOCAL_VIDEO_GENERATION === 'true',
-        enableLocalEmmaChat: process.env.EXPO_PUBLIC_ENABLE_LOCAL_EMMA_CHAT === 'true',
+        // AI feature config
+        geminiApiKey: process.env.EXPO_PUBLIC_GOOGLE_GEMINI_API_KEY,
+        videoGenerationProvider: process.env.EXPO_PUBLIC_VIDEO_GENERATION_PROVIDER || 'veo',
       }
     }
   };

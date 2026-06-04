@@ -11,6 +11,9 @@ export interface UsageBalanceData {
   videoCreditsTotal: number;
   videoCreditsUsed: number;
   videoCreditsRemaining: number;
+  variationCreditsTotal: number;
+  variationCreditsUsed: number;
+  variationCreditsRemaining: number;
 
   // Metadata
   subscriptionTier: SubscriptionTierKey;
@@ -81,8 +84,14 @@ export function useUsageBalance(): UseUsageBalanceReturn {
         throw new Error(`Profile fetch failed: ${profileError.message}`);
       }
 
-      const subscriptionTier = (profile?.subscription_tier ?? 'free') as SubscriptionTierKey;
-      const introPeriodExpiresAt = profile?.intro_period_expires_at;
+      const profileRow = profile as {
+        subscription_tier?: string | null;
+        intro_period_expires_at?: string | null;
+      } | null;
+
+      const subscriptionTier: SubscriptionTierKey =
+        profileRow?.subscription_tier === 'pro' ? 'pro' : 'free';
+      const introPeriodExpiresAt = profileRow?.intro_period_expires_at;
       const isIntroPeriod = introPeriodExpiresAt
         ? new Date(introPeriodExpiresAt) > new Date()
         : false;
@@ -104,20 +113,37 @@ export function useUsageBalance(): UseUsageBalanceReturn {
         // Don't throw - user may not have usage_balances record yet
       }
 
+      const usageRow = usageBalance as {
+        tryon_credits_total?: number | null;
+        tryon_credits_used?: number | null;
+        video_credits_total?: number | null;
+        video_credits_used?: number | null;
+        variation_credits_total?: number | null;
+        variation_credits_used?: number | null;
+        period_end?: string | null;
+      } | null;
+
       // Calculate credits (use usage_balances if exists, otherwise tier defaults)
-      const tryOnCreditsTotal = usageBalance?.tryon_credits_total && usageBalance.tryon_credits_total > 0
-        ? usageBalance.tryon_credits_total
+      const tryOnCreditsTotal = usageRow?.tryon_credits_total && usageRow.tryon_credits_total > 0
+        ? usageRow.tryon_credits_total
         : getTierIntroTryOnCredits(subscriptionTier, isIntroPeriod);
 
-      const tryOnCreditsUsed = usageBalance?.tryon_credits_used ?? 0;
+      const tryOnCreditsUsed = usageRow?.tryon_credits_used ?? 0;
       const tryOnCreditsRemaining = Math.max(tryOnCreditsTotal - tryOnCreditsUsed, 0);
 
-      const videoCreditsTotal = usageBalance?.video_credits_total && usageBalance.video_credits_total > 0
-        ? usageBalance.video_credits_total
+      const videoCreditsTotal = usageRow?.video_credits_total && usageRow.video_credits_total > 0
+        ? usageRow.video_credits_total
         : tierConfig.monthlyVideoCredits;
 
-      const videoCreditsUsed = usageBalance?.video_credits_used ?? 0;
+      const videoCreditsUsed = usageRow?.video_credits_used ?? 0;
       const videoCreditsRemaining = Math.max(videoCreditsTotal - videoCreditsUsed, 0);
+
+      const variationCreditsTotal = typeof usageRow?.variation_credits_total === 'number'
+        ? usageRow.variation_credits_total
+        : tierConfig.monthlyVariationCredits;
+
+      const variationCreditsUsed = usageRow?.variation_credits_used ?? 0;
+      const variationCreditsRemaining = Math.max(variationCreditsTotal - variationCreditsUsed, 0);
 
       // Calculate usage percentage (0-1)
       const usagePercent = tryOnCreditsTotal > 0
@@ -143,8 +169,8 @@ export function useUsageBalance(): UseUsageBalanceReturn {
       }
 
       // Parse period end date
-      const periodEnd = usageBalance?.period_end
-        ? new Date(usageBalance.period_end)
+      const periodEnd = usageRow?.period_end
+        ? new Date(usageRow.period_end)
         : null;
 
       setData({
@@ -154,6 +180,9 @@ export function useUsageBalance(): UseUsageBalanceReturn {
         videoCreditsTotal,
         videoCreditsUsed,
         videoCreditsRemaining,
+        variationCreditsTotal,
+        variationCreditsUsed,
+        variationCreditsRemaining,
         subscriptionTier,
         usagePercent,
         periodEnd,

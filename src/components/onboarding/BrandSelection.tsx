@@ -1,17 +1,29 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  ScrollView,
+  Image,
+  LayoutChangeEvent,
   StyleSheet,
   Text,
   TextInput,
-  TouchableOpacity,
   View,
-  Image,
 } from 'react-native';
+import {
+  GestureDetector,
+  Gesture,
+  GestureHandlerRootView,
+} from 'react-native-gesture-handler';
+import Animated, {
+  runOnJS,
+  useAnimatedStyle,
+  useSharedValue,
+} from 'react-native-reanimated';
+import Svg, { Path } from 'react-native-svg';
 
 import { fetchBrands, Brand } from '../../lib/services/brandsService';
 import OnboardingLayout, { onboardingTheme } from './OnboardingLayout';
 
+// Featured allow-list controls which brands seed the cluster (order matters for
+// the hex packing — earlier brands land nearer the center).
 const FEATURED_BRANDS = [
   'The North Face',
   'Lululemon',
@@ -25,7 +37,110 @@ const FEATURED_BRANDS = [
   'Burberry',
   'Tory Burch',
   'Zara',
+  'Adidas',
+  'Uniqlo',
+  'COS',
+  'Mango',
+  'Levi’s',
+  'Reformation',
+  'Everlane',
+  'Patagonia',
+  'Ralph Lauren',
+  'Prada',
+  'Acne Studios',
+  'Carhartt',
+  'Vans',
+  'Converse',
+  'Madewell',
+  'Bottega',
+  'Ganni',
+  'Skims',
+  'Alo',
 ];
+
+// Soft per-brand circle tints (white background), cycled by index. Mirrors the
+// design prototype's BRAND_TINTS.
+const BRAND_TINTS = [
+  '#E8623A', '#3B7A57', '#2F5FD0', '#7A4FC9', '#C9417A',
+  '#D9943A', '#1FA08A', '#4B5563', '#B23B3B', '#2E8B57',
+  '#5C6BC0', '#8D6E63', '#D4496A', '#E0922B', '#3FA796',
+  '#6D4C9F', '#3C8DBC', '#C0703A', '#4A7A3A', '#A23C6B',
+  '#487FD0', '#9B5DA8', '#C44E3C', '#3E8E7E', '#7A6A55',
+];
+const brandTint = (i: number) => BRAND_TINTS[i % BRAND_TINTS.length];
+
+// Honeycomb / fisheye tuning. Ported from the design prototype's `HC` block.
+const HC = {
+  SPACING: 74, // distance between hex centers
+  BASE: 62, // base circle diameter
+  MIN_SCALE: 0.42,
+  MAX_SCALE: 1.18,
+  FALLOFF: 210, // px; larger = gentler shrink toward edges
+};
+
+// --- Hex geometry (ported verbatim from the prototype) -----------------------
+
+type Axial = [number, number];
+
+function hexRing(radius: number): Axial[] {
+  if (radius === 0) return [[0, 0]];
+  const dirs: Axial[] = [
+    [1, 0], [1, -1], [0, -1], [-1, 0], [-1, 1], [0, 1],
+  ];
+  const res: Axial[] = [];
+  let q = -radius;
+  let r = radius; // start at corner (dirs[4] * radius)
+  for (let side = 0; side < 6; side++) {
+    for (let step = 0; step < radius; step++) {
+      res.push([q, r]);
+      q += dirs[side][0];
+      r += dirs[side][1];
+    }
+  }
+  return res;
+}
+
+interface HexPoint {
+  x: number;
+  y: number;
+}
+
+function honeycombPositions(n: number, spacing: number): HexPoint[] {
+  const coords: Axial[] = [];
+  let ring = 0;
+  while (coords.length < n) {
+    coords.push(...hexRing(ring));
+    ring++;
+  }
+  return coords.slice(0, n).map(([q, r]) => ({
+    x: spacing * (q + r / 2),
+    y: spacing * 0.866 * r,
+  }));
+}
+
+// Shared fisheye math, callable from Reanimated worklets. Given a disc's base
+// position and the current pan offset, returns its scale + opacity based on the
+// distance from the viewport's focal center.
+function fisheye(x: number, y: number, ox: number, oy: number) {
+  'worklet';
+  const dist = Math.hypot(x + ox, y + oy);
+  const scale = Math.max(
+    HC.MIN_SCALE,
+    Math.min(HC.MAX_SCALE, HC.MAX_SCALE - dist / HC.FALLOFF)
+  );
+  const opacity = Math.max(
+    0.28,
+    Math.min(1, 1.25 - dist / (HC.FALLOFF * 1.15))
+  );
+  return { scale, opacity };
+}
+
+interface ClusterBrand {
+  name: string;
+  imageUrl: string | null;
+  tint: string;
+  position: HexPoint;
+}
 
 interface BrandSelectionProps {
   initialSelectedBrands?: string[];
@@ -40,12 +155,18 @@ export default function BrandSelection({
   onBack,
   onSkip,
 }: BrandSelectionProps) {
-  const [selectedBrands, setSelectedBrands] = useState<string[]>(initialSelectedBrands ?? []);
+  const [selectedBrands, setSelectedBrands] = useState<string[]>(
+    initialSelectedBrands ?? []
+  );
   const [searchQuery, setSearchQuery] = useState('');
   const [allBrands, setAllBrands] = useState<Brand[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [failedImageUrls, setFailedImageUrls] = useState<Set<string>>(new Set());
+  const [failedImageUrls, setFailedImageUrls] = useState<Set<string>>(
+    new Set()
+  );
+  // Stage size — measured so the fisheye centers correctly on any device width.
+  const [stage, setStage] = useState({ width: 0, height: 0 });
 
   useEffect(() => {
     const loadBrands = async () => {
@@ -61,7 +182,8 @@ export default function BrandSelection({
 
         setAllBrands(fetchedBrands);
       } catch (err: unknown) {
-        const message = err instanceof Error ? err.message : 'Failed to load brands.';
+        const message =
+          err instanceof Error ? err.message : 'Failed to load brands.';
         console.error('Error loading brands:', err);
         setError(message);
       } finally {
@@ -72,23 +194,65 @@ export default function BrandSelection({
     void loadBrands();
   }, []);
 
-  const featuredBrands = useMemo(() => {
-    const featured = allBrands.filter((brand) => FEATURED_BRANDS.includes(brand['Brand Name'] ?? ''));
-    return featured.length > 0 ? featured : allBrands.slice(0, 12);
-  }, [allBrands]);
-
-  const displayBrands = useMemo(() => {
-    if (!searchQuery.trim()) {
-      return featuredBrands;
+  // Stable brand ordering: featured allow-list first (so familiar labels pack
+  // near the center), then everything else. Each brand keeps a fixed tint by its
+  // ordered index so colors don't reshuffle when the list is filtered.
+  const featuredOrder = useMemo(() => {
+    if (!allBrands.length) {
+      return [] as { brand: Brand; tint: string }[];
     }
 
-    const query = searchQuery.toLowerCase();
-    return allBrands.filter((brand) => {
-      const brandName = brand['Brand Name']?.toLowerCase() ?? '';
-      const category = brand.category?.toLowerCase() ?? '';
-      return brandName.includes(query) || category.includes(query);
+    const byName = new Map<string, Brand>();
+    allBrands.forEach((brand) => {
+      const name = brand['Brand Name'];
+      if (name) byName.set(name, brand);
     });
-  }, [allBrands, featuredBrands, searchQuery]);
+
+    const ordered: Brand[] = [];
+    const seen = new Set<string>();
+
+    FEATURED_BRANDS.forEach((name) => {
+      const brand = byName.get(name);
+      if (brand && !seen.has(name)) {
+        ordered.push(brand);
+        seen.add(name);
+      }
+    });
+
+    allBrands.forEach((brand) => {
+      const name = brand['Brand Name'] ?? '';
+      if (!seen.has(name)) {
+        ordered.push(brand);
+        seen.add(name);
+      }
+    });
+
+    return ordered.map((brand, i) => ({ brand, tint: brandTint(i) }));
+  }, [allBrands]);
+
+  // The cluster shown right now: the full featured set, or the search matches.
+  // Positions are re-packed for whatever subset is visible so results recenter.
+  const displayBrands = useMemo<ClusterBrand[]>(() => {
+    if (!featuredOrder.length) return [];
+
+    const query = searchQuery.trim().toLowerCase();
+    const matched = query
+      ? featuredOrder.filter(({ brand }) => {
+          const name = brand['Brand Name']?.toLowerCase() ?? '';
+          const category = brand.category?.toLowerCase() ?? '';
+          return name.includes(query) || category.includes(query);
+        })
+      : featuredOrder;
+
+    const positions = honeycombPositions(matched.length, HC.SPACING);
+
+    return matched.map(({ brand, tint }, i) => ({
+      name: brand['Brand Name'] ?? `Brand ${i + 1}`,
+      imageUrl: brand['Public URL'],
+      tint,
+      position: positions[i],
+    }));
+  }, [featuredOrder, searchQuery]);
 
   const canContinue = selectedBrands.length > 0;
 
@@ -104,99 +268,319 @@ export default function BrandSelection({
     <View style={styles.footerContent}>
       <Text style={styles.footerText}>
         {canContinue
-          ? `${selectedBrands.length} brand${selectedBrands.length === 1 ? '' : 's'} selected`
-          : 'Optional, but useful if you already know the labels you like.'}
+          ? `${selectedBrands.length} brand${
+              selectedBrands.length === 1 ? '' : 's'
+            } selected`
+          : 'Optional — drag around and tap any you love.'}
       </Text>
-      <TouchableOpacity
-        style={[styles.primaryButton, !canContinue && styles.primaryButtonDisabled]}
-        onPress={() => canContinue && onBrandsSelect(selectedBrands)}
-        disabled={!canContinue}
-        activeOpacity={0.85}
+      <Animated.View
+        style={[
+          styles.primaryButton,
+          !canContinue && styles.primaryButtonDisabled,
+        ]}
       >
         <Text
-          style={[styles.primaryButtonText, !canContinue && styles.primaryButtonTextDisabled]}
+          accessibilityRole="button"
+          onPress={() => canContinue && onBrandsSelect(selectedBrands)}
+          suppressHighlighting
+          style={[
+            styles.primaryButtonText,
+            !canContinue && styles.primaryButtonTextDisabled,
+          ]}
         >
           Continue
         </Text>
-      </TouchableOpacity>
+      </Animated.View>
     </View>
   );
 
   return (
     <OnboardingLayout
       step={4}
-      title="Choose your brands."
-      subtitle="Select the labels you already shop or search for most often."
+      title="Find your brands."
+      subtitle="Drag to explore. Tap the ones you already love — they grow as they reach the center."
       onBack={onBack}
       onSkip={onSkip}
       footer={footer}
+      contentStyle={styles.layoutContent}
     >
-      <View style={styles.searchWrapper}>
-        <TextInput
-          style={styles.searchInput}
-          value={searchQuery}
-          onChangeText={setSearchQuery}
-          placeholder="Search brands"
-          placeholderTextColor="#9CA3AF"
-        />
-      </View>
-
       {loading ? <Text style={styles.stateText}>Loading brands...</Text> : null}
       {error ? <Text style={styles.stateText}>{error}</Text> : null}
 
       {!loading && !error ? (
-        <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-          <Text style={styles.sectionLabel}>
-            {searchQuery.trim() ? 'Results' : 'Featured brands'}
-          </Text>
+        <>
+          <View style={styles.searchWrapper}>
+            <TextInput
+              style={styles.searchInput}
+              value={searchQuery}
+              onChangeText={setSearchQuery}
+              placeholder="Search brands"
+              placeholderTextColor={onboardingTheme.muted}
+              autoCorrect={false}
+              autoCapitalize="none"
+              returnKeyType="search"
+              clearButtonMode="while-editing"
+            />
+          </View>
 
-          {displayBrands.length > 0 ? (
-            <View style={styles.grid}>
-              {displayBrands.map((brand) => {
-                const brandName = brand['Brand Name'] ?? 'Brand';
-                const isSelected = selectedBrands.includes(brandName);
-                const imageUrl = brand['Public URL'];
-
-                return (
-                  <TouchableOpacity
-                    key={brand.id || brandName}
-                    style={[styles.brandCard, isSelected && styles.brandCardSelected]}
-                    onPress={() => toggleBrand(brandName)}
-                    activeOpacity={0.85}
-                  >
-                    <View style={styles.logoWrap}>
-                      {imageUrl && !failedImageUrls.has(imageUrl) ? (
-                        <Image
-                          source={{ uri: imageUrl }}
-                          style={styles.logo}
-                          resizeMode="contain"
-                          onError={() =>
-                            setFailedImageUrls((current) => new Set([...current, imageUrl]))
-                          }
-                        />
-                      ) : (
-                        <Text style={styles.brandInitial}>{brandName.charAt(0).toUpperCase()}</Text>
-                      )}
-                    </View>
-                    <Text style={[styles.brandName, isSelected && styles.brandNameSelected]} numberOfLines={2}>
-                      {brandName}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
+          <GestureHandlerRootView style={styles.stageRoot}>
+            <View
+              style={styles.stage}
+              onLayout={(e: LayoutChangeEvent) => {
+                const { width, height } = e.nativeEvent.layout;
+                setStage({ width, height });
+              }}
+            >
+              {stage.width > 0 && displayBrands.length > 0 ? (
+                <HoneycombCluster
+                  // Re-mount the cluster when the visible set changes so its pan
+                  // offset resets and matches appear centered.
+                  key={`${searchQuery.trim()}:${displayBrands.length}`}
+                  brands={displayBrands}
+                  stageWidth={stage.width}
+                  stageHeight={stage.height}
+                  selectedBrands={selectedBrands}
+                  failedImageUrls={failedImageUrls}
+                  onToggle={toggleBrand}
+                  onImageError={(url) =>
+                    setFailedImageUrls((current) => new Set([...current, url]))
+                  }
+                />
+              ) : stage.width > 0 && searchQuery.trim() ? (
+                <Text style={[styles.stateText, styles.emptyState]}>
+                  No brands matched “{searchQuery.trim()}”.
+                </Text>
+              ) : null}
             </View>
-          ) : (
-            <Text style={styles.stateText}>No brands matched your search.</Text>
-          )}
-        </ScrollView>
+          </GestureHandlerRootView>
+        </>
       ) : null}
     </OnboardingLayout>
   );
 }
 
+// --- Honeycomb cluster --------------------------------------------------------
+
+interface HoneycombClusterProps {
+  brands: ClusterBrand[];
+  stageWidth: number;
+  stageHeight: number;
+  selectedBrands: string[];
+  failedImageUrls: Set<string>;
+  onToggle: (name: string) => void;
+  onImageError: (url: string) => void;
+}
+
+function HoneycombCluster({
+  brands,
+  stageWidth,
+  stageHeight,
+  selectedBrands,
+  failedImageUrls,
+  onToggle,
+  onImageError,
+}: HoneycombClusterProps) {
+  // Pan offset (design px) shared with the UI thread for the fisheye worklets.
+  const offsetX = useSharedValue(0);
+  const offsetY = useSharedValue(0);
+  const startX = useSharedValue(0);
+  const startY = useSharedValue(0);
+
+  // Cluster bounds for pan clamping (same padding as the prototype).
+  const bounds = useMemo(() => {
+    const xs = brands.map((b) => b.position.x);
+    const ys = brands.map((b) => b.position.y);
+    return {
+      minX: Math.min(...xs),
+      maxX: Math.max(...xs),
+      minY: Math.min(...ys),
+      maxY: Math.max(...ys),
+    };
+  }, [brands]);
+
+  const pan = Gesture.Pan()
+    .onBegin(() => {
+      startX.value = offsetX.value;
+      startY.value = offsetY.value;
+    })
+    .onUpdate((e) => {
+      'worklet';
+      const pad = 70;
+      const nextX = startX.value + e.translationX;
+      const nextY = startY.value + e.translationY;
+      offsetX.value = Math.max(
+        -bounds.maxX - pad,
+        Math.min(-bounds.minX + pad, nextX)
+      );
+      offsetY.value = Math.max(
+        -bounds.maxY - pad,
+        Math.min(-bounds.minY + pad, nextY)
+      );
+    });
+
+  return (
+    <GestureDetector gesture={pan}>
+      <View style={StyleSheet.absoluteFill}>
+        {/* faint focus glow at center */}
+        <View style={styles.focusGlow} pointerEvents="none" />
+        {brands.map((brand) => (
+          <HoneycombItem
+            key={brand.name}
+            brand={brand}
+            stageWidth={stageWidth}
+            stageHeight={stageHeight}
+            offsetX={offsetX}
+            offsetY={offsetY}
+            isSelected={selectedBrands.includes(brand.name)}
+            imageFailed={
+              !brand.imageUrl || failedImageUrls.has(brand.imageUrl)
+            }
+            onToggle={onToggle}
+            onImageError={onImageError}
+          />
+        ))}
+      </View>
+    </GestureDetector>
+  );
+}
+
+interface HoneycombItemProps {
+  brand: ClusterBrand;
+  stageWidth: number;
+  stageHeight: number;
+  offsetX: ReturnType<typeof useSharedValue<number>>;
+  offsetY: ReturnType<typeof useSharedValue<number>>;
+  isSelected: boolean;
+  imageFailed: boolean;
+  onToggle: (name: string) => void;
+  onImageError: (url: string) => void;
+}
+
+function HoneycombItem({
+  brand,
+  stageWidth,
+  stageHeight,
+  offsetX,
+  offsetY,
+  isSelected,
+  imageFailed,
+  onToggle,
+  onImageError,
+}: HoneycombItemProps) {
+  const { x, y } = brand.position;
+
+  // Fisheye transform: each disc reads the shared pan offset and recomputes its
+  // own scale/opacity on the UI thread (mirrors the prototype's rAF loop).
+  const animatedStyle = useAnimatedStyle(() => {
+    'worklet';
+    const { scale, opacity } = fisheye(x, y, offsetX.value, offsetY.value);
+    const left = stageWidth / 2 + x + offsetX.value - HC.BASE / 2;
+    const top = stageHeight * 0.46 + y + offsetY.value - HC.BASE / 2;
+
+    return {
+      opacity,
+      zIndex: Math.round(scale * 100),
+      transform: [
+        { translateX: left },
+        { translateY: top },
+        { scale },
+      ] as const,
+    };
+  });
+
+  // Label fades in only when the disc is large enough to read.
+  const labelStyle = useAnimatedStyle(() => {
+    'worklet';
+    const { scale } = fisheye(x, y, offsetX.value, offsetY.value);
+    const lo = Math.max(0, Math.min(1, (scale - 0.92) / 0.2));
+    return { opacity: lo };
+  });
+
+  // Tap with built-in drag suppression — Gesture Handler only fires Tap when
+  // the touch didn't travel far, so it won't mis-select while panning.
+  const tap = Gesture.Tap()
+    .maxDistance(6)
+    .onEnd(() => {
+      'worklet';
+      runOnJS(onToggle)(brand.name);
+    });
+
+  const tint = brand.tint;
+  const showImage = !imageFailed && brand.imageUrl;
+
+  return (
+    <Animated.View style={[styles.item, animatedStyle]}>
+      <GestureDetector gesture={tap}>
+        <View
+          style={[
+            styles.disc,
+            {
+              backgroundColor: isSelected ? tint : `${tint}1F`,
+              borderColor: isSelected ? tint : `${tint}33`,
+              borderWidth: isSelected ? 2.5 : 1,
+            },
+            isSelected && styles.discSelected,
+          ]}
+        >
+          {showImage ? (
+            <Image
+              source={{ uri: brand.imageUrl as string }}
+              style={styles.logo}
+              resizeMode="contain"
+              onError={() => onImageError(brand.imageUrl as string)}
+            />
+          ) : (
+            <Text
+              style={[
+                styles.wordmark,
+                { color: isSelected ? '#FFFFFF' : tint },
+              ]}
+              numberOfLines={1}
+            >
+              {shortLabel(brand.name)}
+            </Text>
+          )}
+          {isSelected ? (
+            <View style={styles.check}>
+              <Svg width={10} height={8} viewBox="0 0 14 10">
+                <Path
+                  d="M1 5l4 4 8-8"
+                  stroke={tint}
+                  strokeWidth={2.6}
+                  fill="none"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </Svg>
+            </View>
+          ) : null}
+        </View>
+      </GestureDetector>
+      <Animated.Text
+        style={[styles.label, labelStyle]}
+        numberOfLines={1}
+        pointerEvents="none"
+      >
+        {brand.name}
+      </Animated.Text>
+    </Animated.View>
+  );
+}
+
+// Short wordmark fallback when a logo image is missing — first 4 chars.
+function shortLabel(name: string): string {
+  const trimmed = name.trim();
+  if (trimmed.length <= 4) return trimmed.toUpperCase();
+  return trimmed.slice(0, 4).toUpperCase();
+}
+
 const styles = StyleSheet.create({
+  layoutContent: {
+    marginHorizontal: -24, // bleed the stage to the full screen width
+  },
   searchWrapper: {
-    marginBottom: 16,
+    marginHorizontal: 24, // counter the layout bleed so the input stays inset
+    marginBottom: 12,
   },
   searchInput: {
     height: 48,
@@ -208,67 +592,92 @@ const styles = StyleSheet.create({
     fontSize: 15,
     backgroundColor: onboardingTheme.surface,
   },
-  content: {
-    paddingBottom: 12,
+  stageRoot: {
+    flex: 1,
   },
-  sectionLabel: {
-    color: onboardingTheme.muted,
-    fontSize: 13,
-    fontWeight: '600',
-    marginBottom: 12,
-  },
-  grid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'space-between',
-    gap: 14,
-  },
-  brandCard: {
-    width: '48%',
-    borderWidth: 1,
-    borderColor: onboardingTheme.border,
-    borderRadius: 16,
-    padding: 14,
+  stage: {
+    flex: 1,
+    overflow: 'hidden',
     backgroundColor: onboardingTheme.surface,
   },
-  brandCardSelected: {
-    borderColor: onboardingTheme.accent,
-    backgroundColor: onboardingTheme.surfaceMuted,
+  focusGlow: {
+    position: 'absolute',
+    left: '50%',
+    top: '46%',
+    width: 220,
+    height: 220,
+    borderRadius: 999,
+    marginLeft: -110,
+    marginTop: -110,
+    backgroundColor: 'rgba(17,24,39,0.04)',
   },
-  logoWrap: {
-    height: 84,
+  item: {
+    position: 'absolute',
+    left: 0,
+    top: 0,
+    width: HC.BASE,
+    height: HC.BASE,
+  },
+  disc: {
+    width: HC.BASE,
+    height: HC.BASE,
+    borderRadius: 999,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: onboardingTheme.border,
-    backgroundColor: onboardingTheme.surfaceMuted,
-    marginBottom: 12,
     overflow: 'hidden',
   },
+  discSelected: {
+    shadowColor: '#111827',
+    shadowOpacity: 0.18,
+    shadowRadius: 9,
+    shadowOffset: { width: 0, height: 6 },
+    elevation: 4,
+  },
   logo: {
-    width: '72%',
-    height: '72%',
+    width: '70%',
+    height: '70%',
   },
-  brandInitial: {
-    color: onboardingTheme.text,
-    fontSize: 28,
-    fontWeight: '600',
-  },
-  brandName: {
-    color: onboardingTheme.text,
+  wordmark: {
     fontSize: 15,
-    lineHeight: 20,
-    fontWeight: '600',
-    minHeight: 40,
+    fontWeight: '700',
+    letterSpacing: 0.3,
+    textAlign: 'center',
   },
-  brandNameSelected: {
-    color: onboardingTheme.accent,
+  check: {
+    position: 'absolute',
+    top: 3,
+    right: 3,
+    width: 18,
+    height: 18,
+    borderRadius: 999,
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#000000',
+    shadowOpacity: 0.2,
+    shadowRadius: 2,
+    shadowOffset: { width: 0, height: 1 },
+    elevation: 2,
+  },
+  label: {
+    position: 'absolute',
+    top: HC.BASE + 2,
+    left: -20,
+    right: -20,
+    textAlign: 'center',
+    fontSize: 9.5,
+    fontWeight: '600',
+    color: onboardingTheme.text,
   },
   stateText: {
     color: onboardingTheme.muted,
     fontSize: 14,
     lineHeight: 20,
+    paddingHorizontal: 24,
+  },
+  emptyState: {
+    textAlign: 'center',
+    marginTop: 48,
   },
   footerContent: {
     gap: 12,
@@ -292,6 +701,7 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 16,
     fontWeight: '600',
+    textAlign: 'center',
   },
   primaryButtonTextDisabled: {
     color: onboardingTheme.muted,

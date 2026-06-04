@@ -37,6 +37,8 @@ interface HotspotImageViewProps {
   style?: ViewStyle;
   /** Optional aspect ratio override; defaults to 0.75 (4:3 portrait-ish). */
   aspectRatio?: number;
+  /** Reports resolved source dimensions when a parent needs natural card height. */
+  onNaturalSizeResolved?: (width: number, height: number) => void;
   /**
    * When true, suppresses rendering of the underlying Image but still
    * fetches its natural dimensions for hotspot positioning. Use when the
@@ -56,6 +58,7 @@ export default function HotspotImageView({
   onImagePress,
   style,
   aspectRatio = 0.75,
+  onNaturalSizeResolved,
   hideImage = false,
 }: HotspotImageViewProps) {
   const [imageReady, setImageReady] = useState(false);
@@ -87,7 +90,10 @@ export default function HotspotImageView({
     Image.getSize(
       imageUrl,
       (w, h) => {
-        if (!cancelled) setNaturalSize({ w, h });
+        if (!cancelled) {
+          setNaturalSize({ w, h });
+          onNaturalSizeResolved?.(w, h);
+        }
       },
       () => {
         if (!cancelled) setNaturalSize(null);
@@ -96,7 +102,7 @@ export default function HotspotImageView({
     return () => {
       cancelled = true;
     };
-  }, [imageUrl]);
+  }, [imageUrl, onNaturalSizeResolved]);
 
   const handleContainerLayout = (e: LayoutChangeEvent) => {
     const { width, height } = e.nativeEvent.layout;

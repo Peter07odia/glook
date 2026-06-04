@@ -5,6 +5,10 @@ import {
 } from '../hotspotModel';
 
 describe('hotspot detection versioning', () => {
+  it('invalidates version 2 thumbnail-space detections', () => {
+    expect(CURRENT_DETECTOR_VERSION).toBe(3);
+  });
+
   it('requires new detection for legacy cache rows', () => {
     expect(isReusableDetectionVersion(undefined)).toBe(false);
     expect(isReusableDetectionVersion(CURRENT_DETECTOR_VERSION - 1)).toBe(false);
@@ -28,5 +32,19 @@ describe('hotspot detection versioning', () => {
       members: ['top', 'skirt'],
       detectionVersion: CURRENT_DETECTOR_VERSION,
     }).members).toEqual(['top', 'skirt']);
+  });
+
+  it.each([
+    ['loafers', 'shoes'],
+    ['pumps', 'shoes'],
+    ['purse', 'bag'],
+    ['tee', 't-shirt'],
+  ])('canonicalizes detector label %s to %s', (rawLabel, label) => {
+    expect(normalizeHotspot({
+      label: rawLabel,
+      description: rawLabel,
+      bbox: { x: 0.1, y: 0.2, w: 0.4, h: 0.4 },
+      confidence: 0.9,
+    }).label).toBe(label);
   });
 });

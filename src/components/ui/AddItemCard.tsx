@@ -11,7 +11,8 @@ import * as ImagePicker from 'expo-image-picker';
 
 import { colors } from '../../constants/colors';
 import { searchItemToWardrobeService } from '../../services/searchItemToWardrobeService';
-import { visionAnalysisService } from '../../services/visionAnalysisService';
+import { garmentPreparationService } from '../../services/garmentPreparationService';
+import { buildFullImagePreparationRequest } from '../../services/garmentPreparationModel';
 
 const pipelineLogsEnabled = process.env.EXPO_PUBLIC_ENABLE_PIPELINE_LOGS === 'true'
   || process.env.EXPO_PUBLIC_ENABLE_VERBOSE_LOGS === 'true';
@@ -63,8 +64,6 @@ export const AddItemCard = forwardRef<AddItemCardHandle, AddItemCardProps>(funct
         height: asset.height,
       });
 
-      const analysisPromise = visionAnalysisService.analyzeFashionItem(asset.uri);
-
       pipelineLog('Uploading image to Supabase storage');
       const uploadedUrl = await searchItemToWardrobeService.uploadLocalImageToStorage(
         asset.uri,
@@ -77,54 +76,16 @@ export const AddItemCard = forwardRef<AddItemCardHandle, AddItemCardProps>(funct
 
       pipelineLog('Upload completed', { uploadedUrl });
 
-      pipelineLog('Triggering flat lay conversion');
-      const flatLayPromise = searchItemToWardrobeService.generateFlatLayPreview(uploadedUrl)
-        .then(result => {
-          pipelineLog('Flat lay preview result', result);
-          return result;
-        })
-        .catch(error => {
-          const message = error instanceof Error ? error.message : 'Flat lay conversion failed';
-          pipelineLog('Flat lay preview error', message);
-          return {
-            status: 'failed' as const,
-            flatLayUrl: null,
-            error: message,
-            metadata: {
-              error_message: message,
-              failed_at: new Date().toISOString(),
-            },
-          };
-        });
-
-      const analysisResponse = await analysisPromise;
-      if (!analysisResponse.success || !analysisResponse.result) {
-        throw new Error(analysisResponse.error?.message || 'Gemini could not analyze this photo');
-      }
-
-      pipelineLog('Gemini analysis result', analysisResponse.result);
-
-      const flatLayResult = await flatLayPromise;
-
-      pipelineLog('Saving uploaded item to wardrobe');
+      pipelineLog('Saving uploaded item to wardrobe before preparation');
       const saveResult = await searchItemToWardrobeService.saveUserUploadedItem({
         imageUri: asset.uri,
         fileName: asset.fileName || `wardrobe-item-${Date.now()}.jpg`,
         width: asset.width,
         height: asset.height,
         uploadedImageUrl: uploadedUrl,
-        analysis: analysisResponse.result,
-        flatLayUrl: flatLayResult.flatLayUrl,
-        flatLayStatus: flatLayResult.status,
-        flatLayMetadata: flatLayResult.metadata || (
-          flatLayResult.error
-            ? {
-                error_message: flatLayResult.error,
-                failed_at: new Date().toISOString(),
-              }
-            : null
-        ),
-      }, { skipFlatLayTrigger: true });
+        displayName: asset.fileName || 'Uploaded Fashion Item',
+        flatLayStatus: 'pending',
+      }, { skipFlatLayTrigger: true, skipCategorization: true });
 
       if (!saveResult.success || !saveResult.itemId) {
         throw new Error(saveResult.message || 'Failed to save item');
@@ -133,6 +94,21 @@ export const AddItemCard = forwardRef<AddItemCardHandle, AddItemCardProps>(funct
       pipelineLog('Wardrobe pipeline completed successfully', { itemId: saveResult.itemId });
       onItemCompleted?.(tempId);
       onItemAdded();
+
+      void Promise.allSettled([
+        searchItemToWardrobeService.categorizeSavedWardrobeItem(saveResult.itemId, uploadedUrl),
+        garmentPreparationService.prepare({
+          ...buildFullImagePreparationRequest({
+            sourceImageUrl: uploadedUrl,
+            sourceTitle: asset.fileName || 'Uploaded Fashion Item',
+            sourceType: 'user_upload',
+            label: asset.fileName || 'Uploaded Fashion Item',
+          }),
+          fashionItemId: saveResult.itemId,
+        }),
+      ]).then((results) => {
+        pipelineLog('Background uploaded-item preparation settled', results);
+      });
     } catch (error) {
       pipelineLog('Wardrobe pipeline error', error);
       const message = error instanceof Error ? error.message : 'Unable to process this item.';

@@ -3,8 +3,9 @@ import { logger } from '../lib/logger';
 import { visionAnalysisService } from './visionAnalysisService';
 import { FashionCategory, VisionAnalysisResult } from '../types/vision';
 import { ItemTarget, normalizeItemTarget } from '../lib/personalization';
+import { detectOutfitSetFromText } from './itemSetDetection';
 
-type CategoryType = 'tops' | 'bottoms' | 'outerwear' | 'dresses' | 'footwear' | 'accessories';
+export type CategoryType = 'outfit_set' | 'tops' | 'bottoms' | 'outerwear' | 'dresses' | 'footwear' | 'accessories';
 
 interface CategoryMappingResult {
   categoryType: CategoryType;
@@ -30,6 +31,7 @@ interface AnalysisCategorizationPayload extends CategorizeResponse {
 }
 
 const CATEGORY_ICON_MAP: Record<CategoryType, string> = {
+  outfit_set: 'package',
   tops: 'shirt',
   bottoms: 'square',
   outerwear: 'jacket',
@@ -39,6 +41,7 @@ const CATEGORY_ICON_MAP: Record<CategoryType, string> = {
 };
 
 const CATEGORY_SORT_ORDER: Record<CategoryType, number> = {
+  outfit_set: 0,
   tops: 1,
   bottoms: 2,
   outerwear: 3,
@@ -82,7 +85,7 @@ class ItemCategorizationService {
       }
 
       const analysis = analysisResponse.result;
-      const mapping = this.mapAnalysisToCategory(analysis);
+      const mapping = this.mapAnalysisToCategory(analysis, styleAttributes);
       const genderTarget = normalizeItemTarget(analysis.genderTarget);
 
       let supabaseCategoryId: string | null = null;
@@ -191,7 +194,7 @@ class ItemCategorizationService {
     currentStyleAttributes: Record<string, any> | null = null,
     options: Pick<CategorizeOptions, 'skipCategoryLookup'> = {}
   ): Promise<AnalysisCategorizationPayload> {
-    const mapping = this.mapAnalysisToCategory(analysis);
+    const mapping = this.mapAnalysisToCategory(analysis, currentStyleAttributes);
     const genderTarget = normalizeItemTarget(analysis.genderTarget);
 
     let categoryId: string | null = null;
@@ -241,6 +244,12 @@ class ItemCategorizationService {
       genderTarget,
     };
     existing.categoryType = mapping?.categoryType ?? existing.categoryType;
+    if (mapping?.categoryType === 'outfit_set') {
+      existing.extraction = {
+        ...(existing.extraction || {}),
+        kind: 'set',
+      };
+    }
     if (analysis.photoStyle) {
       existing.photoStyle = analysis.photoStyle;
       existing.photoStyleConfidence = analysis.photoStyleConfidence ?? existing.photoStyleConfidence;
@@ -274,8 +283,11 @@ class ItemCategorizationService {
     return existing;
   }
 
-  private mapAnalysisToCategory(analysis: VisionAnalysisResult): CategoryMappingResult | null {
-    const inferredType = this.determineCategoryType(analysis.category, analysis);
+  private mapAnalysisToCategory(
+    analysis: VisionAnalysisResult,
+    currentStyleAttributes: Record<string, any> | null = null
+  ): CategoryMappingResult | null {
+    const inferredType = this.determineCategoryType(analysis.category, analysis, currentStyleAttributes);
     if (!inferredType) {
       return null;
     }
@@ -286,9 +298,31 @@ class ItemCategorizationService {
     };
   }
 
-  private determineCategoryType(category: FashionCategory, analysis: VisionAnalysisResult): CategoryType | null {
+  private determineCategoryType(
+    category: FashionCategory,
+    analysis: VisionAnalysisResult,
+    currentStyleAttributes: Record<string, any> | null = null
+  ): CategoryType | null {
     // Search in subCategory, description, AND the item name if available
-    const text = `${analysis.subCategory || ''} ${analysis.description || ''} ${category}`.toLowerCase();
+    const sourceTitle =
+      currentStyleAttributes?.source_title ||
+      currentStyleAttributes?.title ||
+      currentStyleAttributes?.name ||
+      currentStyleAttributes?.product_name ||
+      currentStyleAttributes?.search_title ||
+      null;
+    const setDetection = detectOutfitSetFromText({
+      name: sourceTitle,
+      category,
+      subCategory: analysis.subCategory,
+      description: analysis.description,
+    });
+
+    if (setDetection.isSet) {
+      return 'outfit_set';
+    }
+
+    const text = `${sourceTitle || ''} ${analysis.subCategory || ''} ${analysis.description || ''} ${category}`.toLowerCase();
     const includes = (keyword: string) => text.includes(keyword);
 
     switch (category) {
@@ -380,6 +414,8 @@ class ItemCategorizationService {
 
   private categoryTypeToSupabaseName(categoryType: CategoryType): string {
     switch (categoryType) {
+      case 'outfit_set':
+        return 'sets';
       case 'tops':
         return 'tops';
       case 'bottoms':
@@ -529,6 +565,12 @@ class ItemCategorizationService {
       const updatedStyleAttributes = {
         ...(currentItem?.style_attributes || {}),
         categoryType: newCategoryType,
+        extraction: newCategoryType === 'outfit_set'
+          ? {
+              ...(currentItem?.style_attributes?.extraction || {}),
+              kind: 'set',
+            }
+          : currentItem?.style_attributes?.extraction,
         manualOverride: true,
         manualOverrideAt: new Date().toISOString(),
         manualOverrideBy: userId

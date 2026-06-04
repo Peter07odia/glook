@@ -4,26 +4,11 @@
  */
 
 export class AIServiceConfig {
-  // API Keys
-  static readonly FAL_API_KEY = process.env.EXPO_PUBLIC_FAL_API_KEY!;
-  static readonly OPENAI_API_KEY = process.env.EXPO_PUBLIC_OPENAI_API_KEY!;
   static readonly GEMINI_API_KEY =
     process.env.EXPO_PUBLIC_GEMINI_API_KEY ||
     process.env.EXPO_PUBLIC_GOOGLE_GENAI_API_KEY ||
     process.env.EXPO_PUBLIC_GOOGLE_GEMINI_API_KEY ||
     '';
-
-  // Base URLs
-  static readonly FAL_BASE_URL = 'https://fal.run';
-  static readonly FAL_QUEUE_URL = 'https://queue.fal.run';
-
-  // FAL.ai Endpoints
-  static readonly ENDPOINTS = {
-    NANO_BANANA: 'fal-ai/nano-banana/edit',
-    KLING_VIDEO: 'fal-ai/kling-video/v2.5-turbo/standard/image-to-video',
-    BACKGROUND_REMOVAL: 'fal-ai/imageutils/rembg', // Fallback option
-    CLARITY_UPSCALER: 'fal-ai/clarity-upscaler' // For quality enhancement
-  };
 
   // Optimized Prompts
   static readonly PROMPTS = {
@@ -179,14 +164,8 @@ For occasion requests, check wardrobe first, then fill gaps:
     INITIAL_DELAY: 1000    // 1 second initial delay
   };
 
-  // Feature flags for gradual rollout (respects environment variables)
+  // Active search provider configuration
   static readonly FEATURE_FLAGS = {
-    ENABLE_LOCAL_AVATAR_CREATION: process.env.EXPO_PUBLIC_ENABLE_LOCAL_AVATAR_CREATION === 'true',
-    ENABLE_LOCAL_VIRTUAL_TRYON: process.env.EXPO_PUBLIC_ENABLE_LOCAL_VIRTUAL_TRYON === 'true',
-    ENABLE_LOCAL_VIDEO_GENERATION: process.env.EXPO_PUBLIC_ENABLE_LOCAL_VIDEO_GENERATION === 'true',
-    ENABLE_LOCAL_EMMA_CHAT: process.env.EXPO_PUBLIC_ENABLE_LOCAL_EMMA_CHAT !== 'false',
-
-    // Search provider configuration
     ENABLE_BRAVE_SEARCH: process.env.EXPO_PUBLIC_ENABLE_BRAVE_SEARCH === 'true',
     SEARCH_PROVIDER: process.env.EXPO_PUBLIC_SEARCH_PROVIDER || 'google' // 'google' | 'brave'
   };
@@ -205,22 +184,12 @@ For occasion requests, check wardrobe first, then fill gaps:
   static validate(): void {
     const missingKeys: string[] = [];
 
-    if (!this.FAL_API_KEY) missingKeys.push('EXPO_PUBLIC_FAL_API_KEY');
     if (!this.GEMINI_API_KEY) {
       missingKeys.push('EXPO_PUBLIC_GEMINI_API_KEY (or EXPO_PUBLIC_GOOGLE_GENAI_API_KEY / EXPO_PUBLIC_GOOGLE_GEMINI_API_KEY)');
     }
 
     if (missingKeys.length > 0) {
       throw new Error(`Missing required API keys: ${missingKeys.join(', ')}`);
-    }
-
-    if (!this.OPENAI_API_KEY) {
-      console.warn('EXPO_PUBLIC_OPENAI_API_KEY not configured. Legacy OpenAI-powered features will be disabled.');
-    }
-
-    // Validate FAL API key format
-    if (!this.FAL_API_KEY.startsWith('Key ')) {
-      console.warn('FAL_API_KEY format may be incorrect. Expected format: "Key xxx:xxx"');
     }
   }
 

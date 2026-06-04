@@ -11,11 +11,11 @@ import {
   TextInput,
   Alert,
   Modal,
-  ActivityIndicator,
   ImageStyle,
   ImageSourcePropType,
   Platform,
   RefreshControl,
+  Linking,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BlurView } from 'expo-blur';
@@ -44,32 +44,46 @@ import {
   ZoomOut,
   Upload,
   Trash2,
+  Plus,
 } from 'lucide-react-native';
 import * as ImagePicker from 'expo-image-picker';
 import * as FileSystem from 'expo-file-system';
 import { Camera as ExpoCamera, useCameraPermissions } from 'expo-camera';
 import * as MediaLibrary from 'expo-media-library';
 import { Video } from 'expo-av';
-import { useFocusEffect } from '@react-navigation/native';
+import { useFocusEffect, useNavigation, useRoute, RouteProp } from '@react-navigation/native';
+import type { RootTabParamList } from '../../types/navigation';
 import FeatureTip from '../tutorial/FeatureTip';
 import { fashionItemService } from '../../services/fashionItemService';
 import SearchScreen from './SearchScreen';
 import { wardrobeService } from '../../services/wardrobeService';
 import { searchItemToWardrobeService } from '../../services/searchItemToWardrobeService';
+import { garmentPreparationService } from '../../services/garmentPreparationService';
+import {
+  buildFullImagePreparationRequest,
+  type GarmentPreparationRequest,
+  type PreparedGarmentAsset,
+} from '../../services/garmentPreparationModel';
 import { defaultModelService } from '../../services/defaultModelService';
 import { useAuth } from '../../contexts/AuthContext';
 
 import { Button } from '../ui/Button';
 import { Heading, AppText } from '../ui/Typography';
 import { AddItemCard } from '../ui/AddItemCard';
+import { AppSpinner } from '../ui/FashionLoader';
 import { colors } from '../../constants/colors';
 import { useTryOnContext } from '../../contexts/TryOnContext';
 import { supabaseEdgeFunctionService } from '../../lib/services/supabaseEdgeFunctionService';
 import { supabase } from '../../lib/supabase';
-import { TryOnResult, TryOnVariation, virtualTryOnService } from '../../services/virtualTryOnService';
+import { TryOnResult, TryOnServiceError, TryOnVariation, virtualTryOnService } from '../../services/virtualTryOnService';
+import { getTryOnErrorUX, type TryOnErrorAction, type TryOnErrorUX } from '../../lib/tryOnErrors';
+import { getVariationAccess, type VariationAccess } from '../../lib/tryOnEntitlements';
+import { getBlockedTryOnSafetyItem, getUnsupportedTryOnGarment } from '../../lib/itemSafety';
+import { useUsageBalance } from '../../hooks/useUsageBalance';
 import { BackgroundTryOnService } from '../../services/backgroundTryOnService';
 import { PhotoUploadScreen } from '../tryOn/PhotoUploadScreen';
 import LottieLoader from '../common/LottieLoader';
+import { detectOutfitSetFromText } from '../../services/itemSetDetection';
 // NEW: Gemini variation components
 import PoseSelector from '../tryOn/PoseSelector';
 import SceneSelector from '../tryOn/SceneSelector';
@@ -81,8 +95,37 @@ const { width, height } = Dimensions.get('window');
 // Use fashionItemService to load real database items
 // Note: wardrobeItems state moved inside component
 
+const TRY_ON_PROCESSING_MESSAGES = [
+  'Styling your try-on...',
+  'Fitting the item to your model...',
+  'Your result will appear in a few seconds...',
+  'Preparing your look...',
+  'Finishing the final details...',
+];
+
+const LONG_TRY_ON_PROCESSING_MESSAGES = [
+  'Building a full outfit takes longer.',
+  'We’re preserving each piece clearly, so this can take 1-3 minutes.',
+  'You can leave this screen and we’ll show the result when it’s ready.',
+  'Keeping the full outfit sharp and aligned...',
+];
+
+const getRandomTryOnProcessingMessageIndex = (currentIndex?: number, messageCount = TRY_ON_PROCESSING_MESSAGES.length) => {
+  if (messageCount <= 1) {
+    return 0;
+  }
+
+  let nextIndex = Math.floor(Math.random() * messageCount);
+  while (nextIndex === currentIndex) {
+    nextIndex = Math.floor(Math.random() * messageCount);
+  }
+
+  return nextIndex;
+};
+
 // Sample current outfit state
 const initialOutfitState = {
+  outfit_set: null,
   tops: null,
   bottoms: null,
   dress: null,
@@ -223,7 +266,23 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
     clearBackgroundJob
   } = useTryOnContext();
   const { user: authUser, isAuthenticated } = useAuth();
-  
+  const { data: usageBalance } = useUsageBalance();
+  const variationAccess = useMemo<VariationAccess>(() => {
+    if (!usageBalance) {
+      return { allowed: true };
+    }
+
+    return getVariationAccess({
+      subscriptionTier: usageBalance.subscriptionTier,
+      variationCreditsTotal: usageBalance.variationCreditsTotal,
+      variationCreditsUsed: usageBalance.variationCreditsUsed,
+    });
+  }, [usageBalance]);
+  const showLowCreditsBanner =
+    !!usageBalance &&
+    usageBalance.status === 'critical' &&
+    usageBalance.tryOnCreditsRemaining > 0;
+
   // State management
   const [wardrobeItems, setWardrobeItems] = useState([]);
   const [isLeftSidebarCollapsed, setIsLeftSidebarCollapsed] = useState(true);
@@ -261,6 +320,12 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
   const [showOutfitFloatingCard, setShowOutfitFloatingCard] = useState(false);
   const [avatarCreationStep, setAvatarCreationStep] = useState<'prompt' | 'capture' | 'processing' | 'complete'>('prompt');
   const [canvasTryOnResult, setCanvasTryOnResult] = useState<TryOnResult | null>(null);
+  const [preparedResultInput, setPreparedResultInput] = useState<{
+    asset: PreparedGarmentAsset;
+    request: GarmentPreparationRequest;
+  } | null>(null);
+  const [isPreparingInput, setIsPreparingInput] = useState(false);
+  const [isSavingPreparedInput, setIsSavingPreparedInput] = useState(false);
 
   // NEW: Gemini variation controls
   const [currentPose, setCurrentPose] = useState("Standing, hands on hips");
@@ -306,6 +371,10 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
 
   // Helper function to infer category from item name (try-on focused)
   const inferCategoryFromName = (itemName: string): string => {
+    if (detectOutfitSetFromText({ name: itemName }).isSet) {
+      return 'outfit_set';
+    }
+
     const name = itemName.toLowerCase();
     
     if (name.includes('shirt') || name.includes('t-shirt') || name.includes('blouse') || 
@@ -344,6 +413,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
   // NEW: Helper functions for sequential try-on system
   const getCategoryDisplayName = (category: string): string => {
     const names: Record<string, string> = {
+      outfit_set: 'Set',
       tops: 'Top',
       bottoms: 'Bottom',
       dress: 'Dress',
@@ -356,6 +426,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
 
   const getCategoryIcon = (category: string): string => {
     const icons: Record<string, string> = {
+      outfit_set: 'SET',
       tops: '👕',
       bottoms: '👖',
       dress: '👗',
@@ -454,7 +525,10 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
           originalImage: item.image_url,
           flatLayUrl: item.flat_lay_url,
           flatLayStatus: item.flat_lay_processing_status,
-          price: item.price ? `$${item.price.toFixed(2)}` : '$0.00', // Ensure price format
+          safetyStatus: item.safety_status,
+          safetyReason: item.safety_reason,
+          safetyMetadata: item.safety_metadata,
+          safetyCheckedAt: item.safety_checked_at,
           brand: item.brand || 'Unknown Brand',
           category: resolvedCategory,
           categoryType: resolvedCategory,
@@ -497,6 +571,112 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
       // Note: No longer need to check pending results since we display immediately
     }, [loadWardrobeItems])
   );
+
+  // ─── Deep-link from Discover/Search (product or garment) ───
+  // Reads route params once per navigation; stages the item via the existing
+  // handleTryOnItem path (no new state machinery) and shows a banner so the
+  // user understands where the selection came from.
+  const tryOnRoute = useRoute<RouteProp<RootTabParamList, 'TryOn'>>();
+  const tryOnNavigation = useNavigation();
+  const [deepLinkBanner, setDeepLinkBanner] = useState<string | null>(null);
+  const consumedDeepLinkRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const params = tryOnRoute.params;
+    if (!params) return;
+    const product = params.product;
+    const garment = params.garment;
+    const preparation = params.preparation || (
+      product?.image
+        ? buildFullImagePreparationRequest({
+            sourceImageUrl: product.image,
+            sourceTitle: product.title,
+            sourceType: 'search',
+            label: product.title,
+          })
+        : null
+    );
+    if (!product && !garment && !preparation) return;
+
+    // Build a stable signature so a re-mount doesn't re-stage the same payload.
+    const signature = preparation
+      ? `preparation:${preparation.sourceImageUrl}:${preparation.composition}:${JSON.stringify(preparation.selection || null)}`
+      : product
+      ? `product:${product.id}`
+      : garment
+        ? `garment:${garment.label}:${garment.sourceImage}`
+        : null;
+    if (!signature || consumedDeepLinkRef.current === signature) return;
+    consumedDeepLinkRef.current = signature;
+
+    if (preparation) {
+      let cancelled = false;
+      setIsPreparingInput(true);
+      // The spinner-backed `preparingInputBanner` already conveys this state,
+      // so the duplicate "Preparing:" deep-link banner is intentionally omitted.
+      void garmentPreparationService.prepare(preparation)
+        .then((asset) => {
+          if (cancelled) return;
+          const category = preparation.composition === 'single_piece'
+            ? preparation.label
+            : 'outfit_set';
+          handleTryOnItem({
+            id: `prepared_${signature}`,
+            name: preparation.sourceTitle || preparation.label,
+            title: preparation.sourceTitle || preparation.label,
+            category,
+            image: asset.flatLayUrl,
+            flatLayUrl: asset.flatLayUrl,
+            flatLayStatus: 'completed',
+            preparedAsset: asset,
+            preparationRequest: preparation,
+            source: preparation.sourceType,
+          });
+          setPreparedResultInput({ asset, request: preparation });
+          // Item is staged in the floating outfit card already, so the
+          // "Added to outfit" announcement is redundant — clear the banner.
+          setDeepLinkBanner(null);
+        })
+        .catch((error) => {
+          if (!cancelled) {
+            Alert.alert(
+              'Unable to prepare item',
+              error instanceof Error ? error.message : 'Please try again.',
+            );
+            setDeepLinkBanner(null);
+          }
+        })
+        .finally(() => {
+          if (!cancelled) setIsPreparingInput(false);
+          (tryOnNavigation as any).setParams({
+            product: undefined,
+            garment: undefined,
+            preparation: undefined,
+          });
+        });
+      return () => {
+        cancelled = true;
+      };
+    } else if (garment) {
+      handleTryOnItem({
+        id: `garment_${signature}`,
+        name: garment.label,
+        title: garment.description || garment.label,
+        category: garment.kind === 'set' ? 'outfit_set' : garment.label,
+        image: garment.sourceImage,
+        // bbox is preserved so a downstream crop step can use it; the
+        // existing pipeline ignores unknown fields harmlessly.
+        bbox: garment.bbox,
+        extraction: garment,
+        source: 'web',
+      });
+      setDeepLinkBanner(`Trying on: ${garment.label} from this look`);
+    }
+
+    // Clear the route param so a re-focus doesn't re-trigger.
+    (tryOnNavigation as any).setParams({ product: undefined, garment: undefined, preparation: undefined });
+  }, [tryOnRoute.params, tryOnNavigation]);
+
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
   const [mediaPermission, requestMediaPermission] = MediaLibrary.usePermissions();
   const [isProcessingAvatar, setIsProcessingAvatar] = useState(false);
@@ -511,6 +691,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
   // Categories for filtering
   const categories = [
     { id: 'all', label: 'All Items', icon: Package },
+    { id: 'outfit_set', label: 'Sets', icon: Package },
     { id: 'tops', label: 'Tops', icon: Shirt },
     { id: 'bottoms', label: 'Bottoms', icon: Package },
     { id: 'dress', label: 'Dress', icon: Package },
@@ -522,6 +703,10 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
   const normalizeCategoryId = (category: string | undefined | null): string => {
     if (!category) return '';
     const normalized = category.toLowerCase().trim();
+
+    if (normalized === 'outfit_set' || detectOutfitSetFromText({ name: category }).isSet) {
+      return 'outfit_set';
+    }
 
     if (normalized === 'top' || normalized === 'tops' || normalized.includes('shirt') || normalized.includes('blouse')) {
       return 'tops';
@@ -575,7 +760,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
 
   const mapCategoryTypeToTryOnCategory = (categoryType?: string | null): string | undefined => {
     const normalized = normalizeCategoryId(categoryType);
-    if (['tops', 'bottoms', 'dress', 'outerwear', 'shoes', 'accessories'].includes(normalized)) {
+    if (['outfit_set', 'tops', 'bottoms', 'dress', 'outerwear', 'shoes', 'accessories'].includes(normalized)) {
       return normalized;
     }
     return undefined;
@@ -587,6 +772,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
   };
 
   const getOutfitSignature = (outfit: any): Record<string, any> => ({
+    outfit_set: getItemKey(outfit?.outfit_set),
     tops: getItemKey(outfit?.tops),
     bottoms: getItemKey(outfit?.bottoms),
     dress: getItemKey(outfit?.dress),
@@ -607,6 +793,11 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
     const next = { ...baseOutfit };
     const normalizedCategory = normalizeCategoryId(category);
 
+    if (normalizedCategory === 'outfit_set') {
+      return { ...initialOutfitState, outfit_set: item };
+    }
+
+    next.outfit_set = null;
     if (normalizedCategory === 'dress') {
       next.dress = item;
       next.tops = null;
@@ -708,7 +899,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
   // NEW: Available layers from committed outfit (for cascading color picker)
   const availableLayers = useMemo(() => {
     const layers: LayerInfo[] = [];
-    const orderedCategories = ['tops', 'bottoms', 'dress', 'outerwear', 'shoes'];
+    const orderedCategories = ['outfit_set', 'tops', 'bottoms', 'dress', 'outerwear', 'shoes'];
 
     orderedCategories.forEach((category) => {
       const item = (committedOutfit as any)[category];
@@ -1002,11 +1193,13 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
       image: item.image
     });
 
+    const inferredNameCategory = inferCategoryFromName(item.name || item.title || '');
     const category =
+      (inferredNameCategory === 'outfit_set' ? inferredNameCategory : undefined) ||
       mapCategoryTypeToTryOnCategory(item.category) ||
       mapCategoryTypeToTryOnCategory((item as any).wardrobeCategoryType) ||
       mapCategoryTypeToTryOnCategory((item as any).supabaseCategoryName) ||
-      inferCategoryFromName(item.name || item.title || '');
+      inferredNameCategory;
     const stagedItem = {
       ...item,
       category
@@ -1069,6 +1262,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
     // Clear canvas results
     setCanvasTryOnResult(null);
     setTryOnResults(null);
+    setPreparedResultInput(null);
 
     // Reset UI states
     setShowOutfitFloatingCard(false);
@@ -1081,6 +1275,30 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
     applyAttemptRef.current = 0;
 
     console.log('✅ Try-on screen reset complete');
+  };
+
+  const handleSavePreparedResultInput = async () => {
+    if (!preparedResultInput || isSavingPreparedInput) return;
+    setIsSavingPreparedInput(true);
+    try {
+      const result = await searchItemToWardrobeService.savePreparedGarment(
+        preparedResultInput.asset,
+        preparedResultInput.request,
+      );
+      if (result.success) {
+        // Success is self-evident from the button vanishing — no blocking
+        // dialog. Clearing the prepared input unmounts the "Add to Wardrobe"
+        // pill (its render is gated on preparedResultInput).
+        setPreparedResultInput(null);
+      } else {
+        // Keep the failure dialog and leave the button so the user can retry.
+        Alert.alert('Unable to Add Item', result.message);
+      }
+    } catch (error) {
+      Alert.alert('Unable to Add Item', error instanceof Error ? error.message : 'Please try again.');
+    } finally {
+      setIsSavingPreparedInput(false);
+    }
   };
 
   // NEW: Handle color change for specific layer in composite outfit
@@ -1121,6 +1339,14 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
       return;
     }
 
+    if (isGeneratingVariation) {
+      return;
+    }
+
+    if (!ensureVariationAccess()) {
+      return;
+    }
+
     console.log('🚀 Generating scoped color variation:', {
       baseResultId: canvasTryOnResult.id,
       targetCategory,
@@ -1129,11 +1355,11 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
       colorName: getColorName(newColor)
     });
 
-    // Show loading state
-    setIsProcessingTryOn(true);
-    setShowTryOnLoadingModal(true);
-    setTryOnStep('processing_image');
-    setTryOnCurrentStep(`Changing ${displayName.toLowerCase()} to ${getColorName(newColor)}...`);
+    // Show variation loading overlay (matches pose/scene change UX)
+    setIsGeneratingVariation(true);
+    setVariationStatus(`Changing ${displayName.toLowerCase()} to ${getColorName(newColor)}...`);
+    setIsLeftSidebarCollapsed(true);
+    setIsRightSidebarCollapsed(true);
 
     try {
       // Generate color variation with target category scope
@@ -1179,10 +1405,9 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
         } : null);
       }
 
-      // Hide loading modal
-      setIsProcessingTryOn(false);
-      setShowTryOnLoadingModal(false);
-      setTryOnStep('complete');
+      // Hide variation loading overlay
+      setIsGeneratingVariation(false);
+      setVariationStatus(null);
 
       console.log('✅ Color change complete for layer:', {
         category: targetCategory,
@@ -1192,10 +1417,9 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
     } catch (error) {
       console.error('❌ Color variation error:', error);
 
-      // Reset loading state
-      setIsProcessingTryOn(false);
-      setShowTryOnLoadingModal(false);
-      setTryOnStep('idle');
+      // Reset variation loading overlay
+      setIsGeneratingVariation(false);
+      setVariationStatus(null);
 
       Alert.alert(
         'Color Change Failed',
@@ -1208,7 +1432,13 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
   // Additional virtual try-on state (isProcessingTryOn and tryOnResults moved up earlier)
   const [showTryOnLoadingModal, setShowTryOnLoadingModal] = useState(false);
   const [isLoadingModalMinimized, setIsLoadingModalMinimized] = useState(false);
+  const [isLongTryOnPath, setIsLongTryOnPath] = useState(false);
   const [tryOnStep, setTryOnStep] = useState<'idle' | 'validating_avatar' | 'processing_image' | 'generating_video' | 'finalizing' | 'complete'>('idle');
+  const [tryOnProcessingMessageIndex, setTryOnProcessingMessageIndex] = useState(0);
+  const activeTryOnProcessingMessages = isLongTryOnPath
+    ? LONG_TRY_ON_PROCESSING_MESSAGES
+    : TRY_ON_PROCESSING_MESSAGES;
+  const tryOnPulseOpacity = useRef(new Animated.Value(0.55)).current;
 
   // Add missing ref for try-on polling state
   const initialCheckCompleteRef = useRef(false);
@@ -1229,6 +1459,43 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
     }
   }, [tryOnResults]);
   const [tryOnCurrentStep, setTryOnCurrentStep] = useState('');
+
+  useEffect(() => {
+    if (!showTryOnLoadingModal) {
+      return;
+    }
+
+    setTryOnProcessingMessageIndex(getRandomTryOnProcessingMessageIndex(undefined, activeTryOnProcessingMessages.length));
+
+    const messageTimer = setInterval(() => {
+      setTryOnProcessingMessageIndex((current) =>
+        getRandomTryOnProcessingMessageIndex(current, activeTryOnProcessingMessages.length)
+      );
+    }, 5200);
+
+    const pulseAnimation = Animated.loop(
+      Animated.sequence([
+        Animated.timing(tryOnPulseOpacity, {
+          toValue: 0.32,
+          duration: 950,
+          useNativeDriver: true,
+        }),
+        Animated.timing(tryOnPulseOpacity, {
+          toValue: 0.82,
+          duration: 950,
+          useNativeDriver: true,
+        }),
+      ])
+    );
+
+    pulseAnimation.start();
+
+    return () => {
+      clearInterval(messageTimer);
+      pulseAnimation.stop();
+      tryOnPulseOpacity.setValue(0.55);
+    };
+  }, [showTryOnLoadingModal, tryOnPulseOpacity, activeTryOnProcessingMessages.length]);
   
   // Handle closing the loading modal and activating profile badge
   const handleCloseLoadingModal = () => {
@@ -1342,69 +1609,85 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
     });
   }, [resolveColorName]);
 
-  // Helper function to categorize errors
-  const categorizeError = (error: any): string => {
-    if (!error) return 'unknown';
-
-    const errorStr = error.toString().toLowerCase();
-    const message = error?.message?.toLowerCase() || '';
-    const errorCode = String(error?.code || '').toUpperCase();
-
-    if (errorStr.includes('network') || errorStr.includes('fetch') || message.includes('network')) {
-      return 'network';
-    }
-    if (errorStr.includes('timeout') || message.includes('timeout')) {
-      return 'timeout';
-    }
-    if (errorStr.includes('avatar') || message.includes('avatar')) {
-      return 'avatar';
-    }
-    if (errorStr.includes('auth') || message.includes('unauthorized')) {
-      return 'auth';
-    }
-    if (errorStr.includes('validation') || message.includes('invalid')) {
-      return 'validation';
-    }
-    if (errorStr.includes('storage') || errorStr.includes('upload')) {
-      return 'storage';
-    }
-    if (errorCode === 'FRAME_LOCK_MISMATCH' ||
-        errorStr.includes('frame_lock_mismatch') ||
-        message.includes('preserve your original frame')) {
-      return 'frame_lock';
-    }
-    if (errorCode === 'IDENTITY_LOCK_MISMATCH' ||
-        errorStr.includes('identity_lock_mismatch') ||
-        message.includes('selected avatar identity')) {
-      return 'identity_lock';
-    }
-    if (errorCode === 'GEMINI_HIGH_DEMAND' ||
-        message.includes('high demand') ||
-        message.includes('busy right now')) {
-      return 'high_demand';
-    }
-
-    return 'processing';
-  };
-
-  // Helper function to get user-friendly error messages
-  const getUserFriendlyErrorMessage = (errorType: string, error: any): string => {
-    const baseMessages = {
-      network: 'Network connection error. Please check your internet and try again.',
-      timeout: 'The request timed out. Please try again with a stable connection.',
-      avatar: 'Avatar processing error. Please ensure you have created an avatar first.',
-      auth: 'Authentication error. Please sign in again.',
-      validation: 'Invalid input data. Please check your selections and try again.',
-      storage: 'Image upload error. Please try selecting different items.',
-      frame_lock: 'Try-on couldn\'t preserve your original frame. Please try again.',
-      identity_lock: 'Try-on changed your selected avatar identity. Result was rejected. Please retry.',
-      high_demand: 'Try-on model is temporarily busy. Please retry in a few seconds.',
-      processing: 'AI processing error. Our servers may be busy, please try again.',
-      unknown: 'An unexpected error occurred. Please try again.'
+  // Routes a structured try-on error UX to native Alert and dispatches its action.
+  // Defined as a function declaration so handleVirtualTryOn (which calls it inside
+  // its catch blocks) can reference it regardless of source order.
+  function presentTryOnError(ux: TryOnErrorUX) {
+    const deferToProfile = () => {
+      // Existing TryOnContext signals — Profile tab gets a red badge and
+      // ProfileScreen.loadTryOnResults() will pick up the saved row on focus.
+      setShowProfileBadge(true);
+      setProfileBadgeCount(profileBadgeCount + 1);
     };
 
-    return baseMessages[errorType] || baseMessages.unknown;
-  };
+    const dispatch = (action: TryOnErrorAction) => {
+      switch (action.kind) {
+        case 'open_paywall':
+          void Linking.openURL('https://glook.store/pricing').catch(() => {
+            Alert.alert(
+              'Manage subscription',
+              'Visit https://glook.store/pricing to manage your plan.'
+            );
+          });
+          return;
+        case 'retry':
+          void handleVirtualTryOn();
+          return;
+        case 'change_photo':
+          Alert.alert(
+            'Use a different photo',
+            'Open your Profile to upload a new avatar photo, then try again.'
+          );
+          return;
+        case 'defer_to_profile':
+          deferToProfile();
+          return;
+        case 'wait':
+        case 'dismiss':
+        default:
+          return;
+      }
+    };
+
+    const buttons: Array<{ text: string; onPress: () => void; style?: 'cancel' }> = [
+      { text: ux.primary.label, onPress: () => dispatch(ux.primary.action) },
+    ];
+    if (ux.secondary) {
+      buttons.push({
+        text: ux.secondary.label,
+        style: 'cancel',
+        onPress: () => dispatch(ux.secondary!.action),
+      });
+    }
+    Alert.alert(ux.title, ux.body, buttons);
+  }
+
+  function openPricingPage() {
+    void Linking.openURL('https://glook.store/pricing').catch(() => {
+      Alert.alert(
+        'Manage subscription',
+        'Visit https://glook.store/pricing to manage your plan.'
+      );
+    });
+  }
+
+  const ensureVariationAccess = useCallback(() => {
+    if (variationAccess.allowed === true) {
+      return true;
+    }
+
+    const blockedAccess = variationAccess as Extract<VariationAccess, { allowed: false }>;
+
+    Alert.alert(
+      blockedAccess.title,
+      blockedAccess.message,
+      [
+        { text: 'Not now', style: 'cancel' },
+        { text: 'Upgrade', onPress: openPricingPage },
+      ],
+    );
+    return false;
+  }, [variationAccess]);
 
   // One-shot outfit apply: stage all categories first, then run a single generation
   const handleVirtualTryOn = async () => {
@@ -1422,8 +1705,9 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
       accessories: Array.isArray(draftOutfit.accessories) ? [...draftOutfit.accessories] : []
     };
 
-    const outfitCategoriesInOrder = ['dress', 'tops', 'bottoms', 'outerwear', 'shoes', 'accessories'];
+    const outfitCategoriesInOrder = ['outfit_set', 'dress', 'tops', 'bottoms', 'outerwear', 'shoes', 'accessories'];
     const categoryTypeMap: Record<string, string> = {
+      outfit_set: 'outfit_set',
       tops: 'tops',
       bottoms: 'bottoms',
       dress: 'dresses',
@@ -1431,6 +1715,34 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
       shoes: 'shoes',
       accessories: 'accessories'
     };
+
+    const preflightItems = outfitCategoriesInOrder.flatMap(category => {
+      const value = (draftSnapshot as any)[category];
+      if (category !== 'accessories') {
+        return value ? [value] : [];
+      }
+      return Array.isArray(value) ? value.filter(Boolean) : value ? [value] : [];
+    });
+    const blockedPreflightItem =
+      getBlockedTryOnSafetyItem(preflightItems) ||
+      preflightItems.map(item => getUnsupportedTryOnGarment(item)).find(Boolean);
+    const isLongPathRequest =
+      preflightItems.length > 1 ||
+      preflightItems.some((item: any) => {
+        const category = item?.categoryType || item?.category || item?.wardrobeCategoryType || item?.name || item?.title;
+        return normalizeCategoryId(category) === 'outfit_set';
+      });
+
+    if (blockedPreflightItem) {
+      presentTryOnError(
+        getTryOnErrorUX(
+          'WARDROBE_ITEM_BLOCKED',
+          422,
+          `${blockedPreflightItem.name} can't be processed for virtual try-on. Choose a different clothing item.`
+        )
+      );
+      return;
+    }
 
     applyAttemptRef.current += 1;
     const attemptNumber = applyAttemptRef.current;
@@ -1456,9 +1768,10 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
     });
 
     setIsProcessingTryOn(true);
+    setIsLongTryOnPath(isLongPathRequest);
     setShowTryOnLoadingModal(true);
     setTryOnStep('validating_avatar');
-    setTryOnCurrentStep('Applying staged outfit...');
+    setTryOnCurrentStep(isLongPathRequest ? 'Building full outfit...' : 'Applying staged outfit...');
 
     try {
       const { data: { session } } = await supabase.auth.getSession();
@@ -1537,6 +1850,19 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
         throw new Error('No outfit items available for try-on');
       }
 
+      const requestedItems = outfitEntries.map(({ item }) => item);
+      const blockedSafetyItem =
+        getBlockedTryOnSafetyItem(requestedItems) ||
+        requestedItems.map(item => getUnsupportedTryOnGarment(item)).find(Boolean);
+      if (blockedSafetyItem) {
+        const requestError: any = new Error(
+          `${blockedSafetyItem.name} can't be processed for virtual try-on. Choose a different clothing item.`
+        );
+        requestError.code = 'WARDROBE_ITEM_BLOCKED';
+        requestError.status = 422;
+        throw requestError;
+      }
+
       const selectedItems = await Promise.all(outfitEntries.map(async ({ category, item }) => {
         const flatLayStatus = item?.flatLayStatus || item?.flat_lay_processing_status;
         const flatLayUrl = item?.flatLayUrl || item?.flat_lay_url;
@@ -1562,7 +1888,9 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
           price: item?.price,
           brand: item?.brand || 'Unknown Brand',
           inputSource,
-          inputDimensions: inputDimensions || undefined
+          inputDimensions: inputDimensions || undefined,
+          preparedAsset: item?.preparedAsset,
+          preparationRequest: item?.preparationRequest,
         };
       }));
 
@@ -1573,10 +1901,12 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
         dimensions: item.inputDimensions || null,
       })));
 
+      const isUserAvatar = avatarSettings.selectedType === 'user';
       const requestMetadata = {
         baseImagePolicy: isComposite ? 'composite_canvas' : 'original_avatar',
         session_avatar_id: avatarId,
         workflow_mode: 'one_shot_outfit',
+        identity_lock_enabled: isUserAvatar,
         identity_lock_threshold: 0.85,
         attempt_number: attemptNumber,
         isComposite,
@@ -1591,16 +1921,23 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
           width: item.inputDimensions?.width ?? null,
           height: item.inputDimensions?.height ?? null,
           ratio: item.inputDimensions?.ratio ?? null,
+          prepared_asset: item.preparedAsset ?? null,
+          preparation_request: item.preparationRequest ?? null,
         })),
       };
 
+      // Skip the identity-lock validator for stock default models; they are not
+      // user-uploaded photos, so "did Gemini draw a different person?" can't
+      // betray the user's own identity. This drops 3-8s per try-on for the
+      // common default-model path while preserving the validator for user
+      // avatars where identity drift would actually break trust.
       const result = await virtualTryOnService.startVirtualTryOn({
         avatarId,
         avatarUrl,
         workflowMode: 'one_shot_outfit',
         identityLock: {
-          enabled: true,
-          strict: true,
+          enabled: isUserAvatar,
+          strict: isUserAvatar,
           minConfidence: 0.85
         },
         debugMetadata: requestMetadata,
@@ -1612,7 +1949,9 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
           category: item.category,
           categoryType: (item.categoryType || item.category) as any,
           inputSource: item.inputSource,
-          inputDimensions: item.inputDimensions
+          inputDimensions: item.inputDimensions,
+          preparedAsset: item.preparedAsset,
+          preparationRequest: item.preparationRequest,
         })),
         tryOnMode: selectedItems.length > 1 ? 'outfit' : 'single'
       });
@@ -1627,13 +1966,22 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
         }
         throw requestError;
       }
+      if (!result.tryonResultId) {
+        throw new Error('Try-on request did not return a result ID');
+      }
 
       console.log('🎯 One-shot apply request submitted successfully:', result.tryonResultId);
-      setTryOnCurrentStep('Fetching result from database...');
+      setTryOnCurrentStep(result.background ? 'Generating your try-on...' : 'Fetching result from database...');
 
       try {
-        console.log('📥 Fetching try-on result from database:', result.tryonResultId);
-        const dbResult = await virtualTryOnService.getTryOnResult(result.tryonResultId);
+        console.log('📥 Waiting for try-on result:', {
+          tryonResultId: result.tryonResultId,
+          background: result.background,
+          processingStatus: result.processingStatus,
+        });
+        const dbResult = result.background || result.processingStatus === 'processing'
+          ? await virtualTryOnService.pollTryOnResult(result.tryonResultId, 100)
+          : await virtualTryOnService.getTryOnResult(result.tryonResultId);
 
         if (dbResult && dbResult.result_image_url) {
           handleTryOnResult({
@@ -1644,8 +1992,22 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
           setPendingItem(null);
           setShowOutfitFloatingCard(false);
           console.log('✅ One-shot outfit apply completed and committed');
+        } else if (dbResult?.processing_status === 'failed') {
+          const metadata = dbResult.processing_metadata || {};
+          const asyncJob = metadata.async_job || {};
+          const requestError: any = new Error(asyncJob.error || 'Try-on processing failed');
+          if (asyncJob.code) {
+            requestError.code = asyncJob.code;
+          }
+          if (asyncJob.http_status) {
+            requestError.status = asyncJob.http_status;
+          }
+          throw requestError;
         } else {
-          throw new Error('No result found in database after one-shot apply');
+          const requestError: any = new Error('Try-on is taking longer than expected.');
+          requestError.code = 'EDGE_FUNCTION_TIMEOUT';
+          requestError.status = 504;
+          throw requestError;
         }
       } catch (error) {
         console.error('❌ Error fetching one-shot try-on result:', error);
@@ -1653,12 +2015,32 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
         setContextIsProcessing(false);
         setShowTryOnLoadingModal(false);
         setIsLoadingModalMinimized(false);
-        Alert.alert('Try-On Error', 'Failed to retrieve try-on result. Please try again.', [{ text: 'OK' }]);
+        const anyError = error as { code?: unknown; status?: unknown } | null | undefined;
+        const code = typeof anyError?.code === 'string' ? anyError.code : 'EDGE_FUNCTION_TIMEOUT';
+        const status = typeof anyError?.status === 'number' ? anyError.status : 504;
+        const fallback = error instanceof Error ? error.message : undefined;
+        presentTryOnError(getTryOnErrorUX(code, status, fallback));
       }
     } catch (error) {
-      console.error('Virtual try-on error:', error);
-      const errorType = categorizeError(error);
-      const userMessage = getUserFriendlyErrorMessage(errorType, error);
+      // The service can throw two shapes:
+      //   1) TryOnServiceError instance (when service detects a known condition)
+      //   2) Plain Error with ad-hoc `.code` / `.status` set on the caller side
+      //      (see line ~1618 where requestError.code = result.errorCode is assigned)
+      // Both must be unwrapped the same way.
+      const anyError = error as { code?: unknown; status?: unknown } | null | undefined;
+      const code =
+        typeof anyError?.code === 'string' ? anyError.code : undefined;
+      const status =
+        typeof anyError?.status === 'number' ? anyError.status : undefined;
+      const fallback =
+        error instanceof Error ? error.message : undefined;
+      const ux = getTryOnErrorUX(code, status, fallback);
+
+      if (code === 'GEMINI_CONTENT_BLOCKED' || code === 'WARDROBE_ITEM_BLOCKED') {
+        console.warn('Try-on blocked for clothing item safety:', code);
+      } else {
+        console.error('Virtual try-on error:', error);
+      }
 
       if (initialTimeoutRef.current) {
         clearTimeout(initialTimeoutRef.current);
@@ -1675,24 +2057,16 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
       setShowTryOnLoadingModal(false);
       setIsLoadingModalMinimized(false);
 
-      Alert.alert('Try-On Error', userMessage, [
-        { text: 'Try Again', onPress: () => console.log('User chose to retry') },
-        { text: 'Cancel', style: 'cancel' }
-      ]);
+      presentTryOnError(ux);
 
-      console.log('Enhanced error details:', {
-        type: errorType,
-        message: error?.message,
-        error: error?.error,
-        userMessage,
-        full: error
-      });
+      console.log('Enhanced error details:', { code, status, fallback, full: error });
     }
   };
 
   // NEW: Handle pose variation with Gemini
   const handlePoseChange = async (newPose: string) => {
     if (!canvasTryOnResult?.result_image_url || isGeneratingVariation) return;
+    if (!ensureVariationAccess()) return;
 
     const previousPose = currentPose;
     setIsGeneratingVariation(true);
@@ -1732,7 +2106,10 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
       }
     } catch (error) {
       console.error('❌ Pose variation failed:', error);
-      Alert.alert('Error', 'Failed to generate pose variation. Please try again.');
+      const message = error instanceof Error && error.message
+        ? error.message
+        : 'Failed to generate pose variation. Please try again.';
+      Alert.alert('Error', message);
       setCurrentPose(previousPose);
     } finally {
       setIsGeneratingVariation(false);
@@ -1743,6 +2120,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
   // NEW: Handle scene variation with Gemini
   const handleSceneChange = async (newScene: string) => {
     if (!canvasTryOnResult?.result_image_url || isGeneratingVariation) return;
+    if (!ensureVariationAccess()) return;
 
     const previousScene = currentScene;
     setIsGeneratingVariation(true);
@@ -1782,7 +2160,10 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
       }
     } catch (error) {
       console.error('❌ Scene variation failed:', error);
-      Alert.alert('Error', 'Failed to generate scene variation. Please try again.');
+      const message = error instanceof Error && error.message
+        ? error.message
+        : 'Failed to generate scene variation. Please try again.';
+      Alert.alert('Error', message);
       setCurrentScene(previousScene);
     } finally {
       setIsGeneratingVariation(false);
@@ -1793,6 +2174,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
   // NEW: Handle color variation with Gemini
   const handleColorChange = async (newColor: string) => {
     if (!canvasTryOnResult?.result_image_url || isGeneratingVariation) return;
+    if (!ensureVariationAccess()) return;
 
     const previousColor = currentColor;
     setIsGeneratingVariation(true);
@@ -1830,7 +2212,12 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
       }
     } catch (error) {
       console.error('❌ Color variation failed:', error);
-      Alert.alert('Error', 'Failed to generate color variation. Please try again.');
+      // resolveVariationError surfaces actionable messages via TryOnServiceError;
+      // generic failures fall back to the friendly default.
+      const message = error instanceof TryOnServiceError && error.message
+        ? error.message
+        : 'Failed to generate color variation. Please try again.';
+      Alert.alert('Error', message);
       setCurrentColor(previousColor);
     } finally {
       setIsGeneratingVariation(false);
@@ -1912,8 +2299,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
          // Let the service handle everything (like try-on does)
          const result = await virtualTryOnService.createAvatar({
             imageUri: imageUri,
-            avatarType: 'custom',
-            gender: 'female'
+            avatarType: 'custom'
           });
 
           // Handle Gemini result directly (no polling needed)
@@ -1927,6 +2313,15 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
             // Reload BOTH avatar lists so new avatar appears in modal AND canvas
             await loadUserAvatars();
             await loadAllUserAvatars();
+
+            const persisted = await virtualTryOnService.setPrimaryAvatar(result.avatarId);
+            if (!persisted) {
+              console.warn('Could not persist new avatar as primary; switching for this session only.');
+            }
+            setAvatarSettings({ selectedId: result.avatarId, selectedType: 'user' });
+            setDefaultAvatarType('user');
+            setDefaultModelId(result.avatarId);
+            setCanvasTryOnResult(null);
           } else {
             setIsProcessingAvatar(false);
             Alert.alert('Error', result.error || 'Avatar creation failed. Please try again.');
@@ -2042,7 +2437,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
     );
   };
 
-  const handlePhotosUploaded = async (photos: { front?: string; side?: string; back?: string }, gender: 'male' | 'female') => {
+  const handlePhotosUploaded = async (photos: { front?: string; side?: string; back?: string }) => {
     // Close photo upload screen
     setShowPhotoUpload(false);
 
@@ -2068,13 +2463,12 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
         throw new Error('Front view image is required');
       }
 
-      console.log('Processing avatar with photos for user:', userId, 'Gender:', gender);
+      console.log('Processing avatar with photos for user:', userId);
 
-      // NEW: Start Gemini-based avatar creation with gender-specific prompt
+      // Start Gemini-based avatar creation; the edge function analyzes presentation from the source image.
       const result = await virtualTryOnService.createAvatar({
         imageUri: frontImage, // Service will upload to Storage and send URL to edge function
-        avatarType: 'custom',
-        gender
+        avatarType: 'custom'
       });
 
       // NEW: Handle Gemini result directly (no polling needed)
@@ -2088,6 +2482,15 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
         // Reload BOTH avatar lists so new avatar appears in modal AND canvas
         await loadUserAvatars();
         await loadAllUserAvatars();
+
+        const persisted = await virtualTryOnService.setPrimaryAvatar(result.avatarId);
+        if (!persisted) {
+          console.warn('Could not persist new avatar as primary; switching for this session only.');
+        }
+        setAvatarSettings({ selectedId: result.avatarId, selectedType: 'user' });
+        setDefaultAvatarType('user');
+        setDefaultModelId(result.avatarId);
+        setCanvasTryOnResult(null);
 
         // Optionally close the avatar drawer after a delay
         setTimeout(() => {
@@ -2205,7 +2608,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
                     <View style={styles.wardrobeItemImageContainer}>
                       {imageLoadingStates[`wardrobe-${item.id}`] && (
                         <View style={styles.imageLoadingOverlay}>
-                          <ActivityIndicator size="small" color={colors.primary} />
+                          <AppSpinner size={22} color={colors.primary} />
                         </View>
                       )}
                       <Image
@@ -2236,9 +2639,6 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
                     <View style={styles.wardrobeItemInfo}>
                       <Text style={styles.wardrobeItemName} numberOfLines={1}>
                         {item.title || item.name}
-                      </Text>
-                      <Text style={styles.wardrobeItemPrice}>
-                        {item.price || 'Price N/A'}
                       </Text>
                     </View>
                   </TouchableOpacity>
@@ -2273,7 +2673,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
               {(isGeneratingVariation || variationStatus) && (
                 <View style={styles.canvasLoadingOverlay}>
                   <BlurView intensity={85} style={styles.canvasLoadingBlur}>
-                    <ActivityIndicator size="large" color={colors.primary} />
+                    <AppSpinner size={42} color={colors.primary} />
                     {variationStatus && (
                       <Text style={styles.canvasLoadingText}>{variationStatus}</Text>
                     )}
@@ -2309,13 +2709,35 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
 
             {/* Reset Button - Show only when try-on completes */}
             {canvasTryOnResult?.result_image_url && isLeftSidebarCollapsed && isRightSidebarCollapsed && (
-              <TouchableOpacity
-                style={[styles.floatingIcon, styles.resetFloatingButton]}
-                onPress={handleResetTryOn}
-                activeOpacity={0.7}
-              >
-                <RotateCcw size={20} color={colors.text.primary} />
-              </TouchableOpacity>
+              <>
+                <TouchableOpacity
+                  style={[styles.floatingIcon, styles.resetFloatingButton]}
+                  onPress={handleResetTryOn}
+                  activeOpacity={0.7}
+                >
+                  <RotateCcw size={20} color={colors.text.primary} />
+                </TouchableOpacity>
+                {preparedResultInput ? (
+                  <TouchableOpacity
+                    style={[
+                      styles.savePreparedInputButton,
+                      // Lift the pill clear of the bottom tab bar (~49pt) plus
+                      // the device's safe-area inset so it never hides behind nav.
+                      { bottom: insets.bottom + 49 + 12 },
+                    ]}
+                    onPress={() => void handleSavePreparedResultInput()}
+                    disabled={isSavingPreparedInput}
+                    activeOpacity={0.82}
+                  >
+                    {isSavingPreparedInput ? (
+                      <AppSpinner size={16} color="#FFFFFF" />
+                    ) : (
+                      <Plus size={15} color="#FFFFFF" />
+                    )}
+                    <Text style={styles.savePreparedInputText}>Add to Wardrobe</Text>
+                  </TouchableOpacity>
+                ) : null}
+              </>
             )}
           </View>
 
@@ -2323,7 +2745,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
           {isRightSidebarCollapsed && hasAnyOutfitItems(draftOutfit) && (
             <View style={styles.selectedItemsContainer}>
               {[
-                ...(['dress', 'tops', 'bottoms', 'outerwear', 'shoes'] as const).flatMap((cat) => {
+                ...(['outfit_set', 'dress', 'tops', 'bottoms', 'outerwear', 'shoes'] as const).flatMap((cat) => {
                   const item = (draftOutfit as any)[cat];
                   if (!item) return [];
 
@@ -2383,6 +2805,51 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
                 </View>
               ))}
             </View>
+          )}
+
+          {/* Deep-link banner — surfaces what was loaded via route params from
+              Discover/Search, so the user understands the pre-selection. */}
+          {deepLinkBanner && (
+            <TouchableOpacity
+              style={styles.deepLinkBanner}
+              activeOpacity={0.85}
+              onPress={() => setDeepLinkBanner(null)}
+            >
+              <Sparkles size={14} color="#FFFFFF" />
+              <Text style={styles.deepLinkBannerText} numberOfLines={1}>
+                {deepLinkBanner}
+              </Text>
+              <X size={14} color="rgba(255,255,255,0.85)" />
+            </TouchableOpacity>
+          )}
+          {isPreparingInput ? (
+            <View style={styles.preparingInputBanner}>
+              <AppSpinner size={18} color="#FFFFFF" />
+              <Text style={styles.deepLinkBannerText}>Preparing selected item for Try On...</Text>
+            </View>
+          ) : null}
+
+          {/* Low-credits pill — appears when status === 'critical' and at least
+              one credit remains, gated on the same conditions as the Try-On button
+              so it never lingers during loading or when the button itself is hidden. */}
+          {showLowCreditsBanner && showTryOnButton && !isProcessingTryOn && (
+            <TouchableOpacity
+              style={styles.lowCreditsBanner}
+              onPress={() =>
+                Linking.openURL('https://glook.store/pricing').catch(() => {
+                  Alert.alert(
+                    'Upgrade',
+                    'Visit https://glook.store/pricing to see plans.'
+                  );
+                })
+              }
+              activeOpacity={0.8}
+            >
+              <Text style={styles.lowCreditsBannerText}>
+                {usageBalance!.tryOnCreditsRemaining} try-on
+                {usageBalance!.tryOnCreditsRemaining === 1 ? '' : 's'} left this month · Upgrade
+              </Text>
+            </TouchableOpacity>
           )}
 
           {/* NEW: Floating Try-On Action Button - Show based on showTryOnButton state */}
@@ -2457,7 +2924,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
                   >
                     <View style={styles.addAvatarBox}>
                       <Camera size={24} color={colors.text.secondary} />
-                      <Text style={styles.addAvatarText}>Add</Text>
+                      <Text style={styles.addAvatarText}>Create your personal avatar</Text>
                     </View>
                   </TouchableOpacity>
 
@@ -2616,11 +3083,29 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
       {showTryOnLoadingModal && (
         <Modal visible={showTryOnLoadingModal} transparent animationType="fade">
           <View style={styles.processingOverlayClean}>
-            <LottieLoader
-              size={120}
-              text="Processing your virtual try-on..."
-              showProgress={false}
-            />
+            <View style={styles.tryOnProcessingContent}>
+              <Animated.View style={[styles.tryOnCanvasSkeleton, { opacity: tryOnPulseOpacity }]}>
+                <View style={styles.tryOnStatusRow}>
+                  <Text style={styles.tryOnProcessingMessage}>
+                    {activeTryOnProcessingMessages[tryOnProcessingMessageIndex] || activeTryOnProcessingMessages[0]}
+                  </Text>
+                </View>
+                <View style={styles.tryOnCanvasSkeletonLinePrimary} />
+                <View style={styles.tryOnCanvasSkeletonLineSecondary} />
+              </Animated.View>
+
+              <View style={styles.tryOnMessageDots}>
+                {activeTryOnProcessingMessages.map((_, index) => (
+                  <View
+                    key={`tryon-message-dot-${index}`}
+                    style={[
+                      styles.tryOnMessageDot,
+                      index === tryOnProcessingMessageIndex && styles.tryOnMessageDotActive,
+                    ]}
+                  />
+                ))}
+              </View>
+            </View>
             {/* X Button at top right */}
             <TouchableOpacity
               style={styles.closeButton}
@@ -2663,7 +3148,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
               {/* Avatar Grid */}
               {isLoadingAllAvatars ? (
                 <View style={styles.allAvatarsLoadingContainer}>
-                  <ActivityIndicator size="large" color={colors.primary} />
+                  <AppSpinner size={42} color={colors.primary} />
                   <Text style={styles.allAvatarsLoadingText}>Loading avatars...</Text>
                 </View>
               ) : allUserAvatars.length === 0 ? (
@@ -2971,11 +3456,6 @@ const styles = StyleSheet.create({
     color: colors.text.primary,
     marginBottom: 2,
   },
-  
-  wardrobeItemPrice: {
-    fontSize: 10,
-    color: colors.textSecondary,
-  },
 
   // Main Canvas
   mainCanvas: {
@@ -2995,7 +3475,7 @@ const styles = StyleSheet.create({
     height: '100%',
     justifyContent: 'flex-start',
     alignItems: 'center',
-    paddingTop: -50, // Move avatar position higher
+    paddingTop: 0,
   },
 
   canvasLoadingOverlay: {
@@ -3026,13 +3506,13 @@ const styles = StyleSheet.create({
   avatarImage: {
     width: '90%',
     height: '85%',
-    borderRadius: 60, // Very dramatic rounded corners - almost pill-shaped
+    borderRadius: 28,
   } as ImageStyle,
 
   emptyAvatarPlaceholder: {
     width: '90%',
     height: '85%',
-    borderRadius: 60,
+    borderRadius: 28,
     borderWidth: 1,
     borderColor: colors.border.light,
     backgroundColor: colors.background.off,
@@ -3828,6 +4308,90 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
 
+  // Low-credits pill — sits ~60px above the centered floating Try-On button,
+  // matching its horizontal centering trick so it tracks the button on every screen size.
+  lowCreditsBanner: {
+    position: 'absolute',
+    top: '50%',
+    left: '50%',
+    transform: [{ translateX: -110 }, { translateY: -90 }],
+    backgroundColor: 'rgba(0, 0, 0, 0.78)',
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 16,
+    zIndex: 100,
+  },
+
+  lowCreditsBannerText: {
+    color: '#fff',
+    fontSize: 13,
+    fontWeight: '500',
+  },
+
+  // Deep-link banner — appears when a product or garment was passed in via
+  // route params. Positioned slightly higher than the low-credits pill so the
+  // two can coexist without overlap during edge-case stacking.
+  deepLinkBanner: {
+    position: 'absolute',
+    top: '50%',
+    left: '50%',
+    transform: [{ translateX: -130 }, { translateY: -130 }],
+    backgroundColor: 'rgba(17, 24, 39, 0.92)',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    borderRadius: 16,
+    maxWidth: 280,
+    zIndex: 100,
+  },
+  deepLinkBannerText: {
+    color: '#fff',
+    fontSize: 13,
+    fontWeight: '500',
+    flexShrink: 1,
+  },
+  preparingInputBanner: {
+    position: 'absolute',
+    top: '50%',
+    left: '50%',
+    transform: [{ translateX: -142 }, { translateY: -82 }],
+    backgroundColor: colors.primary,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 9,
+    paddingHorizontal: 15,
+    paddingVertical: 10,
+    borderRadius: 18,
+    zIndex: 101,
+  },
+  // Compact, self-centered pill (no longer a full-width bar). `bottom` is
+  // applied inline so it tracks the safe-area inset + tab bar height.
+  savePreparedInputButton: {
+    position: 'absolute',
+    alignSelf: 'center',
+    backgroundColor: colors.primary,
+    borderRadius: 20,
+    paddingHorizontal: 16,
+    paddingVertical: 9,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.2,
+    shadowRadius: 6,
+    elevation: 6,
+    zIndex: 100,
+  },
+  savePreparedInputText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+
   itemCountText: {
     color: 'rgba(255, 255, 255, 0.8)',
     fontSize: 12,
@@ -3874,9 +4438,82 @@ const styles = StyleSheet.create({
   // Clean Processing Overlay - Just the animation centered
   processingOverlayClean: {
     flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.7)',
+    backgroundColor: 'rgba(255, 255, 255, 0.86)',
     justifyContent: 'center',
     alignItems: 'center',
+    paddingHorizontal: 18,
+  },
+
+  tryOnProcessingContent: {
+    alignItems: 'center',
+    width: '100%',
+  },
+
+  tryOnStatusRow: {
+    position: 'absolute',
+    top: '50%',
+    left: 28,
+    right: 28,
+    transform: [{ translateY: -18 }],
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+
+  tryOnProcessingMessage: {
+    flexShrink: 1,
+    color: '#727987',
+    fontSize: 16,
+    lineHeight: 22,
+    fontStyle: 'italic',
+    fontWeight: '500',
+  },
+
+  tryOnCanvasSkeleton: {
+    width: '90%',
+    height: height * 0.62,
+    borderRadius: 60,
+    backgroundColor: 'rgba(235, 235, 235, 0.9)',
+    justifyContent: 'flex-end',
+    paddingBottom: 28,
+    paddingHorizontal: 34,
+    overflow: 'hidden',
+  },
+
+  tryOnCanvasSkeletonLinePrimary: {
+    width: '58%',
+    height: 14,
+    borderRadius: 8,
+    backgroundColor: 'rgba(255, 255, 255, 0.72)',
+    marginBottom: 12,
+  },
+
+  tryOnCanvasSkeletonLineSecondary: {
+    width: '34%',
+    height: 12,
+    borderRadius: 8,
+    backgroundColor: 'rgba(255, 255, 255, 0.58)',
+  },
+
+  tryOnMessageDots: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    gap: 7,
+    marginTop: 22,
+  },
+
+  tryOnMessageDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+    backgroundColor: 'rgba(17, 24, 39, 0.12)',
+  },
+
+  tryOnMessageDotActive: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: 'rgba(17, 24, 39, 0.26)',
   },
   
   // Close button for loading overlay
@@ -3966,6 +4603,9 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '500',
     color: colors.text.secondary,
+    textAlign: 'center',
+    lineHeight: 14,
+    paddingHorizontal: 8,
   },
   
   placeholderAvatarBox: {

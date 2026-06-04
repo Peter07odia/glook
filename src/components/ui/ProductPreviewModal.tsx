@@ -1,12 +1,10 @@
 import React, { useState, useEffect, useReducer } from 'react';
 import { useNavigation } from '@react-navigation/native';
 import HotspotImageView from './HotspotImageView';
-import AdjustableCropOverlay from './AdjustableCropOverlay';
 import VisualResultCard from './VisualResultCard';
-import { hotspotService, type Hotspot } from '../../services/hotspotService';
+import { hotspotService, type Hotspot, type HotspotDetectionSource } from '../../services/hotspotService';
 import { getHotspotCapabilities } from '../../services/hotspotCapabilities';
 import {
-  buildCustomCropPreparationRequest,
   buildFullImagePreparationRequest,
   buildHotspotPreparationRequest,
   type GarmentPreparationRequest,
@@ -18,6 +16,7 @@ import {
   getInspectorPresentation,
   initialInspectorState,
   inspectorReducer,
+  selectHotspotDetectionSource,
   selectInitialHotspot,
 } from './inspectorState';
 import {
@@ -70,9 +69,12 @@ interface ProductPreviewModalProps {
     price?: string;
     originalPrice?: string;
     image?: string;
+    hotspotImage?: string;
+    hotspotSource?: HotspotDetectionSource;
+    originalImageUrl?: string;
     description?: string;
     url?: string;
-    source?: 'web' | 'database' | 'wardrobe';
+    source?: 'web' | 'database' | 'wardrobe' | 'google_images';
     rating?: number;
     reviewCount?: number;
     discount?: number;
@@ -137,8 +139,6 @@ export default function ProductPreviewModal({
   const [inspector, dispatchInspector] = useReducer(inspectorReducer, initialInspectorState);
   const [itemAction, setItemAction] = useState<'tryon' | 'wardrobe' | null>(null);
   const [savedSimilarIds, setSavedSimilarIds] = useState<Set<string>>(() => new Set());
-  const [customSelection, setCustomSelection] = useState<Hotspot | null>(null);
-  const [isAdjustingSelection, setIsAdjustingSelection] = useState(false);
 
   // Hotspot state — modal owns the entire dot interaction. Fetched lazily
   // when the modal opens; hidden when the user is zoomed in so dot
@@ -147,6 +147,9 @@ export default function ProductPreviewModal({
   const selectedHotspot = inspector.hotspot;
   const images = product.enrichedData?.images || (product.image ? [product.image] : []);
   const currentImage = images[selectedImageIndex] || product.image;
+  const hotspotDetectionSource = selectedImageIndex === 0
+    ? selectHotspotDetectionSource(currentImage, product.hotspotSource)
+    : selectHotspotDetectionSource(currentImage);
   // Lifestyle items (Discover feed, google_images source) arrive without
   // price or brand and with a page URL instead of a product URL. We hide
   // price/brand chips and the "Open product page" CTA in that case so the
@@ -167,8 +170,6 @@ export default function ProductPreviewModal({
       dispatchInspector({ type: 'clear' });
       setItemAction(null);
       setSavedSimilarIds(new Set());
-      setCustomSelection(null);
-      setIsAdjustingSelection(false);
     }
   }, [visible]);
 
@@ -178,23 +179,17 @@ export default function ProductPreviewModal({
     if (!visible || !enableHotspotInspection) {
       setHotspots([]);
       dispatchInspector({ type: 'clear' });
-      setCustomSelection(null);
-      setIsAdjustingSelection(false);
       return;
     }
-    if (!currentImage) {
+    if (!hotspotDetectionSource) {
       setHotspots([]);
       dispatchInspector({ type: 'clear' });
-      setCustomSelection(null);
-      setIsAdjustingSelection(false);
       return;
     }
     setHotspots([]);
     dispatchInspector({ type: 'clear' });
-    setCustomSelection(null);
-    setIsAdjustingSelection(false);
     let cancelled = false;
-    hotspotService.getHotspotsForImage(currentImage).then((hs) => {
+    hotspotService.getHotspotsForImage(hotspotDetectionSource).then((hs) => {
       if (!cancelled) {
         setHotspots(hs);
         const initialHotspot = selectInitialHotspot(hs, product.title);
@@ -206,20 +201,21 @@ export default function ProductPreviewModal({
     return () => {
       cancelled = true;
     };
-  }, [visible, enableHotspotInspection, currentImage, product.title]);
+  }, [
+    visible,
+    enableHotspotInspection,
+    hotspotDetectionSource?.imageUrl,
+    hotspotDetectionSource?.authorization?.expiresAt,
+    hotspotDetectionSource?.authorization?.signature,
+    product.title,
+  ]);
 
   const clearSelection = () => {
     setItemAction(null);
-    setCustomSelection(null);
-    setIsAdjustingSelection(false);
     dispatchInspector({ type: 'clear' });
   };
 
   const handleModalControl = () => {
-    if (isAdjustingSelection) {
-      setIsAdjustingSelection(false);
-      return;
-    }
     if (inspector.mode === 'expanded') {
       dispatchInspector({ type: 'closeExpanded' });
       return;
@@ -233,9 +229,7 @@ export default function ProductPreviewModal({
 
   const getPreparationRequest = (h: Hotspot): GarmentPreparationRequest | null => {
     if (!currentImage) return null;
-    return customSelection
-      ? buildCustomCropPreparationRequest(currentImage, product.title, customSelection.bbox)
-      : buildHotspotPreparationRequest(currentImage, product.title, h);
+    return buildHotspotPreparationRequest(currentImage, product.title, h);
   };
 
   const handleHotspotTryOn = async (h: Hotspot) => {
@@ -268,26 +262,12 @@ export default function ProductPreviewModal({
     }
   };
 
-  const handleConfirmCustomCrop = (bbox: Hotspot['bbox']) => {
-    const selection: Hotspot = {
-      label: 'custom_outfit',
-      description: product.title,
-      bbox,
-      confidence: 1,
-      kind: 'piece',
-      detectionVersion: 2,
-    };
-    setCustomSelection(selection);
-    setIsAdjustingSelection(false);
-    dispatchInspector({ type: 'select', hotspot: selection });
-  };
-
   const handleHotspotShopSimilar = async (h: Hotspot) => {
     dispatchInspector({ type: 'similarLoading' });
     try {
       const matches = await googleCustomSearchService.searchFashionItems(
         h.description || h.label,
-        { limit: 8, cacheEnabled: true, surface: 'search' },
+        { limit: 8, cacheEnabled: true, surface: 'similar' },
       );
       dispatchInspector({ type: 'similarResults', matches });
     } catch {
@@ -461,7 +441,7 @@ export default function ProductPreviewModal({
                 visible image and use HotspotImageView purely for the
                 positioned dot overlay (the Image inside it is invisible
                 because the ZoomableImage above is opaque). */}
-            {inspectorPresentation.showHotspotOverlay && !isZoomed && (hotspots.length > 0 || customSelection) && !isAdjustingSelection && (
+            {inspectorPresentation.showHotspotOverlay && !isZoomed && hotspots.length > 0 && (
               <View
                 pointerEvents="box-none"
                 style={[
@@ -474,23 +454,12 @@ export default function ProductPreviewModal({
                   hotspots={hotspots}
                   selectedHotspot={selectedHotspot}
                   hideImage
-                  onHotspotPress={(hotspot) => {
-                    setCustomSelection(null);
-                    dispatchInspector({ type: 'select', hotspot });
-                  }}
+                  onHotspotPress={(hotspot) => dispatchInspector({ type: 'select', hotspot })}
                   style={{ width, height: width * 1.2, backgroundColor: 'transparent' }}
                   aspectRatio={width / (width * 1.2)}
                 />
               </View>
             )}
-            {enableHotspotInspection && isAdjustingSelection && currentImage ? (
-              <AdjustableCropOverlay
-                imageUrl={currentImage}
-                initialBbox={selectedHotspot?.bbox}
-                onCancel={() => setIsAdjustingSelection(false)}
-                onConfirm={handleConfirmCustomCrop}
-              />
-            ) : null}
           </View>
         ) : (
           <View style={styles.imagePlaceholder}>
@@ -612,10 +581,7 @@ export default function ProductPreviewModal({
 
   const renderSelectedPanel = () => {
     if (!selectedHotspot) return null;
-    const isCustomOutfit = Boolean(customSelection);
-    const capabilities = isCustomOutfit
-      ? { selectable: true, tryOnSupported: true, shopSimilarSupported: true }
-      : getHotspotCapabilities(selectedHotspot.label);
+    const capabilities = getHotspotCapabilities(selectedHotspot.label);
     const isSet = selectedHotspot.kind === 'set';
     const members = selectedHotspot.members?.join(' + ');
     const match = inspector.selectedMatch;
@@ -652,14 +618,16 @@ export default function ProductPreviewModal({
               <ExternalLink size={15} color="#FFFFFF" />
               <AppText style={styles.detectedItemPrimaryText}>Buy Now</AppText>
             </TouchableOpacity>
-            <TouchableOpacity
-              style={styles.detectedItemSecondaryAction}
-              onPress={() => handleSimilarTryOn(match)}
-              activeOpacity={0.85}
-            >
-              <Sparkles size={15} color={colors.text.primary} />
-              <AppText style={styles.detectedItemSecondaryText}>Try On</AppText>
-            </TouchableOpacity>
+            {capabilities.tryOnSupported ? (
+              <TouchableOpacity
+                style={styles.detectedItemSecondaryAction}
+                onPress={() => handleSimilarTryOn(match)}
+                activeOpacity={0.85}
+              >
+                <Sparkles size={15} color={colors.text.primary} />
+                <AppText style={styles.detectedItemSecondaryText}>Try On</AppText>
+              </TouchableOpacity>
+            ) : null}
             <TouchableOpacity
               style={styles.detectedItemSecondaryAction}
               onPress={() => void handleSimilarWardrobe(match)}
@@ -682,7 +650,7 @@ export default function ProductPreviewModal({
       <>
         <View style={styles.detectedItemPanel}>
           <AppText style={styles.detectedItemKicker}>
-            {isCustomOutfit ? 'CUSTOM OUTFIT SELECTION' : isSet ? 'COORDINATED SET DETECTED' : 'SELECTED FROM THIS LOOK'}
+            {isSet ? 'COORDINATED SET DETECTED' : 'SELECTED FROM THIS LOOK'}
           </AppText>
           <Heading level={3} style={styles.detectedItemTitle}>
             {selectedHotspot.description || selectedHotspot.label}
@@ -692,8 +660,9 @@ export default function ProductPreviewModal({
           ) : null}
           <AppText style={styles.detectedItemMessage}>
             {capabilities.tryOnSupported
-              ? `${isCustomOutfit ? 'This selection' : isSet ? 'This set' : 'This piece'} can be saved or tried on.`
-              : 'This item can be saved or matched with shoppable products.'}
+              ? `${isSet ? 'This set' : 'This piece'} can be saved or tried on.`
+              : capabilities.unsupportedTryOnMessage ||
+                'This item can be saved or matched with shoppable products.'}
           </AppText>
           <View style={styles.detectedItemActions}>
           {capabilities.tryOnSupported ? (
@@ -735,16 +704,6 @@ export default function ProductPreviewModal({
             </TouchableOpacity>
           ) : null}
           </View>
-          <TouchableOpacity
-            style={styles.adjustSelectionAction}
-            activeOpacity={0.85}
-            disabled={itemAction !== null}
-            onPress={() => setIsAdjustingSelection(true)}
-          >
-            <AppText style={styles.adjustSelectionText}>
-              {isCustomOutfit ? 'Adjust crop' : 'Adjust selection'}
-            </AppText>
-          </TouchableOpacity>
           {inspector.mode === 'similarLoading' ? (
             <View style={styles.similarStatus}>
               <ActivityIndicator color={colors.text.primary} />
@@ -779,7 +738,7 @@ export default function ProductPreviewModal({
                     isLiked={savedSimilarIds.has(candidate.id)}
                     url={candidate.url}
                     onPress={() => dispatchInspector({ type: 'selectMatch', match: candidate })}
-                    onTryOn={() => handleSimilarTryOn(candidate)}
+                    onTryOn={capabilities.tryOnSupported ? () => handleSimilarTryOn(candidate) : undefined}
                     onWardrobe={() => void handleSimilarWardrobe(candidate)}
                     onLike={() => void handleSimilarWardrobe(candidate)}
                   />
@@ -838,16 +797,6 @@ export default function ProductPreviewModal({
             )}
           </View>
         )}
-
-        {enableHotspotInspection && currentImage ? (
-          <TouchableOpacity
-            style={styles.unselectedAdjustAction}
-            onPress={() => setIsAdjustingSelection(true)}
-            activeOpacity={0.84}
-          >
-            <AppText style={styles.adjustSelectionText}>Adjust selection for Try On</AppText>
-          </TouchableOpacity>
-        ) : null}
 
         {/* Details Section */}
         <View style={styles.detailsSection}>
@@ -1090,7 +1039,7 @@ export default function ProductPreviewModal({
           style={styles.contentNew} 
           contentContainerStyle={styles.scrollContent}
           showsVerticalScrollIndicator={false}
-          scrollEnabled={!isZoomed && !isAdjustingSelection}
+          scrollEnabled={!isZoomed}
           bounces={true}
           alwaysBounceVertical={false}
           contentInsetAdjustmentBehavior="automatic"
@@ -1278,26 +1227,6 @@ const styles = StyleSheet.create({
     color: colors.text.primary,
     fontSize: 12,
     fontWeight: '600',
-  },
-  adjustSelectionAction: {
-    marginTop: 12,
-    alignSelf: 'flex-start',
-    minHeight: 38,
-    justifyContent: 'center',
-    paddingHorizontal: 4,
-  },
-  adjustSelectionText: {
-    color: colors.text.primary,
-    fontSize: 13,
-    fontWeight: '700',
-    textDecorationLine: 'underline',
-  },
-  unselectedAdjustAction: {
-    alignSelf: 'flex-start',
-    marginTop: 4,
-    marginBottom: 18,
-    minHeight: 40,
-    justifyContent: 'center',
   },
   productFacts: {
     gap: 5,

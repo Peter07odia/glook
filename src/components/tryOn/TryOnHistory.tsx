@@ -20,7 +20,7 @@ import {
 import { Button } from '../ui/Button';
 import { Heading, AppText } from '../ui/Typography';
 import { colors } from '../../constants/colors';
-import { enhancedVirtualTryOnService } from '../../services/enhancedVirtualTryOnService';
+import { tryOnHistoryService } from '../../services/tryOnHistoryService';
 
 interface TryOnHistoryProps {
   onClose: () => void;
@@ -57,7 +57,7 @@ export function TryOnHistory({ onClose, onSelectResult }: TryOnHistoryProps) {
   const loadHistory = useCallback(async () => {
     try {
       setIsLoading(true);
-      const history = await enhancedVirtualTryOnService.getTryOnHistory(50);
+      const history = await tryOnHistoryService.getTryOnHistory(50);
       setHistoryItems(history);
       setFilteredItems(history);
     } catch (error) {
@@ -109,7 +109,7 @@ export function TryOnHistory({ onClose, onSelectResult }: TryOnHistoryProps) {
   // Toggle favorite status
   const toggleFavorite = useCallback(async (item: TryOnHistoryItem) => {
     try {
-      const success = await enhancedVirtualTryOnService.saveToFavorites(item.id);
+      const success = await tryOnHistoryService.saveToFavorites(item.id);
       if (success) {
         setHistoryItems(prev => 
           prev.map(historyItem => 
@@ -127,7 +127,7 @@ export function TryOnHistory({ onClose, onSelectResult }: TryOnHistoryProps) {
   // Rate try-on result
   const rateResult = useCallback(async (item: TryOnHistoryItem, rating: number) => {
     try {
-      const success = await enhancedVirtualTryOnService.rateTryOnResult(item.id, rating);
+      const success = await tryOnHistoryService.rateTryOnResult(item.id, rating);
       if (success) {
         setHistoryItems(prev => 
           prev.map(historyItem => 

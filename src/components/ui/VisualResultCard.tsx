@@ -10,6 +10,7 @@ import {
 import { Heart, MessageCircle, ShoppingBag, Star, ExternalLink, Globe, Database, ImageIcon, Shirt } from 'lucide-react-native';
 import { AppText } from './Typography';
 import { colors } from '../../constants/colors';
+import { AppSpinner } from './FashionLoader';
 
 const { width } = Dimensions.get('window');
 const CARD_WIDTH = (width - 32) / 2; // Slightly smaller cards for better right margin
@@ -24,6 +25,7 @@ interface VisualResultCardProps {
   source?: 'web' | 'database';
   compact?: boolean; // For chat 2x2 grid layout
   onPress?: () => void;
+  onTryOn?: () => void;
   onWardrobe?: () => void;
   onLike?: () => void;
   onChat?: () => void;
@@ -47,6 +49,7 @@ export default function VisualResultCard({
   source = 'database',
   compact = false,
   onPress,
+  onTryOn,
   onWardrobe,
   onLike,
   onChat,
@@ -71,8 +74,14 @@ export default function VisualResultCard({
     setHasError(true);
   };
 
-  const handleWardrobe = () => {
-    onWardrobe?.();
+  // Top-left primary action: prefer Try-On (the differentiator); fall back to
+  // Wardrobe-add if the caller didn't wire onTryOn. This preserves backwards
+  // compatibility for any call sites still passing only onWardrobe.
+  const primaryAction = onTryOn ?? onWardrobe;
+  const isPrimaryTryOn = Boolean(onTryOn);
+
+  const handlePrimary = () => {
+    primaryAction?.();
   };
 
   const handleLike = () => {
@@ -114,7 +123,7 @@ export default function VisualResultCard({
 
         {isLoading && (
           <View style={styles.loadingOverlay}>
-            <View style={styles.loadingSpinner} />
+            <AppSpinner size={24} color={colors.background.main} />
           </View>
         )}
 
@@ -144,14 +153,20 @@ export default function VisualResultCard({
           )}
         </View>
 
-        {/* Try On button - top left */}
-        <TouchableOpacity
-          style={styles.tryOnButtonTopLeft}
-          onPress={handleWardrobe}
-          activeOpacity={0.7}
-        >
-          <Shirt size={16} color="#FFFFFF" />
-        </TouchableOpacity>
+        {/* Primary action - top left (Try On when wired, else Wardrobe add) */}
+        {primaryAction ? (
+          <TouchableOpacity
+            style={styles.tryOnButtonTopLeft}
+            onPress={handlePrimary}
+            activeOpacity={0.7}
+          >
+            {isPrimaryTryOn ? (
+              <Shirt size={16} color="#FFFFFF" />
+            ) : (
+              <Shirt size={16} color="#FFFFFF" />
+            )}
+          </TouchableOpacity>
+        ) : null}
 
         {/* Like button - top right */}
         <TouchableOpacity
@@ -226,14 +241,6 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(0, 0, 0, 0.1)',
     justifyContent: 'center',
     alignItems: 'center',
-  },
-  loadingSpinner: {
-    width: 20,
-    height: 20,
-    borderRadius: 10,
-    borderWidth: 2,
-    borderColor: colors.background.main,
-    borderTopColor: '#111827',
   },
   videoIndicator: {
     position: 'absolute',

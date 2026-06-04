@@ -72,10 +72,17 @@ interface GeminiUsageMetadata {
   candidatesTokenCount?: number;
 }
 
+interface GeminiCallResult {
+  response: GenerateContentResponse;
+  model: string;
+}
+
 export class GeminiService {
   private readonly apiKey: string;
   private readonly client: GoogleGenAI;
   private readonly model = 'gemini-2.5-flash';
+  private readonly fallbackModels = ['gemini-2.5-flash-lite'];
+  private readonly retryDelayMs = Number(process.env.EXPO_PUBLIC_GEMINI_RETRY_DELAY_MS ?? 350);
   private readonly systemInstruction = AIServiceConfig.PROMPTS.GEMINI_STYLIST;
 
   constructor() {
@@ -96,7 +103,7 @@ export class GeminiService {
 
     try {
       const contents = this.buildGeminiContents(request);
-      const response = await this.callGemini(contents);
+      const { response, model } = await this.callGemini(contents);
       const responseText = this.extractText(response);
       const usage = this.extractUsageMetadata(response);
 
@@ -114,7 +121,7 @@ export class GeminiService {
         searchTriggers: searchAnalysis.shouldSearch ? searchAnalysis.queries : undefined,
         processingTime: Date.now() - startTime,
         metadata: {
-          model: this.model,
+          model,
           tokensUsed: usage.totalTokens,
           finishReason: response.candidates?.[0]?.finishReason
         }
@@ -146,7 +153,7 @@ export class GeminiService {
     try {
       // Get the full response first (standard Gemini call)
       const contents = this.buildGeminiContents(request);
-      const response = await this.callGemini(contents);
+      const { response, model } = await this.callGemini(contents);
       const fullText = this.extractText(response);
       const usage = this.extractUsageMetadata(response);
 
@@ -167,7 +174,7 @@ export class GeminiService {
         searchTriggers: searchAnalysis.shouldSearch ? searchAnalysis.queries : undefined,
         processingTime: Date.now() - startTime,
         metadata: {
-          model: this.model,
+          model,
           tokensUsed: usage.totalTokens,
           finishReason: response.candidates?.[0]?.finishReason
         }
@@ -235,11 +242,10 @@ export class GeminiService {
 
       contents.push({ role: 'user', parts: [{ text: prompt }] });
 
-      const response = await this.client.models.generateContent({
-        model: this.model,
+      const { response } = await this.callGemini(
         contents,
-        config: maxOutputTokens ? { maxOutputTokens } : undefined,
-      });
+        maxOutputTokens ? { maxOutputTokens } : undefined
+      );
 
       const text = this.extractText(response);
       if (!text) {
@@ -352,17 +358,59 @@ export class GeminiService {
     return contents;
   }
 
-  private async callGemini(contents: Content[]): Promise<GenerateContentResponse> {
-    try {
-      const response = await this.client.models.generateContent({
-        model: this.model,
-        contents
-      });
-      return response;
-    } catch (error: any) {
-      const message = error?.message || 'Unknown Gemini error';
-      throw new GeminiServiceError(message, error, error?.status);
+  private async callGemini(
+    contents: Content[],
+    config?: { maxOutputTokens?: number }
+  ): Promise<GeminiCallResult> {
+    const models = [this.model, ...this.fallbackModels];
+    let lastError: GeminiServiceError | null = null;
+
+    for (let index = 0; index < models.length; index += 1) {
+      const model = models[index];
+
+      try {
+        const request: {
+          model: string;
+          contents: Content[];
+          config?: { maxOutputTokens?: number };
+        } = {
+          model,
+          contents
+        };
+        if (config) {
+          request.config = config;
+        }
+
+        const response = await this.client.models.generateContent(request);
+        return { response, model };
+      } catch (error: any) {
+        const message = error?.message || 'Unknown Gemini error';
+        lastError = new GeminiServiceError(message, error, error?.status);
+
+        if (!this.isTransientCapacityError(lastError) || index === models.length - 1) {
+          throw lastError;
+        }
+
+        await this.delay(this.retryDelayMs * (index + 1));
+      }
     }
+
+    throw lastError || new GeminiServiceError('Unknown Gemini error');
+  }
+
+  private isTransientCapacityError(error: GeminiServiceError): boolean {
+    const message = `${error.message} ${error.originalError?.message || ''}`;
+    return (
+      error.statusCode === 503 ||
+      /503|UNAVAILABLE|high demand|overloaded|temporarily unavailable/i.test(message)
+    );
+  }
+
+  private delay(ms: number): Promise<void> {
+    if (!Number.isFinite(ms) || ms <= 0) {
+      return Promise.resolve();
+    }
+    return new Promise(resolve => setTimeout(resolve, ms));
   }
 
   private extractText(response: GenerateContentResponse): string {
@@ -403,7 +451,9 @@ export class GeminiService {
 
   private extractUsageMetadata(response: GenerateContentResponse): GeminiUsageMetadata {
     // The SDK currently attaches usage metadata to the candidate
-    const usage = response.usageMetadata ?? response.candidates?.[0]?.usageMetadata;
+    const usage =
+      response.usageMetadata ??
+      (response.candidates?.[0] as { usageMetadata?: typeof response.usageMetadata } | undefined)?.usageMetadata;
     if (!usage) return {};
 
     return {

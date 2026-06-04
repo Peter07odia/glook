@@ -36,6 +36,11 @@ export type TryOnCreditReservation = CreditReservation & {
 const TEST_MODE_FALLBACK_CREDITS = 999_999; // Effectively unlimited for test environments
 
 const FREE_TIER_CREDITS = { tryon: 5, variation: 0, video: 0 } as const;
+const PRO_TIER_CREDITS = { tryon: 50, variation: 30, video: 2 } as const;
+const TIER_CREDITS: Record<string, Record<CreditField, number>> = {
+  free: FREE_TIER_CREDITS,
+  pro: PRO_TIER_CREDITS,
+};
 
 const FIELD_COLUMNS: Record<CreditField, { used: string; total: string; errorCode: string }> = {
   tryon: {
@@ -55,6 +60,38 @@ const FIELD_COLUMNS: Record<CreditField, { used: string; total: string; errorCod
   },
 };
 
+function normalizeSubscriptionTier(tier?: string | null): 'free' | 'pro' {
+  return tier === 'pro' || tier === 'starter' || tier === 'creator_pro' ? 'pro' : 'free';
+}
+
+export function resolveCreditTotalForTier(
+  tier: string | null | undefined,
+  field: CreditField,
+  currentTotal?: number | null,
+  currentUsed?: number | null,
+): number {
+  const normalizedTier = normalizeSubscriptionTier(tier);
+  const defaultTotal = TIER_CREDITS[normalizedTier][field];
+  return Math.max(currentTotal ?? 0, currentUsed ?? 0, defaultTotal);
+}
+
+async function getUserSubscriptionTier(
+  supabaseClient: any,
+  userId: string,
+): Promise<'free' | 'pro'> {
+  const { data, error } = await supabaseClient
+    .from('profiles')
+    .select('subscription_tier')
+    .eq('id', userId)
+    .maybeSingle();
+
+  if (error) {
+    console.warn('⚠️ Failed to fetch profile subscription tier:', error.message);
+  }
+
+  return normalizeSubscriptionTier((data as { subscription_tier?: string | null } | null)?.subscription_tier);
+}
+
 async function consumeCredit(
   supabaseClient: any,
   userId: string,
@@ -62,6 +99,7 @@ async function consumeCredit(
 ): Promise<CreditReservation> {
   const nowIso = new Date().toISOString();
   const columns = FIELD_COLUMNS[field];
+  const subscriptionTier = await getUserSubscriptionTier(supabaseClient, userId);
 
   const { data: usage, error } = await supabaseClient
     .from('usage_balances')
@@ -101,14 +139,14 @@ async function consumeCredit(
       .from('usage_balances')
       .upsert({
         user_id: userId,
-        tier: 'free',
+        tier: subscriptionTier,
         period_start: periodStart.toISOString(),
         period_end: periodEnd.toISOString(),
-        tryon_credits_total: FREE_TIER_CREDITS.tryon,
+        tryon_credits_total: TIER_CREDITS[subscriptionTier].tryon,
         tryon_credits_used: 0,
-        variation_credits_total: FREE_TIER_CREDITS.variation,
+        variation_credits_total: TIER_CREDITS[subscriptionTier].variation,
         variation_credits_used: 0,
-        video_credits_total: FREE_TIER_CREDITS.video,
+        video_credits_total: TIER_CREDITS[subscriptionTier].video,
         video_credits_used: 0,
       }, { onConflict: 'user_id,period_start' })
       .select(`id, ${columns.total}, ${columns.used}, period_start, period_end`)
@@ -121,8 +159,20 @@ async function consumeCredit(
     usageRow = created;
   }
 
-  const total = (usageRow as Record<string, number | null>)[columns.total] ?? 0;
+  const currentTotal = (usageRow as Record<string, number | null>)[columns.total] ?? 0;
   const used = (usageRow as Record<string, number | null>)[columns.used] ?? 0;
+  const total = resolveCreditTotalForTier(subscriptionTier, field, currentTotal, used);
+
+  if (total !== currentTotal) {
+    const { error: healError } = await supabaseClient
+      .from('usage_balances')
+      .update({ tier: subscriptionTier, [columns.total]: total })
+      .eq('id', usageRow.id);
+
+    if (healError) {
+      console.warn(`⚠️ Failed to heal ${field} credit total; using resolved total for this request:`, healError.message);
+    }
+  }
 
   // total === 0 means zero credits for this field (e.g. free tier variations/videos) → blocked.
   if (used >= total) {
@@ -141,7 +191,7 @@ async function consumeCredit(
   const remaining = Math.max(total - (used + 1), 0);
 
   return {
-    tier: 'unknown',
+    tier: subscriptionTier,
     field,
     remainingCredits: remaining,
     introPeriodActive: false,

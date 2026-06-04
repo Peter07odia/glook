@@ -64,6 +64,9 @@ export interface ChatMessage {
   outfitData?: PlannedOutfit;
   /** Whether the single outfit has been saved to planner */
   outfitSaved?: boolean;
+  /** Expected loading/rendering shape for the assistant response */
+  expectedResponseKind?: ExpectedResponseKind;
 }
 
 export type SearchIntent = 'direct_search' | 'inspiration';
+export type ExpectedResponseKind = 'regular' | 'outfit' | 'weekly_plan' | 'search';

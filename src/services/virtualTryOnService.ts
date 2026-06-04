@@ -1,8 +1,8 @@
 import { supabase } from '../lib/supabase';
 import { getCurrentUser } from '../lib/supabase';
-import { LocalVirtualTryOnService, LocalVideoService } from './ai';
 import { AIServiceConfig } from './ai/base';
 import { SUBSCRIPTION_TIERS, getTierIntroTryOnCredits, SubscriptionTierKey } from '../constants/subscriptions';
+import type { GarmentPreparationRequest, PreparedGarmentAsset } from './garmentPreparationModel';
 
 /**
  * Custom error class for try-on service errors with HTTP status codes
@@ -24,7 +24,6 @@ export interface AvatarCreationRequest {
   userPhotoBase64?: string;
   userPhotoUrl?: string;
   avatarType?: 'custom' | 'generic';
-  gender?: 'male' | 'female';
 }
 
 export interface AvatarCreationResponse {
@@ -43,13 +42,15 @@ export interface ClothingItem {
   imageUrl?: string;
   name: string;
   category: string;
-  categoryType?: 'tops' | 'bottoms' | 'outerwear' | 'dresses' | 'shoes' | 'accessories';
+  categoryType?: 'outfit_set' | 'tops' | 'bottoms' | 'outerwear' | 'dresses' | 'shoes' | 'accessories';
   inputSource?: 'flat_lay' | 'original';
   inputDimensions?: {
     width?: number;
     height?: number;
     ratio?: number;
   };
+  preparedAsset?: PreparedGarmentAsset;
+  preparationRequest?: GarmentPreparationRequest;
   priority?: number; // For ordering when multiple items are tried on
 }
 
@@ -66,6 +67,7 @@ export interface VirtualTryOnRequest {
     strict?: boolean;
     minConfidence?: number;
   };
+  qualityMode?: 'fast' | 'high_quality';
   tryOnMode?: 'single' | 'outfit'; // single item or complete outfit
 }
 
@@ -74,10 +76,11 @@ export interface VirtualTryOnResponse {
   message: string;
   tryonResultId?: string;
   executionId?: string;
+  processingStatus?: 'processing' | 'completed' | 'failed';
+  background?: boolean;
   processingStrategy?: 'single_pass' | 'three_item_two_pass';
   passCount?: number;
   passValidationSummary?: Array<Record<string, any>>;
-  n8nExecutionId?: string;
   estimatedWaitTime?: string;
   variationImageUrl?: string;
   variation?: TryOnVariation;
@@ -108,8 +111,6 @@ export interface TryOnResult {
   result_video_url?: string;
   result_image_url?: string;
   processing_time_seconds?: number;
-  kling_task_id?: string;
-  n8n_execution_id?: string;
   processing_status: 'pending' | 'processing' | 'completed' | 'failed';
   error_message?: string;
   user_rating?: number;
@@ -158,17 +159,8 @@ export interface UserAvatar {
 }
 
 class VirtualTryOnService {
-  private localTryOnService: LocalVirtualTryOnService;
-  private localVideoService: LocalVideoService;
-
-  constructor() {
-    this.localTryOnService = new LocalVirtualTryOnService();
-    this.localVideoService = new LocalVideoService();
-  }
-  
   /**
    * Create a user avatar using the Gemini image generation edge function
-   * Old fal.ai implementation preserved as fallback (commented out below)
    */
   async createAvatar(request: AvatarCreationRequest): Promise<AvatarCreationResponse> {
     try {
@@ -177,20 +169,8 @@ class VirtualTryOnService {
         throw new Error('User not authenticated');
       }
 
-      // NEW: Use Gemini for avatar creation
       console.log('🎨 Using Gemini image generation for avatar creation');
       return this.createGeminiAvatar(request, user);
-
-      /* OLD CODE - Commented out for fallback to fal.ai if needed
-      // Check if local processing is enabled
-      if (AIServiceConfig.FEATURE_FLAGS.ENABLE_LOCAL_AVATAR_CREATION) {
-        console.log('🎯 Using local avatar creation processing');
-        return this.startLocalAvatarCreation(request, user);
-      }
-
-      console.log('🌐 Using Supabase Edge Function avatar creation processing');
-      return this.startEdgeFunctionAvatarCreation(request, user);
-      */
     } catch (error) {
       console.error('Avatar creation failed:', error);
       return {
@@ -201,76 +181,6 @@ class VirtualTryOnService {
     }
   }
 
-  /* OLD CODE - fal.ai avatar creation methods (commented out for fallback)
-   * To revert to fal.ai:
-   * 1. Uncomment this section
-   * 2. Update createAvatar() to call these methods instead of createGeminiAvatar()
-   * 3. Comment out the new Gemini methods
-   * Estimated rollback time: ~5 minutes
-   */
-  /*
-  /**
-   * Create avatar using Supabase Edge Function (direct fal.ai integration)
-   * /
-  private async startEdgeFunctionAvatarCreation(request: AvatarCreationRequest, user: any): Promise<AvatarCreationResponse> {
-    try {
-      console.log('🎨 Starting avatar creation via Edge Function');
-
-      const response = await supabase.functions.invoke('avatar-creation-direct', {
-        body: {
-          userId: user.id,
-          imageData: request.userPhotoBase64,
-          processingSettings: {
-            qualityLevel: request.qualityLevel || 'high',
-            outputFormat: 'png'
-          }
-        }
-      });
-
-      if (response.error) {
-        throw new Error(`Edge Function error: ${response.error.message}`);
-      }
-
-      const data = response.data;
-
-      if (!data.success) {
-        throw new Error(data.error || 'Avatar creation failed');
-      }
-
-      console.log('✅ Avatar creation completed via Edge Function:', data.avatarId);
-
-      return {
-        success: true,
-        message: 'Avatar created successfully',
-        avatarId: data.avatarId,
-        avatarUrl: data.results.avatarUrl,
-        backgroundRemovedUrl: data.results.avatarUrl, // Same for single-step processing
-        processingTime: data.results.processingTime || 0,
-        executionId: data.executionId
-      };
-
-    } catch (error) {
-      console.error('❌ Edge Function avatar creation failed:', error);
-      throw error;
-    }
-  }
-
-  /**
-   * Create avatar using local AI processing (if enabled)
-   * /
-  private async startLocalAvatarCreation(request: AvatarCreationRequest, user: any): Promise<AvatarCreationResponse> {
-    try {
-      // This would use LocalAvatarService if feature flag is enabled
-      // For now, we'll redirect to Edge Function as the primary method
-      console.log('🔄 Local avatar creation requested but redirecting to Edge Function');
-      return this.startEdgeFunctionAvatarCreation(request, user);
-    } catch (error) {
-      console.error('❌ Local avatar creation failed:', error);
-      throw error;
-    }
-  }
-  */
-
   /**
    * Create avatar using the Gemini image generation edge function
    * Single-API approach with server-managed model selection
@@ -280,8 +190,6 @@ class VirtualTryOnService {
       console.log('🎨 Starting Gemini avatar creation');
 
       let photoUrl = request.userPhotoUrl;
-      const gender = request.gender === 'male' ? 'male' : 'female';
-      console.log('🚻 Gemini avatar gender preference:', gender);
 
       // If imageUri is provided (from app), upload to Storage first (like try-on does)
       if (request.imageUri) {
@@ -366,8 +274,7 @@ class VirtualTryOnService {
             operation: 'create_avatar',
             userId: user.id,
             userPhotoBase64: request.userPhotoBase64,
-            userPhotoUrl: photoUrl,
-            gender
+            userPhotoUrl: photoUrl
           })
         }
       );
@@ -413,6 +320,7 @@ class VirtualTryOnService {
    * Categorize clothing items by type
    */
   private categorizeClothingItems(items: ClothingItem[]): {
+    outfit_set: ClothingItem[];
     tops: ClothingItem[];
     bottoms: ClothingItem[];
     outerwear: ClothingItem[];
@@ -421,6 +329,7 @@ class VirtualTryOnService {
     accessories: ClothingItem[];
   } {
     const categorized = {
+      outfit_set: [] as ClothingItem[],
       tops: [] as ClothingItem[],
       bottoms: [] as ClothingItem[],
       outerwear: [] as ClothingItem[],
@@ -442,10 +351,12 @@ class VirtualTryOnService {
   /**
    * Infer category type from category name
    */
-  private inferCategoryType(category: string): 'tops' | 'bottoms' | 'outerwear' | 'dresses' | 'footwear' | 'accessories' {
+  private inferCategoryType(category: string): 'outfit_set' | 'tops' | 'bottoms' | 'outerwear' | 'dresses' | 'footwear' | 'accessories' {
     const categoryLower = category.toLowerCase();
 
-    if (categoryLower.includes('top') || categoryLower.includes('shirt') || categoryLower.includes('blouse')) {
+    if (categoryLower.includes('outfit_set') || categoryLower === 'set') {
+      return 'outfit_set';
+    } else if (categoryLower.includes('top') || categoryLower.includes('shirt') || categoryLower.includes('blouse')) {
       return 'tops';
     } else if (categoryLower.includes('bottom') || categoryLower.includes('pant') || categoryLower.includes('jean') ||
                categoryLower.includes('short') || categoryLower.includes('trouser')) {
@@ -470,6 +381,13 @@ class VirtualTryOnService {
    */
   private validateOutfitCombination(items: ClothingItem[]): { valid: boolean; message?: string } {
     const categorized = this.categorizeClothingItems(items);
+
+    if (categorized.outfit_set.length > 0 && items.length > 1) {
+      return {
+        valid: false,
+        message: 'A coordinated set must be tried on as one complete look'
+      };
+    }
     
     // Check for conflicting combinations
     if (categorized.dresses.length > 0 && (categorized.tops.length > 0 || categorized.bottoms.length > 0)) {
@@ -504,7 +422,8 @@ class VirtualTryOnService {
     const categorized = this.categorizeClothingItems(items);
     const orderedItems: ClothingItem[] = [];
 
-    // Order: bottoms/dresses first, then tops, then outerwear, then accessories, then footwear
+    // A combined set is already fully layered; otherwise apply normal garment order.
+    orderedItems.push(...categorized.outfit_set);
     orderedItems.push(...categorized.dresses);
     orderedItems.push(...categorized.bottoms);
     orderedItems.push(...categorized.tops.filter(item => !item.category.toLowerCase().includes('jacket')));
@@ -556,7 +475,8 @@ class VirtualTryOnService {
         return { hasCredits: true, message: 'Credit check skipped' };
       }
 
-      const subscriptionTier = (profile?.subscription_tier ?? 'free') as SubscriptionTierKey;
+      const subscriptionTier: SubscriptionTierKey =
+        profile?.subscription_tier === 'pro' ? 'pro' : 'free';
       const introPeriodExpiresAt = profile?.intro_period_expires_at;
       const isIntroPeriod = introPeriodExpiresAt
         ? new Date(introPeriodExpiresAt) > new Date()
@@ -590,12 +510,9 @@ class VirtualTryOnService {
 
       // Check if credits available
       if (tryOnCreditsRemaining === 0) {
-        const tierName = tierConfig.name;
         const upgradeMessage = subscriptionTier === 'free'
-          ? 'Upgrade to Starter ($12/mo) for 60 try-ons per month!'
-          : subscriptionTier === 'starter'
-          ? 'Upgrade to Creator Pro ($29/mo) for 200 try-ons per month!'
-          : 'Your monthly credits are exhausted. They will reset next month.';
+          ? 'Upgrade to Glook Pro ($19.99/mo or $99.99/yr) for 50 try-ons per month, plus variations and AI videos.'
+          : 'Your monthly try-ons are exhausted. Grab a Power Pack ($8.99 for 25 try-ons) or wait for next month’s reset.';
 
         return {
           hasCredits: false,
@@ -622,7 +539,6 @@ class VirtualTryOnService {
 
   /**
    * Start virtual try-on process using the Gemini image generation edge function
-   * Old fal.ai implementation preserved as fallback (commented out below)
    */
   async startVirtualTryOn(request: VirtualTryOnRequest): Promise<VirtualTryOnResponse> {
     try {
@@ -641,20 +557,8 @@ class VirtualTryOnService {
         };
       }
 
-      // NEW: Use Gemini for virtual try-on
       console.log('👗 Using Gemini for virtual try-on (model decided by edge function)');
       return this.startGeminiVirtualTryOn(request, user);
-
-      /* OLD CODE - Commented out for fallback to fal.ai if needed
-      // Check if local processing is enabled
-      if (AIServiceConfig.FEATURE_FLAGS.ENABLE_LOCAL_VIRTUAL_TRYON) {
-        console.log('🎯 Using local virtual try-on processing');
-        return this.startLocalVirtualTryOn(request, user);
-      }
-
-      console.log('🌐 Using Supabase Edge Function virtual try-on processing');
-      return this.startEdgeFunctionVirtualTryOn(request, user);
-      */
     } catch (error) {
       console.error('Virtual try-on failed:', error);
       return {
@@ -664,142 +568,6 @@ class VirtualTryOnService {
       };
     }
   }
-
-  /* OLD CODE - fal.ai virtual try-on methods (commented out for fallback)
-   * To revert to fal.ai:
-   * 1. Uncomment this section
-   * 2. Update startVirtualTryOn() to call these methods instead of startGeminiVirtualTryOn()
-   * 3. Comment out the new Gemini methods
-   */
-  /*
-  /**
-   * Start virtual try-on using local AI processing
-   * /
-  private async startLocalVirtualTryOn(request: VirtualTryOnRequest, user: any): Promise<VirtualTryOnResponse> {
-    try {
-      // Validate clothing combination if multiple items
-      if (request.clothingItems.length > 1) {
-        const validation = this.validateOutfitCombination(request.clothingItems);
-        if (!validation.valid) {
-          return {
-            success: false,
-            message: validation.message || 'Invalid clothing combination',
-            error: 'INVALID_COMBINATION'
-          };
-        }
-      }
-
-      // Prepare items with proper ordering
-      const preparedItems = this.prepareClothingItemsForTryOn(request.clothingItems);
-
-      // Convert to local service format
-      const localRequest = {
-        userId: user.id,
-        avatarId: request.avatarId,
-        clothingItems: preparedItems.map(item => ({
-          id: item.id,
-          imageUrl: item.imageUrl || item.image, // Handle both field names for compatibility
-          name: item.name,
-          category: item.category,
-          categoryType: item.categoryType || this.inferCategoryType(item.category),
-          priority: item.priority
-        })),
-        tryOnMode: request.tryOnMode || (preparedItems.length > 1 ? 'outfit' : 'single'),
-        qualityLevel: 'high' as const,
-        metadata: {
-          hasBottoms: preparedItems.some(item => this.inferCategoryType(item.category) === 'bottoms'),
-          hasTops: preparedItems.some(item => this.inferCategoryType(item.category) === 'tops'),
-          hasOuterwear: preparedItems.some(item => this.inferCategoryType(item.category) === 'outerwear'),
-          totalItems: preparedItems.length
-        }
-      };
-
-      console.log('🚀 Starting local virtual try-on:', {
-        userId: localRequest.userId,
-        avatarId: localRequest.avatarId,
-        itemCount: localRequest.clothingItems.length,
-        tryOnMode: localRequest.tryOnMode
-      });
-
-      const result = await this.localTryOnService.performTryOn(localRequest);
-
-      // Convert local response to expected format
-      return {
-        success: result.success,
-        message: result.message,
-        tryonResultId: result.tryOnId,
-        executionId: result.executionId,
-        error: result.error
-      };
-    } catch (error) {
-      console.error('❌ Local virtual try-on failed:', error);
-      return {
-        success: false,
-        message: 'Failed to start local virtual try-on',
-        error: error instanceof Error ? error.message : 'Unknown error'
-      };
-    }
-  }
-
-  /**
-   * Start virtual try-on using Supabase Edge Function (legacy)
-   * /
-  private async startEdgeFunctionVirtualTryOn(request: VirtualTryOnRequest, user: any): Promise<VirtualTryOnResponse> {
-    try {
-      // Validate clothing combination if multiple items
-      if (request.clothingItems.length > 1) {
-        const validation = this.validateOutfitCombination(request.clothingItems);
-        if (!validation.valid) {
-          return {
-            success: false,
-            message: validation.message || 'Invalid clothing combination',
-            error: 'INVALID_COMBINATION'
-          };
-        }
-      }
-
-      // Prepare items with proper ordering
-      const preparedItems = this.prepareClothingItemsForTryOn(request.clothingItems);
-
-      // Enhanced request with category information and user ID
-      const enhancedRequest = {
-        ...request,
-        userId: user.id, // Include user ID for edge function
-        clothingItems: preparedItems,
-        tryOnMode: request.tryOnMode || (preparedItems.length > 1 ? 'outfit' : 'single'),
-        metadata: {
-          hasBottoms: preparedItems.some(item => this.inferCategoryType(item.category) === 'bottoms'),
-          hasTops: preparedItems.some(item => this.inferCategoryType(item.category) === 'tops'),
-          hasOuterwear: preparedItems.some(item => this.inferCategoryType(item.category) === 'outerwear'),
-          totalItems: preparedItems.length
-        }
-      };
-
-      console.log('Starting virtual try-on with enhanced request:', {
-        userId: enhancedRequest.userId,
-        avatarId: enhancedRequest.avatarId,
-        itemCount: enhancedRequest.clothingItems.length,
-        tryOnMode: enhancedRequest.tryOnMode,
-        metadata: enhancedRequest.metadata
-      });
-
-      const { data, error } = await supabase.functions.invoke('virtual-tryon-direct', {
-        body: enhancedRequest
-      });
-
-      if (error) {
-        console.error('❌ Edge function error:', error);
-        throw new Error(`Edge function virtual-tryon-direct failed: ${error.message}`);
-      }
-
-      return data;
-    } catch (error) {
-      console.error('❌ Edge function virtual try-on failed:', error);
-      // Provide helpful error message
-      throw new Error(`Direct Edge function processing failed: ${error.message || 'Unknown error'}`);
-    }
-  }
-  */
 
   /**
    * Start virtual try-on using the Gemini image generation edge function
@@ -873,13 +641,16 @@ class VirtualTryOnService {
           baseTryOnResultId: request.baseTryOnResultId,
           workflowMode: request.workflowMode,
           identityLock: request.identityLock ?? null,
+          qualityMode: request.qualityMode ?? 'fast',
           requestMetadata: request.debugMetadata ?? null,
           clothingItems: preparedItems.map(item => {
             // Normalize category to match edge function expectations
             const categoryType = item.categoryType || this.inferCategoryType(item.category);
-            let normalizedCategory: 'top' | 'bottom' | 'dress' | 'outerwear' | 'shoes' | 'bag';
+            let normalizedCategory: 'outfit_set' | 'top' | 'bottom' | 'dress' | 'outerwear' | 'shoes' | 'bag';
 
-            if (categoryType === 'tops') {
+            if (categoryType === 'outfit_set') {
+              normalizedCategory = 'outfit_set';
+            } else if (categoryType === 'tops') {
               normalizedCategory = 'top';
             } else if (categoryType === 'bottoms') {
               normalizedCategory = 'bottom';
@@ -904,7 +675,9 @@ class VirtualTryOnService {
               category: normalizedCategory,
               name: item.name,
               inputSource: item.inputSource || 'original',
-              inputDimensions: item.inputDimensions || null
+              inputDimensions: item.inputDimensions || null,
+              preparedAsset: item.preparedAsset || null,
+              preparationRequest: item.preparationRequest || null,
             };
           })
         }
@@ -973,6 +746,28 @@ class VirtualTryOnService {
             'Try-on model is busy right now. Please retry in a few seconds.',
             'GEMINI_HIGH_DEMAND',
             statusCode || 503
+          );
+        }
+
+        if (
+          errorCode === 'GEMINI_CONTENT_BLOCKED' ||
+          normalizedMessage.includes('request blocked') ||
+          normalizedMessage.includes('safety_settings') ||
+          normalizedMessage.includes('prohibited_content') ||
+          // Gemini emits "Generation stopped: <finishReason>" where finishReason
+          // is one of IMAGE_SAFETY, SAFETY, PROHIBITED_CONTENT, BLOCKLIST,
+          // RECITATION, SPII when the prompt or image fails policy.
+          // See supabase/functions/gemini-virtual-tryon/tryon-helpers.ts:290.
+          normalizedMessage.includes('generation stopped') ||
+          normalizedMessage.includes('image_safety') ||
+          normalizedMessage.includes('blocklist') ||
+          normalizedMessage.includes('recitation') ||
+          /\bsafety\b/.test(normalizedMessage)
+        ) {
+          throw new TryOnServiceError(
+            "This clothing item can't be used for virtual try-on.",
+            'GEMINI_CONTENT_BLOCKED',
+            422
           );
         }
 
@@ -1059,13 +854,22 @@ class VirtualTryOnService {
         message: 'Virtual try-on completed successfully',
         tryonResultId: result.data?.tryonResultId,  // Access nested tryonResultId
         executionId: result.data?.executionId,
+        processingStatus: result.data?.processingStatus,
+        background: result.data?.background,
         processingStrategy: result.data?.processingStrategy,
         passCount: result.data?.passCount,
         passValidationSummary: result.data?.passValidationSummary
       };
 
     } catch (error) {
-      console.error('❌ Gemini virtual try-on failed:', error);
+      if (
+        error instanceof TryOnServiceError &&
+        error.code === 'GEMINI_CONTENT_BLOCKED'
+      ) {
+        console.warn('Try-on blocked for clothing item safety:', error.code);
+      } else {
+        console.error('❌ Gemini virtual try-on failed:', error);
+      }
 
       // Preserve TryOnServiceError details
       if (error instanceof TryOnServiceError) {
@@ -1084,6 +888,91 @@ class VirtualTryOnService {
         error: error instanceof Error ? error.message : 'Unknown error'
       };
     }
+  }
+
+  /**
+   * Convert a Supabase Functions invoke error from a variation call into a
+   * user-facing TryOnServiceError.
+   *
+   * supabase.functions.invoke() collapses every non-2xx response into the
+   * opaque message "Edge Function returned a non-2xx status code" and stashes
+   * the real HTTP response on error.context. We read that body to recover the
+   * server's { error, code, status, message } and map it to an actionable
+   * message (upgrade prompt for 402, re-run prompt for an unavailable source
+   * image, etc.) instead of surfacing the generic string.
+   */
+  private async resolveVariationError(
+    invokeError: any,
+    variationLabel: string,
+  ): Promise<TryOnServiceError> {
+    let serverMessage: string | undefined;
+    let serverUserMessage: string | undefined;
+    let code: string | undefined;
+    let status: number | undefined;
+
+    const context = invokeError?.context as
+      | { status?: number; text?: () => Promise<string> }
+      | undefined;
+    status = context?.status;
+
+    if (context && typeof context.text === 'function') {
+      try {
+        const body = await context.text();
+        const parsed = JSON.parse(body);
+        serverMessage = parsed?.error;
+        serverUserMessage = parsed?.message;
+        code = parsed?.code;
+        status = parsed?.status ?? status;
+      } catch (readErr) {
+        console.warn('⚠️ Could not parse variation error body:', readErr);
+      }
+    }
+
+    const haystack = `${serverMessage || ''} ${code || ''}`.toLowerCase();
+
+    // Source image expired / 404 / not an image — prompt the user to re-run.
+    if (
+      status === 422 ||
+      code === 'SOURCE_IMAGE_UNAVAILABLE' ||
+      haystack.includes('source_image')
+    ) {
+      return new TryOnServiceError(
+        'The source image is no longer available. Please re-run the try-on, then change the look again.',
+        'SOURCE_IMAGE_UNAVAILABLE',
+        422,
+      );
+    }
+
+    // Variation credits exhausted / not a Pro plan — surface the upgrade prompt.
+    if (
+      status === 402 ||
+      code === 'VARIATION_LIMIT_EXCEEDED' ||
+      code === 'NO_USAGE_BALANCE' ||
+      haystack.includes('variation_limit_exceeded') ||
+      haystack.includes('no_usage_balance')
+    ) {
+      return new TryOnServiceError(
+        serverUserMessage ||
+          'Variations are a Pro feature. Upgrade to change scene, pose, or color.',
+        'VARIATION_LIMIT_EXCEEDED',
+        402,
+      );
+    }
+
+    // Gemini busy / high demand.
+    if (code === 'GEMINI_HIGH_DEMAND' || haystack.includes('high demand') || status === 503) {
+      return new TryOnServiceError(
+        'The try-on model is busy right now. Please retry in a few seconds.',
+        'GEMINI_HIGH_DEMAND',
+        503,
+      );
+    }
+
+    return new TryOnServiceError(
+      serverUserMessage || serverMessage || `${variationLabel} failed. Please try again.`,
+      code,
+      status,
+    );
   }
 
   private async ensureBaseVariation(userId: string, existingResult: TryOnResult): Promise<TryOnVariation | null> {
@@ -1192,7 +1081,7 @@ class VirtualTryOnService {
       });
 
       if (response.error) {
-        throw new Error(`Pose variation error: ${response.error.message}`);
+        throw await this.resolveVariationError(response.error, 'Pose variation');
       }
 
       const data = response.data;
@@ -1267,7 +1156,7 @@ class VirtualTryOnService {
       });
 
       if (response.error) {
-        throw new Error(`Scene variation error: ${response.error.message}`);
+        throw await this.resolveVariationError(response.error, 'Scene variation');
       }
 
       const data = response.data;
@@ -1359,7 +1248,7 @@ class VirtualTryOnService {
       });
 
       if (response.error) {
-        throw new Error(`Color variation error: ${response.error.message}`);
+        throw await this.resolveVariationError(response.error, 'Color variation');
       }
 
       const data = response.data;
@@ -1403,6 +1292,12 @@ class VirtualTryOnService {
 
     } catch (error) {
       console.error('❌ Color variation failed:', error);
+      // Re-throw actionable errors (credit/upgrade, unavailable source image,
+      // model busy) so the caller can show the real message; other failures
+      // still degrade to null to preserve existing behavior.
+      if (error instanceof TryOnServiceError) {
+        throw error;
+      }
       return null;
     }
   }
@@ -1804,19 +1699,47 @@ class VirtualTryOnService {
    * Poll for try-on result completion
    */
   async pollTryOnResult(tryonResultId: string, maxAttempts: number = 30): Promise<TryOnResult | null> {
+    const user = await getCurrentUser();
+    if (!user) {
+      throw new Error('User not authenticated');
+    }
+
     let attempts = 0;
     
     while (attempts < maxAttempts) {
-      const result = await this.getTryOnResult(tryonResultId);
+      const { data, error } = await supabase
+        .from('virtual_tryon_results')
+        .select('*')
+        .eq('id', tryonResultId)
+        .eq('user_id', user.id)
+        .single();
+
+      if (error && error.code !== 'PGRST116') {
+        throw new Error(error.message);
+      }
+
+      const result = data as TryOnResult | null;
       
       if (result) {
-        if (result.processing_status === 'completed' || result.processing_status === 'failed') {
+        if (result.processing_status === 'completed') {
+          try {
+            await this.ensureBaseVariation(user.id, result);
+            const [enriched] = await this.enrichResultsWithVariations([result]);
+            return enriched;
+          } catch (variationError) {
+            console.error('Failed to enrich completed try-on result:', variationError);
+            return result;
+          }
+        }
+
+        if (result.processing_status === 'failed') {
           return result;
         }
       }
       
-      // Wait 3 seconds before next attempt
-      await new Promise(resolve => setTimeout(resolve, 3000));
+      // Wait 5 seconds before next attempt to avoid hammering Auth/PostgREST while
+      // the Edge Function waits on Gemini image generation.
+      await new Promise(resolve => setTimeout(resolve, 5000));
       attempts++;
     }
     
@@ -2184,20 +2107,12 @@ class VirtualTryOnService {
       await this.updateVideoVariationMetadata(tryOnResultId, user.id, generationOptions, originalImageUrl);
 
       const videoProvider = (process.env.EXPO_PUBLIC_VIDEO_GENERATION_PROVIDER || 'veo').toLowerCase();
-      if (videoProvider === 'local') {
-        if (!AIServiceConfig.FEATURE_FLAGS.ENABLE_LOCAL_VIDEO_GENERATION) {
-          return {
-            success: false,
-            message: 'Local video generation is disabled. Set EXPO_PUBLIC_VIDEO_GENERATION_PROVIDER=veo or enable local video.',
-            error: 'VIDEO_GENERATION_DISABLED'
-          };
-        }
-        console.log('🎯 Using local video generation (fal.ai)');
-        const response = await this.generateLocalVideoForResult(tryOnResultId, user, generationOptions);
-        if (response.success && originalImageUrl && generationOptions.imageUrl && generationOptions.imageUrl !== originalImageUrl) {
-          await this.restoreResultImage(tryOnResultId, originalImageUrl);
-        }
-        return response;
+      if (videoProvider !== 'veo') {
+        return {
+          success: false,
+          message: 'Unsupported video generation provider. Set EXPO_PUBLIC_VIDEO_GENERATION_PROVIDER=veo.',
+          error: 'VIDEO_PROVIDER_UNSUPPORTED'
+        };
       }
 
       console.log('🎬 Using Google Veo video generation');
@@ -2614,83 +2529,6 @@ class VirtualTryOnService {
       await this.updateTryOnImage(tryOnResultId, imageUrl);
     } catch (error) {
       console.error('Failed to restore original try-on image after video generation:', error);
-    }
-  }
-
-  /**
-   * Generate video using local AI service
-   */
-  private async generateLocalVideoForResult(
-    tryOnResultId: string,
-    user: any,
-    options: VideoGenerationOptions
-  ): Promise<{ success: boolean; message: string; error?: string }> {
-    try {
-      // Get the existing try-on result
-      const tryOnResult = await this.getTryOnResult(tryOnResultId);
-      if (!tryOnResult) {
-        throw new Error('Try-on result not found');
-      }
-
-      const targetImageUrl = options.imageUrl ?? tryOnResult.result_image_url;
-
-      if (!targetImageUrl) {
-        throw new Error('No image available for video generation');
-      }
-
-      if (tryOnResult.result_video_url) {
-        return {
-          success: false,
-          message: 'Video already exists for this try-on result',
-          error: 'VIDEO_ALREADY_EXISTS'
-        };
-      }
-
-      console.log('🚀 Starting local video generation:', {
-        tryOnResultId,
-        imageUrl: targetImageUrl.substring(0, 50) + '...',
-        variationId: options.variationId ?? null,
-        variationType: options.variationType ?? null,
-        targetGender: options.targetGender ?? null,
-        scene: options.sceneDescription ?? null,
-        promptPreview: options.prompt ? `${options.prompt.substring(0, 80)}${options.prompt.length > 80 ? '...' : ''}` : null,
-      });
-
-      const videoRequest = {
-        userId: user.id,
-        tryOnResultId: tryOnResultId,
-        imageUrl: targetImageUrl,
-        originalImageUrl: options.originalImageUrl ?? tryOnResult.result_image_url ?? null,
-        duration: 5,
-        qualityLevel: 'high' as const,
-        motionType: 'fashion_show' as const,
-        prompt: options.prompt ?? undefined,
-        metadata: {
-          originalTryOnResult: tryOnResult.id,
-          videoVariationId: options.variationId ?? null,
-          videoVariationType: options.variationType ?? null,
-          videoVariationValue: options.variationValue ?? null,
-          originalImageUrl: options.originalImageUrl ?? tryOnResult.result_image_url ?? null,
-          videoPrompt: options.prompt ?? null,
-          videoSceneDescription: options.sceneDescription ?? null,
-          videoTargetGender: options.targetGender ?? null,
-        }
-      };
-
-      const result = await this.localVideoService.generateVideo(videoRequest);
-
-      return {
-        success: result.success,
-        message: result.message,
-        error: result.error
-      };
-    } catch (error) {
-      console.error('❌ Local video generation failed:', error);
-      return {
-        success: false,
-        message: 'Failed to start local video generation',
-        error: error instanceof Error ? error.message : 'Unknown error'
-      };
     }
   }
 

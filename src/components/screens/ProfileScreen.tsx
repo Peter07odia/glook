@@ -9,7 +9,6 @@ import {
   Dimensions,
   Alert,
   Image,
-  ActivityIndicator,
   RefreshControl,
   Linking
 } from 'react-native';
@@ -31,6 +30,7 @@ import {
 } from 'lucide-react-native';
 
 import { AppText } from '../ui/Typography';
+import { LoadingStateBlock, ProfileThumbnailGridSkeleton } from '../ui/FashionLoader';
 import { colors } from '../../constants/colors';
 import { ImagePlaceholder } from '../ui/ImagePlaceholder';
 import { useAuth } from '../../contexts/AuthContext';
@@ -43,15 +43,19 @@ import { SettingsModal } from '../ui/SettingsModal';
 import { AuthModal } from '../ui/AuthModal';
 import { EmailSignInModal } from '../ui/EmailSignInModal';
 import { CreditDropdown } from '../ui/CreditDropdown';
+import Toast from '../ui/Toast';
 // EditProfileModal import removed - now integrated within SettingsModal
 import { useNavigation } from '@react-navigation/native';
 import { StackNavigationProp } from '@react-navigation/stack';
 import { RootStackParamList } from '../../types/navigation';
 import { favoritesService } from '../../services/favoritesService';
+import { savedItemsService } from '../../services/savedItemsService';
+import { LikedProfileItem, isDatabaseFavoriteItemId, mergeLikedProfileItems, removeLikedProfileItem } from './searchScreenState';
 import FeatureTip from '../tutorial/FeatureTip';
 import ProductDetailsModal from '../ui/ProductDetailsModal';
 import { SUBSCRIPTION_TIERS, SubscriptionTierKey, getTierIntroTryOnCredits } from '../../constants/subscriptions';
 import { UsageBalance } from '../../types/database.types';
+import { buildFullImagePreparationRequest } from '../../services/garmentPreparationModel';
 
 const { width: screenWidth } = Dimensions.get('window');
 const itemWidth = (screenWidth - 20) / 3; // 3 columns with minimal padding for TikTok-style
@@ -84,19 +88,28 @@ export default function ProfileScreen() {
   const [profileData, setProfileData] = useState<any>(null);
   const [loadingProfile, setLoadingProfile] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const [likedItems, setLikedItems] = useState<any[]>([]);
+  const [likedItems, setLikedItems] = useState<LikedProfileItem[]>([]);
   const [loadingLiked, setLoadingLiked] = useState(false);
   const [selectedLikedItem, setSelectedLikedItem] = useState<any>(null);
   const [showLikedItemModal, setShowLikedItemModal] = useState(false);
   const [usageSummary, setUsageSummary] = useState<UsageBalance | null>(null);
   const [subscriptionEntryRequest, setSubscriptionEntryRequest] = useState(0);
   const [showCreditDropdown, setShowCreditDropdown] = useState(false);
+  const [toastVisible, setToastVisible] = useState(false);
+  const [toastMessage, setToastMessage] = useState('');
+  const [toastType, setToastType] = useState<'success' | 'error' | 'warning' | 'info'>('success');
 
   // Get authentication state
   const { user: authUser, isAuthenticated, signIn, signOut, getProfile, updateProfile, deleteAccount } = useAuth();
 
   // Prevent duplicate API calls with ref
   const loadingRef = useRef(false);
+
+  const showToast = useCallback((message: string, type: 'success' | 'error' | 'warning' | 'info' = 'success') => {
+    setToastMessage(message);
+    setToastType(type);
+    setToastVisible(true);
+  }, []);
 
   // Load profile data
   const loadProfileData = useCallback(async () => {
@@ -164,7 +177,9 @@ export default function ProfileScreen() {
     following: 0,
   };
 
-  const subscriptionTier = (profileData?.subscription_tier ?? 'free') as SubscriptionTierKey;
+  const rawSubscriptionTier = profileData?.subscription_tier;
+  const subscriptionTier: SubscriptionTierKey =
+    rawSubscriptionTier === 'pro' ? 'pro' : 'free';
 
   const introPeriodActive = useMemo(() => {
     if (subscriptionTier !== 'free') {
@@ -608,14 +623,18 @@ export default function ProfileScreen() {
     setLoadingLiked(true);
 
     try {
-      const result = await favoritesService.getUserFavorites(authUser.id, 'discovery');
+      const [savedItems, result] = await Promise.all([
+        savedItemsService.getSavedItems(),
+        favoritesService.getUserFavorites(authUser.id, 'discovery'),
+      ]);
 
       if (result.success) {
-        console.log('✅ Loaded liked items:', result.favorites.length);
-        setLikedItems(result.favorites);
+        const mergedItems = mergeLikedProfileItems(savedItems, result.favorites);
+        console.log('✅ Loaded liked items:', mergedItems.length);
+        setLikedItems(mergedItems);
       } else {
         console.error('❌ Error loading liked items:', result.error);
-        setLikedItems([]);
+        setLikedItems(mergeLikedProfileItems(savedItems, []));
       }
     } catch (error) {
       console.error('❌ Exception loading liked items:', error);
@@ -1161,22 +1180,37 @@ export default function ProfileScreen() {
   }, []);
 
   // Render liked item
-  const renderLikedItem = ({ item }: { item: any }) => {
-    const fashionItem = item.fashion_items;
-    if (!fashionItem) return null;
+  const handleUnlikeLikedItem = useCallback(async (item: LikedProfileItem, event?: any) => {
+    event?.stopPropagation?.();
+    setLikedItems(prev => removeLikedProfileItem(prev, item.id));
 
-    // Get primary image
-    const imageUrl = fashionItem.images?.[0] || fashionItem.image_url;
+    if (selectedLikedItem?.id === item.id) {
+      setShowLikedItemModal(false);
+      setSelectedLikedItem(null);
+    }
 
+    try {
+      await Promise.allSettled([
+        savedItemsService.unsaveItem(item.id),
+        authUser?.id && isDatabaseFavoriteItemId(item.id)
+          ? favoritesService.removeFavorite(authUser.id, item.id)
+          : Promise.resolve(),
+      ]);
+    } catch (error) {
+      console.error('❌ Failed to unlike item:', error);
+    }
+  }, [authUser?.id, selectedLikedItem?.id]);
+
+  const renderLikedItem = ({ item }: { item: LikedProfileItem }) => {
     return (
       <TouchableOpacity
         style={styles.tryOnItem}
         onPress={() => handleLikedItemPress(item)}
       >
         <View style={styles.tryOnImageContainer}>
-          {imageUrl ? (
+          {item.image ? (
             <Image
-              source={{ uri: imageUrl }}
+              source={{ uri: item.image }}
               style={styles.tryOnImage}
               resizeMode="cover"
             />
@@ -1188,26 +1222,30 @@ export default function ProfileScreen() {
           )}
 
           {/* Heart badge to indicate it's liked */}
-          <View style={styles.likedBadge}>
+          <TouchableOpacity
+            style={styles.likedBadge}
+            onPress={(event) => handleUnlikeLikedItem(item, event)}
+            hitSlop={{ top: 8, right: 8, bottom: 8, left: 8 }}
+            activeOpacity={0.8}
+          >
             <Heart size={14} color="#FF3040" fill="#FF3040" />
-          </View>
+          </TouchableOpacity>
         </View>
       </TouchableOpacity>
     );
   };
 
-  const handleLikedItemPress = (item: any) => {
-    const fashionItem = item.fashion_items;
+  const handleLikedItemPress = (item: LikedProfileItem) => {
     setSelectedLikedItem({
-      id: fashionItem.id,
-      title: fashionItem.name,
-      brand: fashionItem.brands?.name,
-      price: fashionItem.price,
-      currency: fashionItem.currency,
-      originalPrice: fashionItem.original_price,
-      image: fashionItem.images?.[0] || fashionItem.image_url,
-      url: fashionItem.url,
-      discount: fashionItem.discount_percentage,
+      id: item.id,
+      title: item.title,
+      brand: item.brand,
+      price: item.price,
+      currency: item.currency,
+      originalPrice: item.originalPrice,
+      image: item.image,
+      url: item.url,
+      discount: item.discount,
     });
     setShowLikedItemModal(true);
   };
@@ -1216,6 +1254,24 @@ export default function ProfileScreen() {
     setShowLikedItemModal(false);
     setSelectedLikedItem(null);
   };
+
+  const handleTryOnLikedItem = useCallback(() => {
+    if (!selectedLikedItem?.image) return;
+
+    const productTitle = selectedLikedItem.title || 'Liked item';
+    setShowLikedItemModal(false);
+    (navigation as any).navigate('Main', {
+      screen: 'TryOn',
+      params: {
+        preparation: buildFullImagePreparationRequest({
+          sourceImageUrl: selectedLikedItem.image,
+          sourceTitle: productTitle,
+          sourceType: 'search',
+          label: productTitle,
+        }),
+      },
+    });
+  }, [navigation, selectedLikedItem]);
 
   const handleCloseTryOnModal = () => {
     setShowTryOnModal(false);
@@ -1325,8 +1381,7 @@ export default function ProfileScreen() {
                 setShowTryOnModal(false);
                 setSelectedTryOnResult(null);
 
-                // Show success message
-                Alert.alert('Success', 'Try-on result deleted successfully');
+                showToast('Try-on result deleted successfully', 'success');
 
                 // Verify deletion by reloading from database after a short delay
                 setTimeout(async () => {
@@ -1388,7 +1443,7 @@ export default function ProfileScreen() {
         }
       ]
     );
-  }, [loadTryOnResults]);
+  }, [loadTryOnResults, showToast]);
 
   // Navigate to chat with try-on context handler
   const handleChatWithItem = useCallback((result: TryOnResult) => {
@@ -1533,10 +1588,9 @@ export default function ProfileScreen() {
         {/* Content Grid */}
         <View style={styles.contentContainer}>
           {loadingTryOns && activeTab === 'tryOn' ? (
-            <View style={styles.loadingContainer}>
-              <ActivityIndicator size="large" color={colors.primary} />
-              <AppText style={styles.loadingText}>Loading your try-ons...</AppText>
-            </View>
+            <LoadingStateBlock message="Loading your looks...">
+              <ProfileThumbnailGridSkeleton />
+            </LoadingStateBlock>
           ) : (
             activeTab === 'tryOn' ? (
               <>
@@ -1585,10 +1639,9 @@ export default function ProfileScreen() {
               />
             ) : activeTab === 'liked' ? (
               loadingLiked ? (
-                <View style={styles.loadingContainer}>
-                  <ActivityIndicator size="large" color={colors.primary} />
-                  <AppText style={styles.loadingText}>Loading your favorites...</AppText>
-                </View>
+                <LoadingStateBlock message="Loading liked items...">
+                  <ProfileThumbnailGridSkeleton />
+                </LoadingStateBlock>
               ) : (
                 <FlatList
                   data={likedItems}
@@ -1605,7 +1658,7 @@ export default function ProfileScreen() {
                       <Heart size={48} color={colors.text.secondary} />
                       <AppText style={styles.emptyText}>No liked items yet</AppText>
                       <AppText variant="small" style={styles.emptySubtext}>
-                        Like items from the Discovery feed to see them here!
+                        Like items from Discover or Search to see them here!
                       </AppText>
                     </View>
                   }
@@ -1703,11 +1756,18 @@ export default function ProfileScreen() {
           visible={showLikedItemModal}
           onClose={handleCloseLikedItemModal}
           product={selectedLikedItem}
+          onTryOn={handleTryOnLikedItem}
         />
       )}
 
       {/* Edit Profile Modal removed - now integrated within SettingsModal */}
       <FeatureTip id="tip_profile_results" />
+      <Toast
+        visible={toastVisible}
+        message={toastMessage}
+        type={toastType}
+        onHide={() => setToastVisible(false)}
+      />
     </SafeAreaView>
   );
 }

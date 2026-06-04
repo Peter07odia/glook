@@ -28,7 +28,7 @@ export type Database = {
           privacy_settings: Json
           onboarding_completed: boolean
           is_premium: boolean
-          subscription_tier: 'free' | 'starter' | 'creator_pro'
+          subscription_tier: 'free' | 'pro'
           signup_at: string
           intro_period_expires_at: string | null
           current_plan_started_at: string | null
@@ -53,7 +53,7 @@ export type Database = {
           privacy_settings?: Json
           onboarding_completed?: boolean
           is_premium?: boolean
-          subscription_tier?: 'free' | 'starter' | 'creator_pro'
+          subscription_tier?: 'free' | 'pro'
           signup_at?: string
           intro_period_expires_at?: string | null
           current_plan_started_at?: string | null
@@ -78,7 +78,7 @@ export type Database = {
           privacy_settings?: Json
           onboarding_completed?: boolean
           is_premium?: boolean
-          subscription_tier?: 'free' | 'starter' | 'creator_pro'
+          subscription_tier?: 'free' | 'pro'
           signup_at?: string
           intro_period_expires_at?: string | null
           current_plan_started_at?: string | null
@@ -233,7 +233,7 @@ export type Database = {
         Row: {
           id: string
           user_id: string
-          tier: 'free' | 'starter' | 'creator_pro'
+          tier: 'free' | 'pro'
           period_start: string
           period_end: string
           tryon_credits_total: number
@@ -248,7 +248,7 @@ export type Database = {
         Insert: {
           id?: string
           user_id: string
-          tier: 'free' | 'starter' | 'creator_pro'
+          tier: 'free' | 'pro'
           period_start?: string
           period_end?: string
           tryon_credits_total?: number
@@ -263,7 +263,7 @@ export type Database = {
         Update: {
           id?: string
           user_id?: string
-          tier?: 'free' | 'starter' | 'creator_pro'
+          tier?: 'free' | 'pro'
           period_start?: string
           period_end?: string
           tryon_credits_total?: number
@@ -437,6 +437,10 @@ export type Database = {
           flat_lay_url: string | null
           flat_lay_processing_status: string | null
           flat_lay_metadata: Json | null
+          safety_status: string
+          safety_reason: string | null
+          safety_metadata: Json | null
+          safety_checked_at: string | null
           gender_target: 'male' | 'female' | 'unisex' | 'unknown'
           popularity_score: number
           is_featured: boolean
@@ -467,6 +471,10 @@ export type Database = {
           flat_lay_url?: string | null
           flat_lay_processing_status?: string | null
           flat_lay_metadata?: Json | null
+          safety_status?: string
+          safety_reason?: string | null
+          safety_metadata?: Json | null
+          safety_checked_at?: string | null
           gender_target?: 'male' | 'female' | 'unisex' | 'unknown'
           popularity_score?: number
           is_featured?: boolean
@@ -497,6 +505,10 @@ export type Database = {
           flat_lay_url?: string | null
           flat_lay_processing_status?: string | null
           flat_lay_metadata?: Json | null
+          safety_status?: string
+          safety_reason?: string | null
+          safety_metadata?: Json | null
+          safety_checked_at?: string | null
           gender_target?: 'male' | 'female' | 'unisex' | 'unknown'
           popularity_score?: number
           is_featured?: boolean

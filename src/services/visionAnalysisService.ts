@@ -45,11 +45,14 @@ CRITICAL CATEGORY RULES - READ CAREFULLY:
 - "bottoms": ONLY pants, jeans, skirts, shorts, leggings, trousers (NOT bags, NOT shoes)
 - "outerwear": ONLY jackets, coats, blazers, cardigans, vests, parkas, windbreakers
 - "dress": ONLY dresses (one-piece garments)
+- "swimwear": ALL bikinis, bikini tops, bikini bottoms, swimsuits, one-piece swimsuits, and swim trunks
+- "undergarments": ALL bras, bralettes, lingerie, underwear, panties, thongs, boxers, and briefs
 
 IF YOU SEE A BAG/PURSE/HANDBAG OF ANY KIND → MUST be "accessories"
 IF YOU SEE SHOES/BOOTS/FOOTWEAR OF ANY KIND → MUST be "shoes"
 IF YOU SEE JEWELRY/WATCHES/SUNGLASSES → MUST be "accessories"
 IF YOU SEE BELTS/SCARVES/HATS → MUST be "accessories"
+IF YOU SEE A BIKINI, SWIMSUIT, BRA, BRALETTE, OR UNDERGARMENT → NEVER CLASSIFY IT AS "tops" OR "bottoms"
   "photoStyle": "flat_lay|on_model|mannequin|hanger|folded|detail_closeup|unknown",
   "photoStyleConfidence": 0.0-1.0,
   "dressType": "maxi|midi|mini|shirt-dress|wrap|bodycon|a-line|slip|tank-dress|sundress|formal|casual|not-applicable",

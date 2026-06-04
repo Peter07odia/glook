@@ -1,15 +1,13 @@
 // src/components/screens/SearchScreen.tsx
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   ScrollView,
   StyleSheet,
   TextInput,
-  Dimensions,
   TouchableOpacity,
   FlatList,
   RefreshControl,
-  Animated,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Search as SearchIcon, Image as ImageIcon, Filter, ArrowLeft, TrendingUp } from 'lucide-react-native';
@@ -18,8 +16,9 @@ import { Search as SearchIcon, Image as ImageIcon, Filter, ArrowLeft, TrendingUp
 import { Heading, AppText } from '../ui/Typography';
 import VisualResultCard from '../ui/VisualResultCard';
 import ProductPreviewModal from '../ui/ProductPreviewModal';
+import { shouldEnableHotspotInspection } from '../ui/inspectorState';
 import { SearchEmptyState, NoResultsEmptyState } from '../ui/EmptyStates';
-import { FashionLoader, LoadingOverlay } from '../ui/FashionLoader';
+import { AppSpinner, LoadingStateBlock, ProductGridSkeleton } from '../ui/FashionLoader';
 import Toast from '../ui/Toast';
 // Search provider toggle removed — SerpAPI is the sole provider
 
@@ -29,6 +28,7 @@ import { googleCustomSearchService, SearchResult } from '../../services/search';
 import { savedItemsService } from '../../services/savedItemsService';
 import { searchHistoryService } from '../../services/searchHistoryService';
 import { searchItemToWardrobeService } from '../../services/searchItemToWardrobeService';
+import { buildFullImagePreparationRequest } from '../../services/garmentPreparationModel';
 import { trendingItemsService } from '../../services/trendingItemsService';
 import { useAuth } from '../../contexts/AuthContext';
 import { useUserStore } from '../../lib/store/userStore';
@@ -36,117 +36,17 @@ import { buildPersonalizationProfile } from '../../lib/personalization';
 import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
 import { RootStackParamList } from '../../types/navigation';
 import FeatureTip from '../tutorial/FeatureTip';
-
-const { width: SCREEN_WIDTH } = Dimensions.get('window');
-const SKELETON_CARD_WIDTH = (SCREEN_WIDTH - 32) / 2;
-
-function SkeletonCard() {
-  const pulseAnim = useRef(new Animated.Value(0)).current;
-
-  useEffect(() => {
-    const animation = Animated.loop(
-      Animated.sequence([
-        Animated.timing(pulseAnim, {
-          toValue: 1,
-          duration: 1000,
-          useNativeDriver: true,
-        }),
-        Animated.timing(pulseAnim, {
-          toValue: 0,
-          duration: 1000,
-          useNativeDriver: true,
-        }),
-      ])
-    );
-    animation.start();
-    return () => animation.stop();
-  }, []);
-
-  const shadowOpacity = pulseAnim.interpolate({
-    inputRange: [0, 1],
-    outputRange: [0.08, 0.25],
-  });
-
-  const backgroundColor = pulseAnim.interpolate({
-    inputRange: [0, 1],
-    outputRange: ['rgba(245, 245, 245, 1)', 'rgba(255, 255, 255, 1)'],
-  });
-
-  return (
-    <Animated.View
-      style={[
-        skeletonStyles.card,
-        {
-          shadowOpacity,
-          backgroundColor,
-        },
-      ]}
-    >
-      {/* Shimmer line placeholders at the bottom */}
-      <View style={skeletonStyles.textArea}>
-        <Animated.View style={[skeletonStyles.lineBrand, { opacity: pulseAnim.interpolate({ inputRange: [0, 1], outputRange: [0.3, 0.6] }) }]} />
-        <Animated.View style={[skeletonStyles.lineTitle, { opacity: pulseAnim.interpolate({ inputRange: [0, 1], outputRange: [0.25, 0.5] }) }]} />
-        <Animated.View style={[skeletonStyles.linePrice, { opacity: pulseAnim.interpolate({ inputRange: [0, 1], outputRange: [0.3, 0.6] }) }]} />
-      </View>
-    </Animated.View>
-  );
-}
-
-function SkeletonGrid() {
-  return (
-    <View style={skeletonStyles.grid}>
-      {Array.from({ length: 6 }).map((_, i) => (
-        <SkeletonCard key={i} />
-      ))}
-    </View>
-  );
-}
-
-const skeletonStyles = StyleSheet.create({
-  grid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    padding: 8,
-  },
-  card: {
-    width: SKELETON_CARD_WIDTH,
-    height: 320,
-    borderRadius: 20,
-    marginBottom: 20,
-    marginHorizontal: 4,
-    shadowColor: '#FFFFFF',
-    shadowOffset: { width: 0, height: 0 },
-    shadowRadius: 16,
-    elevation: 8,
-    justifyContent: 'flex-end',
-  },
-  textArea: {
-    padding: 12,
-    gap: 6,
-  },
-  lineBrand: {
-    width: '40%',
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: 'rgba(200, 200, 200, 0.5)',
-  },
-  lineTitle: {
-    width: '75%',
-    height: 10,
-    borderRadius: 5,
-    backgroundColor: 'rgba(200, 200, 200, 0.5)',
-  },
-  linePrice: {
-    width: '30%',
-    height: 10,
-    borderRadius: 5,
-    backgroundColor: 'rgba(200, 200, 200, 0.5)',
-  },
-});
+import {
+  getNextVisibleTrendingCount,
+  getVisibleTrendingResults,
+  toggleLikedId,
+} from './searchScreenState';
 
 interface SearchScreenProps {
   onClose?: () => void;
 }
+
+const TRENDING_PAGE_SIZE = 8;
 
 export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
   const navigation = useNavigation();
@@ -174,6 +74,7 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
   const [refreshing, setRefreshing] = useState(false);
   const [isTrendingLoading, setIsTrendingLoading] = useState(false);
   const [recentSearches, setRecentSearches] = useState<string[]>([]);
+  const [trendingVisibleCount, setTrendingVisibleCount] = useState(TRENDING_PAGE_SIZE);
 
   // Toast state
   const [toastVisible, setToastVisible] = useState(false);
@@ -218,6 +119,8 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
           setSearchResults(items);
           setHasSearched(true);
           setHasMoreResults(false);
+          setNextStartIndex(undefined);
+          setTrendingVisibleCount(TRENDING_PAGE_SIZE);
         }
       } catch (error) {
         console.error('Failed to load trending items:', error);
@@ -287,6 +190,13 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
   }, [initialQuery]);
 
   const handleLoadMore = async () => {
+    if (isTrending) {
+      setTrendingVisibleCount(prev =>
+        getNextVisibleTrendingCount(prev, searchResults.length, TRENDING_PAGE_SIZE)
+      );
+      return;
+    }
+
     if (!nextStartIndex || isLoadingMore || !searchQuery.trim()) {
       return;
     }
@@ -328,9 +238,12 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
       brand: item.brand,
       price: item.price,
       image: item.image,
+      hotspotImage: item.hotspotImage,
+      hotspotSource: item.hotspotSource,
+      originalImageUrl: item.originalImageUrl,
       description: item.description,
       url: item.url,
-      source: 'web' as const
+      source: item.source || 'web',
     };
     setSelectedProduct(mappedProduct);
     setShowProductModal(true);
@@ -356,15 +269,7 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
       const success = await savedItemsService.toggleItemSaved(savedItem);
       
       if (success) {
-        setSavedItemIds(prev => {
-          const newSet = new Set(prev);
-          if (newSet.has(item.id)) {
-            newSet.delete(item.id);
-          } else {
-            newSet.add(item.id);
-          }
-          return newSet;
-        });
+        setSavedItemIds(prev => toggleLikedId(prev, item.id));
         
         console.log('✅ Item save toggled:', item.title);
       }
@@ -399,10 +304,11 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
         console.log('✅ Item added to wardrobe successfully:', result.message);
         showToast(`✨ "${item.title}" added to wardrobe!`, 'success');
       } else {
-        console.error('❌ Failed to add item to wardrobe:', result.message);
         if (result.message.includes('already in wardrobe')) {
+          console.log('ℹ️ Item already in wardrobe:', item.title);
           showToast(`"${item.title}" is already in your wardrobe`, 'info');
         } else {
+          console.error('❌ Failed to add item to wardrobe:', result.message);
           showToast('Failed to add item to wardrobe', 'error');
         }
       }
@@ -419,7 +325,7 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
 
     try {
       const savedItem = {
-        id: mappedProduct.url,
+        id: mappedProduct.id,
         title: mappedProduct.title,
         brand: mappedProduct.brand,
         price: mappedProduct.price,
@@ -432,15 +338,7 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
       const success = await savedItemsService.toggleItemSaved(savedItem);
       
       if (success) {
-        setSavedItemIds(prev => {
-          const newSet = new Set(prev);
-          if (newSet.has(mappedProduct.url)) {
-            newSet.delete(mappedProduct.url);
-          } else {
-            newSet.add(mappedProduct.url);
-          }
-          return newSet;
-        });
+        setSavedItemIds(prev => toggleLikedId(prev, mappedProduct.id));
         
         console.log('✅ Item save toggled:', mappedProduct.title);
       }
@@ -475,10 +373,11 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
         console.log('✅ Item added to wardrobe successfully:', result.message);
         showToast(`✨ "${mappedProduct.title}" added to wardrobe!`, 'success');
       } else {
-        console.error('❌ Failed to add item to wardrobe:', result.message);
         if (result.message.includes('already in wardrobe')) {
+          console.log('ℹ️ Item already in wardrobe:', mappedProduct.title);
           showToast(`"${mappedProduct.title}" is already in your wardrobe`, 'info');
         } else {
+          console.error('❌ Failed to add item to wardrobe:', result.message);
           showToast('Failed to add item to wardrobe', 'error');
         }
       }
@@ -488,22 +387,41 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
     }
   };
 
-  const renderResultItem = ({ item }: { item: SearchResult }) => (
-    <VisualResultCard
-      key={item.id}
-      id={item.id}
-      title={item.title}
-      brand={item.brand}
-      price={item.price}
-      image={item.image}
-      source="web"
-      isLiked={savedItemIds.has(item.id)}
-      url={item.url}
-      onPress={() => handleItemPress(item)}
-      onWardrobe={() => handleAddToWardrobe(item)}
-      onLike={() => handleItemSave(item)}
-    />
-  );
+  const navigateToTryOnWithProduct = (item: SearchResult) => {
+    if (!item.image) return;
+    (navigation as any).navigate('Main', {
+      screen: 'TryOn',
+      params: {
+        preparation: buildFullImagePreparationRequest({
+          sourceImageUrl: item.image,
+          sourceTitle: item.title,
+          sourceType: 'search',
+          label: item.title,
+        }),
+      },
+    });
+  };
+
+  const renderResultItem = ({ item }: { item: SearchResult }) => {
+    const usesHotspotInspection = shouldEnableHotspotInspection(item);
+    return (
+      <VisualResultCard
+        key={item.id}
+        id={item.id}
+        title={item.title}
+        brand={item.brand}
+        price={item.price}
+        image={item.image}
+        source="web"
+        isLiked={savedItemIds.has(item.id)}
+        url={item.url}
+        onPress={() => handleItemPress(item)}
+        onTryOn={usesHotspotInspection ? undefined : () => navigateToTryOnWithProduct(item)}
+        onWardrobe={usesHotspotInspection ? undefined : () => handleAddToWardrobe(item)}
+        onLike={() => handleItemSave(item)}
+      />
+    );
+  };
 
   const onRefresh = async () => {
     setRefreshing(true);
@@ -511,6 +429,7 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
       if (isTrending) {
         const items = await trendingItemsService.refreshTrendingItems();
         setSearchResults(items);
+        setTrendingVisibleCount(TRENDING_PAGE_SIZE);
       } else {
         if (!hasSearched || !searchQuery.trim()) {
           setRefreshing(false);
@@ -526,6 +445,10 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
   };
 
   // ... [Rest of the UI rendering logic]
+  const displayedResults = isTrending
+    ? getVisibleTrendingResults(searchResults, trendingVisibleCount)
+    : searchResults;
+  const canShowMoreTrending = isTrending && trendingVisibleCount < searchResults.length;
 
   return (
     <SafeAreaView style={styles.container}>
@@ -560,13 +483,9 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
       {/* Conditional Rendering */}
       {(isSearching || isTrendingLoading) ? (
         <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 40 }}>
-          <View style={styles.searchLoadingContainer}>
-            <FashionLoader size={48} />
-            <AppText style={styles.searchLoadingText}>
-              {isTrending ? 'Loading trending items...' : 'Finding the best items for you...'}
-            </AppText>
-          </View>
-          <SkeletonGrid />
+          <LoadingStateBlock message={isTrending ? 'Loading trending items...' : 'Finding the best items for you...'}>
+            <ProductGridSkeleton />
+          </LoadingStateBlock>
         </ScrollView>
       ) : hasSearched && searchResults.length === 0 ? (
         isTrending ? (
@@ -580,7 +499,7 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
         )
       ) : hasSearched && searchResults.length > 0 ? (
         <FlatList
-          data={searchResults}
+          data={displayedResults}
           renderItem={renderResultItem}
           keyExtractor={(item) => item.id}
           numColumns={2}
@@ -596,22 +515,24 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
           }
           ListFooterComponent={() => (
             <View style={styles.loadMoreContainer}>
-              {hasMoreResults && !isLoadingMore && (
+              {((isTrending && canShowMoreTrending) || (!isTrending && hasMoreResults)) && !isLoadingMore && (
                 <TouchableOpacity
                   style={styles.loadMoreButton}
                   onPress={handleLoadMore}
                   activeOpacity={0.8}
                 >
-                  <AppText style={styles.loadMoreText}>Load More Results</AppText>
+                  <AppText style={styles.loadMoreText}>
+                    {isTrending ? 'Show more' : 'Load More Results'}
+                  </AppText>
                 </TouchableOpacity>
               )}
               {isLoadingMore && (
                 <View style={styles.loadingMoreContainer}>
-                  <FashionLoader size={32} />
+                  <AppSpinner size={32} />
                   <AppText style={styles.loadingMoreText}>Loading more...</AppText>
                 </View>
               )}
-              {!hasMoreResults && searchResults.length > 8 && (
+              {!isTrending && !hasMoreResults && searchResults.length > 8 && (
                 <AppText style={styles.endOfResultsText}>
                   That's all the results we found!
                 </AppText>
@@ -635,10 +556,29 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
           visible={showProductModal}
           onClose={() => setShowProductModal(false)}
           product={selectedProduct}
-          isSaved={selectedProduct?.url ? savedItemIds.has(selectedProduct.url) : false}
+          enableHotspotInspection={shouldEnableHotspotInspection(selectedProduct)}
+          isSaved={selectedProduct?.id ? savedItemIds.has(selectedProduct.id) : false}
           onSave={() => selectedProduct && handleMappedItemSave(selectedProduct)}
-          onTryOn={() => { /* Navigate to Try On */ }}
-          onAddToWardrobe={() => selectedProduct && handleMappedAddToWardrobe(selectedProduct)}
+          onTryOn={shouldEnableHotspotInspection(selectedProduct) ? undefined : () => {
+            if (!selectedProduct?.image) return;
+            setShowProductModal(false);
+            (navigation as any).navigate('Main', {
+              screen: 'TryOn',
+              params: {
+                preparation: buildFullImagePreparationRequest({
+                  sourceImageUrl: selectedProduct.image,
+                  sourceTitle: selectedProduct.title,
+                  sourceType: 'search',
+                  label: selectedProduct.title,
+                }),
+              },
+            });
+          }}
+          onAddToWardrobe={
+            shouldEnableHotspotInspection(selectedProduct)
+              ? undefined
+              : () => selectedProduct && handleMappedAddToWardrobe(selectedProduct)
+          }
         />
       )}
 

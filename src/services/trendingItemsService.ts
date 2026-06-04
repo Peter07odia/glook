@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { googleCustomSearchService, SearchResult } from './search';
 import { useUserStore, User } from '../lib/store/userStore';
-import { augmentSearchQuery, buildPersonalizationProfile } from '../lib/personalization';
+import { buildPersonalizationProfile } from '../lib/personalization';
 
 const CACHE_KEY = 'trending_items_cache';
 const CACHE_TTL = 6 * 60 * 60 * 1000; // 6 hours
@@ -56,58 +56,51 @@ function hashProfile(profile: User | null): string {
 }
 
 /**
- * Build personalized search queries from user profile
+ * Resolve the gender possessive that leads each trending query.
+ *
+ * Mirrors the Discover treatment: male/female users get a possessive so they
+ * see their department; everyone else gets a broad cross-gender mix.
+ */
+function trendingGenderPossessive(profile: User | null): string {
+  switch (profile?.gender) {
+    case 'male':
+      return "men's";
+    case 'female':
+      return "women's";
+    default:
+      return '';
+  }
+}
+
+/**
+ * Build the trending search queries.
+ *
+ * Trending is a browse surface like Discover, so these are broad, product-shaped
+ * Shopping queries — NOT editorial phrases. The previous version asked Google
+ * Shopping for things like "bohemian outfits trending 2026 men casual New
+ * Balance -site:pinterest.com ...". Google Shopping has no inventory for
+ * editorial look phrases, so it returned zero results and the edge function
+ * answered 502 (its no-results path). Product nouns return real listings.
+ *
+ * Deliberately removed:
+ *   - the style word + rotating brand (collapsed the feed into one brand),
+ *   - "spring 2026" season/year noise (narrows Shopping for no benefit),
+ *   - the "-site:..." operators — redundant, since isNoiseResult already drops
+ *     EXCLUDED_DOMAINS from the results client-side.
+ *
+ * The only narrowing is the gender possessive. The three queries map to the
+ * three display sections in getTrendingByCategory (new arrivals / best sellers
+ * / popular).
  */
 function buildPersonalizedQueries(profile: User | null): string[] {
-  const season = getCurrentSeason();
-  const year = new Date().getFullYear();
-  const personalization = buildPersonalizationProfile(profile);
-  const styles = profile?.styles || [];
-  const brands = profile?.brands || [];
+  const g = trendingGenderPossessive(profile);
+  const lead = g ? `${g} ` : '';
 
-  const queries: string[] = [];
-
-  // Query 1: Style-specific trending
-  if (styles.length > 0) {
-    const primaryStyle = styles[0];
-    queries.push(
-      `${primaryStyle} fashion new arrivals ${season} ${year}`.trim()
-    );
-  } else {
-    queries.push(
-      `trending fashion outfits ${season} ${year}`.trim()
-    );
-  }
-
-  // Query 2: Brand-specific new arrivals
-  if (brands.length > 0) {
-    // Rotate through brands weekly
-    const weekHash = getWeekKey().split('').reduce((h, c) => ((h << 5) - h) + c.charCodeAt(0), 0);
-    const brandIndex = Math.abs(weekHash) % brands.length;
-    const selectedBrand = brands[brandIndex];
-    queries.push(
-      `${selectedBrand} new arrivals ${season} ${year}`.trim()
-    );
-  } else {
-    queries.push(
-      `fashion essentials ${season} ${year}`.trim()
-    );
-  }
-
-  // Query 3: Style-category rotation
-  const styleCategories = styles.length > 1
-    ? styles.slice(1, 3)
-    : ['casual chic', 'smart casual'];
-  const weekNum = parseInt(getWeekKey().split('W')[1] || '0');
-  const categoryIndex = weekNum % styleCategories.length;
-  queries.push(
-    `${styleCategories[categoryIndex]} outfits trending ${year}`.trim()
-  );
-
-  // Append noise exclusion to each query
-  return queries.map(q =>
-    `${augmentSearchQuery(q, personalization, 'trending')} -site:pinterest.com -site:buzzfeed.com -site:tumblr.com`
-  );
+  return [
+    `${lead}new arrivals clothing`.replace(/\s+/g, ' ').trim(),
+    `${lead}best sellers fashion`.replace(/\s+/g, ' ').trim(),
+    g ? `popular ${g} outfits` : 'popular outfits clothing',
+  ];
 }
 
 function isNoiseResult(result: SearchResult): boolean {
@@ -234,18 +227,24 @@ class TrendingItemsService {
     const shuffled = shuffleArray(unique);
     const final = shuffled.slice(0, 40);
 
-    // Cache with profile hash for invalidation when profile changes
-    const cache: TrendingCache = {
-      items: final,
-      fetchedAt: Date.now(),
-      weekKey: getWeekKey(),
-      profileHash: hashProfile(profile)
-    };
+    // Only cache a non-empty result. A transient upstream failure (e.g. the
+    // provider returning zero items) must NOT be persisted — otherwise the
+    // empty array is served as a valid cache hit for the full TTL and the
+    // screen never retries the network. This was the "nothing shows, no
+    // request fires" bug: a failed fetch poisoned the cache for 6 hours.
+    if (final.length > 0) {
+      const cache: TrendingCache = {
+        items: final,
+        fetchedAt: Date.now(),
+        weekKey: getWeekKey(),
+        profileHash: hashProfile(profile)
+      };
 
-    try {
-      await AsyncStorage.setItem(CACHE_KEY, JSON.stringify(cache));
-    } catch (e) {
-      console.error('Failed to cache trending items:', e);
+      try {
+        await AsyncStorage.setItem(CACHE_KEY, JSON.stringify(cache));
+      } catch (e) {
+        console.error('Failed to cache trending items:', e);
+      }
     }
 
     return final;
@@ -261,8 +260,15 @@ class TrendingItemsService {
       const profile = useUserStore.getState().user;
       const currentHash = hashProfile(profile);
 
-      // Invalidate if: too old, different week, or profile changed
-      if (age > CACHE_TTL || cache.weekKey !== getWeekKey() || cache.profileHash !== currentHash) {
+      // Invalidate if: too old, different week, profile changed, OR the cached
+      // payload is empty. An empty array is never a useful result — treat it as
+      // a miss so the caller re-fetches instead of rendering a blank screen.
+      if (
+        age > CACHE_TTL ||
+        cache.weekKey !== getWeekKey() ||
+        cache.profileHash !== currentHash ||
+        !cache.items?.length
+      ) {
         await AsyncStorage.removeItem(CACHE_KEY);
         return null;
       }

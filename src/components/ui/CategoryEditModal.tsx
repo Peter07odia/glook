@@ -10,8 +10,7 @@ import {
   ActivityIndicator,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { CategoryType } from '../../types/fashion';
-import { itemCategorizationService } from '../../services/itemCategorizationService';
+import { itemCategorizationService, type CategoryType } from '../../services/itemCategorizationService';
 import { logger } from '../../lib/logger';
 
 interface CategoryEditModalProps {
@@ -32,6 +31,12 @@ interface CategoryOption {
 }
 
 const CATEGORY_OPTIONS: CategoryOption[] = [
+  {
+    type: 'outfit_set',
+    label: 'Sets',
+    icon: 'cube-outline',
+    description: 'Coordinated tops and bottoms sold together',
+  },
   {
     type: 'tops',
     label: 'Tops',

@@ -12,6 +12,8 @@ interface AvatarCreationParams {
   imageUri: string;
   userId: string;
   gender?: 'male' | 'female';
+  uploadedImageUrl?: string;
+  avatarSourceAnalysis?: AvatarSourceAnalysis;
 }
 
 interface AvatarCreationResult {
@@ -20,6 +22,32 @@ interface AvatarCreationResult {
   backgroundRemovedUrl: string;
   processingTime: number;
   status: 'processing' | 'completed' | 'failed';
+  avatarSourceAnalysis?: AvatarSourceAnalysis;
+  resolvedPromptGender?: 'male' | 'female' | 'neutral';
+}
+
+export interface AvatarSourceAnalysis {
+  image_quality: 'pass' | 'warn' | 'fail';
+  detected_presentation: 'masculine' | 'feminine' | 'androgynous' | 'unknown';
+  confidence: number;
+  person_count: number;
+  face_visible: boolean;
+  full_body_visible: boolean;
+  lighting: 'good' | 'dim' | 'harsh' | 'unknown';
+  pose_quality: 'good' | 'usable' | 'bad' | 'unknown';
+  background_quality: 'clean' | 'busy' | 'unknown';
+  recommend_reupload: boolean;
+  reupload_reason: string | null;
+  strengths?: string[];
+  issues?: string[];
+}
+
+export interface AvatarSourceAnalysisResult {
+  avatarSourceAnalysis: AvatarSourceAnalysis;
+  resolvedPromptGender: 'male' | 'female' | 'neutral';
+  profileGender: string | null;
+  avatarAnalysisModel: string;
+  sourceImageUrl: string;
 }
 
 interface VirtualTryOnParams {
@@ -211,6 +239,48 @@ class SupabaseEdgeFunctionService {
   /**
    * Create avatar using the Gemini image generation edge function
    */
+  async analyzeAvatarSource(params: { imageUri: string; userId: string }): Promise<AvatarSourceAnalysisResult> {
+    console.log('🔎 Analyzing avatar source image via Gemini Edge Function');
+
+    const { data: { session } } = await supabase.auth.getSession();
+    const fileName = `avatar-source-${params.userId}-${Date.now()}.jpg`;
+    const publicUrl = await this.uploadImageToSupabase(params.imageUri, fileName);
+
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+    };
+
+    if (session?.access_token) {
+      headers.Authorization = `Bearer ${session.access_token}`;
+    }
+
+    const response = await fetch(`${process.env.EXPO_PUBLIC_SUPABASE_URL}/functions/v1/gemini-virtual-tryon`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        operation: 'analyze_avatar_source',
+        userId: params.userId,
+        userPhotoUrl: publicUrl,
+      })
+    });
+
+    if (!response.ok) {
+      const errorText = await response.text();
+      console.error('❌ Avatar source analysis error:', errorText);
+      throw new Error(`Avatar source analysis failed: ${response.status} ${response.statusText} - ${errorText}`);
+    }
+
+    const result = await response.json();
+    if (!result.success) {
+      throw new Error(result.error || result.data?.error || 'Avatar source analysis failed');
+    }
+
+    return {
+      ...result.data,
+      sourceImageUrl: publicUrl,
+    };
+  }
+
   async createAvatar(params: AvatarCreationParams): Promise<AvatarCreationResult> {
     try {
       const startTime = Date.now();
@@ -221,19 +291,17 @@ class SupabaseEdgeFunctionService {
       const { data: { session }, error: sessionError } = await supabase.auth.getSession();
 
       // Upload image to Storage first and get public URL (like try-on does)
-      console.log('📤 Uploading image to Storage...');
+      console.log('📤 Preparing avatar source image...');
       const fileName = `avatar-source-${params.userId}-${Date.now()}.jpg`;
-      const publicUrl = await this.uploadImageToSupabase(params.imageUri, fileName);
+      const publicUrl = params.uploadedImageUrl || await this.uploadImageToSupabase(params.imageUri, fileName);
       console.log('✅ Image uploaded to Storage:', publicUrl);
-
-      console.log('🚻 Avatar gender for Gemini:', params.gender || 'female (default)');
 
       // Payload for Gemini edge function
       const edgeFunctionPayload = {
         operation: 'create_avatar',
         userId: params.userId,
         userPhotoUrl: publicUrl, // Send Storage URL (NOT base64)
-        gender: params.gender || 'female'
+        avatarSourceAnalysis: params.avatarSourceAnalysis,
       };
 
       console.log('📤 Calling gemini-virtual-tryon Edge Function');
@@ -283,7 +351,9 @@ class SupabaseEdgeFunctionService {
         avatarUrl,
         backgroundRemovedUrl: avatarUrl, // Gemini returns final avatar URL
         processingTime: result.processingTime || resultData.processingTime || processingTime,
-        status: 'completed'
+        status: 'completed',
+        avatarSourceAnalysis: resultData.avatarSourceAnalysis,
+        resolvedPromptGender: resultData.resolvedPromptGender,
       };
 
     } catch (error) {
@@ -293,18 +363,7 @@ class SupabaseEdgeFunctionService {
   }
 
   /**
-   * Create avatar by calling N8N workflow with URL (DEPRECATED - use createAvatar instead)
-   */
-  async createAvatarWithUrl(params: AvatarCreationParams): Promise<AvatarCreationResult> {
-    console.warn('⚠️ createAvatarWithUrl is deprecated. Use createAvatar() which calls Supabase Edge Function.');
-    
-    // Fallback to the correct method
-    return this.createAvatar(params);
-  }
-
-  /**
-   * Perform virtual try-on using Supabase Edge Function that triggers n8n workflow
-   * Uses same pattern as avatar creation for reliability
+   * Perform virtual try-on using the active Supabase Edge Function path.
    */
   async performVirtualTryOn(params: VirtualTryOnParams): Promise<VirtualTryOnResult> {
     try {
@@ -361,7 +420,7 @@ class SupabaseEdgeFunctionService {
       const tryOnRecordId = tryOnRecord.id;
       console.log('✅ Created try-on record:', tryOnRecordId);
 
-      // Prepare payload matching your new n8n workflow exactly
+      // Prepare payload for the active Edge Function contract.
       const clothingItemsForPayload = params.clothingItems.slice(0, 3).map((item, index) => ({
         itemId: item.itemId || `item_${index + 1}_${Date.now()}`,
         category: item.category || 'top',
@@ -439,8 +498,8 @@ class SupabaseEdgeFunctionService {
 
       return {
         tryOnId: tryOnRecordId, // Use our created record ID
-        resultImageUrl: '', // Will be set by n8n workflow
-        resultVideoUrl: '', // Will be set by n8n workflow
+        resultImageUrl: '',
+        resultVideoUrl: '',
         processingTime,
         status: 'processing'
       };
@@ -806,7 +865,7 @@ class SupabaseEdgeFunctionService {
         onUpdate({
           avatarId: id,
           status: 'timeout',
-          message: 'Processing timed out. Please check your N8N workflow.'
+          message: 'Processing timed out. Please check the Supabase Edge Function logs.'
         });
         return;
       }

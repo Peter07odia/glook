@@ -101,3 +101,9 @@ e2e/*.log
 
 # Public folder with large images (if any)
 /public/
+
+# Local tool/CLI artifacts (machine-specific, not app code)
+/supabase/.temp/
+/.superpowers/
+/use for intro/
+assets/ChatGPT Image*.png

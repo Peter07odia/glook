@@ -19,8 +19,8 @@ const PRODUCT_BILLING_PERIOD: Record<string, 'monthly' | 'yearly'> = {
 };
 
 const ADD_ON_CREDITS: Record<string, { tryOns?: number; videos?: number }> = {
-  'com.glook.tryonpack': { tryOns: 100 },
-  'com.glook.videopack': { videos: 5 },
+  'com.glook.tryonpack': { tryOns: 25 },
+  'com.glook.videopack': { videos: 3 },
 };
 
 const CORS_HEADERS = {

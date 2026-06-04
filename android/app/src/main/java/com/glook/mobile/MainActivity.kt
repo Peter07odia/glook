@@ -1,4 +1,4 @@
-package com.colorsoflife.mobile
+package com.glook.mobile
 import expo.modules.splashscreen.SplashScreenManager
 
 import android.os.Build

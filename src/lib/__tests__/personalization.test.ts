@@ -57,22 +57,27 @@ describe('personalization helpers', () => {
     expect(matchesGenderTarget(unspecified, 'unknown')).toBe(true);
   });
 
-  it('augments search and feed queries with the correct hints', () => {
+  it('appends only the gender token and never style/brand on any surface', () => {
     const maleProfile = buildPersonalizationProfile({
       gender: 'male',
       preferredStyles: ['streetwear'],
       preferredBrands: ['Nike'],
     });
 
+    // Search: gender token added when not already present, suppressed when it is.
     expect(augmentSearchQuery('linen shirt', maleProfile, 'search')).toBe('linen shirt men');
     expect(augmentSearchQuery('women linen shirt', maleProfile, 'search')).toBe('women linen shirt');
 
-    const feedQuery = augmentSearchQuery('new arrivals', maleProfile, 'feed');
-    expect(feedQuery).toContain('new arrivals');
-    expect(feedQuery).toContain('men');
-    expect(feedQuery).toContain('streetwear');
-    expect(feedQuery).toContain('Nike');
+    // Browse surfaces (trending/feed/discover) must NOT inject style or brand —
+    // that injection collapsed the feed into one brand. Only gender is allowed.
+    for (const surface of ['feed', 'trending', 'discover'] as const) {
+      const q = augmentSearchQuery('new arrivals', maleProfile, surface);
+      expect(q).toBe('new arrivals men');
+      expect(q).not.toContain('streetwear');
+      expect(q).not.toContain('Nike');
+    }
 
+    // Chat search likewise gets gender only.
     const chatQuery = augmentSearchQuery('blazer options', maleProfile, 'chat-search');
     expect(chatQuery).toBe('blazer options men');
     expect(chatQuery).not.toContain('Nike');

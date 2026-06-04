@@ -3,7 +3,6 @@ import {
   buildCustomCropPreparationRequest,
   buildFullImagePreparationRequest,
   buildHotspotPreparationRequest,
-  getPreparedSelectionPreviewUrl,
   isValidSelectionBbox,
   toFlatLayConversionPayload,
 } from '../garmentPreparationModel';
@@ -103,15 +102,5 @@ describe('garment preparation request mapping', () => {
         detectionVersion: undefined,
       },
     });
-  });
-
-  it('uses a prepared selection crop as the wardrobe preview fallback', () => {
-    expect(
-      getPreparedSelectionPreviewUrl(
-        { selected_crop_url: 'https://images.example/crop.png' },
-        sourceImageUrl,
-      ),
-    ).toBe('https://images.example/crop.png');
-    expect(getPreparedSelectionPreviewUrl({}, sourceImageUrl)).toBe(sourceImageUrl);
   });
 });

@@ -2,7 +2,6 @@ import React, { useState } from 'react';
 import {
   View,
   Modal,
-  ScrollView,
   TouchableOpacity,
   Image,
   Dimensions,
@@ -11,13 +10,14 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as WebBrowser from 'expo-web-browser';
-import { X, ExternalLink, TrendingDown, TrendingUp } from 'lucide-react-native';
+import { X, ExternalLink, TrendingDown, TrendingUp, Shirt } from 'lucide-react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 
 import { Heading, AppText } from './Typography';
 import { colors } from '../../constants/colors';
+import { canTryOnProduct, formatBuyNowPriceLabel } from './productDetailsState';
 
-const { width } = Dimensions.get('window');
+const { width, height } = Dimensions.get('window');
 
 interface PriceHistoryPoint {
   date: string;
@@ -38,14 +38,18 @@ interface ProductDetailsModalProps {
     url?: string;
     discount?: number;
   };
+  onTryOn?: () => void;
 }
 
 export default function ProductDetailsModal({
   visible,
   onClose,
   product,
+  onTryOn,
 }: ProductDetailsModalProps) {
   const [imageError, setImageError] = useState(false);
+  const canTryOn = Boolean(onTryOn) && canTryOnProduct(product);
+  const buyNowPriceLabel = formatBuyNowPriceLabel(product);
 
   // Mock price history data (in a real implementation, this would come from database)
   const generatePriceHistory = (): PriceHistoryPoint[] => {
@@ -146,66 +150,33 @@ export default function ProductDetailsModal({
         </View>
 
         {/* Content */}
-        <ScrollView
-          style={styles.content}
-          contentContainerStyle={styles.scrollContent}
-          showsVerticalScrollIndicator={false}
-        >
-          {/* Product Image & Info */}
-          <View style={styles.productHeader}>
+        <View style={styles.content}>
+          <View style={styles.itemPreviewSection}>
             {product.image && !imageError ? (
               <Image
                 source={{ uri: product.image }}
-                style={styles.productImage}
+                style={styles.itemPreviewImage}
                 onError={() => setImageError(true)}
-                resizeMode="cover"
+                resizeMode="contain"
               />
             ) : (
-              <View style={styles.imagePlaceholder} />
+              <View style={styles.itemPreviewPlaceholder} />
             )}
+          </View>
 
-            <View style={styles.productInfo}>
-              {product.brand && (
-                <AppText variant="small" color="secondary" style={styles.brandText}>
-                  {product.brand.toUpperCase()}
-                </AppText>
-              )}
-              <AppText style={styles.productTitle} numberOfLines={2}>
-                {product.title}
+          <View style={styles.productInfo}>
+            {product.brand && (
+              <AppText variant="small" color="secondary" style={styles.brandText}>
+                {product.brand.toUpperCase()}
               </AppText>
-            </View>
+            )}
+            <AppText style={styles.productTitle} numberOfLines={2}>
+              {product.title}
+            </AppText>
           </View>
 
           {/* Current Price */}
           <View style={styles.priceSection}>
-            <View style={styles.currentPriceContainer}>
-              <AppText variant="small" color="secondary">
-                Current Price
-              </AppText>
-              <Heading level={1} style={styles.currentPrice}>
-                {product.currency || '$'}
-                {product.price?.toFixed(2) || '0.00'}
-              </Heading>
-
-              {product.originalPrice && product.originalPrice > (product.price || 0) && (
-                <View style={styles.discountRow}>
-                  <AppText style={styles.originalPrice}>
-                    {product.currency || '$'}
-                    {product.originalPrice.toFixed(2)}
-                  </AppText>
-                  <View style={styles.discountBadge}>
-                    <TrendingDown size={14} color="#10B981" />
-                    <AppText style={styles.discountText}>
-                      {Math.round(
-                        ((product.originalPrice - (product.price || 0)) / product.originalPrice) * 100
-                      )}
-                      % OFF
-                    </AppText>
-                  </View>
-                </View>
-              )}
-            </View>
-
             {/* Price Stats */}
             {stats && (
               <View style={styles.priceStats}>
@@ -266,12 +237,22 @@ export default function ProductDetailsModal({
               </View>
             )}
           </View>
-        </ScrollView>
+        </View>
 
-        {/* Fixed Buy Button */}
+        {/* Fixed Actions */}
         <View style={styles.actionButtons}>
+          {canTryOn ? (
+            <TouchableOpacity
+              style={styles.tryOnButton}
+              onPress={onTryOn}
+              activeOpacity={0.8}
+            >
+              <Shirt size={18} color={colors.text.primary} />
+              <AppText style={styles.tryOnButtonText}>Try On</AppText>
+            </TouchableOpacity>
+          ) : null}
           <TouchableOpacity
-            style={styles.buyButton}
+            style={[styles.buyButton, canTryOn && styles.buyButtonBesideTryOn]}
             onPress={handleBuyNow}
             activeOpacity={0.8}
           >
@@ -281,7 +262,9 @@ export default function ProductDetailsModal({
               end={{ x: 1, y: 0 }}
               style={styles.buyButtonGradient}
             >
-              <AppText style={styles.buyButtonText}>Buy Now</AppText>
+              <AppText style={styles.buyButtonText}>
+                Buy Now{buyNowPriceLabel ? ` · ${buyNowPriceLabel}` : ''}
+              </AppText>
               <ExternalLink size={18} color="white" />
             </LinearGradient>
           </TouchableOpacity>
@@ -317,38 +300,36 @@ const styles = StyleSheet.create({
   },
   content: {
     flex: 1,
-  },
-  scrollContent: {
-    paddingBottom: 100,
-  },
-  productHeader: {
-    flexDirection: 'row',
-    padding: 20,
-    gap: 16,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.background.off,
-  },
-  productImage: {
-    width: 80,
-    height: 80,
-    borderRadius: 12,
-    backgroundColor: colors.background.off,
-  },
-  imagePlaceholder: {
-    width: 80,
-    height: 80,
-    borderRadius: 12,
-    backgroundColor: colors.background.off,
+    paddingTop: 8,
   },
   productInfo: {
-    flex: 1,
+    paddingHorizontal: 16,
+    paddingTop: 8,
+    paddingBottom: 4,
+  },
+  itemPreviewSection: {
+    marginHorizontal: 16,
+    height: Math.min(width * 1.08, height * 0.5, 460),
+    borderRadius: 14,
+    backgroundColor: colors.background.off,
+    overflow: 'hidden',
+    alignItems: 'center',
     justifyContent: 'center',
+  },
+  itemPreviewImage: {
+    width: '100%',
+    height: '100%',
+  },
+  itemPreviewPlaceholder: {
+    width: '100%',
+    height: '100%',
+    backgroundColor: colors.background.off,
   },
   brandText: {
     fontSize: 11,
     fontWeight: '600',
     letterSpacing: 1,
-    marginBottom: 4,
+    marginBottom: 3,
   },
   productTitle: {
     fontSize: 15,
@@ -356,19 +337,21 @@ const styles = StyleSheet.create({
     lineHeight: 20,
   },
   priceSection: {
-    padding: 20,
+    paddingHorizontal: 16,
+    paddingTop: 4,
+    paddingBottom: 10,
     borderBottomWidth: 1,
     borderBottomColor: colors.background.off,
   },
   currentPriceContainer: {
     alignItems: 'center',
-    marginBottom: 20,
+    marginBottom: 10,
   },
   currentPrice: {
-    fontSize: 36,
+    fontSize: 32,
     fontWeight: '700',
     color: '#111827',
-    marginTop: 4,
+    marginTop: 2,
   },
   discountRow: {
     flexDirection: 'row',
@@ -399,8 +382,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     backgroundColor: colors.background.off,
     borderRadius: 12,
-    padding: 16,
-    marginBottom: 16,
+    padding: 10,
+    marginBottom: 8,
   },
   statItem: {
     flex: 1,
@@ -411,17 +394,17 @@ const styles = StyleSheet.create({
     backgroundColor: colors.background.main,
   },
   statValue: {
-    fontSize: 16,
+    fontSize: 14,
     fontWeight: '700',
     color: colors.text.primary,
-    marginTop: 4,
+    marginTop: 3,
   },
   dealIndicator: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: '#FEF3C7',
-    padding: 12,
+    padding: 9,
     borderRadius: 12,
     gap: 8,
   },
@@ -445,7 +428,7 @@ const styles = StyleSheet.create({
     right: 0,
     backgroundColor: colors.background.main,
     paddingHorizontal: 20,
-    paddingTop: 16,
+    paddingTop: 12,
     paddingBottom: 32,
     borderTopWidth: 1,
     borderTopColor: colors.background.off,
@@ -454,21 +437,44 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.1,
     shadowRadius: 4,
     elevation: 5,
+    flexDirection: 'row',
+    gap: 10,
   },
   buyButton: {
+    flex: 1,
     borderRadius: 12,
     overflow: 'hidden',
+  },
+  buyButtonBesideTryOn: {
+    flex: 1.8,
+  },
+  tryOnButton: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 13,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: colors.border.light,
+    backgroundColor: colors.background.main,
+    gap: 8,
+  },
+  tryOnButtonText: {
+    color: colors.text.primary,
+    fontSize: 14,
+    fontWeight: '700',
   },
   buyButtonGradient: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 16,
+    paddingVertical: 14,
     gap: 8,
   },
   buyButtonText: {
     color: 'white',
-    fontSize: 16,
+    fontSize: 15,
     fontWeight: '700',
   },
 });

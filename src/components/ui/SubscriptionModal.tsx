@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Alert,
+  Image,
   Linking,
   Modal,
   Platform,
@@ -17,20 +18,30 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '../../contexts/AuthContext';
 import { useEntryTheme } from '../../contexts/EntryThemeContext';
 import {
+  BillingPeriod,
   SUBSCRIPTION_TIERS,
   SubscriptionTierKey,
 } from '../../constants/subscriptions';
 import { useAppleIAP } from '../../hooks/useAppleIAP';
 import PurchaseFlow from '../subscription/PurchaseFlow';
 import {
+  fetchAddOnProducts,
   getProductIdForTier,
+  IAP_UNAVAILABLE_MESSAGE,
   openSubscriptionManagement,
+  purchaseConsumable,
 } from '../../services/payments/appleIAPService';
+import { ADD_ON_PRODUCTS } from '../../constants/subscriptions';
+import {
+  getStoreAddOnProductId,
+  type StoreAddOnProductKey,
+  type StorePlatform,
+} from '../../services/payments/storePurchaseModel';
+import { buildSubscriptionAddOnLinks } from './subscriptionAddOnLinks';
 
 const TERMS_URL = 'https://glook.store/terms.html';
 const PRIVACY_URL = 'https://glook.store/privacy.html';
 
-type PaidTier = Extract<SubscriptionTierKey, 'starter' | 'creator_pro'>;
 type EntryPalette = ReturnType<typeof useEntryTheme>['palette'];
 
 function getPaywallTheme(palette: EntryPalette) {
@@ -90,253 +101,22 @@ interface SubscriptionContentProps {
   variant?: 'modal' | 'embedded';
 }
 
-interface PlanSectionDescriptor {
-  tier: PaidTier;
-  subtitle: string;
-  featureHeading: string;
-  valueLine: string;
-  featureBullets: string[];
-}
-
-interface PlanSectionProps {
-  descriptor: PlanSectionDescriptor;
-  currentTier: SubscriptionTierKey;
-  selected: boolean;
-  priceLabel: string;
-  buttonLabel: string;
-  buttonDisabled: boolean;
-  busy: boolean;
-  onPressPriceCard: () => void;
-  onPressButton: () => void;
-  onPressLimits: () => void;
-  fonts: ReturnType<typeof useEntryTheme>['fonts'];
-  theme: PaywallTheme;
-}
-
 function formatUsdPrice(amount: number): string {
   return `$${amount.toFixed(2)}`;
 }
 
-function getPlanSections(): PlanSectionDescriptor[] {
-  const starterConfig = SUBSCRIPTION_TIERS.starter;
-  const creatorConfig = SUBSCRIPTION_TIERS.creator_pro;
-
-  return [
-    {
-      tier: 'starter',
-      subtitle: 'For everyday styling and regular try-ons',
-      featureHeading: 'What you unlock:',
-      valueLine: `${starterConfig.monthlyTryOnCredits} try-ons every month`,
-      featureBullets: [
-        `${starterConfig.monthlyVideoCredits} video generations each month`,
-        ...starterConfig.perks,
-      ],
-    },
-    {
-      tier: 'creator_pro',
-      subtitle: 'For higher-volume creative work and faster output',
-      featureHeading: `Everything in ${starterConfig.name}, plus:`,
-      valueLine: `${creatorConfig.monthlyTryOnCredits} try-ons every month`,
-      featureBullets: [
-        `${creatorConfig.monthlyVideoCredits} video generations each month`,
-        ...creatorConfig.perks,
-      ],
-    },
-  ];
-}
-
 function getPriceLabel(
-  tier: PaidTier,
+  period: BillingPeriod,
   products: ProductOrSubscription[],
 ): string {
-  const productId = getProductIdForTier(tier);
+  const productId = getProductIdForTier('pro', period);
   const product = products.find((entry) => entry.id === productId);
-  return product?.displayPrice ?? formatUsdPrice(SUBSCRIPTION_TIERS[tier].priceMonthlyUsd);
+  if (product?.displayPrice) {
+    return product.displayPrice;
+  }
+  const config = SUBSCRIPTION_TIERS.pro;
+  return formatUsdPrice(period === 'yearly' ? config.priceYearlyUsd : config.priceMonthlyUsd);
 }
-
-const PlanSection: React.FC<PlanSectionProps> = ({
-  descriptor,
-  currentTier,
-  selected,
-  priceLabel,
-  buttonLabel,
-  buttonDisabled,
-  busy,
-  onPressPriceCard,
-  onPressButton,
-  onPressLimits,
-  fonts,
-  theme,
-}) => {
-  const config = SUBSCRIPTION_TIERS[descriptor.tier];
-  const isCurrent = currentTier === descriptor.tier;
-
-  return (
-    <View
-      style={[
-        styles.planSection,
-        selected ? styles.planSectionSelected : null,
-        {
-          backgroundColor: selected ? theme.accentBg : theme.card,
-          borderColor: selected ? theme.accentBorder : theme.cardBorder,
-          shadowColor: theme.text,
-        },
-      ]}
-    >
-      <View style={styles.planHeaderRow}>
-        <Text
-          style={[
-            styles.planTitle,
-            { fontFamily: fonts.displayStrong, color: theme.text },
-          ]}
-        >
-          {config.name}
-        </Text>
-        {isCurrent ? (
-          <View style={[styles.currentPill, { backgroundColor: theme.accentPill }]}>
-            <Text
-              style={[
-                styles.currentPillText,
-                { fontFamily: fonts.bodyStrong, color: theme.accentText },
-              ]}
-            >
-              Current
-            </Text>
-          </View>
-        ) : null}
-      </View>
-
-      <Text
-        style={[
-          styles.planSubtitle,
-          { fontFamily: fonts.bodyStrong, color: theme.body },
-        ]}
-      >
-        {descriptor.subtitle}
-      </Text>
-
-      <TouchableOpacity
-        activeOpacity={0.88}
-        onPress={onPressPriceCard}
-        accessibilityRole="radio"
-        accessibilityState={{ selected }}
-        accessibilityLabel={`${config.name} plan`}
-        accessibilityHint={`Select the ${config.name} monthly subscription`}
-        style={[
-          styles.priceCard,
-          selected ? styles.priceCardSelected : null,
-          {
-            backgroundColor: selected ? theme.accentContrast : theme.card,
-            borderColor: selected ? theme.accentBorder : theme.cardBorder,
-          },
-        ]}
-      >
-        <View
-          style={[
-            styles.radioOuter,
-            selected ? styles.radioOuterSelected : null,
-            {
-              backgroundColor: selected ? theme.accentText : 'transparent',
-              borderColor: selected ? theme.accentText : theme.cardBorder,
-            },
-          ]}
-        >
-          {selected ? (
-            <View
-              style={[styles.radioInner, { backgroundColor: theme.accentContrast }]}
-            />
-          ) : null}
-        </View>
-
-        <Text
-          style={[
-            styles.priceValue,
-            { fontFamily: fonts.bodyStrong, color: theme.text },
-          ]}
-        >
-          {priceLabel}
-        </Text>
-        <Text
-          style={[
-            styles.priceCaption,
-            { fontFamily: fonts.bodyMedium, color: theme.text },
-          ]}
-        >
-          Billed monthly
-        </Text>
-        <Text
-          style={[
-            styles.priceSupportCopy,
-            { fontFamily: fonts.body, color: theme.body },
-          ]}
-        >
-          {descriptor.valueLine}
-        </Text>
-      </TouchableOpacity>
-
-      <TouchableOpacity
-        activeOpacity={0.86}
-        onPress={onPressButton}
-        disabled={buttonDisabled}
-        style={[
-          styles.primaryButton,
-          {
-            backgroundColor: buttonDisabled ? theme.buttonDisabled : theme.button,
-          },
-        ]}
-      >
-        <Text
-          style={[
-            styles.primaryButtonText,
-            { fontFamily: fonts.bodyStrong, color: theme.accentContrast },
-          ]}
-        >
-          {busy ? 'Processing…' : buttonLabel}
-        </Text>
-      </TouchableOpacity>
-
-      <View style={[styles.sectionDivider, { backgroundColor: theme.divider }]} />
-
-      <Text
-        style={[
-          styles.featureHeading,
-          { fontFamily: fonts.bodyStrong, color: theme.text },
-        ]}
-      >
-        {descriptor.featureHeading}
-      </Text>
-
-      {descriptor.featureBullets.map((item) => (
-        <View key={`${descriptor.tier}-${item}`} style={styles.featureRow}>
-          <Check size={18} color={theme.success} strokeWidth={2.6} />
-          <Text
-            style={[
-              styles.featureText,
-              { fontFamily: fonts.body, color: theme.body },
-            ]}
-          >
-            {item}
-          </Text>
-        </View>
-      ))}
-
-      <TouchableOpacity
-        activeOpacity={0.7}
-        onPress={onPressLimits}
-        style={styles.limitsLink}
-      >
-        <Text
-          style={[
-            styles.limitsLinkText,
-            { fontFamily: fonts.bodyMedium, color: theme.muted },
-          ]}
-        >
-          Limits apply
-        </Text>
-      </TouchableOpacity>
-    </View>
-  );
-};
 
 const SubscriptionPlansContent: React.FC<SubscriptionContentProps> = ({
   currentTier,
@@ -352,20 +132,16 @@ const SubscriptionPlansContent: React.FC<SubscriptionContentProps> = ({
   const insets = useSafeAreaInsets();
   const isEmbedded = variant === 'embedded';
   const theme = useMemo(() => getPaywallTheme(palette), [palette]);
-  const [selectedPlan, setSelectedPlan] = useState<PaidTier>(
-    currentTier === 'creator_pro' ? 'creator_pro' : 'starter',
-  );
+  const proConfig = SUBSCRIPTION_TIERS.pro;
+  const isCurrent = currentTier === 'pro';
+  const storePurchasesSupported = Platform.OS === 'ios' || Platform.OS === 'android';
+  const storePlatform: StorePlatform | null = Platform.OS === 'android'
+    ? 'android'
+    : Platform.OS === 'ios'
+      ? 'ios'
+      : null;
+  const [selectedPeriod, setSelectedPeriod] = useState<BillingPeriod>('yearly');
   const [showPurchaseFlow, setShowPurchaseFlow] = useState(false);
-  const planSections = useMemo(() => getPlanSections(), []);
-
-  useEffect(() => {
-    if (currentTier === 'creator_pro') {
-      setSelectedPlan('creator_pro');
-      return;
-    }
-
-    setSelectedPlan('starter');
-  }, [currentTier]);
 
   const handlePurchaseSuccess = useCallback(
     async (_tier: SubscriptionTierKey) => {
@@ -399,83 +175,130 @@ const SubscriptionPlansContent: React.FC<SubscriptionContentProps> = ({
     onCancel: handlePurchaseCancel,
   });
 
-  const currentUsageCopy = useMemo(() => {
-    const parts: string[] = [];
+  const [powerPackPriceLabel, setPowerPackPriceLabel] = useState<string>(
+    `$${ADD_ON_PRODUCTS.tryOnPowerPack.priceUsd.toFixed(2)}`,
+  );
+  const [videoPackPriceLabel, setVideoPackPriceLabel] = useState<string>(
+    `$${ADD_ON_PRODUCTS.videoPack.priceUsd.toFixed(2)}`,
+  );
 
-    if (currentTier === 'free' && introPeriodActive) {
-      parts.push('Intro period active');
+  useEffect(() => {
+    if (!storePurchasesSupported || !iapAvailable || !storePlatform) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const addOns = await fetchAddOnProducts();
+        if (cancelled) return;
+        const powerPackProductId = getStoreAddOnProductId(storePlatform, 'tryOnPowerPack');
+        const videoPackProductId = getStoreAddOnProductId(storePlatform, 'videoPack');
+        const powerPack = addOns.find((p) => p.id === powerPackProductId);
+        const videoPack = addOns.find((p) => p.id === videoPackProductId);
+        if (powerPack?.displayPrice) {
+          setPowerPackPriceLabel(powerPack.displayPrice);
+        }
+        if (videoPack?.displayPrice) {
+          setVideoPackPriceLabel(videoPack.displayPrice);
+        }
+      } catch (err) {
+        console.warn('Could not load add-on product prices:', err);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [iapAvailable, storePlatform, storePurchasesSupported]);
+
+  const addOnLinks = useMemo(
+    () => buildSubscriptionAddOnLinks({ powerPackPriceLabel, videoPackPriceLabel }),
+    [powerPackPriceLabel, videoPackPriceLabel],
+  );
+
+  const handleBuyAddOn = useCallback(async (addOn: StoreAddOnProductKey) => {
+    if (!storePurchasesSupported || !storePlatform) return;
+    if (!authUser?.id) {
+      Alert.alert('Sign In Required', 'Please sign in to complete your purchase.');
+      return;
     }
-
-    parts.push(`${usage.tryOnCreditsRemaining} try-ons left`);
-
-    if (usage.videoCreditsTotal > 0) {
-      parts.push(`${usage.videoCreditsRemaining} videos left`);
+    if (!iapAvailable) {
+      Alert.alert('Purchases Unavailable', IAP_UNAVAILABLE_MESSAGE);
+      return;
     }
-
-    if (usage.usageResetLabel) {
-      parts.push(`resets ${usage.usageResetLabel}`);
+    try {
+      await purchaseConsumable(getStoreAddOnProductId(storePlatform, addOn), authUser.id);
+    } catch (err) {
+      console.error(`${addOn} purchase failed:`, err);
+      Alert.alert(
+        'Purchase Failed',
+        err instanceof Error ? err.message : 'There was a problem starting the purchase.',
+      );
     }
-
-    return parts.join(' · ');
-  }, [currentTier, introPeriodActive, usage]);
+  }, [authUser?.id, iapAvailable, storePlatform, storePurchasesSupported]);
 
   const priceLabels = useMemo(
     () => ({
-      starter: getPriceLabel('starter', iapProducts),
-      creator_pro: getPriceLabel('creator_pro', iapProducts),
+      monthly: getPriceLabel('monthly', iapProducts),
+      yearly: getPriceLabel('yearly', iapProducts),
     }),
     [iapProducts],
   );
 
-  const handleOpenLimits = useCallback((tier: PaidTier) => {
-    Alert.alert('Limits apply', SUBSCRIPTION_TIERS[tier].fairUseCopy);
-  }, []);
+  const yearlyHeadlineLabel = `${formatUsdPrice(proConfig.yearlyEffectiveMonthlyUsd)}/mo`;
+  const yearlyCaptionLabel = `${priceLabels.yearly} billed annually`;
+  const monthlyCaptionLabel = 'Billed monthly · cancel anytime';
 
-  const handlePrimaryAction = useCallback(
-    async (tier: PaidTier) => {
-      setSelectedPlan(tier);
+  const handleOpenLimits = useCallback(() => {
+    Alert.alert('Limits apply', proConfig.fairUseCopy);
+  }, [proConfig.fairUseCopy]);
 
-      if (tier === currentTier) {
-        if (Platform.OS === 'ios') {
-          await openSubscriptionManagement();
-          return;
-        }
-
-        onSelectPlan(tier);
+  const handlePrimaryAction = useCallback(async () => {
+    if (isCurrent) {
+      if (storePurchasesSupported) {
+        await openSubscriptionManagement();
         return;
       }
+      onSelectPlan('pro');
+      return;
+    }
 
-      if (Platform.OS === 'ios') {
-        await iapBuy(tier);
-        return;
-      }
+    if (storePurchasesSupported) {
+      await iapBuy(selectedPeriod);
+      return;
+    }
 
-      setShowPurchaseFlow(true);
-    },
-    [currentTier, iapBuy, onSelectPlan],
-  );
+    setShowPurchaseFlow(true);
+  }, [iapBuy, isCurrent, onSelectPlan, selectedPeriod, storePurchasesSupported]);
 
   const handleRestorePurchases = useCallback(async () => {
     await iapRestore();
     await onSubscriptionUpdated?.();
   }, [iapRestore, onSubscriptionUpdated]);
 
-  const isPurchaseReady = useCallback(
-    (tier: PaidTier) => {
-      if (Platform.OS !== 'ios') {
-        return true;
-      }
+  const isPurchaseReady = useMemo(() => {
+    if (!storePurchasesSupported) return true;
+    if (isCurrent) return true;
+    const productId = getProductIdForTier('pro', selectedPeriod);
+    return Boolean(iapAvailable && iapProducts.find((entry) => entry.id === productId));
+  }, [iapAvailable, iapProducts, isCurrent, selectedPeriod, storePurchasesSupported]);
 
-      if (currentTier === tier) {
-        return true;
-      }
+  const buttonLabel = isCurrent
+    ? 'Manage current plan'
+    : storePurchasesSupported
+      ? `Get ${proConfig.name}`
+      : 'Continue to purchase';
 
-      return Boolean(iapAvailable && iapProducts.find((entry) => entry.id === getProductIdForTier(tier)));
-    },
-    [currentTier, iapAvailable, iapProducts],
+  const [showDetails, setShowDetails] = useState(false);
+
+  const allFeatures = useMemo(
+    () => [
+      `${proConfig.monthlyTryOnCredits} try-ons every month`,
+      `${proConfig.monthlyVariationCredits} pose, scene & color variations`,
+      `${proConfig.monthlyVideoCredits} AI videos every month`,
+      ...proConfig.perks,
+    ],
+    [proConfig],
   );
 
-  if (showPurchaseFlow && Platform.OS !== 'ios') {
+  if (showPurchaseFlow && !storePurchasesSupported) {
     return (
       <View style={[styles.embeddedContainer, { backgroundColor: theme.paper }]}>
         <View
@@ -508,7 +331,7 @@ const SubscriptionPlansContent: React.FC<SubscriptionContentProps> = ({
               { fontFamily: fonts.bodyMedium, color: theme.body },
             ]}
           >
-            Finish checkout for {brand.name} {SUBSCRIPTION_TIERS[selectedPlan].name}
+            Finish checkout for {brand.name} {proConfig.name}
           </Text>
         </View>
 
@@ -518,7 +341,8 @@ const SubscriptionPlansContent: React.FC<SubscriptionContentProps> = ({
           showsVerticalScrollIndicator={false}
         >
           <PurchaseFlow
-            tier={selectedPlan}
+            tier="pro"
+            billingPeriod={selectedPeriod}
             onSuccess={handlePurchaseSuccess}
             onError={handlePurchaseError}
             onCancel={handlePurchaseCancel}
@@ -530,7 +354,6 @@ const SubscriptionPlansContent: React.FC<SubscriptionContentProps> = ({
 
   return (
     <View style={[styles.embeddedContainer, { backgroundColor: theme.paper }]}>
-      <View style={[styles.heroGlow, { backgroundColor: theme.glow }]} />
       <ScrollView
         style={styles.scroll}
         contentContainerStyle={[
@@ -552,34 +375,155 @@ const SubscriptionPlansContent: React.FC<SubscriptionContentProps> = ({
           </TouchableOpacity>
         ) : null}
 
-        <View style={styles.hero}>
-          <Text
-            style={[
-              styles.heroEyebrow,
-              { fontFamily: fonts.bodyStrong, color: palette.mutedMetallic },
-            ]}
-          >
-            {brand.name} membership
-          </Text>
-          <Text
-            style={[
-              styles.heroTitle,
-              { fontFamily: fonts.displayStrong, color: theme.text },
-            ]}
-          >
-            Get more {brand.name}
-          </Text>
-          <Text
-            style={[
-              styles.heroSubtitle,
-              { fontFamily: fonts.bodyMedium, color: theme.body },
-            ]}
-          >
-            Choose the plan that&apos;s right for you
-          </Text>
+        <View
+          style={[
+            styles.planSection,
+            {
+              backgroundColor: theme.accentBg,
+              borderColor: theme.accentBorder,
+              shadowColor: theme.text,
+            },
+          ]}
+        >
+          <View style={styles.planHeaderRow}>
+            <Image
+              source={require('../../../assets/glook-lettering.png')}
+              style={styles.planLogo}
+              resizeMode="contain"
+              accessibilityLabel="Glook"
+            />
+          </View>
+
+          {isCurrent ? (
+            <View style={styles.currentPillRow}>
+              <View style={[styles.currentPill, { backgroundColor: theme.accentPill }]}>
+                <Text
+                  style={[
+                    styles.currentPillText,
+                    { fontFamily: fonts.bodyStrong, color: theme.accentText },
+                  ]}
+                >
+                  Current
+                </Text>
+              </View>
+            </View>
+          ) : null}
+
+          <View style={styles.periodToggleWrapper}>
+            <View
+              style={[
+                styles.recommendedBadge,
+                { backgroundColor: theme.accentText },
+              ]}
+              pointerEvents="none"
+            >
+              <Text
+                style={[
+                  styles.recommendedBadgeText,
+                  { fontFamily: fonts.bodyStrong, color: theme.accentContrast },
+                ]}
+              >
+                Recommended
+              </Text>
+            </View>
+
           <View
             style={[
-              styles.usagePill,
+              styles.periodToggleRow,
+              {
+                backgroundColor: theme.card,
+                borderColor: theme.cardBorder,
+              },
+            ]}
+            accessibilityRole="radiogroup"
+          >
+            <TouchableOpacity
+              activeOpacity={0.85}
+              onPress={() => setSelectedPeriod('monthly')}
+              accessibilityRole="radio"
+              accessibilityState={{ selected: selectedPeriod === 'monthly' }}
+              style={[
+                styles.periodToggleButton,
+                selectedPeriod === 'monthly' && {
+                  backgroundColor: theme.accentText,
+                },
+              ]}
+            >
+              <Text
+                style={[
+                  styles.periodToggleText,
+                  {
+                    fontFamily: fonts.bodyStrong,
+                    color:
+                      selectedPeriod === 'monthly'
+                        ? theme.accentContrast
+                        : theme.text,
+                  },
+                ]}
+              >
+                Monthly
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              activeOpacity={0.85}
+              onPress={() => setSelectedPeriod('yearly')}
+              accessibilityRole="radio"
+              accessibilityState={{ selected: selectedPeriod === 'yearly' }}
+              style={[
+                styles.periodToggleButton,
+                selectedPeriod === 'yearly' && {
+                  backgroundColor: theme.accentText,
+                },
+              ]}
+            >
+              <Text
+                style={[
+                  styles.periodToggleText,
+                  {
+                    fontFamily: fonts.bodyStrong,
+                    color:
+                      selectedPeriod === 'yearly'
+                        ? theme.accentContrast
+                        : theme.text,
+                  },
+                ]}
+              >
+                Yearly
+              </Text>
+              <View
+                style={[
+                  styles.savingsBadge,
+                  {
+                    backgroundColor:
+                      selectedPeriod === 'yearly'
+                        ? theme.accentContrast
+                        : theme.accentBg,
+                  },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.savingsBadgeText,
+                    {
+                      fontFamily: fonts.bodyStrong,
+                      color:
+                        selectedPeriod === 'yearly'
+                          ? theme.accentText
+                          : theme.text,
+                    },
+                  ]}
+                >
+                  Save {proConfig.yearlyDiscountPercent}%
+                </Text>
+              </View>
+            </TouchableOpacity>
+          </View>
+          </View>
+
+          <View
+            style={[
+              styles.priceCard,
               {
                 backgroundColor: theme.card,
                 borderColor: theme.cardBorder,
@@ -588,50 +532,101 @@ const SubscriptionPlansContent: React.FC<SubscriptionContentProps> = ({
           >
             <Text
               style={[
-                styles.usagePillText,
-                { fontFamily: fonts.bodyStrong, color: theme.body },
+                styles.priceValue,
+                { fontFamily: fonts.bodyStrong, color: theme.text },
               ]}
             >
-              {currentUsageCopy}
+              {selectedPeriod === 'yearly' ? yearlyHeadlineLabel : priceLabels.monthly}
+            </Text>
+            <Text
+              style={[
+                styles.priceCaption,
+                { fontFamily: fonts.bodyMedium, color: theme.body },
+              ]}
+            >
+              {selectedPeriod === 'yearly' ? yearlyCaptionLabel : monthlyCaptionLabel}
             </Text>
           </View>
+
+          <TouchableOpacity
+            activeOpacity={0.86}
+            onPress={() => {
+              void handlePrimaryAction();
+            }}
+            disabled={iapPurchasing || iapLoading || !isPurchaseReady}
+            style={[
+              styles.primaryButton,
+              {
+                backgroundColor:
+                  iapPurchasing || iapLoading || !isPurchaseReady
+                    ? theme.buttonDisabled
+                    : theme.button,
+              },
+            ]}
+          >
+            <Text
+              style={[
+                styles.primaryButtonText,
+                { fontFamily: fonts.bodyStrong, color: theme.accentContrast },
+              ]}
+            >
+              {iapPurchasing ? 'Processing…' : buttonLabel}
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            activeOpacity={0.7}
+            onPress={() => setShowDetails(true)}
+            style={styles.detailsLink}
+          >
+            <Text
+              style={[
+                styles.detailsLinkText,
+                { fontFamily: fonts.bodyStrong, color: theme.text },
+              ]}
+            >
+              See everything you get →
+            </Text>
+          </TouchableOpacity>
         </View>
 
-        <View style={styles.sectionStack}>
-          {planSections.map((descriptor) => {
-            const tier = descriptor.tier;
-            const busy = iapPurchasing && selectedPlan === tier;
-            const buttonLabel =
-              currentTier === tier
-                ? 'Manage current plan'
-                : Platform.OS === 'ios'
-                  ? `Get ${SUBSCRIPTION_TIERS[tier].name} plan`
-                  : 'Continue to purchase';
-
-            return (
-              <PlanSection
-                key={tier}
-                descriptor={descriptor}
-                currentTier={currentTier}
-                selected={selectedPlan === tier}
-                priceLabel={priceLabels[tier]}
-                buttonLabel={buttonLabel}
-                buttonDisabled={busy || iapLoading || !isPurchaseReady(tier)}
-                busy={busy}
-                onPressPriceCard={() => setSelectedPlan(tier)}
-                onPressButton={() => {
-                  void handlePrimaryAction(tier);
-                }}
-                onPressLimits={() => handleOpenLimits(tier)}
-                fonts={fonts}
-                theme={theme}
-              />
-            );
-          })}
-        </View>
+        {storePurchasesSupported ? (
+          <View style={styles.bouncerSection}>
+            <Text
+              style={[
+                styles.bouncerEyebrow,
+                { fontFamily: fonts.bodyMedium, color: theme.muted },
+              ]}
+            >
+              Not ready to subscribe?
+            </Text>
+            <View style={styles.bouncerLinkList}>
+              {addOnLinks.map((link) => (
+                <TouchableOpacity
+                  key={link.key}
+                  activeOpacity={0.75}
+                  onPress={() => {
+                    void handleBuyAddOn(link.key);
+                  }}
+                  disabled={iapPurchasing}
+                  style={styles.bouncerLink}
+                >
+                  <Text
+                    style={[
+                      styles.bouncerLinkText,
+                      { fontFamily: fonts.bodyStrong, color: theme.text },
+                    ]}
+                  >
+                    {link.label}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+          </View>
+        ) : null}
 
         <View style={styles.footer}>
-          {Platform.OS === 'ios' ? (
+          {storePurchasesSupported ? (
             <>
               <TouchableOpacity
                 activeOpacity={0.7}
@@ -647,7 +642,7 @@ const SubscriptionPlansContent: React.FC<SubscriptionContentProps> = ({
                     { fontFamily: fonts.bodyStrong, color: theme.text },
                   ]}
                 >
-                  {iapLoading ? 'Loading App Store products…' : 'Restore Purchases'}
+                  {iapLoading ? 'Loading store products…' : 'Restore Purchases'}
                 </Text>
               </TouchableOpacity>
 
@@ -674,7 +669,7 @@ const SubscriptionPlansContent: React.FC<SubscriptionContentProps> = ({
                         { fontFamily: fonts.bodyStrong, color: theme.text },
                       ]}
                     >
-                      Retry App Store Products
+                      Retry store products
                     </Text>
                   </TouchableOpacity>
                 </>
@@ -714,19 +709,109 @@ const SubscriptionPlansContent: React.FC<SubscriptionContentProps> = ({
             </TouchableOpacity>
           </View>
 
-          {Platform.OS === 'ios' ? (
+          {storePurchasesSupported ? (
             <Text
               style={[
                 styles.disclaimer,
                 { fontFamily: fonts.body, color: theme.muted },
               ]}
             >
-              Cancel anytime in Settings &gt; Apple Account at least a day before
-              each renewal date. Plans renew automatically until cancelled.
+              {Platform.OS === 'android'
+                ? 'Cancel anytime in Google Play Subscriptions before each renewal date. Plans renew automatically until cancelled.'
+                : 'Cancel anytime in Settings > Apple Account at least a day before each renewal date. Plans renew automatically until cancelled.'}
             </Text>
           ) : null}
+
         </View>
       </ScrollView>
+
+      <Modal
+        visible={showDetails}
+        animationType="slide"
+        transparent
+        onRequestClose={() => setShowDetails(false)}
+      >
+        <View style={[styles.detailsOverlay, { backgroundColor: theme.overlay }]}>
+          <View style={[styles.detailsSheet, { backgroundColor: theme.paper }]}>
+            <View style={styles.detailsHeader}>
+              <Image
+                source={require('../../../assets/glook-lettering.png')}
+                style={styles.detailsLogo}
+                resizeMode="contain"
+                accessibilityLabel="Glook"
+              />
+              <TouchableOpacity
+                onPress={() => setShowDetails(false)}
+                style={styles.detailsCloseButton}
+                activeOpacity={0.72}
+              >
+                <X size={28} color={theme.text} strokeWidth={1.8} />
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView
+              style={styles.detailsScroll}
+              contentContainerStyle={styles.detailsScrollContent}
+              showsVerticalScrollIndicator={false}
+            >
+              <Text
+                style={[
+                  styles.featureHeading,
+                  { fontFamily: fonts.bodyStrong, color: theme.text },
+                ]}
+              >
+                Every month you get:
+              </Text>
+
+              {allFeatures.map((item) => (
+                <View key={item} style={styles.featureRow}>
+                  <Check size={18} color={theme.success} strokeWidth={2.6} />
+                  <Text
+                    style={[
+                      styles.featureText,
+                      { fontFamily: fonts.body, color: theme.body },
+                    ]}
+                  >
+                    {item}
+                  </Text>
+                </View>
+              ))}
+
+              <Text
+                style={[
+                  styles.featureHeading,
+                  { fontFamily: fonts.bodyStrong, color: theme.text, marginTop: 18 },
+                ]}
+              >
+                Fair use:
+              </Text>
+              <Text
+                style={[
+                  styles.featureText,
+                  { fontFamily: fonts.body, color: theme.body, marginLeft: 0 },
+                ]}
+              >
+                {proConfig.fairUseCopy}
+              </Text>
+
+              <TouchableOpacity
+                activeOpacity={0.86}
+                onPress={() => setShowDetails(false)}
+                style={[styles.primaryButton, { backgroundColor: theme.button, marginTop: 24 }]}
+              >
+                <Text
+                  style={[
+                    styles.primaryButtonText,
+                    { fontFamily: fonts.bodyStrong, color: theme.accentContrast },
+                  ]}
+                >
+                  Got it
+                </Text>
+              </TouchableOpacity>
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 };
@@ -819,14 +904,6 @@ const styles = StyleSheet.create({
   embeddedContainer: {
     flex: 1,
   },
-  heroGlow: {
-    position: 'absolute',
-    width: 260,
-    height: 260,
-    borderRadius: 999,
-    top: -84,
-    right: -34,
-  },
   scroll: {
     flex: 1,
   },
@@ -835,21 +912,9 @@ const styles = StyleSheet.create({
   },
   closeButton: {
     alignSelf: 'flex-start',
-    marginBottom: 28,
+    marginBottom: 12,
     padding: 8,
     marginLeft: 2,
-  },
-  hero: {
-    alignItems: 'center',
-    paddingHorizontal: 18,
-    marginBottom: 26,
-  },
-  heroEyebrow: {
-    fontSize: 12,
-    lineHeight: 16,
-    letterSpacing: 1.1,
-    textTransform: 'uppercase',
-    marginBottom: 10,
   },
   heroTitle: {
     fontSize: 34,
@@ -862,48 +927,31 @@ const styles = StyleSheet.create({
     lineHeight: 24,
     textAlign: 'center',
   },
-  usagePill: {
-    marginTop: 14,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 999,
-    borderWidth: 1,
-  },
-  usagePillText: {
-    fontSize: 12,
-    lineHeight: 16,
-    textAlign: 'center',
-  },
-  sectionStack: {
-    gap: 20,
-  },
   planSection: {
     borderRadius: 26,
-    borderWidth: 1,
+    borderWidth: 2,
     paddingHorizontal: 18,
     paddingTop: 22,
     paddingBottom: 18,
     shadowOffset: { width: 0, height: 18 },
-    shadowOpacity: 0.08,
-    shadowRadius: 28,
-    elevation: 6,
-  },
-  planSectionSelected: {
-    borderWidth: 2,
-    elevation: 10,
     shadowOpacity: 0.14,
+    shadowRadius: 28,
+    elevation: 10,
   },
   planHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 8,
+    justifyContent: 'center',
+    marginBottom: 14,
+    marginTop: 4,
   },
-  planTitle: {
-    fontSize: 30,
-    lineHeight: 34,
-    flexShrink: 1,
-    marginRight: 12,
+  planLogo: {
+    width: 280,
+    height: 90,
+  },
+  currentPillRow: {
+    alignItems: 'center',
+    marginBottom: 10,
   },
   currentPill: {
     paddingHorizontal: 10,
@@ -914,56 +962,77 @@ const styles = StyleSheet.create({
     fontSize: 12,
     lineHeight: 14,
   },
-  planSubtitle: {
-    fontSize: 16,
-    lineHeight: 22,
-    marginBottom: 16,
+  periodToggleWrapper: {
+    position: 'relative',
+    marginBottom: 18,
+    marginTop: 10,
   },
-  priceCard: {
-    borderRadius: 24,
+  recommendedBadge: {
+    position: 'absolute',
+    top: -10,
+    right: 24,
+    zIndex: 2,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
+  },
+  recommendedBadgeText: {
+    fontSize: 10,
+    lineHeight: 12,
+    letterSpacing: 0.6,
+    textTransform: 'uppercase',
+  },
+  periodToggleRow: {
+    flexDirection: 'row',
+    borderRadius: 999,
     borderWidth: 1,
-    paddingHorizontal: 16,
-    paddingTop: 18,
-    paddingBottom: 16,
-    minHeight: 168,
+    padding: 4,
   },
-  priceCardSelected: {
-    borderWidth: 2,
-  },
-  radioOuter: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
+  periodToggleButton: {
+    flex: 1,
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 26,
-    borderWidth: 2,
+    gap: 8,
+    paddingVertical: 12,
+    paddingHorizontal: 12,
+    borderRadius: 999,
   },
-  radioOuterSelected: {
-    borderWidth: 0,
+  periodToggleText: {
+    fontSize: 15,
+    lineHeight: 20,
   },
-  radioInner: {
-    width: 14,
-    height: 14,
-    borderRadius: 7,
+  savingsBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+  },
+  savingsBadgeText: {
+    fontSize: 11,
+    lineHeight: 14,
+    letterSpacing: 0.4,
+  },
+  priceCard: {
+    borderRadius: 20,
+    borderWidth: 1,
+    paddingHorizontal: 16,
+    paddingVertical: 18,
+    alignItems: 'center',
+    marginBottom: 4,
   },
   priceValue: {
-    fontSize: 30,
-    lineHeight: 34,
+    fontSize: 32,
+    lineHeight: 36,
     marginBottom: 6,
   },
   priceCaption: {
-    fontSize: 18,
-    lineHeight: 22,
-    marginBottom: 8,
-  },
-  priceSupportCopy: {
-    fontSize: 15,
-    lineHeight: 21,
+    fontSize: 14,
+    lineHeight: 20,
+    textAlign: 'center',
   },
   primaryButton: {
     marginTop: 16,
-    minHeight: 84,
+    minHeight: 56,
     borderRadius: 999,
     alignItems: 'center',
     justifyContent: 'center',
@@ -1047,6 +1116,77 @@ const styles = StyleSheet.create({
     lineHeight: 18,
     textAlign: 'center',
     paddingHorizontal: 12,
+  },
+  detailsLink: {
+    alignSelf: 'center',
+    paddingVertical: 12,
+    paddingHorizontal: 12,
+    marginTop: 8,
+  },
+  detailsLinkText: {
+    fontSize: 14,
+    lineHeight: 20,
+    textDecorationLine: 'underline',
+  },
+  bouncerSection: {
+    marginTop: 18,
+    marginBottom: 8,
+    alignItems: 'center',
+    width: '100%',
+  },
+  bouncerEyebrow: {
+    fontSize: 13,
+    lineHeight: 18,
+    marginBottom: 4,
+    letterSpacing: 0.3,
+  },
+  bouncerLink: {
+    paddingVertical: 8,
+    paddingHorizontal: 16,
+    alignSelf: 'center',
+  },
+  bouncerLinkList: {
+    alignItems: 'center',
+    gap: 2,
+  },
+  bouncerLinkText: {
+    fontSize: 15,
+    lineHeight: 20,
+    textAlign: 'center',
+    textDecorationLine: 'underline',
+  },
+  detailsOverlay: {
+    flex: 1,
+    justifyContent: 'flex-end',
+  },
+  detailsSheet: {
+    maxHeight: '80%',
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
+    overflow: 'hidden',
+    paddingHorizontal: 22,
+    paddingTop: 18,
+    paddingBottom: 28,
+  },
+  detailsHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 14,
+  },
+  detailsLogo: {
+    width: 100,
+    height: 32,
+    flexShrink: 1,
+  },
+  detailsCloseButton: {
+    padding: 8,
+  },
+  detailsScroll: {
+    flexGrow: 0,
+  },
+  detailsScrollContent: {
+    paddingBottom: 8,
   },
   purchaseHeader: {
     alignItems: 'center',

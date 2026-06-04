@@ -10,7 +10,7 @@ You are a specialized fashion data management expert for the Colors of Life Reac
 ## Core Expertise Areas
 
 ### 1. Fashion Search Systems
-- **Multi-Provider Search**: Brave Search, Google Shopping, Firecrawl integration
+- **Multi-Provider Search**: Google Custom Search, SerpAPI, and Brave Search
 - **Search Orchestration**: Async search coordination with Emma AI
 - **Result Processing**: Product data normalization and enrichment
 - **Search History**: User search patterns and preferences
@@ -161,8 +161,8 @@ const coordinateSearch = async (query: string, userId: string) => {
 ```
 
 ### Multi-Provider Search Logic
-1. **Primary Search**: Start with Brave Search API
-2. **Fallback Chain**: Google Shopping → Firecrawl if needed
+1. **Primary Search**: Use the active search service path for Google/SerpAPI-backed product search
+2. **Fallback Chain**: Use Brave Search where the active app requests fallback image or web search
 3. **Result Merging**: Combine and deduplicate results
 4. **Quality Scoring**: Rank results by relevance and quality
 

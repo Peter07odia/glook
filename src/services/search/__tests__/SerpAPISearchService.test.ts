@@ -67,5 +67,56 @@ describe('mapFashionSearchResults', () => {
       const ids = results.map((r) => r.id);
       expect(new Set(ids).size).toBe(3);
     });
+
+    it('preserves an authorized hotspot source for the exact displayed lifestyle image', () => {
+      const [result] = mapFashionSearchResults(
+        [{
+          title: 'Street Look',
+          image: 'https://publisher.example/full-look.jpg',
+          hotspotImage: 'https://publisher.example/full-look.jpg',
+          hotspotSource: {
+            imageUrl: 'https://publisher.example/full-look.jpg',
+            authorization: { expiresAt: 123, signature: 'sig' },
+          },
+          originalImageUrl: 'https://publisher.example/full-look.jpg',
+          url: 'https://publisher.example/article',
+          source: 'google_images',
+        }],
+        'look',
+      );
+
+      expect(result).toMatchObject({
+        image: 'https://publisher.example/full-look.jpg',
+        hotspotImage: 'https://publisher.example/full-look.jpg',
+        hotspotSource: {
+          imageUrl: 'https://publisher.example/full-look.jpg',
+          authorization: { expiresAt: 123, signature: 'sig' },
+        },
+        originalImageUrl: 'https://publisher.example/full-look.jpg',
+      });
+    });
+
+    it('preserves provider detail metadata for HasData shopping rows', () => {
+      const [result] = mapFashionSearchResults(
+        [{
+          title: 'Linen Blazer',
+          image: 'https://images.example/blazer.webp',
+          url: 'https://api.hasdata.com/scrape/google/immersive-product?pageToken=token',
+          source: 'google_shopping',
+          provider: 'hasdata',
+          productId: 'product-1',
+          immersiveProductPageToken: 'token',
+          detailLookupUrl: 'https://api.hasdata.com/scrape/google/immersive-product?pageToken=token',
+        }],
+        'linen blazer',
+      );
+
+      expect(result).toMatchObject({
+        provider: 'hasdata',
+        productId: 'product-1',
+        immersiveProductPageToken: 'token',
+        detailLookupUrl: 'https://api.hasdata.com/scrape/google/immersive-product?pageToken=token',
+      });
+    });
   });
 });

@@ -1,23 +1,24 @@
 /**
  * DiscoverScreen
  *
- * The "For You" lifestyle feed surfaced as the leftmost tab.
+ * The "For You" product feed surfaced as the leftmost tab.
  *
  * - Pre-fetches discoverFeedService on mount; hits cache when fresh.
  * - Category chip rail re-filters items on-device (no network).
  * - Image taps open ProductPreviewModal for inline hotspot inspection.
+ * - Feed cards flow through two independent masonry columns at natural ratios.
  * - The sparkle affordance routes directly to Try On for that product.
- * - Pull-to-refresh re-runs the SerpAPI fetch AND clears local hotspot cache.
+ * - Pull-to-refresh re-runs the configured product search AND clears local hotspot cache.
  *
  * Design tradeoff: items are bucketed per-category at fetch time so chip
- * taps cost zero network. The downside is six SerpAPI requests per cold
- * load; that cost is the price of category-specific imagery quality and
- * is mitigated by a 12h cache + profile-hash invalidation.
+ * taps cost zero network. The downside is one provider request per category
+ * on a cold load; that cost is mitigated by local and Supabase caching.
  */
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Dimensions,
-  FlatList,
+  NativeScrollEvent,
+  NativeSyntheticEvent,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -27,11 +28,13 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
-import { Camera, Search as SearchIcon, Sparkles } from 'lucide-react-native';
+import { useBottomTabBarHeight } from '@react-navigation/bottom-tabs';
+import { Camera, Search as SearchIcon, Shirt, Sparkles } from 'lucide-react-native';
 
 import HotspotImageView from '../ui/HotspotImageView';
 import ProductPreviewModal from '../ui/ProductPreviewModal';
 import { AppText, Heading } from '../ui/Typography';
+import { DiscoverMasonrySkeleton, LoadingStateBlock } from '../ui/FashionLoader';
 import { colors } from '../../constants/colors';
 import {
   discoverFeedService,
@@ -39,10 +42,21 @@ import {
   DiscoverCategory,
 } from '../../services/discoverFeedService';
 import type { SearchResult } from '../../services/search';
+import {
+  DEFAULT_MASONRY_ASPECT_RATIO,
+  resolveMasonryAspectRatio,
+  splitMasonryColumns,
+} from './discoverMasonryLayout';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const COLUMN_GAP = 10;
 const SIDE_PADDING = 16;
+
+// Progressive reveal: render this many items first, then grow by the same
+// step as the user scrolls near the bottom. No extra network — the full
+// per-category set is already cached, this only paces what's mounted.
+const PAGE_SIZE = 20;
+const SCROLL_REVEAL_THRESHOLD = 400;
 const CARD_WIDTH = (SCREEN_WIDTH - SIDE_PADDING * 2 - COLUMN_GAP) / 2;
 
 
@@ -50,11 +64,13 @@ type FeedItem = SearchResult;
 
 export default function DiscoverScreen() {
   const navigation = useNavigation();
+  const tabBarHeight = useBottomTabBarHeight();
 
   const [feed, setFeed] = useState<Record<DiscoverCategory, FeedItem[]>>(
     () => emptyFeed(),
   );
   const [activeCategory, setActiveCategory] = useState<DiscoverCategory>('for you');
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -93,6 +109,30 @@ export default function DiscoverScreen() {
   }, [loadFeed]);
 
   const activeItems = useMemo(() => feed[activeCategory] ?? [], [feed, activeCategory]);
+  const visibleItems = useMemo(
+    () => activeItems.slice(0, visibleCount),
+    [activeItems, visibleCount],
+  );
+  const masonryColumns = useMemo(() => splitMasonryColumns(visibleItems), [visibleItems]);
+
+  // Reset the reveal window whenever the active category changes so each chip
+  // starts from the first page rather than inheriting a prior scroll depth.
+  useEffect(() => {
+    setVisibleCount(PAGE_SIZE);
+  }, [activeCategory]);
+
+  const handleFeedScroll = useCallback(
+    (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+      const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
+      const distanceFromBottom =
+        contentSize.height - (contentOffset.y + layoutMeasurement.height);
+      if (distanceFromBottom > SCROLL_REVEAL_THRESHOLD) return;
+      setVisibleCount((current) =>
+        current < activeItems.length ? current + PAGE_SIZE : current,
+      );
+    },
+    [activeItems.length],
+  );
 
   const handleImagePress = useCallback((item: FeedItem) => {
     setPreviewProduct(item);
@@ -163,69 +203,47 @@ export default function DiscoverScreen() {
       </ScrollView>
 
       {/* Feed */}
-      <FlatList
+      <ScrollView
         key={activeCategory}
-        data={activeItems}
-        keyExtractor={(item) => item.id}
-        numColumns={2}
-        columnWrapperStyle={styles.columnWrapper}
-        contentContainerStyle={styles.feedContent}
+        contentContainerStyle={[styles.feedContent, { paddingBottom: tabBarHeight + 16 }]}
         showsVerticalScrollIndicator={false}
+        onScroll={handleFeedScroll}
+        scrollEventThrottle={16}
         refreshControl={
           <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} tintColor="#FFFFFF" />
         }
-        renderItem={({ item }) => {
-          // Lifestyle items (google_images) have no SKU — no brand, no price,
-          // and the url points at a publisher article rather than a product.
-          // Render image-only: no caption, no Try-On affordance. Buyability
-          // still happens via tap -> ProductPreviewModal -> hotspot dot.
-          const isLifestyle = item.source === 'google_images';
-          const showCaption = !isLifestyle && Boolean(item.title);
-          return (
-            <View style={styles.cardWrap}>
-              <View style={styles.cardMedia}>
-                <HotspotImageView
-                  imageUrl={item.image}
-                  // The grid remains a clean browse surface. Hotspot dots are
-                  // reserved for the product inspection view.
-                  hotspots={[]}
-                  onImagePress={() => handleImagePress(item)}
-                  style={{ width: CARD_WIDTH }}
-                />
-                {isLifestyle ? null : (
-                  <TouchableOpacity
-                    accessibilityRole="button"
-                    accessibilityLabel={`Try on ${item.title}`}
-                    activeOpacity={0.82}
-                    onPress={() => handleTryOnPress(item)}
-                    style={styles.tryOnBadge}
-                  >
-                    <Sparkles size={17} color={colors.text.primary} />
-                  </TouchableOpacity>
-                )}
+      >
+        {loading && activeItems.length === 0 ? (
+          <LoadingStateBlock message="Loading fresh finds...">
+            <DiscoverMasonrySkeleton />
+          </LoadingStateBlock>
+        ) : activeItems.length > 0 ? (
+          <View style={styles.masonryRow}>
+            {masonryColumns.map((column, index) => (
+              <View key={`masonry-column-${index}`} style={styles.masonryColumn}>
+                {column.map((item) => (
+                  <DiscoverMasonryCard
+                    key={item.id}
+                    item={item}
+                    onImagePress={handleImagePress}
+                    onTryOnPress={handleTryOnPress}
+                  />
+                ))}
               </View>
-              {showCaption ? (
-                <AppText variant="small" color="secondary" style={styles.cardCaption} numberOfLines={1}>
-                  {item.title}
-                </AppText>
-              ) : null}
-            </View>
-          );
-        }}
-        ListEmptyComponent={
-          loading ? null : (
-            <View style={styles.empty}>
-              <Sparkles size={32} color={colors.text.secondary} />
-              <Heading level={4} style={styles.emptyTitle}>
-                Nothing in this view yet
-              </Heading>
-              <AppText variant="small" color="secondary" style={styles.emptyCopy}>
-                Pull to refresh, or try another category.
-              </AppText>
-            </View>
-          )
-        }
-      />
+            ))}
+          </View>
+        ) : loading ? null : (
+          <View style={styles.empty}>
+            <Sparkles size={32} color={colors.text.secondary} />
+            <Heading level={4} style={styles.emptyTitle}>
+              Nothing in this view yet
+            </Heading>
+            <AppText variant="small" color="secondary" style={styles.emptyCopy}>
+              Pull to refresh, or try another category.
+            </AppText>
+          </View>
+        )}
+      </ScrollView>
 
       {previewProduct ? (
         <ProductPreviewModal
@@ -236,6 +254,9 @@ export default function DiscoverScreen() {
             brand: previewProduct.brand,
             price: previewProduct.price,
             image: previewProduct.image,
+            hotspotImage: previewProduct.hotspotImage,
+            hotspotSource: previewProduct.hotspotSource,
+            originalImageUrl: previewProduct.originalImageUrl,
             url: previewProduct.url,
             source: 'web',
           }}
@@ -248,6 +269,57 @@ export default function DiscoverScreen() {
         />
       ) : null}
     </SafeAreaView>
+  );
+}
+
+function DiscoverMasonryCard({
+  item,
+  onImagePress,
+  onTryOnPress,
+}: {
+  item: FeedItem;
+  onImagePress: (item: FeedItem) => void;
+  onTryOnPress: (item: FeedItem) => void;
+}) {
+  const [aspectRatio, setAspectRatio] = useState(DEFAULT_MASONRY_ASPECT_RATIO);
+  const handleNaturalSizeResolved = useCallback((width: number, height: number) => {
+    setAspectRatio(resolveMasonryAspectRatio(width, height));
+  }, []);
+
+  // Lifestyle items open inspection first; purchasable product cards retain
+  // the existing quick Try On affordance and caption.
+  const isLifestyle = item.source === 'google_images';
+  const showCaption = !isLifestyle && Boolean(item.title);
+
+  return (
+    <View style={styles.cardWrap}>
+      <View style={styles.cardMedia}>
+        <HotspotImageView
+          imageUrl={item.image}
+          hotspots={[]}
+          onImagePress={() => onImagePress(item)}
+          onNaturalSizeResolved={handleNaturalSizeResolved}
+          aspectRatio={aspectRatio}
+          style={{ width: CARD_WIDTH }}
+        />
+        {isLifestyle ? null : (
+          <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityLabel={`Try on ${item.title}`}
+            activeOpacity={0.82}
+            onPress={() => onTryOnPress(item)}
+            style={styles.tryOnBadge}
+          >
+            <Shirt size={17} color={colors.text.primary} />
+          </TouchableOpacity>
+        )}
+      </View>
+      {showCaption ? (
+        <AppText variant="small" color="secondary" style={styles.cardCaption} numberOfLines={1}>
+          {item.title}
+        </AppText>
+      ) : null}
+    </View>
   );
 }
 
@@ -321,14 +393,18 @@ const styles = StyleSheet.create({
   feedContent: {
     paddingHorizontal: SIDE_PADDING,
     paddingTop: 12,
-    paddingBottom: 32,
   },
-  columnWrapper: {
-    justifyContent: 'space-between',
-    marginBottom: COLUMN_GAP,
+  masonryRow: {
+    flexDirection: 'row',
+    gap: COLUMN_GAP,
+    alignItems: 'flex-start',
+  },
+  masonryColumn: {
+    width: CARD_WIDTH,
   },
   cardWrap: {
     width: CARD_WIDTH,
+    marginBottom: COLUMN_GAP,
   },
   cardMedia: {
     position: 'relative',

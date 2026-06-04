@@ -16,9 +16,9 @@ console.log('🔑 Environment Variables:');
 const requiredVars = [
   'EXPO_PUBLIC_SUPABASE_URL',
   'EXPO_PUBLIC_SUPABASE_ANON_KEY',
-  'EXPO_PUBLIC_OPENAI_API_KEY',
-  'EXPO_PUBLIC_FAL_API_KEY',
+  'EXPO_PUBLIC_GOOGLE_GEMINI_API_KEY',
   'EXPO_PUBLIC_GOOGLE_SHOPPING_API_KEY',
+  'EXPO_PUBLIC_GOOGLE_SEARCH_ENGINE_ID',
 ];
 
 requiredVars.forEach(varName => {

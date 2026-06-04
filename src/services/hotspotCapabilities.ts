@@ -2,6 +2,7 @@ export interface HotspotCapabilities {
   selectable: boolean;
   tryOnSupported: boolean;
   shopSimilarSupported: boolean;
+  unsupportedTryOnMessage?: string;
 }
 
 const TRY_ON_SUPPORTED_LABELS = new Set([
@@ -36,6 +37,8 @@ const SHOP_ONLY_LABELS = new Set([
   'jewelry',
 ]);
 
+const FOOTWEAR_LABELS = new Set(['shoes', 'boots', 'sneakers', 'sandals']);
+
 export function getHotspotCapabilities(label: string | null | undefined): HotspotCapabilities {
   const normalizedLabel = label?.trim().toLowerCase() ?? '';
 
@@ -52,6 +55,9 @@ export function getHotspotCapabilities(label: string | null | undefined): Hotspo
       selectable: true,
       tryOnSupported: false,
       shopSimilarSupported: true,
+      unsupportedTryOnMessage: FOOTWEAR_LABELS.has(normalizedLabel)
+        ? 'Try On is not available for footwear yet. Save this pair to Wardrobe or shop similar styles.'
+        : 'Try On is not available for accessories yet. Save this item to Wardrobe or shop similar styles.',
     };
   }
 

@@ -18,7 +18,7 @@ import {
 import { Button } from '../ui/Button';
 import { Heading, AppText } from '../ui/Typography';
 import { colors } from '../../constants/colors';
-import { enhancedVirtualTryOnService } from '../../services/enhancedVirtualTryOnService';
+import { tryOnHistoryService } from '../../services/tryOnHistoryService';
 import { defaultModelService } from '../../services/defaultModelService';
 import { AvatarCreationFlow } from './AvatarCreationFlow';
 
@@ -74,7 +74,7 @@ export function AvatarGallery({
       // Load default models and user avatars in parallel
       const [defaultModelsData, userAvatars] = await Promise.all([
         defaultModelService.getDefaultModelsForUser(userId),
-        enhancedVirtualTryOnService.getUserAvatars()
+        tryOnHistoryService.getUserAvatars()
       ]);
 
       // DEBUG: Log what we got

@@ -1,0 +1,129 @@
+export type Bbox = { x: number; y: number; w: number; h: number };
+export type DetectedHotspot = {
+  label: string;
+  bbox: Bbox;
+  description: string;
+  confidence: number;
+  kind: 'piece' | 'set';
+  members?: string[];
+  detectionVersion: number;
+};
+
+export const DETECTOR_VERSION = 3;
+const CONFIDENCE_FLOOR = 0.4;
+const MAX_HOTSPOTS_PER_IMAGE = 5;
+
+const LABEL_ALIASES: Record<string, string> = {
+  loafer: 'shoes',
+  loafers: 'shoes',
+  flat: 'shoes',
+  flats: 'shoes',
+  pump: 'shoes',
+  pumps: 'shoes',
+  heel: 'shoes',
+  heels: 'shoes',
+  purse: 'bag',
+  purses: 'bag',
+  tote: 'bag',
+  totes: 'bag',
+  handbag: 'bag',
+  handbags: 'bag',
+  tee: 't-shirt',
+  tees: 't-shirt',
+  tshirt: 't-shirt',
+  tshirts: 't-shirt',
+  't shirt': 't-shirt',
+  't shirts': 't-shirt',
+  trouser: 'trousers',
+  pant: 'pants',
+  jean: 'jeans',
+  sneaker: 'sneakers',
+  boot: 'boots',
+  sandal: 'sandals',
+};
+
+export function canonicalizeDetectorLabel(label: string): string {
+  const normalized = label.trim().toLowerCase().replace(/[_-]+/g, ' ').replace(/\s+/g, ' ');
+  return LABEL_ALIASES[normalized] ?? normalized;
+}
+
+export function overlapRatio(piece: Bbox, container: Bbox): number {
+  const left = Math.max(piece.x, container.x);
+  const top = Math.max(piece.y, container.y);
+  const right = Math.min(piece.x + piece.w, container.x + container.w);
+  const bottom = Math.min(piece.y + piece.h, container.y + container.h);
+  const intersection = Math.max(0, right - left) * Math.max(0, bottom - top);
+  const pieceArea = piece.w * piece.h;
+  return pieceArea > 0 ? intersection / pieceArea : 0;
+}
+
+type RawHotspot = Partial<Omit<DetectedHotspot, 'detectionVersion'>> & {
+  label?: unknown;
+  bbox?: Partial<Bbox>;
+};
+
+export function normalizeDetectedHotspots(rawHotspots: RawHotspot[]): DetectedHotspot[] {
+  const normalized = rawHotspots
+    .filter((raw): raw is RawHotspot & { label: string; bbox: Bbox } => (
+      typeof raw?.label === 'string' &&
+      Boolean(raw.bbox) &&
+      Number.isFinite(raw.bbox?.x) &&
+      Number.isFinite(raw.bbox?.y) &&
+      Number.isFinite(raw.bbox?.w) &&
+      Number.isFinite(raw.bbox?.h) &&
+      (raw.bbox?.x ?? -1) >= 0 &&
+      (raw.bbox?.y ?? -1) >= 0 &&
+      (raw.bbox?.w ?? 0) > 0 &&
+      (raw.bbox?.h ?? 0) > 0 &&
+      (raw.bbox?.x ?? 1) + (raw.bbox?.w ?? 1) <= 1.001 &&
+      (raw.bbox?.y ?? 1) + (raw.bbox?.h ?? 1) <= 1.001 &&
+      (raw.confidence ?? 1) >= CONFIDENCE_FLOOR
+    ))
+    .slice(0, MAX_HOTSPOTS_PER_IMAGE)
+    .map((raw) => {
+      const rawLabel = canonicalizeDetectorLabel(raw.label);
+      const kind = raw.kind === 'set' || rawLabel === 'set' ? 'set' as const : 'piece' as const;
+      return {
+        label: kind === 'set' ? 'set' : rawLabel,
+        description:
+          typeof raw.description === 'string' && raw.description.trim()
+            ? raw.description.trim()
+            : rawLabel,
+        bbox: {
+          x: Math.max(0, Math.min(1, raw.bbox.x)),
+          y: Math.max(0, Math.min(1, raw.bbox.y)),
+          w: Math.max(0, Math.min(1, raw.bbox.w)),
+          h: Math.max(0, Math.min(1, raw.bbox.h)),
+        },
+        confidence: raw.confidence ?? 1,
+        kind,
+        members: kind === 'set' && Array.isArray(raw.members)
+          ? raw.members
+              .filter((member): member is string => typeof member === 'string' && Boolean(member.trim()))
+              .map(canonicalizeDetectorLabel)
+          : undefined,
+        detectionVersion: DETECTOR_VERSION,
+      };
+    });
+
+  const sets = normalized.filter((hotspot) => hotspot.kind === 'set');
+  return normalized.filter((hotspot) => (
+    hotspot.kind === 'set' ||
+    !sets.some((set) => {
+      const overlapsSet = overlapRatio(hotspot.bbox, set.bbox) >= 0.5;
+      const memberLabels = set.members ?? [];
+      return overlapsSet && (memberLabels.length === 0 || memberLabels.includes(hotspot.label));
+    })
+  ));
+}
+
+export function mergeSetValidationResults(
+  initial: DetectedHotspot[],
+  validation: DetectedHotspot[],
+): DetectedHotspot[] {
+  if (!initial.some((hotspot) => hotspot.kind === 'set')) return initial;
+  return [
+    ...validation,
+    ...initial.filter((hotspot) => hotspot.kind !== 'set'),
+  ].slice(0, MAX_HOTSPOTS_PER_IMAGE);
+}

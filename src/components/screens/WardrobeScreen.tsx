@@ -386,6 +386,8 @@ export default function WardrobeScreen() {
           category: item.category_type,
           ai_analysis: item.ai_analysis,
           style_attributes: item.style_attributes,
+          wardrobeRecord: item,
+          safetyStatus: item.safety_status,
           description: item.ai_analysis?.description,
           source_type: sourceType,
         };
@@ -408,6 +410,16 @@ export default function WardrobeScreen() {
       setWardrobeItems([]);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleRetryStoredPreparation = async (item: any) => {
+    if (!item?.wardrobeRecord || item.safetyStatus === 'blocked') return;
+    try {
+      await searchItemToWardrobeService.retryWardrobePreparation(item.wardrobeRecord);
+      await loadItems();
+    } catch {
+      await loadItems();
     }
   };
 
@@ -815,7 +827,7 @@ export default function WardrobeScreen() {
                       </View>
                     </LinearGradient>
 
-                    {item.flatLayStatus === 'processing' && (
+                    {(item.flatLayStatus === 'pending' || item.flatLayStatus === 'processing') && (
                       <BlurView
                         intensity={22}
                         tint="light"
@@ -823,7 +835,32 @@ export default function WardrobeScreen() {
                         pointerEvents="none"
                       >
                         <ActivityIndicator color={colors.primary} />
-                        <Text style={styles.processingText}>Creating flat lay...</Text>
+                        <Text style={styles.processingText}>
+                          {(item as any).source_type === 'discover_extraction'
+                            ? 'Preparing selection...'
+                            : 'Creating flat lay...'}
+                        </Text>
+                      </BlurView>
+                    )}
+                    {item.flatLayStatus === 'failed' && (
+                      <BlurView
+                        intensity={32}
+                        tint="light"
+                        style={styles.processingOverlay}
+                      >
+                        <AlertTriangle color="#E5484D" size={18} />
+                        <Text style={styles.processingText}>
+                          {(item as any).safetyStatus === 'blocked' ? 'Try On unavailable' : 'Preparation failed'}
+                        </Text>
+                        {(item as any).safetyStatus !== 'blocked' ? (
+                          <TouchableOpacity
+                            style={styles.pendingRetryButton}
+                            onPress={() => void handleRetryStoredPreparation(item)}
+                          >
+                            <RotateCcw color="#fff" size={13} />
+                            <Text style={styles.pendingRetryText}>Retry</Text>
+                          </TouchableOpacity>
+                        ) : null}
                       </BlurView>
                     )}
                   </View>

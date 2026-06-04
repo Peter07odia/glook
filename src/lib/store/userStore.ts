@@ -66,7 +66,7 @@ export interface User {
   avatarUrl?: string;
   isAuthenticated: boolean;
   onboardingProgress?: OnboardingProgress;
-  subscription_tier?: 'free' | 'starter' | 'creator_pro';
+  subscription_tier?: 'free' | 'pro';
   introPeriodExpiresAt?: string | null;
   currentPlanStartedAt?: string | null;
   isPremium?: boolean;
@@ -285,7 +285,8 @@ export const useUserStore = create<UserState>()(
             },
             avatarUrl: profile?.avatar_url ?? undefined,
             isAuthenticated: true,
-            subscription_tier: profile?.subscription_tier ?? 'free',
+            subscription_tier:
+              profile?.subscription_tier === 'pro' ? 'pro' : 'free',
             introPeriodExpiresAt: profile?.intro_period_expires_at ?? null,
             currentPlanStartedAt: profile?.current_plan_started_at ?? null,
             isPremium: profile?.is_premium ?? false,

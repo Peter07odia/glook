@@ -20,6 +20,8 @@ describe('hotspot capabilities', () => {
       selectable: true,
       tryOnSupported: false,
       shopSimilarSupported: true,
+      unsupportedTryOnMessage:
+        'Try On is not available for footwear yet. Save this pair to Wardrobe or shop similar styles.',
     });
   });
 
@@ -28,6 +30,8 @@ describe('hotspot capabilities', () => {
       selectable: true,
       tryOnSupported: false,
       shopSimilarSupported: true,
+      unsupportedTryOnMessage:
+        'Try On is not available for accessories yet. Save this item to Wardrobe or shop similar styles.',
     });
     expect(getHotspotCapabilities('hat')).toMatchObject({
       selectable: true,

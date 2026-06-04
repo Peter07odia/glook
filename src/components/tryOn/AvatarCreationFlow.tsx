@@ -1,5 +1,5 @@
 import React, { useState, useRef, useCallback } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Image, Alert, ActivityIndicator } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Image, Alert } from 'react-native';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import * as ImagePicker from 'expo-image-picker';
 import * as FileSystem from 'expo-file-system/legacy';
@@ -20,6 +20,8 @@ import { Button } from '../ui/Button';
 import { Heading, AppText } from '../ui/Typography';
 import { colors } from '../../constants/colors';
 import { supabaseEdgeFunctionService } from '../../lib/services/supabaseEdgeFunctionService';
+import { AppSpinner } from '../ui/FashionLoader';
+import { getAvatarSourceQualityGate } from './avatarAnalysisState';
 
 interface AvatarCreationFlowProps {
   onAvatarCreated: (avatarData: any) => void;
@@ -36,11 +38,22 @@ export function AvatarCreationFlow({ onAvatarCreated, onCancel, userId }: Avatar
   const [processingStatus, setProcessingStatus] = useState('');
   const [processingProgress, setProcessingProgress] = useState(0);
   const [avatarResult, setAvatarResult] = useState<any>(null);
-  const [selectedGender, setSelectedGender] = useState<'male' | 'female'>('female');
+  const [qualityBlockedAttempts, setQualityBlockedAttempts] = useState(0);
 
   const cameraRef = useRef<CameraView>(null);
   const [permission, requestPermission] = useCameraPermissions();
   const hasPermission = permission?.granted ?? null;
+
+  const confirmContinueAnyway = useCallback((message: string) => new Promise<boolean>((resolve) => {
+    Alert.alert(
+      'Photo may reduce avatar quality',
+      `${message}\n\nYou can continue, but a clearer photo will usually create a closer match.`,
+      [
+        { text: 'Retake Photo', style: 'cancel', onPress: () => resolve(false) },
+        { text: 'Continue Anyway', onPress: () => resolve(true) },
+      ],
+    );
+  }), []);
 
   // Capture photo from camera
   const capturePhoto = useCallback(async () => {
@@ -125,23 +138,61 @@ export function AvatarCreationFlow({ onAvatarCreated, onCancel, userId }: Avatar
       // Convert base64 to image URI for the service
       const imageUri = `data:image/jpeg;base64,${capturedImage}`;
 
-      setProcessingStatus('Starting avatar creation...');
-      setProcessingProgress(10);
+      setProcessingStatus('Checking photo quality...');
+      setProcessingProgress(12);
 
       console.log('🚀 Starting avatar creation with image length:', capturedImage.length);
 
-      const result = await supabaseEdgeFunctionService.createAvatarWithUrl({
+      const analysisResult = await supabaseEdgeFunctionService.analyzeAvatarSource({
         imageUri,
         userId,
-        gender: selectedGender
+      });
+
+      const qualityGate = getAvatarSourceQualityGate(
+        analysisResult.avatarSourceAnalysis,
+        qualityBlockedAttempts
+      );
+      setQualityBlockedAttempts(qualityGate.blockedAttemptCount);
+
+      if (!qualityGate.canContinue) {
+        Alert.alert(
+          'Try another photo',
+          qualityGate.message || 'Use a clearer, well-lit photo before creating your avatar.'
+        );
+        setProcessingStatus('');
+        setProcessingProgress(0);
+        setStep('preview');
+        return;
+      }
+
+      if (qualityGate.severity === 'fail-allowed') {
+        const shouldContinue = await confirmContinueAnyway(
+          qualityGate.message || 'This photo may not create a close avatar match.'
+        );
+        if (!shouldContinue) {
+          setProcessingStatus('');
+          setProcessingProgress(0);
+          setStep('preview');
+          return;
+        }
+      }
+
+      setProcessingStatus('Creating your avatar...');
+      setProcessingProgress(35);
+
+      const result = await supabaseEdgeFunctionService.createAvatar({
+        imageUri,
+        userId,
+        uploadedImageUrl: analysisResult.sourceImageUrl,
+        avatarSourceAnalysis: analysisResult.avatarSourceAnalysis,
       });
 
       if (!result) {
         throw new Error('No result received from avatar creation service');
       }
 
-      setProcessingStatus('Processing with AI...');
-      setProcessingProgress(50);
+      setProcessingStatus('Finalizing avatar...');
+      setProcessingProgress(70);
 
       // Since the result is async, we need to poll for completion
       // For now, we'll simulate the completion
@@ -152,6 +203,8 @@ export function AvatarCreationFlow({ onAvatarCreated, onCancel, userId }: Avatar
           success: true,
           avatarId: result.avatarId,
           avatarUrl: result.avatarUrl,
+          avatarSourceAnalysis: result.avatarSourceAnalysis || analysisResult.avatarSourceAnalysis,
+          resolvedPromptGender: result.resolvedPromptGender || analysisResult.resolvedPromptGender,
           message: 'Avatar created successfully'
         });
         setStep('complete');
@@ -159,6 +212,8 @@ export function AvatarCreationFlow({ onAvatarCreated, onCancel, userId }: Avatar
           success: true,
           avatarId: result.avatarId,
           avatarUrl: result.avatarUrl,
+          avatarSourceAnalysis: result.avatarSourceAnalysis || analysisResult.avatarSourceAnalysis,
+          resolvedPromptGender: result.resolvedPromptGender || analysisResult.resolvedPromptGender,
           message: 'Avatar created successfully'
         });
       }, 3000);
@@ -170,7 +225,7 @@ export function AvatarCreationFlow({ onAvatarCreated, onCancel, userId }: Avatar
     } finally {
       setIsProcessing(false);
     }
-  }, [capturedImage, onAvatarCreated, userId]);
+  }, [capturedImage, confirmContinueAnyway, onAvatarCreated, qualityBlockedAttempts, userId]);
 
   // Render instructions step
   const renderInstructions = () => (
@@ -184,29 +239,6 @@ export function AvatarCreationFlow({ onAvatarCreated, onCancel, userId }: Avatar
         Take a clear photo of yourself for the best virtual try-on experience. 
         Make sure you're well-lit and facing the camera directly.
       </AppText>
-
-      {/* Gender Selection Toggle */}
-      <View style={styles.genderToggleContainer}>
-        <AppText style={styles.genderLabel}>Select Gender:</AppText>
-        <View style={styles.genderButtons}>
-          <TouchableOpacity
-            style={[styles.genderButton, selectedGender === 'female' && styles.genderButtonActive]}
-            onPress={() => setSelectedGender('female')}
-          >
-            <AppText style={StyleSheet.flatten([styles.genderButtonText, selectedGender === 'female' && styles.genderButtonTextActive])}>
-              Female
-            </AppText>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={[styles.genderButton, selectedGender === 'male' && styles.genderButtonActive]}
-            onPress={() => setSelectedGender('male')}
-          >
-            <AppText style={StyleSheet.flatten([styles.genderButtonText, selectedGender === 'male' && styles.genderButtonTextActive])}>
-              Male
-            </AppText>
-          </TouchableOpacity>
-        </View>
-      </View>
 
       <View style={styles.tipsContainer}>
         <AppText style={styles.tipsTitle}>📸 Photo Tips:</AppText>
@@ -339,7 +371,7 @@ export function AvatarCreationFlow({ onAvatarCreated, onCancel, userId }: Avatar
   const renderProcessing = () => (
     <View style={styles.stepContainer}>
       <View style={styles.processingContainer}>
-        <ActivityIndicator size="large" color={colors.primary} />
+        <AppSpinner size={42} color={colors.primary} />
         <Zap size={32} color={colors.primary} style={styles.processingIcon} />
       </View>
 
@@ -359,8 +391,8 @@ export function AvatarCreationFlow({ onAvatarCreated, onCancel, userId }: Avatar
       </View>
 
       <AppText style={styles.stepDescription}>
-        We're using AI to remove the background, enhance your features, 
-        and create a high-quality avatar for virtual try-ons.
+        We're checking the source photo, preserving your facial and body features, 
+        and creating a high-quality avatar for virtual try-ons.
       </AppText>
     </View>
   );
@@ -660,39 +692,5 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(0, 0, 0, 0.1)',
     justifyContent: 'center',
     alignItems: 'center',
-  },
-  genderToggleContainer: {
-    width: '100%',
-    marginBottom: 20,
-    alignItems: 'center',
-  },
-  genderLabel: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: colors.text.primary,
-    marginBottom: 12,
-  },
-  genderButtons: {
-    flexDirection: 'row',
-    gap: 12,
-  },
-  genderButton: {
-    paddingVertical: 10,
-    paddingHorizontal: 24,
-    borderRadius: 20,
-    borderWidth: 2,
-    borderColor: colors.primary,
-    backgroundColor: 'transparent',
-  },
-  genderButtonActive: {
-    backgroundColor: colors.primary,
-  },
-  genderButtonText: {
-    fontSize: 15,
-    fontWeight: '600',
-    color: colors.primary,
-  },
-  genderButtonTextActive: {
-    color: '#fff',
   },
 }); 

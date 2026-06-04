@@ -1,7 +1,7 @@
 
 # Glook Android Play Store Launch Checklist
 
-This checklist tracks the non-code work required to ship `com.colorsoflife.mobile` on Google Play.
+This checklist tracks the non-code work required to ship `com.glook.mobile` on Google Play.
 
 ## Done In Repo (code/backend complete)
 
@@ -34,11 +34,11 @@ These were completed on `feat/monetization-lockdown` and do not require operator
 ## Google Play Billing
 
 - Create subscriptions:
-  - `glook_pro_monthly`
-  - `glook_pro_yearly`
+  - `glook_pro_monthly`: Glook Pro monthly, `$19.99 USD`
+  - `glook_pro_yearly`: Glook Pro yearly, `$99.99 USD`
 - Create consumables:
-  - `tryon_power_pack`
-  - `video_pack`
+  - `tryon_power_pack`: Try-On Power Pack, `25` try-ons, `$8.99 USD`
+  - `video_pack`: Video Pack, `3` videos, `$9.99 USD`
 - Activate base plans/offers before testing.
 - Enable Google Play Developer API.
 - Create a service account with Android Publisher permissions.
@@ -50,7 +50,7 @@ These were completed on `feat/monetization-lockdown` and do not require operator
 ## Store Listing
 
 - App name: `Glook`
-- Package: `com.colorsoflife.mobile`
+- Package: `com.glook.mobile`
 - Category: Lifestyle or Shopping.
 - Pricing: Free app with in-app products.
 - Privacy policy: `https://glook.store/privacy.html`

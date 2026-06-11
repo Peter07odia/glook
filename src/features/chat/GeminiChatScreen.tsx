@@ -2546,7 +2546,9 @@ const GeminiChatScreen: React.FC = () => {
       timestamp: new Date(),
     };
     appendMessage(userMessage);
-    const sessionIdPromise = persistSessionMessage(userMessage);
+    // Await before any further session writes: persistSessionMessage does a
+    // non-atomic read-modify-write, so concurrent writes can drop messages.
+    const renderedUserSessionId = await persistSessionMessage(userMessage);
 
     const assistantMessageId = (Date.now() + 1).toString();
     const assistantMessage: ChatMessage = {
@@ -2684,9 +2686,17 @@ const GeminiChatScreen: React.FC = () => {
         skipSearch: true,
         extraContext: contextParts.join('\n\n'),
         preRenderedUserMessage: userMessage,
-        preRenderedSessionId: await sessionIdPromise,
+        preRenderedSessionId: renderedUserSessionId,
       });
       setTimeout(() => textInputRef.current?.focus(), 120);
+    } catch (error) {
+      console.error('Weekly plan chat error', error);
+      setMessages(prev => prev.map(msg =>
+        msg.id === assistantMessageId
+          ? { ...msg, text: getChatFailureMessage(error), isError: true }
+          : msg
+      ));
+      setIsTyping(false);
     } finally {
       weeklyPlanLaunchRef.current = false;
     }

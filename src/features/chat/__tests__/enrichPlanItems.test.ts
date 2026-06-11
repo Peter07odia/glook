@@ -53,4 +53,26 @@ describe('enrichOutfitItems', () => {
     expect(result.image).toBe('https://img.example/item.jpg');
     expect(result.source).toBe('wardrobe');
   });
+
+  it('matches outfit_set wardrobe rows by name instead of rejecting them', () => {
+    const wardrobe = [
+      wardrobeItem({ id: 'set', name: 'Navy Blazer', category_type: 'outfit_set' }),
+    ];
+
+    const [result] = enrichOutfitItems([planItem('Navy Blazer')], wardrobe);
+
+    expect(result.image).toBe('https://img.example/item.jpg');
+    expect(result.source).toBe('wardrobe');
+  });
+
+  it('keeps the parsed brand when downgrading unmatched wardrobe claims', () => {
+    const [result] = enrichOutfitItems(
+      [planItem('Crimson velvet smoking slippers | Gucci')],
+      [wardrobeItem({ id: 'tee', name: 'Plain White Tee', category_type: 'tops' })]
+    );
+
+    expect(result.source).toBe('suggestion');
+    expect(result.name).toBe('Crimson velvet smoking slippers');
+    expect(result.brand).toBe('Gucci');
+  });
 });

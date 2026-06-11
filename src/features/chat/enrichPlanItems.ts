@@ -10,7 +10,7 @@ import { SavedWardrobeItem } from '../../services/searchItemToWardrobeService';
 import { ItemChip } from './itemChipParser';
 import { googleSearchService } from '../../services/search/GoogleSearchService';
 import { braveSearchService } from '../../services/search/BraveSearchService';
-import { inferCategory } from './categoryInference';
+import { inferCategory, WardrobeCategory } from './categoryInference';
 
 /**
  * Normalize a string for comparison: lowercase, collapse whitespace, trim.
@@ -42,9 +42,13 @@ function findBestMatch(
       const haystack = normalize(wi.name);
 
       // Category gate: a jacket tag must never match boots, however many
-      // color/material words they share.
-      const wiCategory =
-        (wi.category_type as ReturnType<typeof inferCategory>) || inferCategory(wi.name);
+      // color/material words they share. 'outfit_set' rows are whole looks,
+      // not a single garment category — infer from the name instead.
+      const storedCategory =
+        wi.category_type && wi.category_type !== 'outfit_set'
+          ? (wi.category_type as WardrobeCategory)
+          : undefined;
+      const wiCategory = storedCategory || inferCategory(wi.name);
       if (tagCategory && wiCategory && tagCategory !== wiCategory) {
         return { item: wi, score: 0 };
       }
@@ -128,7 +132,7 @@ export function enrichOutfitItems(
       // Gem claimed a wardrobe item that doesn't exist (or isn't visible) —
       // downgrade to a suggestion so the UI offers Find/Shop instead of a
       // broken placeholder pretending to be owned.
-      return { ...item, name: rawName, source: 'suggestion' as const };
+      return { ...item, name: rawName, brand: rawBrand, source: 'suggestion' as const };
     }
 
     return {

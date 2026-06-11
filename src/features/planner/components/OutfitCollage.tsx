@@ -34,6 +34,7 @@ const ITEM_SIZE = SCREEN_WIDTH * 0.38;
 
 export const OutfitCollage: React.FC<OutfitCollageProps> = ({
   outfit,
+  dateLabel,
   onItemPress,
   onItemSwap,
   onCollagePress,
@@ -43,6 +44,14 @@ export const OutfitCollage: React.FC<OutfitCollageProps> = ({
   editMode = false,
 }) => {
   const [activeIndex, setActiveIndex] = useState(0);
+
+  // Only YYYY-MM-DD labels are formatted; anything else is hidden.
+  const formattedDate = React.useMemo(() => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateLabel)) return null;
+    const d = new Date(dateLabel + 'T12:00:00');
+    return d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+  }, [dateLabel]);
+
   const totalItems = outfit.items.length;
   const visibleCount = Math.min(totalItems, 3); // max 3 dots
 
@@ -116,6 +125,7 @@ export const OutfitCollage: React.FC<OutfitCollageProps> = ({
       {/* Header row: outfit name + save check */}
       <View style={styles.headerRow}>
         <View style={styles.headerText}>
+          {formattedDate ? <Text style={styles.dateLabel}>{formattedDate}</Text> : null}
           <Text style={styles.outfitName} numberOfLines={1}>{outfit.name}</Text>
           <Text style={styles.meta}>{totalItems} item{totalItems !== 1 ? 's' : ''}</Text>
         </View>
@@ -212,6 +222,14 @@ const styles = StyleSheet.create({
   },
   headerText: {
     flex: 1,
+  },
+  dateLabel: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: colors.primary,
+    textTransform: 'uppercase',
+    letterSpacing: 0.4,
+    marginBottom: 2,
   },
   outfitName: {
     fontSize: 18,

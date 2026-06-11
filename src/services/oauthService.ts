@@ -95,14 +95,16 @@ export class OAuthService {
       console.log('🔐 Configuring Google Sign-In...');
 
       // Get the web client ID (used by Supabase)
-      const webClientId = process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID;
+      const webClientId =
+        process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID ||
+        process.env.EXPO_PUBLIC_GOOGLE_CLIENT_ID;
 
       // Get platform-specific client IDs
       const iosClientId = process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID;
       const androidClientId = process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID;
 
       if (!webClientId) {
-        console.error('❌ Missing EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID');
+        console.error('❌ Missing EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID or EXPO_PUBLIC_GOOGLE_CLIENT_ID');
         return false;
       }
 

@@ -34,6 +34,7 @@ import {
 import { ADD_ON_PRODUCTS } from '../../constants/subscriptions';
 import {
   getStoreAddOnProductId,
+  isStoreCatalogUnavailableError,
   type StoreAddOnProductKey,
   type StorePlatform,
 } from '../../services/payments/storePurchaseModel';
@@ -153,6 +154,10 @@ const SubscriptionPlansContent: React.FC<SubscriptionContentProps> = ({
   );
 
   const handlePurchaseError = useCallback((error: Error) => {
+    if (isStoreCatalogUnavailableError(error)) {
+      console.warn('Purchase unavailable in store catalog:', error.message);
+      return;
+    }
     console.error('Purchase failed:', error);
   }, []);
 

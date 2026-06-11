@@ -9,6 +9,7 @@ import {
   Dimensions,
   Alert,
   Image,
+  InteractionManager,
   RefreshControl,
   Linking
 } from 'react-native';
@@ -396,6 +397,17 @@ export default function ProfileScreen() {
             return generateSingleItemName(clothingData[0]);
           }
         } else {
+          if (Array.isArray((clothingData as any).items)) {
+            const items = (clothingData as any).items.filter(Boolean);
+            if (items.length > 1) {
+              const firstItemName = generateSingleItemName(items[0]);
+              return `${firstItemName} + ${items.length - 1} more`;
+            }
+            if (items.length === 1) {
+              return generateSingleItemName(items[0]);
+            }
+          }
+
           // Single object - direct access like TryOnHistory
           const itemName = generateSingleItemName(clothingData);
           if (itemName !== 'Virtual Try-On') {
@@ -588,29 +600,17 @@ export default function ProfileScreen() {
     setLoadingTryOns(true);
 
     try {
-      const rawResults = await virtualTryOnService.getTryOnResults();
-      console.log('📸 Raw try-on results loaded:', rawResults.length);
-
-      // Run comprehensive database cleanup first
-      const cleanupStats = await cleanupTryOnDatabase(rawResults);
-      if (cleanupStats.deleted > 0 || cleanupStats.fixed > 0) {
-        console.log(`🧹 Database cleanup: ${cleanupStats.deleted} deleted, ${cleanupStats.fixed} fixed`);
-        const groupedResults = await virtualTryOnService.getProfileTryOnResults();
-        const cleanResults = deduplicateAndFilterResults(groupedResults);
-        setTryOnResults(cleanResults);
-      } else {
-        const groupedResults = await virtualTryOnService.getProfileTryOnResults();
-        const cleanResults = deduplicateAndFilterResults(groupedResults);
-        console.log('✅ Setting clean try-on results:', cleanResults.length);
-        setTryOnResults(cleanResults);
-      }
+      const groupedResults = await virtualTryOnService.getProfileTryOnResults();
+      const cleanResults = deduplicateAndFilterResults(groupedResults);
+      console.log('✅ Setting clean try-on results:', cleanResults.length);
+      setTryOnResults(cleanResults);
     } catch (error) {
       console.error('❌ Failed to load try-on results:', error);
     } finally {
       setLoadingTryOns(false);
       loadingRef.current = false;
     }
-  }, [deduplicateAndFilterResults, cleanupTryOnDatabase]);
+  }, [deduplicateAndFilterResults]);
 
   // Load liked items from favorites
   const loadLikedItems = useCallback(async () => {
@@ -1162,21 +1162,40 @@ export default function ProfileScreen() {
   );
 
   const handleTryOnItemPress = useCallback(async (item: TryOnResult) => {
+    if (item.result_image_url) {
+      Image.prefetch(item.result_image_url).catch((error) => {
+        console.warn('Unable to prefetch selected try-on image:', error);
+      });
+    }
+
     // Show modal immediately with cached data - no loading state
     setSelectedTryOnResult(item);
     setShowTryOnModal(true);
     setIsTryOnModalLoading(false); // Show content immediately
 
     // Refresh data in background to get latest updates (video, variations, etc.)
-    try {
-      const latestResult = await virtualTryOnService.getProfileTryOnResult(item.id);
-      if (latestResult) {
-        setSelectedTryOnResult(latestResult);
+    InteractionManager.runAfterInteractions(async () => {
+      try {
+        const latestResult = await virtualTryOnService.getProfileTryOnResult(item.id);
+        if (latestResult) {
+          setSelectedTryOnResult(current => {
+            if (!current) {
+              return current;
+            }
+
+            const isSameSession =
+              current.id === item.id ||
+              current.session_result_ids?.includes(item.id) ||
+              item.session_result_ids?.includes(current.id);
+
+            return isSameSession ? latestResult : current;
+          });
+        }
+      } catch (error) {
+        console.error('❌ Failed to refresh try-on result in background:', error);
+        // Keep showing cached data even if refresh fails
       }
-    } catch (error) {
-      console.error('❌ Failed to refresh try-on result in background:', error);
-      // Keep showing cached data even if refresh fails
-    }
+    });
   }, []);
 
   // Render liked item

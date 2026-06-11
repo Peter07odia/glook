@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
+  ActivityIndicator,
   Animated,
   Easing,
   FlatList,
@@ -28,6 +29,7 @@ import {
   ThumbsDown,
   ThumbsUp,
   X,
+  Check,
   Pencil,
   Briefcase,
   PartyPopper,
@@ -49,6 +51,7 @@ import { searchItemToWardrobeService } from '../../services/searchItemToWardrobe
 import { trendingItemsService } from '../../services/trendingItemsService';
 import { googleCustomSearchService, SearchResult, SearchResponse } from '../../services/search';
 import ProductPreviewModal from '../../components/ui/ProductPreviewModal';
+import VisualResultCard from '../../components/ui/VisualResultCard';
 import { visionAnalysisService } from '../../services/visionAnalysisService';
 import { FashionSuggestion } from '../../services/fashionSuggestionsService';
 import { VisionAnalysisResult, OutfitAnalysis } from '../../types/vision';
@@ -57,27 +60,33 @@ import { usePlannerStore } from '../../lib/store/plannerStore';
 import { chatSessionService, ChatSessionMessage } from '../../services/chatSessionService';
 import { RootStackParamList, RootTabParamList } from '../../types/navigation';
 
-import { ChatMessage } from './types';
+import { ChatMessage, ClarificationChip, ShoppingClarificationState } from './types';
 import {
   CHAT_OCCASIONS,
+  applyClarificationChip,
+  applyTypedClarificationReply,
   classifyExpectedResponseKind,
-  detectSearchIntent,
-  getChatFailureMessage
+  getChatFailureMessage,
+  resolveShoppingSearchIntent,
+  startShoppingClarification,
+  type ClarificationStep
 } from './utils';
 import { buildIntentSummary } from './intentSummary';
 import { stripItemTags, hasItemChips, extractAllChips } from './itemChipParser';
 import { isWeeklyPlanResponse, parseWeeklyPlan } from './weeklyPlanParser';
 import { enrichOutfitItems, buildOutfitFromChips, enrichSuggestionItemsFromWeb } from './enrichPlanItems';
 import RichMessageText from './RichMessageText';
+import SkeletonResultCard from './components/SkeletonResultCard';
 import WeeklyPlanCollages from './components/WeeklyPlanCollages';
 import { OutfitCollage } from '../planner/components/OutfitCollage';
-import type { OutfitItem } from '../planner/types';
+import type { OutfitItem, PlannedOutfit } from '../planner/types';
 import OutfitEditModal from './components/OutfitEditModal';
 import { ItemChip } from './itemChipParser';
 import PlannerSheet from '../planner/PlannerSheet';
 import FeatureTip from '../../components/tutorial/FeatureTip';
 import { weatherService } from '../../services/weatherService';
 import { wardrobeContextService } from '../../services/wardrobeContextService';
+import { savedItemsService } from '../../services/savedItemsService';
 import { buildStylingConstraints } from '../../services/styleRulesEngine';
 import { weeklyPlanPipeline, PipelineStage } from '../../services/weeklyPlanPipeline';
 import { useFeedbackStore } from '../../lib/store/feedbackStore';
@@ -89,8 +98,13 @@ import {
   buildPersonalizationProfile,
 } from '../../lib/personalization';
 
-const INITIAL_VISIBLE_RESULTS = 3;
-const RESULTS_INCREMENT = 3;
+const INITIAL_VISIBLE_RESULTS = 6;
+const RESULTS_INCREMENT = 6;
+// SerpAPI returns its whole result set in one call (no server-side paging),
+// so fetch a large pool once and reveal it RESULTS_INCREMENT at a time.
+const SEARCH_RESULT_POOL_SIZE = 60;
+const SKELETON_CARD_COUNT = 6;
+const LOAD_MORE_SKELETON_COUNT = 2;
 const SHOW_ALL_COMMANDS = new Set(['show it', 'show them', 'show everything']);
 const SHOW_MORE_COMMANDS = new Set<string>();
 const styleSuggestionCache = new Map<string, string>();
@@ -107,6 +121,61 @@ const OCCASION_ICON_BY_ID: Record<typeof CHAT_OCCASIONS[number]['id'], React.Com
 const isUuid = (value?: string) => {
   if (!value) return false;
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
+};
+
+const formatAttachedItemContext = (item: VisionAnalysisResult): string => {
+  const colors = [
+    item.colors?.primary,
+    item.colors?.secondary,
+    ...(item.colors?.accents ?? [])
+  ].filter(Boolean).join(', ');
+  const parts = [
+    '[Attached Item]',
+    `Category: ${item.category}`,
+    item.subCategory ? `Sub-category: ${item.subCategory}` : null,
+    colors ? `Colors: ${colors}` : null,
+    item.styles?.length ? `Styles: ${item.styles.join(', ')}` : null,
+    item.materials?.length ? `Materials: ${item.materials.join(', ')}` : null,
+    item.patterns?.length ? `Patterns: ${item.patterns.join(', ')}` : null,
+    item.occasions?.length ? `Occasions: ${item.occasions.join(', ')}` : null,
+    item.description ? `Description: ${item.description}` : null,
+    item.confidence ? `Vision confidence: ${item.confidence}` : null
+  ];
+
+  return parts.filter(Boolean).join('\n');
+};
+
+const getVisionItemTitle = (item?: VisionAnalysisResult | null): string => {
+  if (!item) return 'Pinned item';
+  const title = item.subCategory || item.category || 'Pinned item';
+  return title
+    .split(/[-_\s]+/)
+    .filter(Boolean)
+    .map(part => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(' ');
+};
+
+const getVisionItemSubtitle = (item?: VisionAnalysisResult | null): string | undefined => {
+  if (!item) return undefined;
+  return [
+    item.colors?.primary,
+    item.styles?.slice(0, 2).join(', ')
+  ].filter(Boolean).join(' · ') || undefined;
+};
+
+type SelectedStyleContext = {
+  messageId: string;
+  title: string;
+  items: string[];
+};
+
+const formatSelectedStyleContext = (context?: SelectedStyleContext | null): string | null => {
+  if (!context) return null;
+  return [
+    '[Selected Styling Idea]',
+    `Title: ${context.title}`,
+    context.items.length ? `Items:\n${context.items.map(item => `- ${item}`).join('\n')}` : null
+  ].filter(Boolean).join('\n');
 };
 
 const summarizeTryOnContext = (context: any): string => {
@@ -239,8 +308,98 @@ const buildSearchIntro = (query: string, results: SearchResult[]) => {
   return `Here are some ${listingLabel} options worth a look. Tap any card to peek closer.`;
 };
 
-const STYLE_HEADING_PATTERN = /^(?:\*\*)?\s*(look\s*\d+[^:]*|for\s+[^:]*?(?:look|outfit|ensemble|style)|[A-Z][^:]*?(?:look|outfit|ensemble|style))\s*:?(?:\*\*)?$/i;
+const STYLE_HEADING_PATTERN = /^(?:\*\*)?\s*(look\s*\d+[^:]*|for\s+[^:]*?(?:look|outfit|ensemble|style|vibe|aesthetic)|[A-Z]?[a-z][^:]*?(?:look|outfit|ensemble|style|vibe|aesthetic))\s*:?(?:\*\*)?$/i;
 const DESCRIPTIVE_PREFIX_PATTERN = /^(embrace|create|elevate|layer|finish|complete|highlight|pair|style|opt|choose|add|mix|blend|balance|keep|achieve|transition|infuse|integrate)\b/i;
+const INTRO_STYLE_LINE_PATTERN = /^(here are|below are|try these|you can style|for your|for this)/i;
+
+const normalizeStyleHeading = (value: string) => value
+  .replace(/^look\s*(\d+)(.*)$/i, (_, num, rest) => `Look ${num}${rest}`)
+  .replace(/^for\s+/i, '')
+  .replace(/look$/i, 'Look')
+  .replace(/outfit$/i, 'Outfit')
+  .replace(/[.:]\s*$/, '')
+  .trim();
+
+const cleanStyleSuggestionItem = (value: string) => value
+  .replace(/^[-•\d\.\s]+/, '')
+  .replace(/\([^\)]*\)/g, '')
+  .trim();
+
+const isLikelyStyleItemLine = (line: string) => {
+  const cleaned = cleanStyleSuggestionItem(line);
+  if (!cleaned || cleaned.length > 90) return false;
+  if (INTRO_STYLE_LINE_PATTERN.test(cleaned)) return false;
+  if (/[:.]$/.test(cleaned)) return false;
+  if (DESCRIPTIVE_PREFIX_PATTERN.test(cleaned)) return false;
+  return true;
+};
+
+const parseSentenceLedStyleSuggestions = (lines: string[]) => {
+  const suggestions: Array<{ title: string; items: string[] }> = [];
+  const cleanedLines: string[] = [];
+  let index = 0;
+
+  const nextItemCount = (startIndex: number) => {
+    let count = 0;
+    for (let offset = startIndex + 1; offset < Math.min(lines.length, startIndex + 6); offset += 1) {
+      const line = lines[offset].trim();
+      if (!line) break;
+      if (isLikelyStyleItemLine(line)) {
+        count += 1;
+        continue;
+      }
+      break;
+    }
+    return count;
+  };
+
+  while (index < lines.length) {
+    const line = lines[index].trim();
+    if (!line) {
+      index += 1;
+      continue;
+    }
+
+    const itemCount = nextItemCount(index);
+    const isSentenceHeading =
+      itemCount >= 2
+      && /[.:]$/.test(line)
+      && !INTRO_STYLE_LINE_PATTERN.test(line)
+      && line.length <= 120;
+
+    if (!isSentenceHeading) {
+      cleanedLines.push(line);
+      index += 1;
+      continue;
+    }
+
+    const title = normalizeStyleHeading(line);
+    const items: string[] = [];
+    index += 1;
+
+    while (index < lines.length) {
+      const itemLine = lines[index].trim();
+      if (!itemLine) {
+        index += 1;
+        break;
+      }
+      if (nextItemCount(index) >= 2 && /[.:]$/.test(itemLine) && !INTRO_STYLE_LINE_PATTERN.test(itemLine)) {
+        break;
+      }
+      if (!isLikelyStyleItemLine(itemLine)) {
+        break;
+      }
+      items.push(cleanStyleSuggestionItem(itemLine));
+      index += 1;
+    }
+
+    if (items.length) {
+      suggestions.push({ title: title || 'Styled Look', items });
+    }
+  }
+
+  return { cleanedLines, suggestions };
+};
 
 const parseStyleSuggestions = (text: string) => {
   const suggestions: Array<{ title: string; items: string[] }> = [];
@@ -271,18 +430,14 @@ const parseStyleSuggestions = (text: string) => {
     if (STYLE_HEADING_PATTERN.test(headingCandidate) || isEmphasizedHeading) {
       flush();
       const normalizedHeading = headingCandidate
-        .replace(/^look\s*(\d+)(.*)$/i, (_, num, rest) => `Look ${num}${rest}`)
-        .replace(/^for\s+/i, '')
-        .replace(/look$/i, 'Look')
-        .replace(/outfit$/i, 'Outfit')
-        .replace(/\s+:?$/, '')
-        .trim();
+        ? normalizeStyleHeading(headingCandidate)
+        : '';
       currentTitle = normalizedHeading || 'Styled Look';
       return;
     }
 
     if (currentTitle) {
-      let cleanedItem = line.replace(/^[-•\d\.\s]+/, '').replace(/\([^\)]*\)/g, '').trim();
+      let cleanedItem = cleanStyleSuggestionItem(line);
       if (!cleanedItem || DESCRIPTIVE_PREFIX_PATTERN.test(cleanedItem)) {
         return;
       }
@@ -293,6 +448,16 @@ const parseStyleSuggestions = (text: string) => {
   });
 
   flush();
+
+  if (!suggestions.length) {
+    const fallback = parseSentenceLedStyleSuggestions(lines);
+    if (fallback.suggestions.length) {
+      return {
+        cleanedText: fallback.cleanedLines.join('\n').trim() || undefined,
+        suggestions: fallback.suggestions
+      };
+    }
+  }
 
   const cleanedText = cleanedLines.join('\n').trim();
   return {
@@ -354,6 +519,9 @@ const TypingIndicator: React.FC = () => {
 
 const { width: CHAT_SCREEN_WIDTH } = Dimensions.get('window');
 const SKEL_ITEM_SIZE = CHAT_SCREEN_WIDTH * 0.32;
+const CHAT_RESULT_CARD_GAP = 10;
+const CHAT_RESULT_CARD_WIDTH = Math.floor((CHAT_SCREEN_WIDTH - 40 - CHAT_RESULT_CARD_GAP - 16) / 2);
+const CHAT_RESULT_CARD_HEIGHT = 300;
 
 /** Skeleton that mirrors the OutfitCollage clean card layout */
 const ChatCollageSkeleton: React.FC = () => {
@@ -521,7 +689,7 @@ const GeminiChatScreen: React.FC = () => {
   const insets = useSafeAreaInsets();
   const navigation = useNavigation<any>();
   const route = useRoute<RouteProp<RootTabParamList, 'Search'>>();
-  const { user } = useAuth();
+  const { user, isAuthenticated } = useAuth();
   const onboardingProfile = useUserStore(state => state.user);
   const personalizationProfile = useMemo(
     () => buildPersonalizationProfile(onboardingProfile),
@@ -571,7 +739,9 @@ const GeminiChatScreen: React.FC = () => {
   const [selectedProduct, setSelectedProduct] = useState<any>(null);
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [chatHeading, setChatHeading] = useState('Chat with Gem');
+  const [savedSearchItemIds, setSavedSearchItemIds] = useState<Set<string>>(new Set());
   const lastHandledProductIdRef = useRef<string | null>(null);
+  const attachmentAnalysisRequestRef = useRef(0);
 
   const [streamingStatus, setStreamingStatus] = useState<string | null>(null);
   const [showOccasionPicker, setShowOccasionPicker] = useState(false);
@@ -581,6 +751,8 @@ const GeminiChatScreen: React.FC = () => {
   const wardrobeItemsRef = useRef<any[]>([]);
   const [editingDay, setEditingDay] = useState<{ messageId: string; dateKey: string } | null>(null);
   const [editingSingleOutfit, setEditingSingleOutfit] = useState<{ messageId: string } | null>(null);
+  const [selectedStyleContext, setSelectedStyleContext] = useState<SelectedStyleContext | null>(null);
+  const [shoppingClarification, setShoppingClarification] = useState<ShoppingClarificationState | null>(null);
 
   const conversationStarted = messages.length > 0;
 
@@ -627,6 +799,8 @@ const GeminiChatScreen: React.FC = () => {
       setIsTyping(false);
       setAttachment(null);
       setVisionAnalysis(null);
+      setSelectedStyleContext(null);
+      setShoppingClarification(null);
       setIsAnalyzingImage(false);
       setIsLoadingModalVisible(false);
       setSelectedProduct(null);
@@ -719,6 +893,27 @@ const GeminiChatScreen: React.FC = () => {
     trendingItemsService.getTrendingItems().catch(() => {});
   }, []);
 
+  useEffect(() => {
+    let cancelled = false;
+
+    const loadSavedItems = async () => {
+      try {
+        await savedItemsService.initialize();
+        const savedItems = await savedItemsService.getSavedItems();
+        if (!cancelled) {
+          setSavedSearchItemIds(new Set(savedItems.map(item => item.id)));
+        }
+      } catch (error) {
+        console.warn('Unable to load saved chat search items:', error);
+      }
+    };
+
+    void loadSavedItems();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   // Prefetch wardrobe items for plan enrichment
   useEffect(() => {
     if (user?.id) {
@@ -794,6 +989,8 @@ const GeminiChatScreen: React.FC = () => {
   }, [isTyping, messages, streamingStatus]);
 
   const handleAddPhoto = useCallback(async () => {
+    let requestId: number | null = null;
+
     try {
       const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
       if (!permission.granted) {
@@ -811,6 +1008,8 @@ const GeminiChatScreen: React.FC = () => {
       }
 
       const [asset] = result.assets;
+      requestId = attachmentAnalysisRequestRef.current + 1;
+      attachmentAnalysisRequestRef.current = requestId;
 
       setIsAnalyzingImage(true);
       setAttachment({ uri: asset.uri });
@@ -821,6 +1020,10 @@ const GeminiChatScreen: React.FC = () => {
       );
 
       const visionResponse = await visionAnalysisService.analyzeFashionItem(asset.uri);
+
+      if (attachmentAnalysisRequestRef.current !== requestId) {
+        return;
+      }
 
       if (!visionResponse.success || !visionResponse.result) {
         Alert.alert('Could not analyze image', 'Please try another photo.');
@@ -836,6 +1039,9 @@ const GeminiChatScreen: React.FC = () => {
 
       setTimeout(() => textInputRef.current?.focus(), 300);
     } catch (error) {
+      if (requestId !== null && attachmentAnalysisRequestRef.current !== requestId) {
+        return;
+      }
       console.error('Attachment error', error);
       Alert.alert('Something went wrong', 'Unable to process the photo right now.');
       setAttachment(null);
@@ -845,8 +1051,12 @@ const GeminiChatScreen: React.FC = () => {
   }, []);
 
   const handleRemoveAttachment = useCallback(() => {
+    attachmentAnalysisRequestRef.current += 1;
     setAttachment(null);
     setVisionAnalysis(null);
+    setSelectedStyleContext(null);
+    setShoppingClarification(null);
+    setIsAnalyzingImage(false);
   }, []);
 
   const runSearch = useCallback(async (
@@ -891,9 +1101,11 @@ const GeminiChatScreen: React.FC = () => {
     setIsTyping(false);
     setAttachment(null);
     setVisionAnalysis(null);
+    setSelectedStyleContext(null);
     setIsAnalyzingImage(false);
     setIsLoadingModalVisible(false);
     setSelectedProduct(null);
+    setShoppingClarification(null);
     messagesRef.current = [];
     resetIntent();
     resetOutfitPlan();
@@ -933,6 +1145,41 @@ const GeminiChatScreen: React.FC = () => {
     }
   }, [user?.id]);
 
+  const handleSearchResultLike = useCallback(async (item: SearchResult) => {
+    if (!isAuthenticated) {
+      Alert.alert('Sign in required', 'Please sign in to save items.');
+      return;
+    }
+
+    try {
+      const success = await savedItemsService.toggleItemSaved({
+        id: item.id,
+        title: item.title,
+        brand: item.brand,
+        price: item.price,
+        image: item.image,
+        source: 'web',
+        url: item.url,
+        savedAt: new Date().toISOString(),
+      });
+
+      if (success) {
+        setSavedSearchItemIds(prev => {
+          const next = new Set(prev);
+          if (next.has(item.id)) {
+            next.delete(item.id);
+          } else {
+            next.add(item.id);
+          }
+          return next;
+        });
+      }
+    } catch (error) {
+      console.error('Save search result error', error);
+      Alert.alert('Saved items', 'Unable to save this item right now.');
+    }
+  }, [isAuthenticated]);
+
   const handleTryOn = useCallback((product: any) => {
     if (!product) return;
     navigation.navigate('VirtualChangingRoom');
@@ -949,7 +1196,11 @@ const GeminiChatScreen: React.FC = () => {
   }), []);
 
   function sendQuickMessage(text: string, options: { skipSearch?: boolean } = {}) {
-    void sendChatMessage(text, { skipSearch: options.skipSearch });
+    void sendChatMessage(text, {
+      skipSearch: options.skipSearch,
+      attachment: attachment ? { ...attachment } : null,
+      visionAnalysis: visionAnalysis ? { ...visionAnalysis } : null
+    });
   }
 
   const handleSuggestionChipPress = useCallback((chip: ItemChip) => {
@@ -976,6 +1227,7 @@ const GeminiChatScreen: React.FC = () => {
         allowShowMore?: boolean;
         prependProduct?: SearchResult;
         customResults?: SearchResult[];
+        customGroupedResults?: ChatMessage['groupedSearchResults'];
       } = {}
     ) => {
       const {
@@ -988,7 +1240,8 @@ const GeminiChatScreen: React.FC = () => {
         enableFeedback = true,
         allowShowMore = true,
         prependProduct,
-        customResults
+        customResults,
+        customGroupedResults
       } = options;
 
       setMessages(prev =>
@@ -1053,14 +1306,21 @@ const GeminiChatScreen: React.FC = () => {
               ? `${baseText}\n\n${intro}`
               : intro;
 
-          const nextVisibleCount = allowShowMore
-            ? Math.min(combinedResults.length, previousVisible + RESULTS_INCREMENT)
-            : combinedResults.length;
+          // A fresh search starts at the initial page size; only follow-up
+          // fetches (append / grown limit) advance past what was visible.
+          const isFreshSearch = !append && !msg.searchResults?.length;
+          const nextVisibleCount = !allowShowMore
+            ? combinedResults.length
+            : isFreshSearch
+              ? Math.min(combinedResults.length, INITIAL_VISIBLE_RESULTS)
+              : Math.min(combinedResults.length, previousVisible + RESULTS_INCREMENT);
 
           return {
             ...msg,
             text: nextText,
             searchResults: combinedResults,
+            groupedSearchResults: append ? msg.groupedSearchResults : customGroupedResults,
+            resultPresentation: combinedResults.length > 0 ? 'visual_grid' : msg.resultPresentation,
             visibleSearchResultCount: nextVisibleCount > 0 ? nextVisibleCount : undefined,
             isSearching: false,
             showSearchFeedback: append ? msg.showSearchFeedback : (enableFeedback && combinedResults.length > 0),
@@ -1076,6 +1336,151 @@ const GeminiChatScreen: React.FC = () => {
     },
     [runSearch]
   );
+
+  const launchSearchFromPrompt = useCallback((
+    query: string,
+    intro: string,
+    options: {
+      limit?: number;
+      sourceMessage?: ChatMessage;
+      prependProduct?: SearchResult;
+      enableFeedback?: boolean;
+      allowShowMore?: boolean;
+      multiItemQueries?: string[];
+    } = {}
+  ): Promise<string | undefined> => {
+    const placeholderId = `${Date.now()}-prompt-search`;
+
+    appendMessage({
+      id: placeholderId,
+      text: 'Searching…',
+      originalText: intro,
+      isUser: false,
+      timestamp: new Date(),
+      isSearching: true,
+      showsSearchSkeleton: true,
+      currentSearchTerm: query,
+      showSearchFeedback: false,
+      searchFeedbackGiven: true
+    });
+
+    const performSearch = async () => {
+      if (options.multiItemQueries?.length) {
+        const aggregated: SearchResult[] = [];
+        const groupedResults: NonNullable<ChatMessage['groupedSearchResults']> = [];
+        const perItem = Math.max(1, Math.floor((options.limit ?? options.multiItemQueries.length) / options.multiItemQueries.length));
+
+        for (const itemQuery of options.multiItemQueries) {
+          const response = await runSearch(itemQuery, { limit: perItem });
+          if (response?.results?.length) {
+            const itemResults = response.results.slice(0, perItem);
+            aggregated.push(...itemResults);
+            groupedResults.push({
+              query: itemQuery,
+              results: itemResults
+            });
+          }
+        }
+
+        if (aggregated.length === 0) {
+          setMessages(prev => prev.map(msg => msg.id === placeholderId ? {
+            ...msg,
+            text: 'I could not find pieces for that look right now. Want to try another idea?',
+            isSearching: false,
+            showSearchFeedback: false
+          } : msg));
+          return;
+        }
+
+        if (options.prependProduct) {
+          const duplicateIndex = aggregated.findIndex(result => result.id === options.prependProduct?.id);
+          if (duplicateIndex === -1) {
+            aggregated.unshift(options.prependProduct);
+          }
+        }
+
+        await refreshSearchResults(placeholderId, query, {
+          markFeedbackGiven: false,
+          customIntro: intro,
+          customResults: aggregated,
+          customGroupedResults: groupedResults,
+          enableFeedback: options.enableFeedback ?? true,
+          allowShowMore: options.allowShowMore ?? true
+        });
+        return placeholderId;
+      }
+
+      await refreshSearchResults(placeholderId, query, {
+        markFeedbackGiven: false,
+        customIntro: intro,
+        limit: options.limit ?? 6,
+        enableFeedback: options.enableFeedback ?? true,
+        allowShowMore: options.allowShowMore ?? true,
+        prependProduct: options.prependProduct
+      });
+      return placeholderId;
+    };
+
+    return performSearch();
+  }, [appendMessage, refreshSearchResults, runSearch, setMessages]);
+
+  // Applies one transition of the chip-driven shopping clarification machine.
+  // Gemini is never involved: questions, confirmations, and the final search
+  // are all app-controlled.
+  const applyClarificationStep = useCallback((step: ClarificationStep) => {
+    if (step.kind === 'exit') {
+      setShoppingClarification(null);
+      return;
+    }
+
+    if (step.kind === 'search') {
+      setShoppingClarification(null);
+      void launchSearchFromPrompt(step.searchQuery, `Here's what I found for ${step.searchQuery}:`, {
+        limit: SEARCH_RESULT_POOL_SIZE
+      });
+      return;
+    }
+
+    setShoppingClarification(step.state);
+    const clarificationMessage: ChatMessage = {
+      id: `${Date.now()}-clarification`,
+      text: step.message,
+      isUser: false,
+      timestamp: new Date(),
+      clarificationChips: step.chips,
+      awaitingSearchClarification: true,
+      searchFeedbackGiven: true
+    };
+    appendMessage(clarificationMessage);
+    void persistSessionMessage(clarificationMessage);
+  }, [appendMessage, launchSearchFromPrompt, persistSessionMessage]);
+
+  const handleClarificationChipPress = useCallback((message: ChatMessage, chip: ClarificationChip) => {
+    if (isTyping) return;
+
+    if (!shoppingClarification) {
+      // Stale chips (e.g. restored from an old session): treat the label as a
+      // plain typed message instead of a state-machine transition.
+      sendQuickMessage(chip.label);
+      return;
+    }
+
+    // Retire the tapped chip row so earlier questions cannot be re-answered.
+    setMessages(prev => prev.map(msg => (
+      msg.id === message.id ? { ...msg, clarificationChips: undefined } : msg
+    )));
+
+    const userEcho: ChatMessage = {
+      id: `${Date.now()}-chip`,
+      text: chip.label,
+      isUser: true,
+      timestamp: new Date()
+    };
+    appendMessage(userEcho);
+    void persistSessionMessage(userEcho);
+
+    applyClarificationStep(applyClarificationChip(shoppingClarification, chip));
+  }, [appendMessage, applyClarificationStep, isTyping, persistSessionMessage, shoppingClarification]);
 
   const adjustVisibleSearchResults = useCallback((messageId: string, showAll: boolean) => {
     let didUpdate = false;
@@ -1346,6 +1751,8 @@ const GeminiChatScreen: React.FC = () => {
       visionAnalysis?: VisionAnalysisResult | null;
       skipSearch?: boolean;
       extraContext?: string;
+      preRenderedUserMessage?: ChatMessage;
+      preRenderedSessionId?: string | null;
     } = {}
   ) => {
     const trimmed = rawText.trim();
@@ -1354,8 +1761,8 @@ const GeminiChatScreen: React.FC = () => {
     const attachmentRef = options.attachment ?? null;
     const visionRef = options.visionAnalysis ?? null;
 
-    const messageId = Date.now().toString();
-    const userMessage: ChatMessage = {
+    const messageId = options.preRenderedUserMessage?.id ?? Date.now().toString();
+    const userMessage: ChatMessage = options.preRenderedUserMessage ?? {
       id: messageId,
       text: trimmed,
       isUser: true,
@@ -1368,12 +1775,40 @@ const GeminiChatScreen: React.FC = () => {
         : undefined
     };
 
-    appendMessage(userMessage);
+    if (!options.preRenderedUserMessage) {
+      appendMessage(userMessage);
+    }
 
-    const activeSessionId = await persistSessionMessage(userMessage);
+    const activeSessionId = options.preRenderedUserMessage
+      ? options.preRenderedSessionId ?? conversationId
+      : await persistSessionMessage(userMessage);
     const targetConversationId = activeSessionId || conversationId;
 
     if (!options.skipSearch && handleShowCommand(trimmed)) {
+      return;
+    }
+
+    // A clarification is in progress: typed replies advance the slot-filling
+    // machine. Off-topic messages exit it and fall through to the normal flow.
+    if (!options.skipSearch && shoppingClarification) {
+      const step = applyTypedClarificationReply(shoppingClarification, trimmed);
+      if (step.kind !== 'exit') {
+        ingestUserMessage(trimmed);
+        applyClarificationStep(step);
+        return;
+      }
+      setShoppingClarification(null);
+    }
+
+    const shoppingResolution = options.skipSearch
+      ? { action: 'inspiration' as const }
+      : resolveShoppingSearchIntent(trimmed);
+
+    if (shoppingResolution.action === 'clarify') {
+      ingestUserMessage(trimmed);
+      applyClarificationStep(
+        startShoppingClarification(shoppingResolution.baseItem, shoppingResolution.originalQuery)
+      );
       return;
     }
 
@@ -1382,9 +1817,9 @@ const GeminiChatScreen: React.FC = () => {
     const intentSnapshot = ingestUserMessage(trimmed);
     const intentSummary = buildIntentSummary(intentSnapshot);
 
-    const searchIntent = options.skipSearch ? 'inspiration' : detectSearchIntent(trimmed);
-    const autoSearch = searchIntent === 'direct_search';
-    const expectedResponseKind = classifyExpectedResponseKind(trimmed, autoSearch);
+    const autoSearch = shoppingResolution.action === 'search';
+    const searchTerm = autoSearch ? shoppingResolution.searchQuery : trimmed;
+    const expectedResponseKind = autoSearch ? 'search' : classifyExpectedResponseKind(trimmed, false);
 
     if (autoSearch) {
       setMessages(prev => prev.map(msg => msg.id === messageId ? { ...msg, isSearching: true } : msg));
@@ -1393,26 +1828,19 @@ const GeminiChatScreen: React.FC = () => {
     let searchResults: SearchResult[] = [];
     let searchResponse: SearchResponse | null = null;
     if (autoSearch) {
-      searchResponse = await runSearch(trimmed);
+      searchResponse = await runSearch(searchTerm, { limit: SEARCH_RESULT_POOL_SIZE });
       searchResults = searchResponse?.results ?? [];
 
       if (searchResults.length) {
         updateOutfitItem('primary', {
           status: 'suggested',
-          query: trimmed
+          query: searchTerm
         });
       }
     }
 
     try {
-      let outgoingText = trimmed;
-
-      if (visionRef) {
-        const item = visionRef;
-        outgoingText = `I've attached an image showing: ${item.colors.primary} ${item.category}. ${item.description}
-
-User asks: "${trimmed}"`;
-      }
+      const outgoingText = searchTerm;
 
       // Create a placeholder message for streaming
       const assistantMessageId = `${Date.now()}-assistant`;
@@ -1428,6 +1856,12 @@ User asks: "${trimmed}"`;
         text: '',
         isUser: false,
         timestamp: new Date(),
+        imageAttachment: attachmentRef && visionRef
+          ? {
+              url: attachmentRef.url ?? attachmentRef.uri,
+              visionAnalysis: visionRef
+            }
+          : undefined,
         searchResults,
         visibleSearchResultCount: searchResults.length ? Math.min(searchResults.length, INITIAL_VISIBLE_RESULTS) : undefined,
         showSearchFeedback: false,
@@ -1443,6 +1877,9 @@ User asks: "${trimmed}"`;
       const fullContext = [
         personalizationProfile.summary,
         intentSummary,
+        visionRef ? formatAttachedItemContext(visionRef) : null,
+        formatSelectedStyleContext(selectedStyleContext),
+        visionRef ? 'Attached-item styling response format: return 2-4 outfit ideas. Each idea must have a short heading ending with ":" followed by one item per line. Do not write paragraphs between the heading and item lines.' : null,
         wardrobeSummary,
         options.extraContext
       ].filter(Boolean).join('\n\n');
@@ -1484,14 +1921,19 @@ User asks: "${trimmed}"`;
       const assistantSummary = buildIntentSummary(assistantIntent);
 
       const { cleanedText, suggestions: styleSuggestions } = parseStyleSuggestions(responseText);
-      const defaultText = searchResults.length ? buildSearchIntro(trimmed, searchResults) : cleanedText || responseText;
+      const attachedStylePlanner = !!visionRef && styleSuggestions.length > 0;
+      const defaultText = searchResults.length
+        ? buildSearchIntro(searchTerm, searchResults)
+        : attachedStylePlanner
+          ? ''
+          : cleanedText || responseText;
       const introText = defaultText;
 
       const fashionSuggestions = response.fashionSuggestions || [];
       const structuredRecommendations = response.recommendations || [];
 
       let followUpSearchTerm: string | undefined;
-      if (!autoSearch && !searchResults.length) {
+      if (!attachedStylePlanner && !autoSearch && !searchResults.length) {
         if (fashionSuggestions.length) {
           followUpSearchTerm = fashionSuggestions[0]?.searchTerm?.trim();
         }
@@ -1582,7 +2024,7 @@ User asks: "${trimmed}"`;
             fashionSuggestions,
             stylingTips: response.stylingTips,
             recommendations: structuredRecommendations,
-            currentSearchTerm: autoSearch ? trimmed : followUpSearchTerm,
+            currentSearchTerm: autoSearch ? searchTerm : followUpSearchTerm,
             isSearching: !!followUpSearchTerm && !searchResults.length,
             showSearchFeedback: searchResults.length > 0,
             searchFeedbackGiven: false,
@@ -1590,7 +2032,14 @@ User asks: "${trimmed}"`;
             complementarySuggestionsVisible: false,
             complementarySuggestions: (response.complementarySuggestions as any) || [],
             nextStartIndex: searchResponse?.hasMore ? searchResponse.nextStartIndex : undefined,
+            resultPresentation: searchResults.length > 0 ? 'visual_grid' : msg.resultPresentation,
             styleSuggestions: styleSuggestions.length ? styleSuggestions : undefined,
+            imageAttachment: attachmentRef && visionRef
+              ? {
+                  url: attachmentRef.url ?? attachmentRef.uri,
+                  visionAnalysis: visionRef
+                }
+              : msg.imageAttachment,
             isWeeklyPlan,
             planSaved: false,
             weeklyPlanData,
@@ -1617,7 +2066,7 @@ User asks: "${trimmed}"`;
         text: stripItemTags(introText),
         isUser: false,
         timestamp: new Date(),
-        currentSearchTerm: autoSearch ? trimmed : followUpSearchTerm,
+        currentSearchTerm: autoSearch ? searchTerm : followUpSearchTerm,
         showSearchFeedback: searchResults.length > 0
       });
 
@@ -1636,7 +2085,7 @@ User asks: "${trimmed}"`;
             contextSummary: fullContext || undefined,
             lastIntentSummary: intentSummary || undefined,
             assistantIntentSummary: assistantSummary || undefined,
-            lastSearchQuery: autoSearch ? trimmed : followUpSearchTerm || undefined,
+            lastSearchQuery: autoSearch ? searchTerm : followUpSearchTerm || undefined,
           })
         });
       }
@@ -1666,7 +2115,7 @@ User asks: "${trimmed}"`;
       setIsTyping(false);
       setMessages(prev => prev.map(msg => msg.id === messageId ? { ...msg, isSearching: false } : msg));
     }
-  }, [aiUserPreferences, appendMessage, buildSessionUserContext, conversationId, handleShowCommand, ingestAssistantMessage, ingestUserMessage, isTyping, personalizationProfile.summary, persistSessionMessage, refreshSearchResults, runSearch, scrollToBottom, updateOutfitItem, user?.id]);
+  }, [aiUserPreferences, appendMessage, applyClarificationStep, buildSessionUserContext, conversationId, handleShowCommand, ingestAssistantMessage, ingestUserMessage, isTyping, personalizationProfile.summary, persistSessionMessage, refreshSearchResults, runSearch, scrollToBottom, selectedStyleContext, shoppingClarification, updateOutfitItem, user?.id]);
 
   useEffect(() => {
     const productContext = route.params?.productContext;
@@ -1744,105 +2193,24 @@ User asks: "${trimmed}"`;
 
   const handleSend = useCallback(() => {
     const text = inputText.trim();
-    if (!text || isTyping) return;
+    if (!text || isTyping || isAnalyzingImage) return;
 
     const attachmentRef = attachment ? { ...attachment } : null;
     const visionRef = visionAnalysis ? { ...visionAnalysis } : null;
 
     setInputText('');
-    setAttachment(null);
-    setVisionAnalysis(null);
 
     void sendChatMessage(text, {
       attachment: attachmentRef,
       visionAnalysis: visionRef
     });
-  }, [attachment, inputText, isTyping, sendChatMessage, visionAnalysis]);
+  }, [attachment, inputText, isAnalyzingImage, isTyping, sendChatMessage, visionAnalysis]);
 
   const formatProductPrice = useCallback((price?: number, currency?: string) => {
     if (price === undefined || price === null) return undefined;
     const symbol = currency || '$';
     return `${symbol}${price.toLocaleString?.() ?? price}`;
   }, []);
-
-  const launchSearchFromPrompt = useCallback((
-    query: string,
-    intro: string,
-    options: {
-      limit?: number;
-      sourceMessage?: ChatMessage;
-      prependProduct?: SearchResult;
-      enableFeedback?: boolean;
-      allowShowMore?: boolean;
-      multiItemQueries?: string[];
-    } = {}
-  ): Promise<string | undefined> => {
-    const placeholderId = `${Date.now()}-prompt-search`;
-
-    appendMessage({
-      id: placeholderId,
-      text: 'Searching…',
-      originalText: intro,
-      isUser: false,
-      timestamp: new Date(),
-      isSearching: true,
-      currentSearchTerm: query,
-      showSearchFeedback: false,
-      searchFeedbackGiven: true
-    });
-
-    const performSearch = async () => {
-      if (options.multiItemQueries?.length) {
-        const aggregated: SearchResult[] = [];
-        const perItem = Math.max(1, Math.floor((options.limit ?? options.multiItemQueries.length) / options.multiItemQueries.length));
-
-        for (const itemQuery of options.multiItemQueries) {
-          const response = await runSearch(itemQuery, { limit: perItem });
-          if (response?.results?.length) {
-            aggregated.push(...response.results.slice(0, perItem));
-          }
-        }
-
-        if (aggregated.length === 0) {
-          setMessages(prev => prev.map(msg => msg.id === placeholderId ? {
-            ...msg,
-            text: 'I could not find pieces for that look right now. Want to try another idea?',
-            isSearching: false,
-            showSearchFeedback: false
-          } : msg));
-          return;
-        }
-
-        if (options.prependProduct) {
-          const duplicateIndex = aggregated.findIndex(result => result.id === options.prependProduct?.id);
-          if (duplicateIndex === -1) {
-            aggregated.unshift(options.prependProduct);
-          }
-        }
-
-        await refreshSearchResults(placeholderId, query, {
-          markFeedbackGiven: false,
-          customIntro: intro,
-          customResults: aggregated,
-          enableFeedback: options.enableFeedback ?? true,
-          allowShowMore: options.allowShowMore ?? true
-        });
-        return placeholderId;
-      }
-
-      await refreshSearchResults(placeholderId, query, {
-        markFeedbackGiven: false,
-        customIntro: intro,
-        limit: options.limit ?? 6,
-        enableFeedback: options.enableFeedback ?? true,
-        allowShowMore: options.allowShowMore ?? true,
-        prependProduct: options.prependProduct
-      });
-      return placeholderId;
-    };
-
-    return performSearch();
-  }, [appendMessage, refreshSearchResults, runSearch, setMessages]);
 
   const handleQuickPromptPress = useCallback((message: ChatMessage, prompt: string) => {
     const product = message.productReference;
@@ -1910,12 +2278,20 @@ User asks: "${trimmed}"`;
   }, [launchSearchFromPrompt, sendChatMessage, sendQuickMessage]);
 
   const handleStyleSuggestionSearch = useCallback((message: ChatMessage, suggestion: { title: string; items: string[] }) => {
+    const resultKey = `${message.id}-${suggestion.title}`;
+    if (message.styleSuggestionSearches?.[resultKey]) {
+      return;
+    }
+    const attachedItem = message.imageAttachment?.visionAnalysis;
+    const attachedItemName = attachedItem ? getVisionItemTitle(attachedItem) : '';
     const contextName = message.productReference
       ? [message.productReference.brand, message.productReference.name].filter(Boolean).join(' ')
-      : '';
+      : attachedItemName;
 
     const normalizedPrimaryName = message.productReference?.name
       ? message.productReference.name.replace(/[^a-z0-9]+/gi, ' ').trim().toLowerCase()
+      : attachedItemName
+        ? attachedItemName.replace(/[^a-z0-9]+/gi, ' ').trim().toLowerCase()
       : '';
 
     const filteredItems = suggestion.items.filter(item => {
@@ -1932,25 +2308,6 @@ User asks: "${trimmed}"`;
       }
       return !normalizedItem.includes(normalizedContext);
     });
-
-    const intro = contextName
-      ? `Here are pieces to complete the ${suggestion.title.toLowerCase()} with ${contextName}.`
-      : `Here are pieces for the ${suggestion.title.toLowerCase()}.`;
-
-    let prependProduct: SearchResult | undefined;
-    if (message.productReference) {
-      const formattedPrice = formatProductPrice(message.productReference.price, message.productReference.currency);
-      prependProduct = {
-        id: message.productReference.id || `product-${Date.now()}`,
-        title: message.productReference.name || contextName || 'This piece',
-        brand: message.productReference.brand || undefined,
-        price: formattedPrice,
-        image: message.productReference.image,
-        url: message.productReference.url || message.productReference.source || '#',
-        description: contextName || undefined,
-        siteName: message.productReference.source || undefined
-      };
-    }
 
     const searchQueries: string[] = [];
     const addQuery = (value: string) => {
@@ -1974,30 +2331,203 @@ User asks: "${trimmed}"`;
     if (!searchQueries.length) {
       addQuery(suggestion.items.join(', '));
     }
-    const cacheKey = `${message.id}-${suggestion.title}-${searchQueries.join('|')}`;
-    if (styleSuggestionCache.has(cacheKey)) {
-      const targetId = styleSuggestionCache.get(cacheKey);
-      const index = messagesRef.current.findIndex(msg => msg.id === targetId);
-      if (index !== -1 && flatListRef.current) {
-        requestAnimationFrame(() => {
-          flatListRef.current?.scrollToIndex({ index, animated: true, viewPosition: 0.5 });
-        });
-        return;
-      }
-      styleSuggestionCache.delete(cacheKey);
-    }
+    setMessages(prev => prev.map(msg => (
+      msg.id === message.id
+        ? {
+            ...msg,
+            styleSuggestionSearches: {
+              ...(msg.styleSuggestionSearches ?? {}),
+              [resultKey]: true
+            }
+          }
+        : msg
+    )));
 
-    launchSearchFromPrompt(searchQueries.join(', '), intro, {
-      limit: searchQueries.length || suggestion.items.length,
-      enableFeedback: true,
-      allowShowMore: false,
-      multiItemQueries: searchQueries
-    }).then(resultMessageId => {
-      if (resultMessageId) {
-        styleSuggestionCache.set(cacheKey, resultMessageId);
+    const runGroupedSearch = async () => {
+      const groupedResults: NonNullable<ChatMessage['groupedSearchResults']> = [];
+      const perItem = Math.max(1, Math.floor((searchQueries.length || suggestion.items.length) / Math.max(searchQueries.length, 1)));
+
+      try {
+        for (const itemQuery of searchQueries) {
+          const response = await runSearch(itemQuery, { limit: perItem });
+          if (response?.results?.length) {
+            groupedResults.push({
+              query: itemQuery,
+              results: response.results.slice(0, perItem)
+            });
+          }
+        }
+      } finally {
+        setMessages(prev => prev.map(msg => {
+          if (msg.id !== message.id) return msg;
+          const currentResults = msg.styleSuggestionResults ?? {};
+          const currentSearches = { ...(msg.styleSuggestionSearches ?? {}) };
+          delete currentSearches[resultKey];
+          return {
+            ...msg,
+            styleSuggestionSearches: Object.keys(currentSearches).length ? currentSearches : undefined,
+            styleSuggestionResults: groupedResults.length
+              ? {
+                  ...currentResults,
+                  [resultKey]: { groupedResults }
+                }
+              : currentResults
+          };
+        }));
       }
+    };
+
+    void runGroupedSearch();
+  }, [runSearch]);
+
+  const clearStyleSuggestionResults = useCallback((messageId: string, suggestionTitle: string) => {
+    const resultKey = `${messageId}-${suggestionTitle}`;
+    setMessages(prev => prev.map(msg => {
+      if (msg.id !== messageId || !msg.styleSuggestionResults?.[resultKey]) {
+        return msg;
+      }
+      const nextResults = { ...msg.styleSuggestionResults };
+      delete nextResults[resultKey];
+      return {
+        ...msg,
+        styleSuggestionResults: Object.keys(nextResults).length ? nextResults : undefined
+      };
+    }));
+  }, []);
+
+  const mapGroupedResultsToOutfit = useCallback((title: string, groupedResults: NonNullable<ChatMessage['groupedSearchResults']>): PlannedOutfit => {
+    const outfitItems: OutfitItem[] = groupedResults.map((group, index) => {
+      const result = group.results[0];
+      const numericPrice = result.priceNumeric
+        ?? (result.price ? Number(result.price.replace(/[^0-9.]/g, '')) : undefined);
+      return {
+        id: result.id || `search-result-${index}`,
+        name: result.title || group.query,
+        image: result.image,
+        brand: result.brand,
+        price: Number.isFinite(numericPrice) ? numericPrice : undefined,
+        source: 'suggestion',
+        url: result.url
+      };
     });
-  }, [formatProductPrice, launchSearchFromPrompt]);
+
+    return {
+      name: title,
+      items: outfitItems,
+      createdAt: Date.now()
+    };
+  }, []);
+
+  const openGroupedResultProduct = useCallback((groupedResults: NonNullable<ChatMessage['groupedSearchResults']>, index: number) => {
+    const result = groupedResults[index]?.results[0];
+    if (result) {
+      handleProductPreview(result);
+    }
+  }, [handleProductPreview]);
+
+  const selectStyleSuggestion = useCallback((messageId: string, title: string, items: string[]) => {
+    setSelectedStyleContext(current => (
+      current?.messageId === messageId && current.title === title
+        ? null
+        : { messageId, title, items }
+    ));
+  }, []);
+
+  const handleSwapStyleItem = useCallback((
+    messageId: string,
+    title: string,
+    itemIndex: number,
+    itemName: string,
+    itemQuery?: string
+  ) => {
+    const resultKey = `${messageId}-${title}`;
+    const query = (itemQuery || itemName).replace(/\s+/g, ' ').trim();
+    if (!query) return;
+
+    setMessages(prev => prev.map(msg => {
+      if (msg.id !== messageId) return msg;
+      return {
+        ...msg,
+        styleSuggestionSwapResults: {
+          ...(msg.styleSuggestionSwapResults ?? {}),
+          [resultKey]: {
+            itemIndex,
+            itemName,
+            query,
+            isSearching: true,
+            results: []
+          }
+        }
+      };
+    }));
+
+    const runReplacementSearch = async () => {
+      const response = await runSearch(query, { limit: 8 });
+      const results = response?.results ?? [];
+
+      setMessages(prev => prev.map(msg => {
+        if (msg.id !== messageId) return msg;
+        const currentSwapResults = msg.styleSuggestionSwapResults ?? {};
+        const currentSwap = currentSwapResults[resultKey];
+        if (!currentSwap || currentSwap.itemIndex !== itemIndex) {
+          return msg;
+        }
+        return {
+          ...msg,
+          styleSuggestionSwapResults: {
+            ...currentSwapResults,
+            [resultKey]: {
+              ...currentSwap,
+              isSearching: false,
+              results
+            }
+          }
+        };
+      }));
+    };
+
+    void runReplacementSearch();
+  }, [runSearch]);
+
+  const applyStyleSuggestionReplacement = useCallback((
+    messageId: string,
+    title: string,
+    itemIndex: number,
+    replacement: SearchResult
+  ) => {
+    const resultKey = `${messageId}-${title}`;
+    setMessages(prev => prev.map(msg => {
+      if (msg.id !== messageId || !msg.styleSuggestionResults?.[resultKey]) {
+        return msg;
+      }
+
+      const currentResults = msg.styleSuggestionResults[resultKey].groupedResults;
+      if (!currentResults[itemIndex]) {
+        return msg;
+      }
+
+      const nextGroupedResults = currentResults.map((group, index) => (
+        index === itemIndex
+          ? {
+              ...group,
+              query: replacement.title || group.query,
+              results: [replacement, ...group.results.filter(result => result.id !== replacement.id)]
+            }
+          : group
+      ));
+      const nextSwapResults = { ...(msg.styleSuggestionSwapResults ?? {}) };
+      delete nextSwapResults[resultKey];
+
+      return {
+        ...msg,
+        styleSuggestionResults: {
+          ...msg.styleSuggestionResults,
+          [resultKey]: { groupedResults: nextGroupedResults }
+        },
+        styleSuggestionSwapResults: Object.keys(nextSwapResults).length ? nextSwapResults : undefined
+      };
+    }));
+  }, []);
 
   const startWeeklyPlanChat = useCallback(async () => {
     Keyboard.dismiss();
@@ -2039,7 +2569,7 @@ User asks: "${trimmed}"`;
       timestamp: new Date(),
     };
     appendMessage(userMessage);
-    void persistSessionMessage(userMessage);
+    const renderedUserSessionId = await persistSessionMessage(userMessage);
 
     // Create a placeholder assistant message for pipeline progress
     const assistantMessageId = (Date.now() + 1).toString();
@@ -2146,7 +2676,12 @@ User asks: "${trimmed}"`;
     if (tasteProfile) contextParts.push(`[User Preferences]\n${tasteProfile}`);
     contextParts.push('Instructions: Suggest a day-by-day lineup using wardrobe items where possible. Use [w:Item Name] for wardrobe items and [s:Item Description] for new suggestions.');
 
-    void sendChatMessage(userMsg, { skipSearch: true, extraContext: contextParts.join('\n\n') });
+    void sendChatMessage(userMsg, {
+      skipSearch: true,
+      extraContext: contextParts.join('\n\n'),
+      preRenderedUserMessage: userMessage,
+      preRenderedSessionId: renderedUserSessionId
+    });
     setTimeout(() => textInputRef.current?.focus(), 120);
   }, [sendChatMessage, user?.id, appendMessage, persistSessionMessage]);
 
@@ -2218,6 +2753,7 @@ User asks: "${trimmed}"`;
     const visibleResults = item.searchResults?.length
       ? item.searchResults.slice(0, item.visibleSearchResultCount ?? item.searchResults.length)
       : [];
+    const groupedResults = item.groupedSearchResults?.filter(group => group.results.length > 0) ?? [];
 
     // Hide empty placeholder messages (streaming not yet started)
     const hasContent = item.text.trim().length > 0
@@ -2225,7 +2761,9 @@ User asks: "${trimmed}"`;
       || item.outfitData
       || item.productReference
       || item.quickPrompts?.length
+      || item.clarificationChips?.length
       || item.styleSuggestions?.length
+      || groupedResults.length > 0
       || visibleResults.length > 0;
     if (!hasContent) return null;
 
@@ -2266,6 +2804,290 @@ User asks: "${trimmed}"`;
               isSaved={!!item.outfitSaved}
             />
           </View>
+        </View>
+      );
+    }
+
+    if (item.styleSuggestions?.length && item.imageAttachment?.visionAnalysis && !item.isUser) {
+      const pinnedItem = item.imageAttachment.visionAnalysis;
+      const pinnedTitle = getVisionItemTitle(pinnedItem);
+      const pinnedSubtitle = getVisionItemSubtitle(pinnedItem);
+
+      return (
+        <View style={styles.attachedStylePlanner}>
+          <View style={styles.attachedStyleHeader}>
+            <Image source={{ uri: item.imageAttachment.url }} style={styles.attachedStyleImage} />
+            <View style={styles.attachedStyleHeaderText}>
+              <Text style={styles.attachedStyleEyebrow}>Styling ideas for</Text>
+              <Text style={styles.attachedStyleTitle}>{pinnedTitle}</Text>
+              {pinnedSubtitle ? (
+                <Text style={styles.attachedStyleSubtitle}>{pinnedSubtitle}</Text>
+              ) : null}
+            </View>
+          </View>
+
+          <View style={styles.attachedStyleSuggestionList}>
+            {item.styleSuggestions.map((suggestion, suggestionIndex) => {
+              const resultKey = `${item.id}-${suggestion.title}`;
+              const suggestionResults = item.styleSuggestionResults?.[resultKey]?.groupedResults;
+              const isSuggestionSearching = !!item.styleSuggestionSearches?.[resultKey];
+              const suggestionPieces = suggestion.items.filter(piece => {
+                const normalizedPiece = piece.replace(/[^a-z0-9]+/gi, ' ').trim().toLowerCase();
+                const normalizedPinned = pinnedTitle.replace(/[^a-z0-9]+/gi, ' ').trim().toLowerCase();
+                return normalizedPiece && normalizedPiece !== normalizedPinned && !normalizedPiece.includes(normalizedPinned);
+              });
+
+              if (suggestionResults?.length) {
+                const outfit = mapGroupedResultsToOutfit(suggestion.title, suggestionResults);
+                const resultPieces = outfit.items.map(outfitItem => outfitItem.name);
+                const isResultSelected = selectedStyleContext?.messageId === item.id && selectedStyleContext.title === suggestion.title;
+                const swapResults = item.styleSuggestionSwapResults?.[resultKey];
+                return (
+                  <View key={`${item.id}-attached-style-result-${suggestion.title}-${suggestionIndex}`} style={styles.attachedStyleResultCard}>
+                    <TouchableOpacity
+                      style={styles.attachedStyleResultClose}
+                      onPress={() => clearStyleSuggestionResults(item.id, suggestion.title)}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Close search results for ${suggestion.title}`}
+                    >
+                      <X size={16} color={colors.text.primary} />
+                    </TouchableOpacity>
+                    <View style={styles.attachedStyleCollageFrame}>
+                      <OutfitCollage
+                        outfit={outfit}
+                        dateLabel="search"
+                        compact
+                        whiteBackground
+                        onItemPress={(_outfitItem, index) => openGroupedResultProduct(suggestionResults, index)}
+                        onItemSwap={(outfitItem, index) => handleSwapStyleItem(
+                          item.id,
+                          suggestion.title,
+                          index,
+                          outfitItem.name,
+                          suggestionResults[index]?.query
+                        )}
+                      />
+                      <TouchableOpacity
+                        style={[styles.attachedStyleResultSelect, isResultSelected && styles.attachedStyleResultSelectActive]}
+                        onPress={() => selectStyleSuggestion(item.id, suggestion.title, resultPieces)}
+                        accessibilityRole="button"
+                        accessibilityLabel={`${isResultSelected ? 'Unselect' : 'Select'} ${suggestion.title}`}
+                      >
+                        <Check size={17} color={isResultSelected ? '#fff' : colors.text.primary} />
+                      </TouchableOpacity>
+                    </View>
+                    {swapResults ? (
+                      <View style={styles.attachedStyleReplacementPanel}>
+                        <Text style={styles.attachedStyleReplacementTitle}>
+                          Choose replacement for "{swapResults.itemName}"
+                        </Text>
+                        {swapResults.isSearching ? (
+                          <View style={styles.attachedStyleReplacementLoading}>
+                            <ActivityIndicator size="small" color={colors.text.secondary} />
+                            <Text style={styles.attachedStyleReplacementLoadingText}>Searching...</Text>
+                          </View>
+                        ) : swapResults.results.length ? (
+                          <ScrollView
+                            horizontal
+                            showsHorizontalScrollIndicator={false}
+                            contentContainerStyle={styles.attachedStyleReplacementList}
+                          >
+                            {swapResults.results.map(replacement => (
+                              <TouchableOpacity
+                                key={replacement.id}
+                                style={styles.attachedStyleReplacementCard}
+                                onPress={() => applyStyleSuggestionReplacement(
+                                  item.id,
+                                  suggestion.title,
+                                  swapResults.itemIndex,
+                                  replacement
+                                )}
+                                activeOpacity={0.82}
+                                accessibilityRole="button"
+                                accessibilityLabel={`Use ${replacement.title} as replacement`}
+                              >
+                                {replacement.image ? (
+                                  <Image source={{ uri: replacement.image }} style={styles.attachedStyleReplacementImage} resizeMode="contain" />
+                                ) : (
+                                  <View style={styles.attachedStyleReplacementImageFallback} />
+                                )}
+                                <Text style={styles.attachedStyleReplacementName} numberOfLines={1}>{replacement.title}</Text>
+                                {replacement.price ? (
+                                  <Text style={styles.attachedStyleReplacementPrice} numberOfLines={1}>{replacement.price}</Text>
+                                ) : null}
+                              </TouchableOpacity>
+                            ))}
+                          </ScrollView>
+                        ) : (
+                          <Text style={styles.attachedStyleReplacementEmpty}>No replacements found. Try another item.</Text>
+                        )}
+                      </View>
+                    ) : null}
+                  </View>
+                );
+              }
+
+              return (
+                <View key={`${item.id}-attached-style-${suggestion.title}-${suggestionIndex}`} style={styles.attachedStyleSuggestionCard}>
+                  <View style={styles.attachedStyleSuggestionHeader}>
+                    <Text style={styles.attachedStyleSuggestionTitle}>{suggestion.title}</Text>
+                    <TouchableOpacity
+                      style={[styles.attachedStyleSearchButton, isSuggestionSearching && styles.attachedStyleSearchButtonDisabled]}
+                      onPress={() => handleStyleSuggestionSearch(item, suggestion)}
+                      disabled={isSuggestionSearching}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Search pieces for ${suggestion.title}`}
+                    >
+                      {isSuggestionSearching ? (
+                        <ActivityIndicator size="small" color="#fff" />
+                      ) : (
+                        <SearchIcon size={16} color="#fff" />
+                      )}
+                      <Text style={styles.attachedStyleSearchText}>{isSuggestionSearching ? 'Searching' : 'Search'}</Text>
+                    </TouchableOpacity>
+                  </View>
+                  <View style={styles.attachedStyleItems}>
+                    <View style={styles.attachedStylePinnedRow}>
+                      <View style={styles.attachedStylePinnedDot} />
+                      <Text style={styles.attachedStylePinnedText}>{pinnedTitle}</Text>
+                    </View>
+                    {suggestionPieces
+                      .map((piece, index) => (
+                        <View key={`${suggestion.title}-attached-item-${index}`} style={styles.attachedStyleItemRow}>
+                          <View style={styles.attachedStyleItemDot} />
+	                          <Text style={styles.attachedStyleItemText}>{piece}</Text>
+	                        </View>
+                      ))}
+                  </View>
+                </View>
+              );
+            })}
+          </View>
+        </View>
+      );
+    }
+
+    // Skeleton grid while a product search placeholder is still loading
+    if (!item.isUser && item.showsSearchSkeleton && item.isSearching && !visibleResults.length && !groupedResults.length) {
+      const skeletonIntro = item.text.trim();
+      return (
+        <View style={styles.visualSearchBlock}>
+          {skeletonIntro ? (
+            <View style={[styles.messageContainer, styles.aiMessage, styles.visualSearchIntroBubble]}>
+              <RichMessageText
+                text={skeletonIntro}
+                isUser={false}
+                onWardrobeItemPress={handleWardrobeChipPress}
+                onSuggestionPress={handleSuggestionChipPress}
+              />
+            </View>
+          ) : null}
+          <View style={styles.visualResultsGrid}>
+            {Array.from({ length: SKELETON_CARD_COUNT }, (_, index) => (
+              <SkeletonResultCard
+                key={`${item.id}-skeleton-${index}`}
+                width={CHAT_RESULT_CARD_WIDTH}
+                height={CHAT_RESULT_CARD_HEIGHT}
+              />
+            ))}
+          </View>
+        </View>
+      );
+    }
+
+    if (!item.isUser && item.resultPresentation === 'visual_grid' && visibleResults.length) {
+      return (
+        <View style={styles.visualSearchBlock}>
+          {contentText.trim() ? (
+            <View style={[styles.messageContainer, styles.aiMessage, styles.visualSearchIntroBubble]}>
+              <RichMessageText
+                text={contentText}
+                isUser={false}
+                isError={item.isError}
+                onWardrobeItemPress={handleWardrobeChipPress}
+                onSuggestionPress={handleSuggestionChipPress}
+              />
+            </View>
+          ) : null}
+
+          <View style={styles.visualResultsGrid}>
+            {visibleResults.map(result => (
+              <VisualResultCard
+                key={result.id}
+                id={result.id}
+                title={result.title}
+                brand={result.brand}
+                price={result.price}
+                image={result.image}
+                source="web"
+                cardWidth={CHAT_RESULT_CARD_WIDTH}
+                cardHeight={CHAT_RESULT_CARD_HEIGHT}
+                isLiked={savedSearchItemIds.has(result.id)}
+                url={result.url}
+                onPress={() => handleProductPreview(result)}
+                onTryOn={() => handleTryOn(result)}
+                onWardrobe={() => handleAddToWardrobe(result)}
+                onLike={() => handleSearchResultLike(result)}
+              />
+            ))}
+            {item.isSearching
+              ? Array.from({ length: LOAD_MORE_SKELETON_COUNT }, (_, index) => (
+                  <SkeletonResultCard
+                    key={`${item.id}-more-skeleton-${index}`}
+                    width={CHAT_RESULT_CARD_WIDTH}
+                    height={CHAT_RESULT_CARD_HEIGHT}
+                  />
+                ))
+              : null}
+          </View>
+
+          {!item.isSearching && ((item.searchResults && item.visibleSearchResultCount !== undefined && item.searchResults.length > item.visibleSearchResultCount) || item.nextStartIndex) ? (
+            <TouchableOpacity style={styles.visualShowMoreButton} onPress={() => handleShowMoreInline(item)}>
+              <Text style={styles.showMoreButtonText}>Show more</Text>
+            </TouchableOpacity>
+          ) : null}
+
+          {item.showSearchFeedback && !item.searchFeedbackGiven ? (
+            <View style={styles.feedbackPrompt}>
+              <Text style={styles.feedbackPromptTitle}>Do you like these?</Text>
+              <View style={styles.feedbackButtonsRow}>
+                <TouchableOpacity style={styles.feedbackChoiceButton} onPress={() => handleSearchFeedback(item, 'like')}>
+                  <ThumbsUp size={16} color={colors.primary} />
+                  <Text style={styles.feedbackChoiceText}>Yes</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.feedbackChoiceButton, styles.feedbackSecondaryButton]}
+                  onPress={() => handleSearchFeedback(item, 'dislike')}
+                >
+                  <ThumbsDown size={16} color={colors.text.secondary} />
+                  <Text style={styles.feedbackSecondaryText}>Not really</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          ) : null}
+
+          {item.feedbackAcknowledgement ? (
+            <Text style={styles.feedbackAcknowledgementText}>{item.feedbackAcknowledgement}</Text>
+          ) : null}
+
+          {item.awaitingComplementaryResponse ? (
+            <View style={styles.feedbackPrompt}>
+              <Text style={styles.feedbackPromptTitle}>Want me to add a complementary item?</Text>
+              <View style={styles.feedbackButtonsRow}>
+                <TouchableOpacity style={styles.feedbackChoiceButton} onPress={() => handleComplementaryChoice(item, true)}>
+                  <Sparkles size={16} color={colors.primary} />
+                  <Text style={styles.feedbackChoiceText}>Yes, please</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.feedbackChoiceButton, styles.feedbackSecondaryButton]}
+                  onPress={() => handleComplementaryChoice(item, false)}
+                >
+                  <X size={16} color={colors.text.secondary} />
+                  <Text style={styles.feedbackSecondaryText}>Not now</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          ) : null}
         </View>
       );
     }
@@ -2321,6 +3143,20 @@ User asks: "${trimmed}"`;
                 onPress={() => handleQuickPromptPress(item, prompt)}
               >
                 <Text style={styles.quickPromptText}>{prompt}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        ) : null}
+
+        {item.clarificationChips?.length ? (
+          <View style={styles.quickPromptRow}>
+            {item.clarificationChips.map(chip => (
+              <TouchableOpacity
+                key={`${item.id}-clarify-${chip.action}-${chip.label}`}
+                style={styles.quickPromptChip}
+                onPress={() => handleClarificationChipPress(item, chip)}
+              >
+                <Text style={styles.quickPromptText}>{chip.label}</Text>
               </TouchableOpacity>
             ))}
           </View>
@@ -2429,7 +3265,7 @@ User asks: "${trimmed}"`;
         ) : null}
       </View>
     );
-  }, [formatProductPrice, handleComplementaryChoice, handleProductPreview, handleQuickPromptPress, handleSearchFeedback, handleShowMoreInline, handleStyleSuggestionSearch, handleWardrobeChipPress, handleSuggestionChipPress, handleSaveDayToPlanner, handleSaveOutfitToPlanner, sendQuickMessage]);
+  }, [applyStyleSuggestionReplacement, clearStyleSuggestionResults, formatProductPrice, handleAddToWardrobe, handleClarificationChipPress, handleComplementaryChoice, handleProductPreview, handleQuickPromptPress, handleSearchFeedback, handleSearchResultLike, handleShowMoreInline, handleStyleSuggestionSearch, handleSwapStyleItem, handleTryOn, handleWardrobeChipPress, handleSuggestionChipPress, handleSaveDayToPlanner, handleSaveOutfitToPlanner, mapGroupedResultsToOutfit, openGroupedResultProduct, savedSearchItemIds, selectedStyleContext, selectStyleSuggestion, sendQuickMessage]);
 
   return (
     <SafeAreaView style={styles.container} edges={['left', 'right']}>
@@ -2528,16 +3364,29 @@ User asks: "${trimmed}"`;
         >
           {attachment && (
             <View style={styles.attachmentPreview}>
-              <Image source={{ uri: attachment.uri }} style={styles.attachmentImage} />
+              <View style={styles.attachmentThumbWrapper}>
+                <Image source={{ uri: attachment.uri }} style={styles.attachmentImage} />
+                <TouchableOpacity
+                  style={styles.removeAttachmentButton}
+                  onPress={handleRemoveAttachment}
+                  hitSlop={{ top: 8, right: 8, bottom: 8, left: 8 }}
+                  accessibilityRole="button"
+                  accessibilityLabel="Remove attached item"
+                >
+                  <X size={14} color="#fff" />
+                </TouchableOpacity>
+              </View>
               {visionAnalysis ? (
                 <View style={styles.attachmentInfo}>
                   <Text style={styles.attachmentLabel}>{visionAnalysis.category}</Text>
                   <Text style={styles.attachmentSubtitle}>{visionAnalysis.colors.primary}</Text>
                 </View>
+              ) : isAnalyzingImage ? (
+                <View style={styles.attachmentInfo}>
+                  <Text style={styles.attachmentLabel}>Analyzing item...</Text>
+                  <Text style={styles.attachmentSubtitle}>This can take a few seconds</Text>
+                </View>
               ) : null}
-              <TouchableOpacity style={styles.removeAttachmentButton} onPress={handleRemoveAttachment}>
-                <X size={14} color="#fff" />
-              </TouchableOpacity>
             </View>
           )}
 
@@ -2562,11 +3411,11 @@ User asks: "${trimmed}"`;
             />
 
             <TouchableOpacity
-              style={[styles.sendButton, (!inputText.trim() || isTyping) && styles.sendButtonDisabled]}
+              style={[styles.sendButton, (!inputText.trim() || isTyping || isAnalyzingImage) && styles.sendButtonDisabled]}
               onPress={handleSend}
-              disabled={!inputText.trim() || isTyping}
+              disabled={!inputText.trim() || isTyping || isAnalyzingImage}
             >
-              <Send size={18} color={(!inputText.trim() || isTyping) ? colors.text.secondary : '#fff'} />
+              <Send size={18} color={(!inputText.trim() || isTyping || isAnalyzingImage) ? colors.text.secondary : '#fff'} />
             </TouchableOpacity>
           </View>
 
@@ -2937,6 +3786,27 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: colors.primary
   },
+  visualSearchBlock: {
+    alignSelf: 'stretch',
+    gap: 12
+  },
+  visualSearchIntroBubble: {
+    maxWidth: '90%'
+  },
+  visualResultsGrid: {
+    alignSelf: 'stretch',
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: CHAT_RESULT_CARD_GAP,
+    justifyContent: 'flex-start'
+  },
+  visualShowMoreButton: {
+    alignSelf: 'flex-start',
+    paddingHorizontal: 16,
+    paddingVertical: 9,
+    borderRadius: 18,
+    backgroundColor: 'rgba(17, 24, 39, 0.08)'
+  },
   productReferenceCard: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -3027,6 +3897,221 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: colors.text.secondary
   },
+  attachedStylePlanner: {
+    gap: 12,
+    marginTop: 8,
+    paddingHorizontal: 4
+  },
+  attachedStyleHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 12,
+    borderRadius: 14,
+    backgroundColor: '#fff',
+    borderWidth: 1,
+    borderColor: 'rgba(17, 24, 39, 0.08)',
+    gap: 12
+  },
+  attachedStyleImage: {
+    width: 58,
+    height: 58,
+    borderRadius: 12,
+    backgroundColor: colors.background.off
+  },
+  attachedStyleHeaderText: {
+    flex: 1
+  },
+  attachedStyleEyebrow: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: colors.text.secondary,
+    textTransform: 'uppercase',
+    letterSpacing: 0.4
+  },
+  attachedStyleTitle: {
+    marginTop: 3,
+    fontSize: 18,
+    fontWeight: '700',
+    color: colors.text.primary
+  },
+  attachedStyleSubtitle: {
+    marginTop: 2,
+    fontSize: 13,
+    color: colors.text.secondary
+  },
+  attachedStyleSuggestionList: {
+    gap: 12
+  },
+  attachedStyleSuggestionCard: {
+    padding: 14,
+    borderRadius: 14,
+    backgroundColor: colors.background.off,
+    borderWidth: 1,
+    borderColor: 'rgba(17, 24, 39, 0.08)',
+    gap: 12
+  },
+  attachedStyleSuggestionHeader: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: 12
+  },
+  attachedStyleSuggestionTitle: {
+    flex: 1,
+    fontSize: 16,
+    fontWeight: '700',
+    color: colors.text.primary
+  },
+  attachedStyleSearchButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    minWidth: 94,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 18,
+    backgroundColor: colors.primary
+  },
+  attachedStyleSearchButtonDisabled: {
+    opacity: 0.78
+  },
+  attachedStyleSearchText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#fff'
+  },
+  attachedStyleItems: {
+    gap: 8
+  },
+  attachedStylePinnedRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 9
+  },
+  attachedStylePinnedDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+    backgroundColor: colors.primary
+  },
+  attachedStylePinnedText: {
+    flex: 1,
+    fontSize: 14,
+    fontWeight: '700',
+    color: colors.text.primary
+  },
+  attachedStyleItemRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 9
+  },
+  attachedStyleItemDot: {
+    width: 5,
+    height: 5,
+    borderRadius: 3,
+    backgroundColor: 'rgba(17, 24, 39, 0.35)'
+  },
+  attachedStyleItemText: {
+    flex: 1,
+    fontSize: 14,
+    color: colors.text.secondary
+  },
+  attachedStyleResultCard: {
+    position: 'relative'
+  },
+  attachedStyleCollageFrame: {
+    position: 'relative'
+  },
+  attachedStyleResultSelect: {
+    position: 'absolute',
+    right: 28,
+    bottom: 20,
+    zIndex: 3,
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: 'rgba(255,255,255,0.92)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: 'rgba(17, 24, 39, 0.12)'
+  },
+  attachedStyleResultSelectActive: {
+    backgroundColor: colors.primary,
+    borderColor: colors.primary
+  },
+  attachedStyleResultClose: {
+    position: 'absolute',
+    top: 12,
+    right: 28,
+    zIndex: 3,
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: 'rgba(255,255,255,0.92)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: 'rgba(17, 24, 39, 0.12)'
+  },
+  attachedStyleReplacementPanel: {
+    marginHorizontal: 16,
+    marginTop: 12,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(17, 24, 39, 0.08)'
+  },
+  attachedStyleReplacementTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: colors.text.secondary,
+    marginBottom: 10
+  },
+  attachedStyleReplacementLoading: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 14
+  },
+  attachedStyleReplacementLoadingText: {
+    fontSize: 14,
+    color: colors.text.secondary
+  },
+  attachedStyleReplacementList: {
+    gap: 12,
+    paddingRight: 12
+  },
+  attachedStyleReplacementCard: {
+    width: 92,
+    gap: 5
+  },
+  attachedStyleReplacementImage: {
+    width: 92,
+    height: 92,
+    borderRadius: 12,
+    backgroundColor: colors.background.off
+  },
+  attachedStyleReplacementImageFallback: {
+    width: 92,
+    height: 92,
+    borderRadius: 12,
+    backgroundColor: colors.background.off
+  },
+  attachedStyleReplacementName: {
+    fontSize: 12,
+    color: colors.text.secondary
+  },
+  attachedStyleReplacementPrice: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: colors.text.primary
+  },
+  attachedStyleReplacementEmpty: {
+    fontSize: 13,
+    color: colors.text.secondary,
+    paddingVertical: 10
+  },
   fashionSuggestionRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -3101,10 +4186,14 @@ const styles = StyleSheet.create({
   attachmentPreview: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: colors.background.off,
     borderRadius: 16,
     padding: 8,
     marginBottom: 12
+  },
+  attachmentThumbWrapper: {
+    width: 56,
+    height: 56,
+    justifyContent: 'center'
   },
   attachmentImage: {
     width: 48,
@@ -3126,13 +4215,16 @@ const styles = StyleSheet.create({
     marginTop: 2
   },
   removeAttachmentButton: {
-    marginLeft: 10,
+    position: 'absolute',
+    top: -2,
+    right: 0,
     width: 28,
     height: 28,
     borderRadius: 14,
-    backgroundColor: 'rgba(0,0,0,0.4)',
+    backgroundColor: 'rgba(0,0,0,0.45)',
     alignItems: 'center',
-    justifyContent: 'center'
+    justifyContent: 'center',
+    zIndex: 2
   },
   inputContainer: {
     flexDirection: 'row',

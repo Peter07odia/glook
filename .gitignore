@@ -40,6 +40,11 @@ yarn-error.log*
 *.jks
 *credentials*
 *secrets*
+api-*.json
+*service-account*.json
+*service_account*.json
+*google-play*.json
+*play-console*.json
 
 # MCP Configuration with credentials (use templates instead)
 .claude/mcp_config.json

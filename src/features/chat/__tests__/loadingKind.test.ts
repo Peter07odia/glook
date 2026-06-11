@@ -2,6 +2,7 @@ import {
   CHAT_OCCASIONS,
   classifyExpectedResponseKind,
   getChatFailureMessage,
+  resolveShoppingSearchIntent,
 } from '../utils';
 
 describe('classifyExpectedResponseKind', () => {
@@ -23,6 +24,49 @@ describe('classifyExpectedResponseKind', () => {
 
   it('classifies direct search as search loading', () => {
     expect(classifyExpectedResponseKind('Find black heels', true)).toBe('search');
+  });
+});
+
+describe('resolveShoppingSearchIntent', () => {
+  it('asks for clarification before searching vague item-only shopping requests', () => {
+    const result = resolveShoppingSearchIntent('I want to buy a new jeans');
+
+    expect(result.action).toBe('clarify');
+    expect(result.baseItem).toBe('jeans');
+    expect(result.searchQuery).toBeUndefined();
+  });
+
+  it('searches immediately when the shopping request includes enough intent', () => {
+    const result = resolveShoppingSearchIntent('Find straight-leg dark wash jeans under $100 for work');
+
+    expect(result.action).toBe('search');
+    expect(result.searchQuery).toBe('Find straight-leg dark wash jeans under $100 for work');
+  });
+
+  it('clarifies single-detail shopping requests instead of searching immediately', () => {
+    const result = resolveShoppingSearchIntent('I want to buy relaxed jeans');
+
+    expect(result.action).toBe('clarify');
+    expect(result.baseItem).toBe('jeans');
+  });
+
+  it('keeps occasion outfit requests in the styling lane', () => {
+    const result = resolveShoppingSearchIntent('I need an outfit for a wedding');
+
+    expect(result.action).toBe('inspiration');
+  });
+
+  it.each(['Hi', 'Hello', 'nonse', 'thanks', 'ok'])(
+    'never turns the generic message "%s" into a search',
+    message => {
+      expect(resolveShoppingSearchIntent(message).action).toBe('inspiration');
+    }
+  );
+
+  it('keeps vague shopping requests out of search loading', () => {
+    const result = resolveShoppingSearchIntent('I want to buy a new jeans');
+
+    expect(classifyExpectedResponseKind('I want to buy a new jeans', result.action === 'search')).toBe('regular');
   });
 });
 

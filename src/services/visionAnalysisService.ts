@@ -216,12 +216,44 @@ class VisionAnalysisService {
     await new Promise((resolve) => setTimeout(resolve, delayMs));
   }
 
+  private isRequestTimeoutError(error: any): boolean {
+    return (error?.message || '').toLowerCase().includes('timed out');
+  }
+
   private getFriendlyErrorMessage(error: any, fallbackMessage: string): string {
     if (this.isTemporaryCapacityError(error)) {
       return 'Image analysis is temporarily busy right now. Please try again in a few seconds.';
     }
 
+    if (this.isRequestTimeoutError(error)) {
+      return 'Image analysis took too long. Please try again in a moment.';
+    }
+
     return error?.message || fallbackMessage;
+  }
+
+  private async withTimeout<T>(
+    promise: Promise<T>,
+    timeoutMs: number,
+    context: { analysisType: string; modelName: string; attempt: number }
+  ): Promise<T> {
+    let timeoutId: ReturnType<typeof setTimeout> | undefined;
+
+    const timeoutPromise = new Promise<never>((_, reject) => {
+      timeoutId = setTimeout(() => {
+        reject(new Error(
+          `Gemini vision request timed out after ${timeoutMs}ms (${context.analysisType}, ${context.modelName}, attempt ${context.attempt})`
+        ));
+      }, timeoutMs);
+    });
+
+    try {
+      return await Promise.race([promise, timeoutPromise]);
+    } finally {
+      if (timeoutId) {
+        clearTimeout(timeoutId);
+      }
+    }
   }
 
   private async runPromptWithRetry(
@@ -245,7 +277,15 @@ class VisionAnalysisService {
             attempt: attempt + 1,
           }, 'vision');
 
-          const result = await model.generateContent([prompt, imagePart]);
+          const result: any = await this.withTimeout(
+            model.generateContent([prompt, imagePart]),
+            VISION_CONFIG.TIMEOUT_MS,
+            {
+              analysisType,
+              modelName,
+              attempt: attempt + 1,
+            }
+          );
           const response = await result.response;
           const text = response.text();
 
@@ -259,8 +299,9 @@ class VisionAnalysisService {
           return text;
         } catch (error: any) {
           lastError = error;
-          const temporaryCapacityError = this.isTemporaryCapacityError(error);
-          const canRetry = attempt < VISION_CONFIG.MAX_RETRIES;
+          const requestTimeoutError = this.isRequestTimeoutError(error);
+          const temporaryCapacityError = this.isTemporaryCapacityError(error) || requestTimeoutError;
+          const canRetry = attempt < VISION_CONFIG.MAX_RETRIES && !requestTimeoutError;
 
           if (!temporaryCapacityError) {
             throw error;

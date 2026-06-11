@@ -714,6 +714,42 @@ async function processVirtualTryOnJob({
       throw new Error(`Failed to update try-on result: ${updateError.message}`);
     }
 
+    const { error: baseVariationError } = await supabase.from('virtual_tryon_variations').insert({
+      user_id: userId,
+      tryon_result_id: tryonResultId,
+      variation_type: 'base',
+      variation_value: 'Original',
+      image_url: publicUrl,
+      metadata: {
+        async_job: {
+          status: 'completed'
+        },
+        base_frame: {
+          width: baseFrame.width,
+          height: baseFrame.height,
+          ratio: toRatio(baseFrame.width, baseFrame.height)
+        },
+        output_frame: {
+          width: finalOutputFrame.width,
+          height: finalOutputFrame.height,
+          ratio: toRatio(finalOutputFrame.width, finalOutputFrame.height)
+        },
+        garment_inputs: garmentInputs,
+        processingStrategy: executionPlan.processingStrategy,
+        passCount: executionPlan.passCount,
+        source_avatar_url: workingBaseImageUrl,
+        identity_reference_avatar_url: identityReferenceUrl,
+        request_metadata: requestMetadata || null
+      }
+    });
+
+    if (baseVariationError) {
+      console.error('⚠️ Failed to persist base variation snapshot:', {
+        tryonResultId,
+        error: baseVariationError.message
+      });
+    }
+
     console.log('✅ Async virtual try-on job completed:', tryonResultId);
   } catch (error) {
     const normalized = normalizeTryOnJobError(error);
@@ -939,7 +975,7 @@ serve(async (req)=>{
   const DEFAULT_IMAGE_MODEL = (Deno.env.get('GEMINI_IMAGE_MODEL') || 'gemini-3.1-flash-image-preview').trim();
   const DEFAULT_TRYON_MODEL = (Deno.env.get('GEMINI_TRYON_MODEL') || 'gemini-2.5-flash-image').trim();
   const SINGLE_ITEM_TRYON_MODEL = (Deno.env.get('GEMINI_SINGLE_ITEM_TRYON_MODEL') || Deno.env.get('GEMINI_TRYON_MODEL') || 'gemini-2.5-flash-image').trim();
-  const HIGH_QUALITY_TRYON_MODEL = (Deno.env.get('GEMINI_HIGH_QUALITY_TRYON_MODEL') || DEFAULT_TRYON_MODEL).trim();
+  const HIGH_QUALITY_TRYON_MODEL = (Deno.env.get('GEMINI_HIGH_QUALITY_TRYON_MODEL') || 'gemini-3.1-flash-image-preview').trim();
   const SET_TRYON_MODEL = (Deno.env.get('GEMINI_SET_TRYON_MODEL') || HIGH_QUALITY_TRYON_MODEL).trim();
   const MULTI_ITEM_TRYON_MODEL = (Deno.env.get('GEMINI_MULTI_ITEM_TRYON_MODEL') || 'gemini-3.1-flash-image-preview').trim();
   const HIGH_QUALITY_IMAGE_SIZE = (Deno.env.get('GEMINI_HIGH_QUALITY_IMAGE_SIZE') || '2K').trim();

@@ -1,10 +1,13 @@
 import {
   ANDROID_STORE_PRODUCT_IDS,
   buildStorePurchaseRequest,
+  describeStoreProductForDiagnostics,
   getBillingPeriodFromStoreProductId,
   getStoreAddOnProductId,
+  getStoreCatalogUnavailableMessage,
   getStoreProductIdForTier,
   getTierFromStoreProductId,
+  isStoreCatalogUnavailableError,
   isConsumableStoreProductId,
 } from '../storePurchaseModel';
 
@@ -88,5 +91,71 @@ describe('storePurchaseModel', () => {
         },
       }),
     ).toThrow('Google Play subscription offer token is required');
+  });
+
+  it('identifies Google Play catalog unavailability errors', () => {
+    expect(isStoreCatalogUnavailableError({ code: 'item-unavailable' })).toBe(true);
+    expect(isStoreCatalogUnavailableError({ code: 'E_ITEM_UNAVAILABLE' })).toBe(true);
+    expect(isStoreCatalogUnavailableError(new Error('Requested product is not available for purchase'))).toBe(true);
+    expect(isStoreCatalogUnavailableError(new Error(getStoreCatalogUnavailableMessage()))).toBe(true);
+    expect(isStoreCatalogUnavailableError({ code: 'network-error' })).toBe(false);
+  });
+
+  it('returns a user-facing Google Play catalog unavailability message', () => {
+    expect(getStoreCatalogUnavailableMessage()).toContain('Google Play');
+    expect(getStoreCatalogUnavailableMessage()).toContain('tester account');
+  });
+
+  it('describes Android subscription products for diagnostics without exposing offer tokens', () => {
+    const diagnostics = describeStoreProductForDiagnostics({
+      id: ANDROID_STORE_PRODUCT_IDS.proMonthly,
+      platform: 'android',
+      type: 'subs',
+      displayPrice: '$19.99',
+      productStatusAndroid: 'ok',
+      subscriptionOfferDetailsAndroid: [
+        {
+          offerToken: 'secret-token',
+          basePlanId: 'monthly',
+          offerId: 'default',
+          offerTags: [],
+          pricingPhases: { pricingPhaseList: [] },
+        },
+      ],
+      subscriptionOffers: [
+        {
+          id: 'default',
+          type: 'introductory',
+          offerTokenAndroid: 'standardized-secret-token',
+          basePlanIdAndroid: 'monthly',
+          displayPrice: '$19.99',
+          price: 19.99,
+          pricingPhasesAndroid: { pricingPhaseList: [] },
+        },
+      ],
+    });
+
+    expect(diagnostics).toEqual({
+      id: ANDROID_STORE_PRODUCT_IDS.proMonthly,
+      platform: 'android',
+      type: 'subs',
+      displayPrice: '$19.99',
+      productStatusAndroid: 'ok',
+      subscriptionOfferDetailsAndroid: [
+        {
+          basePlanId: 'monthly',
+          offerId: 'default',
+          hasOfferToken: true,
+        },
+      ],
+      subscriptionOffers: [
+        {
+          basePlanIdAndroid: 'monthly',
+          id: 'default',
+          hasOfferToken: true,
+        },
+      ],
+    });
+    expect(JSON.stringify(diagnostics)).not.toContain('secret-token');
   });
 });

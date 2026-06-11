@@ -37,9 +37,17 @@ export const ANDROID_ADD_ON_SKUS = [
 type StorePurchaseRequest = Parameters<typeof import('react-native-iap').requestPurchase>[0];
 
 type AndroidProductWithOffers = Omit<Partial<ProductOrSubscription>, 'subscriptionOffers'> & {
+  id?: string;
+  platform?: string;
+  type?: string;
+  displayPrice?: string;
+  productStatusAndroid?: string | null;
   subscriptionOfferDetailsAndroid?: Array<{ offerToken?: string | null }> | null;
   subscriptionOffers?: Array<Record<string, unknown>> | null;
 };
+
+const STORE_CATALOG_UNAVAILABLE_MESSAGE =
+  'This Google Play product is not available for purchase from this app build or tester account. Check that the product ID, package name, base plan, country availability, and Play Console tester access are active.';
 
 export function getSubscriptionSkus(platform: StorePlatform): string[] {
   return platform === 'android'
@@ -118,6 +126,61 @@ export function isConsumableStoreProductId(productId: string): boolean {
     productId === ANDROID_STORE_PRODUCT_IDS.tryOnPowerPack ||
     productId === ANDROID_STORE_PRODUCT_IDS.videoPack
   );
+}
+
+export function getStoreCatalogUnavailableMessage(): string {
+  return STORE_CATALOG_UNAVAILABLE_MESSAGE;
+}
+
+export function isStoreCatalogUnavailableError(error: unknown): boolean {
+  const code =
+    error && typeof error === 'object' && 'code' in error
+      ? String((error as { code?: unknown }).code ?? '')
+      : '';
+  const normalizedCode = code.toLowerCase().replace(/^e_/, '').replace(/_/g, '-');
+  if (normalizedCode === 'item-unavailable') {
+    return true;
+  }
+
+  const message =
+    error instanceof Error
+      ? error.message
+      : error && typeof error === 'object' && 'message' in error
+        ? String((error as { message?: unknown }).message ?? '')
+        : '';
+
+  return (
+    /requested product is not available for purchase/i.test(message) ||
+    message === STORE_CATALOG_UNAVAILABLE_MESSAGE
+  );
+}
+
+export function describeStoreProductForDiagnostics(
+  product: Partial<ProductOrSubscription> | null | undefined,
+): Record<string, unknown> | null {
+  if (!product) return null;
+
+  const androidProduct = product as unknown as AndroidProductWithOffers;
+
+  return {
+    id: androidProduct.id,
+    platform: androidProduct.platform,
+    type: androidProduct.type,
+    displayPrice: androidProduct.displayPrice,
+    productStatusAndroid: androidProduct.productStatusAndroid,
+    subscriptionOfferDetailsAndroid:
+      androidProduct.subscriptionOfferDetailsAndroid?.map((offer) => ({
+        basePlanId: 'basePlanId' in offer ? offer.basePlanId : undefined,
+        offerId: 'offerId' in offer ? offer.offerId : undefined,
+        hasOfferToken: Boolean(offer.offerToken),
+      })) ?? null,
+    subscriptionOffers:
+      androidProduct.subscriptionOffers?.map((offer) => ({
+        id: offer.id,
+        basePlanIdAndroid: offer.basePlanIdAndroid,
+        hasOfferToken: Boolean(offer.offerTokenAndroid ?? offer.offerToken),
+      })) ?? null,
+  };
 }
 
 function getAndroidSubscriptionOfferToken(product: AndroidProductWithOffers): string | null {

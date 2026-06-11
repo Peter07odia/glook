@@ -3,6 +3,29 @@ import { SearchResult } from '../../services/search';
 import { VisionAnalysisResult } from '../../types/vision';
 import { PlannedOutfit } from '../planner/types';
 
+/** Shopping detail slots Gem can clarify, in priority order. */
+export type ShoppingSlotId = 'fit' | 'occasion' | 'color' | 'budget';
+
+export type ClarificationChipAction = 'select_slot' | 'confirm_yes' | 'confirm_no';
+
+/** Structured chip rendered under a clarification message. Taps never round-trip through Gemini. */
+export interface ClarificationChip {
+  label: string;
+  action: ClarificationChipAction;
+  slot?: ShoppingSlotId;
+  value?: string;
+}
+
+/** App-controlled slot-filling state for a pending shopping clarification. */
+export interface ShoppingClarificationState {
+  baseItem: string;
+  originalQuery: string;
+  selectedSlots: Partial<Record<ShoppingSlotId, string>>;
+  askedSlots: ShoppingSlotId[];
+  pendingSlot: ShoppingSlotId | null;
+  awaitingDoneConfirmation: boolean;
+}
+
 export interface WeeklyPlanData {
   outfits: Record<string, PlannedOutfit>;   // dateKey -> enriched outfit
   savedDays: Record<string, boolean>;       // dateKey -> saved flag
@@ -18,6 +41,16 @@ export interface ChatMessage {
   isSearching?: boolean;
   isExpanded?: boolean;
   searchResults?: SearchResult[];
+  groupedSearchResults?: Array<{
+    query: string;
+    results: SearchResult[];
+  }>;
+  awaitingSearchClarification?: boolean;
+  /** Structured chips for the chip-driven shopping clarification flow. */
+  clarificationChips?: ClarificationChip[];
+  /** Marks a search placeholder that should render skeleton cards while loading. */
+  showsSearchSkeleton?: boolean;
+  resultPresentation?: 'inline_list' | 'visual_grid';
   visibleSearchResultCount?: number;
   searchFeedback?: 'like' | 'dislike';
   awaitingComplementaryResponse?: boolean;
@@ -38,6 +71,20 @@ export interface ChatMessage {
   styleSuggestions?: Array<{
     title: string;
     items: string[];
+  }>;
+  styleSuggestionResults?: Record<string, {
+    groupedResults: Array<{
+      query: string;
+      results: SearchResult[];
+    }>;
+  }>;
+  styleSuggestionSearches?: Record<string, boolean>;
+  styleSuggestionSwapResults?: Record<string, {
+    itemIndex: number;
+    itemName: string;
+    query: string;
+    isSearching: boolean;
+    results: SearchResult[];
   }>;
   fashionSuggestions?: FashionSuggestion[];
   stylingTips?: string[];

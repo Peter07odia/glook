@@ -7,6 +7,7 @@ import { supabase } from '@/lib/supabase';
 import {
   ANDROID_STORE_PRODUCT_IDS,
   buildStorePurchaseRequest,
+  describeStoreProductForDiagnostics,
   getAddOnSkus,
   getBillingPeriodFromStoreProductId,
   getStoreProductIdForTier,
@@ -32,6 +33,8 @@ type LoadedIAPModule = Pick<
 >;
 
 const GOOGLE_PLAY_PACKAGE_NAME = 'com.glook.mobile';
+const shouldLogStoreDiagnostics =
+  __DEV__ && process.env.NODE_ENV !== 'test';
 
 let connectionInitialized = false;
 let iapModulePromise: Promise<LoadedIAPModule | null> | null = null;
@@ -267,6 +270,13 @@ export async function purchaseSubscription(
     ? await iap.fetchProducts({ skus: [sku], type: 'subs' })
     : [];
   const product = products.find((entry) => entry.id === sku);
+  if (shouldLogStoreDiagnostics && platform === 'android') {
+    console.log('Google Play subscription purchase diagnostics:', {
+      requestedSku: sku,
+      fetchedProducts: products.map(describeStoreProductForDiagnostics),
+      selectedProduct: describeStoreProductForDiagnostics(product),
+    });
+  }
 
   await iap.requestPurchase(
     buildStorePurchaseRequest({

@@ -1,3 +1,5 @@
+import fs from 'fs';
+import path from 'path';
 import {
   buildQueuedTryOnMetadata,
   buildTryOnPrompt,
@@ -187,7 +189,7 @@ describe('try-on helpers', () => {
 
   it('routes a single regular item to the fast 1K model', () => {
     const routing = selectTryOnModelRouting({
-      garments: [{ category: 'top' }],
+      garments: [{ category: 'top', name: 'Cotton Graphic T-Shirt' }],
       config: {
         singleItemModel: 'gemini-2.5-flash-image',
         highQualityModel: 'gemini-3.1-flash-image-preview',
@@ -203,6 +205,55 @@ describe('try-on helpers', () => {
       reason: 'single_item_fast',
       qualityMode: 'fast',
     });
+  });
+
+  it('routes precision-sensitive single tops to the quality route', () => {
+    const routing = selectTryOnModelRouting({
+      garments: [{ category: 'top', name: "Men's Slim-Fit Dress Shirt" }],
+      config: {
+        singleItemModel: 'gemini-2.5-flash-image',
+        highQualityModel: 'gemini-3.1-flash-image-preview',
+        setModel: 'gemini-3.1-flash-image-preview',
+        multiItemModel: 'gemini-3.1-flash-image-preview',
+        highQualityImageSize: '2K',
+      },
+    });
+
+    expect(routing).toEqual({
+      model: 'gemini-3.1-flash-image-preview',
+      imageSize: '2K',
+      reason: 'single_item_precise_top',
+      qualityMode: 'high_quality',
+    });
+  });
+
+  it('adds controlled construction cues for dress shirts without dumping full product titles', () => {
+    const prompt = buildTryOnPrompt({
+      garments: [{ category: 'top', name: "Men's Slim-Fit Dress Shirt" }],
+      baseFrame: { width: 1200, height: 1800 },
+      passIndex: 1,
+      passCount: 1,
+      baseImageRole: 'avatar_reference',
+    });
+
+    expect(prompt).toContain('Target garment construction cues');
+    expect(prompt).toContain('collared button-front dress shirt');
+    expect(prompt).toContain('long sleeves');
+    expect(prompt).toContain('a T-shirt must become the referenced shirt construction');
+    expect(prompt).not.toContain("Men's Slim-Fit Dress Shirt");
+  });
+
+  it('persists a base variation snapshot when async try-on completion writes the result', () => {
+    const indexSource = fs.readFileSync(path.join(__dirname, 'index.ts'), 'utf8');
+    const completionBlock = indexSource.slice(
+      indexSource.indexOf("processing_status: 'completed'"),
+      indexSource.indexOf("console.log('✅ Async virtual try-on job completed:")
+    );
+
+    expect(completionBlock).toContain("from('virtual_tryon_variations').insert");
+    expect(completionBlock).toContain("variation_type: 'base'");
+    expect(completionBlock).toContain("variation_value: 'Original'");
+    expect(completionBlock).toContain('image_url: publicUrl');
   });
 
   it('routes two separate items to the fast 2.5 model', () => {

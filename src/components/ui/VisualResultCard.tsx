@@ -24,6 +24,8 @@ interface VisualResultCardProps {
   image?: string;
   source?: 'web' | 'database';
   compact?: boolean; // For chat 2x2 grid layout
+  cardWidth?: number;
+  cardHeight?: number;
   onPress?: () => void;
   onTryOn?: () => void;
   onWardrobe?: () => void;
@@ -48,6 +50,8 @@ export default function VisualResultCard({
   image,
   source = 'database',
   compact = false,
+  cardWidth,
+  cardHeight,
   onPress,
   onTryOn,
   onWardrobe,
@@ -93,17 +97,16 @@ export default function VisualResultCard({
   };
 
   // Fixed height for all contexts
-  const getCardHeight = () => {
-    return 320; // Same height everywhere
-  };
+  const resolvedCardWidth = cardWidth ?? CARD_WIDTH;
+  const resolvedCardHeight = cardHeight ?? 320;
 
   return (
     <TouchableOpacity
-      style={[styles.card, { height: getCardHeight() }]}
+      style={[styles.card, { width: resolvedCardWidth, height: resolvedCardHeight }]}
       onPress={onPress}
       activeOpacity={0.95}
     >
-      <View style={styles.imageContainer}>
+      <View style={[styles.imageContainer, { height: resolvedCardHeight }]}>
         {image && !hasError ? (
           <Image
             source={{ uri: image }}
@@ -115,7 +118,7 @@ export default function VisualResultCard({
         ) : (
           <View style={styles.imagePlaceholder}>
             <ImageIcon size={28} color={colors.text.secondary} />
-            <AppText variant="tiny" color="secondary" style={styles.placeholderText}>
+            <AppText variant="small" color="secondary" style={styles.placeholderText}>
               No image
             </AppText>
           </View>
@@ -130,7 +133,7 @@ export default function VisualResultCard({
         {/* Video indicator */}
         {isVideo && (
           <View style={styles.videoIndicator}>
-            <AppText variant="tiny" style={styles.videoText}>
+            <AppText variant="small" style={styles.videoText}>
               VIDEO
             </AppText>
           </View>
@@ -184,7 +187,7 @@ export default function VisualResultCard({
         {/* Discount badge if needed */}
         {discount && discount > 0 && (
           <View style={styles.discountBadge}>
-            <AppText variant="tiny" style={styles.discountText}>
+            <AppText variant="small" style={styles.discountText}>
               -{discount}%
             </AppText>
           </View>

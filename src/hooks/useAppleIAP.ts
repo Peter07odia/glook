@@ -19,7 +19,11 @@ import {
   getProductIdForTier,
   isIAPAvailable,
 } from '@/services/payments/appleIAPService';
-import { isConsumableStoreProductId } from '@/services/payments/storePurchaseModel';
+import {
+  getStoreCatalogUnavailableMessage,
+  isConsumableStoreProductId,
+  isStoreCatalogUnavailableError,
+} from '@/services/payments/storePurchaseModel';
 
 interface UseAppleIAPReturn {
   products: ProductOrSubscription[];
@@ -151,13 +155,22 @@ export function useAppleIAP(
               return;
             }
 
-            console.error('IAP purchase error:', error);
-            const err = new Error(error.message || 'Purchase failed');
+            const isCatalogUnavailable = isStoreCatalogUnavailableError(error);
+            const err = new Error(
+              isCatalogUnavailable
+                ? getStoreCatalogUnavailableMessage()
+                : error.message || 'Purchase failed',
+            );
+            if (isCatalogUnavailable) {
+              console.warn('IAP product unavailable in store catalog:', error);
+            } else {
+              console.error('IAP purchase error:', error);
+            }
             callbacksRef.current?.onError?.(err);
 
             Alert.alert(
               'Purchase Failed',
-              error.message || 'There was a problem completing your purchase.',
+              err.message || 'There was a problem completing your purchase.',
             );
           },
         });
@@ -279,9 +292,18 @@ export function useAppleIAP(
         await purchaseSubscription(sku, userId);
       } catch (error) {
         setPurchasing(false);
-        console.error('Purchase request error:', error);
+        const isCatalogUnavailable = isStoreCatalogUnavailableError(error);
+        if (isCatalogUnavailable) {
+          console.warn('Purchase request product unavailable:', error);
+        } else {
+          console.error('Purchase request error:', error);
+        }
         const err =
-          error instanceof Error ? error : new Error('Failed to start purchase');
+          isCatalogUnavailable
+            ? new Error(getStoreCatalogUnavailableMessage())
+            : error instanceof Error
+              ? error
+              : new Error('Failed to start purchase');
         callbacksRef.current?.onError?.(err);
       }
     },

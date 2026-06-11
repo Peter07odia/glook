@@ -35,7 +35,14 @@ export interface TryOnModelRoutingConfig {
 export interface TryOnModelRoutingResult {
   model: string;
   imageSize: string | null;
-  reason: 'single_item_fast' | 'single_item_high_quality' | 'two_item_fast' | 'outfit_set' | 'outfit_set_fast' | 'three_plus_item';
+  reason:
+    | 'single_item_fast'
+    | 'single_item_high_quality'
+    | 'single_item_precise_top'
+    | 'two_item_fast'
+    | 'outfit_set'
+    | 'outfit_set_fast'
+    | 'three_plus_item';
   qualityMode: TryOnQualityMode;
 }
 
@@ -91,7 +98,7 @@ function categoryInstruction(category: TryOnCategory): string {
     case 'bottom':
       return 'Replace the existing lower-body garment completely. Remove or fully cover the original pants, skirt, or shorts, with natural waist alignment, drape, folds, and leg coverage.';
     case 'top':
-      return 'Replace the existing upper-body garment completely. Remove or fully cover the original shirt/top. Do not layer the new top over the old top unless the garment is explicitly outerwear.';
+      return 'Replace the existing upper-body garment completely. Remove or fully cover the original shirt/top. Do not layer the new top over the old top unless the garment is explicitly outerwear. If the base top is visually similar in color, still replace the silhouette, sleeves, neckline/collar, closures, hem, and fabric structure; a T-shirt must become the referenced shirt construction.';
     case 'outerwear':
       return 'Place it as an outer layer above any top or dress already present in the first image.';
     case 'shoes':
@@ -105,6 +112,74 @@ function categoryInstruction(category: TryOnCategory): string {
 
 function buildGarmentDescriptor(garment: TryOnGarmentInput): string {
   return garment.category;
+}
+
+function getGarmentNameText(garment: Pick<TryOnGarmentInput, 'name'>): string {
+  return (garment.name || '').toLowerCase();
+}
+
+function isPrecisionSensitiveSingleTop(garment: Pick<TryOnGarmentInput, 'category' | 'name'>): boolean {
+  if (garment.category !== 'top') {
+    return false;
+  }
+
+  const name = getGarmentNameText(garment);
+  return [
+    'dress shirt',
+    'button down',
+    'button-down',
+    'button up',
+    'button-up',
+    'button front',
+    'button-front',
+    'oxford',
+    'collared',
+    'long sleeve',
+    'long-sleeve',
+    'blouse',
+  ].some((token) => name.includes(token));
+}
+
+function buildGarmentConstructionCues(garment: TryOnGarmentInput): string | null {
+  const name = getGarmentNameText(garment);
+  const cues: string[] = [];
+
+  if (garment.category === 'top') {
+    if (name.includes('dress shirt') || name.includes('oxford')) {
+      cues.push('collared button-front dress shirt');
+      cues.push('long sleeves');
+      cues.push('button placket');
+      cues.push('structured cuffs');
+    } else {
+      if (name.includes('button down') || name.includes('button-down') || name.includes('button up') || name.includes('button-up') || name.includes('button front') || name.includes('button-front')) {
+        cues.push('button-front closure');
+      }
+      if (name.includes('collared') || name.includes('polo')) {
+        cues.push('collar');
+      }
+      if (name.includes('long sleeve') || name.includes('long-sleeve')) {
+        cues.push('long sleeves');
+      }
+      if (name.includes('short sleeve') || name.includes('short-sleeve')) {
+        cues.push('short sleeves');
+      }
+      if (name.includes('t-shirt') || name.includes('tee')) {
+        cues.push('T-shirt neckline and sleeve shape');
+      }
+      if (name.includes('sweater') || name.includes('knit')) {
+        cues.push('knit sweater texture');
+      }
+      if (name.includes('hoodie')) {
+        cues.push('hood and sweatshirt structure');
+      }
+    }
+  }
+
+  if (garment.category === 'dress' && name.includes('maxi')) {
+    cues.push('full-length dress silhouette');
+  }
+
+  return cues.length > 0 ? Array.from(new Set(cues)).join(', ') : null;
 }
 
 function parseAspectRatio(aspectRatio: string | null | undefined): number | null {
@@ -339,6 +414,16 @@ export function selectTryOnModelRouting<T extends { category: TryOnCategory }>({
     };
   }
 
+  const singleGarment = garments[0];
+  if (singleGarment && isPrecisionSensitiveSingleTop(singleGarment)) {
+    return {
+      model: config.highQualityModel,
+      imageSize: config.highQualityImageSize,
+      reason: 'single_item_precise_top',
+      qualityMode: 'high_quality',
+    };
+  }
+
   if (resolvedQualityMode === 'high_quality') {
     return {
       model: config.highQualityModel,
@@ -384,7 +469,11 @@ export function buildTryOnPrompt({
   const garmentRoleLines = orderedGarments
     .map((garment, index) => {
       const imagePosition = ordinalLabel(index + 2);
-      return `- The ${imagePosition} image is garment reference ${index + 1}: ${buildGarmentDescriptor(garment)}. The garment image is the source of truth; ignore any product title or item label if it conflicts with the visible garment. Use only the garment itself from that image. Remove its background, mannequin, model, props, shadow, and source framing. ${categoryInstruction(garment.category)}`;
+      const constructionCues = buildGarmentConstructionCues(garment);
+      const constructionCueText = constructionCues
+        ? ` Target garment construction cues to preserve from the reference: ${constructionCues}.`
+        : '';
+      return `- The ${imagePosition} image is garment reference ${index + 1}: ${buildGarmentDescriptor(garment)}. The garment image is the source of truth; ignore any product title or item label if it conflicts with the visible garment. Use only the garment itself from that image. Remove its background, mannequin, model, props, shadow, and source framing.${constructionCueText} ${categoryInstruction(garment.category)}`;
     })
     .join('\n');
 

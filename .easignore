@@ -39,6 +39,8 @@ screenshots/
 # Build artifacts (will be regenerated)
 android/build/
 android/app/build/
+android/.gradle/
+android/app/.cxx/
 ios/build/
 *.log
 

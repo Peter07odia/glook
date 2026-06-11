@@ -10,7 +10,7 @@ import {
   NativeSyntheticEvent,
   NativeScrollEvent,
 } from 'react-native';
-import { Plus, Check } from 'lucide-react-native';
+import { Plus, Check, RefreshCw } from 'lucide-react-native';
 import { colors } from '../../../constants/colors';
 import { PlannedOutfit, OutfitItem } from '../types';
 
@@ -20,6 +20,7 @@ interface OutfitCollageProps {
   compact?: boolean;
   whiteBackground?: boolean;
   onItemPress?: (item: OutfitItem, index: number) => void;
+  onItemSwap?: (item: OutfitItem, index: number) => void;
   onCollagePress?: () => void;
   onSuggestionPress?: (item: OutfitItem) => void;
   onSave?: () => void;
@@ -34,6 +35,7 @@ const ITEM_SIZE = SCREEN_WIDTH * 0.38;
 export const OutfitCollage: React.FC<OutfitCollageProps> = ({
   outfit,
   onItemPress,
+  onItemSwap,
   onCollagePress,
   onSuggestionPress,
   onSave,
@@ -55,21 +57,34 @@ export const OutfitCollage: React.FC<OutfitCollageProps> = ({
 
     const card = (
       <View style={styles.itemCard}>
-        {item.image ? (
-          <Image
-            source={{ uri: item.image }}
-            style={styles.itemImage}
-            resizeMode="contain"
-          />
-        ) : isSuggestion ? (
-          <View style={styles.suggestionCard}>
-            <Plus size={24} color={colors.text.secondary} />
-          </View>
-        ) : (
-          <View style={styles.placeholderCard}>
-            <Text style={styles.placeholderLetter}>{item.name.charAt(0)}</Text>
-          </View>
-        )}
+        <View style={styles.itemMedia}>
+          {item.image ? (
+            <Image
+              source={{ uri: item.image }}
+              style={styles.itemImage}
+              resizeMode="contain"
+            />
+          ) : isSuggestion ? (
+            <View style={styles.suggestionCard}>
+              <Plus size={24} color={colors.text.secondary} />
+            </View>
+          ) : (
+            <View style={styles.placeholderCard}>
+              <Text style={styles.placeholderLetter}>{item.name.charAt(0)}</Text>
+            </View>
+          )}
+          {onItemSwap && item.image ? (
+            <TouchableOpacity
+              style={styles.itemSwapButton}
+              onPress={() => onItemSwap(item, index)}
+              activeOpacity={0.75}
+              accessibilityRole="button"
+              accessibilityLabel={`Swap ${item.name}`}
+            >
+              <RefreshCw size={15} color={colors.text.primary} />
+            </TouchableOpacity>
+          ) : null}
+        </View>
         <Text style={styles.itemName} numberOfLines={1}>{item.name}</Text>
       </View>
     );
@@ -227,6 +242,11 @@ const styles = StyleSheet.create({
     width: ITEM_SIZE,
     gap: 6,
   },
+  itemMedia: {
+    width: ITEM_SIZE,
+    height: ITEM_SIZE,
+    position: 'relative',
+  },
   itemImage: {
     width: ITEM_SIZE,
     height: ITEM_SIZE,
@@ -256,6 +276,22 @@ const styles = StyleSheet.create({
     fontSize: 22,
     fontWeight: '700',
     color: colors.text.secondary,
+  },
+  itemSwapButton: {
+    position: 'absolute',
+    right: 8,
+    bottom: 8,
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: 'rgba(255,255,255,0.92)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.12,
+    shadowRadius: 4,
+    elevation: 2,
   },
   itemName: {
     fontSize: 12,

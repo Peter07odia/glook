@@ -44,6 +44,12 @@ const headersToObject = (headers?: HeadersInit | Record<string, string>): Record
   }
 };
 
+const getHeaderValue = (headers: Record<string, string>, headerName: string): string | undefined => {
+  const normalizedName = headerName.toLowerCase();
+  const existingKey = Object.keys(headers).find((key) => key.toLowerCase() === normalizedName);
+  return existingKey ? headers[existingKey] : undefined;
+};
+
 // Monitor network state
 NetInfo.addEventListener(state => {
   isNetworkConnected = state.isConnected ?? false;
@@ -94,20 +100,10 @@ export const supabase = createClient<Database>(supabaseUrl, supabaseAnonKey, {
       }),
     },
     fetch: async (url, options = {}) => {
-      // TEMPORARY FIX: For storage and database requests only, use native fetch to avoid header issues
-      // Edge Functions MUST go through normal flow to preserve Authorization headers
-      if (url.includes('/storage/v1/') || url.includes('/rest/v1/')) {
-        if (__DEV__) {
-          console.log('🚀 Using native fetch for storage/database to bypass header issues');
-          const headers = (options as any).headers || {};
-          console.log('🔍 [DEBUG] Native fetch headers:', {
-            hasAuth: !!headers['Authorization'],
-            hasApiKey: !!headers['apikey'],
-            requestType: url.includes('/storage/v1/') ? 'Storage' : 'Database'
-          });
-        }
-        return fetch(url, options);
-      }
+      // NOTE: storage (/storage/v1/) and database (/rest/v1/) requests must continue
+      // through the flow below so the apikey header (and any Authorization JWT) get
+      // injected. A previous "temporary" early-return here used plain fetch and
+      // dropped those headers, causing 42501 "permission denied" from RLS.
       // Enhanced network check for iOS simulator
       const now = Date.now();
       if (now - lastNetworkCheck > NETWORK_CHECK_INTERVAL) {
@@ -188,23 +184,25 @@ export const supabase = createClient<Database>(supabaseUrl, supabaseAnonKey, {
           }
 
           // Ensure database requests have proper Content-Type only if not already set
-          if (isDatabaseRequest && !finalHeaders['Content-Type']) {
+          if (isDatabaseRequest && !getHeaderValue(finalHeaders, 'Content-Type')) {
             finalHeaders['Content-Type'] = 'application/json';
           }
 
           // Ensure we have Accept header for non-storage requests
-          if (!isStorageRequest && !finalHeaders['Accept']) {
+          if (!isStorageRequest && !getHeaderValue(finalHeaders, 'Accept')) {
             finalHeaders['Accept'] = 'application/json';
           }
 
           // Debug logging for development
           if (__DEV__) {
             const requestType = isStorageRequest ? 'STORAGE' : isDatabaseRequest ? 'DATABASE' : isEdgeFunctionRequest ? 'EDGE_FUNCTION' : 'OTHER';
-            const contentType = finalHeaders['Content-Type'] || finalHeaders['content-type'];
-            const authorization = finalHeaders['Authorization'] || finalHeaders['authorization'];
-            const apiKey = finalHeaders['apikey'] || finalHeaders['apiKey'] || finalHeaders['ApiKey'];
+            const contentType = getHeaderValue(finalHeaders, 'Content-Type');
+            const accept = getHeaderValue(finalHeaders, 'Accept');
+            const authorization = getHeaderValue(finalHeaders, 'Authorization');
+            const apiKey = getHeaderValue(finalHeaders, 'apikey');
             console.log(`📋 Request headers for ${requestType}:`, {
               'Content-Type': contentType,
+              'Accept': accept,
               'Authorization': authorization ? 'Bearer ***' : 'MISSING',
               'apikey': apiKey ? '***' : 'MISSING',
               url: url.replace(supabaseAnonKey, '***')

@@ -516,6 +516,9 @@ export default function TryOnResultModal({
           )}
             horizontal
             pagingEnabled
+            initialNumToRender={1}
+            maxToRenderPerBatch={1}
+            windowSize={2}
             snapToInterval={width}
             decelerationRate="fast"
             showsHorizontalScrollIndicator={false}

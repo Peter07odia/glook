@@ -15,7 +15,12 @@
     "test:coverage": "jest --coverage",
     "test:keys": "node scripts/test-api-keys.js",
     "typecheck": "tsc --noEmit",
-    "postinstall": "patch-package"
+    "postinstall": "patch-package",
+    "build:android:production": "eas build --platform android --profile production",
+    "submit:android:production": "eas submit --platform android --profile production --latest",
+    "release:android:production": "eas build --platform android --profile production --auto-submit-with-profile production",
+    "submit:android:internal": "eas submit --platform android --profile internal --latest",
+    "release:android:internal": "eas build --platform android --profile production --auto-submit-with-profile internal"
   },
   "keywords": [
     "react-native",

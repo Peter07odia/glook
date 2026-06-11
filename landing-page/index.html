@@ -3,285 +3,473 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Glook - AI-Powered Virtual Fashion</title>
-    <meta name="description" content="Try on any look and explore your style with Glook. AI-powered virtual fashion try-on app with personalized styling assistant Emma.">
-    
+    <title>Glook | Try outfits on your AI avatar before you buy</title>
+    <meta name="description" content="Glook is your AI dressing room and personal stylist. Discover clothes, try them on your avatar, plan outfits, and shop with more confidence.">
+
     <!-- Open Graph Meta Tags -->
-    <meta property="og:title" content="Glook - AI Virtual Fashion">
-    <meta property="og:description" content="Experience the future of fashion with AI-powered virtual try-on">
+    <meta property="og:title" content="Glook | Try outfits on your AI avatar before you buy">
+    <meta property="og:description" content="Your AI dressing room and personal stylist. Discover clothes, try them virtually, plan outfits, and shop with confidence.">
     <meta property="og:image" content="./assets/main-logo.png">
     <meta property="og:url" content="https://glook.store">
-    
+
     <!-- Favicon -->
-    <link rel="icon" type="image/png" href="./assets/colorful-favicon.png">
-    <link rel="apple-touch-icon" sizes="180x180" href="./assets/colorful-favicon.png">
-    <link rel="shortcut icon" href="./assets/colorful-favicon.png">
-    
-    <!-- Google Fonts -->
+    <link rel="icon" type="image/png" href="./assets/icon-square.png">
+    <link rel="apple-touch-icon" sizes="180x180" href="./assets/icon-square.png">
+    <link rel="shortcut icon" href="./assets/icon-square.png">
+
+    <!-- Fonts: Fraunces (display serif) + Schibsted Grotesk (body) -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
-    
-    <!-- Anime.js CDN -->
-    <script src="https://cdn.jsdelivr.net/npm/animejs@3.2.2/lib/anime.min.js"></script>
-    
-    <!-- Custom CSS -->
-    <link rel="stylesheet" href="./styles.css">
+    <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400..600;1,9..144,400..600&family=Schibsted+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+
+    <link rel="stylesheet" href="./home.css?v=2">
 </head>
 <body>
-    <!-- Enhanced Navigation -->
-    <nav class="nav">
-        <div class="nav-container">
-            <div class="nav-logo">
-                <img src="./assets/main-logo.png" alt="Glook" class="logo-icon">
-                <span class="logo-text">Glook</span>
-            </div>
-            
-            <div class="nav-content">
-                <div class="nav-links">
-                    <a href="#how-it-works" class="nav-link">How It Works</a>
-                    <a href="./about.html" class="nav-link">About</a>
-                </div>
-                <div class="nav-actions">
-                    <a href="#download" class="nav-cta">
-                        <span>Get the App</span>
-                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
-                            <path d="M7 17L17 7M17 7H7M17 7V17" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-                        </svg>
-                    </a>
-                </div>
+
+    <!-- ============ Navigation ============ -->
+    <nav class="nav" id="nav">
+        <div class="wrap nav-inner">
+            <a href="#" class="nav-brand">
+                <img src="./assets/glook-wordmark.png" alt="Glook" class="nav-wordmark">
+            </a>
+
+            <div class="nav-links" id="navLinks">
+                <a href="#how-it-works">How it works</a>
+                <a href="#occasions">Occasions</a>
+                <a href="#faq">FAQ</a>
+                <a href="./about.html">About</a>
+                <a href="#download" class="nav-cta">Get the app</a>
             </div>
 
-            <!-- Mobile Menu Button -->
-            <button class="mobile-menu-btn" aria-label="Toggle mobile menu">
-                <span class="hamburger-line"></span>
-                <span class="hamburger-line"></span>
-                <span class="hamburger-line"></span>
+            <button class="nav-toggle" id="navToggle" aria-label="Toggle menu" aria-expanded="false">
+                <span></span><span></span><span></span>
             </button>
-        </div>
-
-        <!-- Mobile Menu Overlay -->
-        <div class="mobile-menu-overlay">
-            <div class="mobile-menu">
-                <div class="mobile-menu-header">
-                    <img src="./assets/main-logo.png" alt="Glook" class="mobile-logo">
-                    <button class="mobile-menu-close" aria-label="Close mobile menu">×</button>
-                </div>
-                <div class="mobile-nav-links">
-                    <a href="#how-it-works" class="mobile-nav-link">How It Works</a>
-                    <a href="./about.html" class="mobile-nav-link">About</a>
-                    <a href="#download" class="mobile-nav-cta">Get the App</a>
-                </div>
-            </div>
         </div>
     </nav>
 
-    <!-- Hero Section -->
-    <section class="hero" id="hero">
-        <div class="hero-container">
-            <div class="hero-content">
-                <h1 class="hero-title">
-                    Transform Your<br>
-                    <span class="highlight-text">Fashion Experience</span>
+    <!-- ============ Hero ============ -->
+    <header class="hero">
+        <div class="wrap hero-grid">
+            <div class="hero-copy">
+                <span class="eyebrow" data-stagger="1">Your AI dressing room</span>
+                <h1 class="hero-title" data-stagger="2">
+                    Try outfits on your AI avatar <em>before you buy.</em>
                 </h1>
-
-                <p class="hero-subtitle">
-                    Discover your perfect style with Glook — the AI-powered fashion app
-                    that lets you try on clothes virtually and get personalized styling
-                    recommendations from Emma, your AI stylist.
+                <p class="hero-sub" data-stagger="3">
+                    Glook is your AI dressing room and personal stylist. Discover clothes,
+                    try them virtually, plan outfits, and shop with more confidence.
                 </p>
 
-                <div class="hero-cta">
-                    <a href="#download" class="cta-primary">
-                        <span>Get Started</span>
-                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
-                            <path d="M5 12H19M19 12L12 5M19 12L12 19" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-                        </svg>
+                <div class="hero-actions" data-stagger="4">
+                    <a class="store-badge" href="https://apps.apple.com/ca/app/colors-of-life-ai-fashion/id6752363646" target="_blank" rel="noopener">
+                        <img src="./assets/app-store-badge.png" alt="Download Glook on the App Store">
                     </a>
-                    <a href="#how-it-works" class="cta-secondary">See How It Works</a>
+                    <span class="store-badge is-soon" aria-label="Google Play, coming soon">
+                        <img src="./assets/google-play-badge.png" alt="Google Play badge">
+                        <span class="store-soon-tag">Coming soon</span>
+                    </span>
                 </div>
+
+                <div class="hero-qr" data-stagger="5">
+                    <img src="./assets/qr-appstore.svg" alt="QR code linking to Glook on the App Store">
+                    <p><strong>On your laptop?</strong> Scan with your phone to download Glook.</p>
+                </div>
+
+                <p class="hero-note" data-stagger="6">Free to download • Available on iOS • Android coming to Google Play</p>
             </div>
 
             <div class="hero-visual">
-                <div class="hero-content-visual">
-                    <div class="floating-elements">
-                        <div class="floating-card card-1">
-                            <img src="./assets/how-it-works/tiktok-style-stream.png" alt="Style Stream">
+                <figure class="hero-float hero-float--before">
+                    <img src="./assets/iphone_screenshots/iphone_rounded_corners_02.png" alt="Picking a top and bottom to try on in Glook">
+                    <figcaption>Pick it</figcaption>
+                </figure>
+
+                <div class="phone hero-phone">
+                    <video src="./assets/virtual-tryon-feature-new.mp4" autoplay muted loop playsinline preload="metadata" poster="./assets/iphone_screenshots/iphone_rounded_corners_03.png" aria-label="Glook virtual try-on demo video"></video>
+                </div>
+
+                <figure class="hero-float hero-float--after">
+                    <img src="./assets/iphone_screenshots/iphone_rounded_corners_03.png" alt="Finished try-on result on an AI avatar">
+                    <figcaption>Wear it</figcaption>
+                </figure>
+            </div>
+        </div>
+
+        <div class="marquee" aria-hidden="true">
+            <div class="marquee-track">
+                <span>Virtual try-on</span><span>AI stylist</span><span>Outfit planner</span><span>Price compare</span><span>Wardrobe</span><span>Brand discovery</span><span>Avatar studio</span>
+                <span>Virtual try-on</span><span>AI stylist</span><span>Outfit planner</span><span>Price compare</span><span>Wardrobe</span><span>Brand discovery</span><span>Avatar studio</span>
+            </div>
+        </div>
+    </header>
+
+    <main>
+        <!-- ============ Pain points ============ -->
+        <section class="pains">
+            <div class="wrap">
+                <span class="eyebrow">Sound familiar?</span>
+                <div class="pains-list">
+                    <p class="pain reveal">“What should I <em>wear</em> tonight?”</p>
+                    <p class="pain reveal" data-delay="1">“Will this even <em>suit</em> me?”</p>
+                    <p class="pain reveal" data-delay="2">“I keep buying clothes I <em>never wear</em>.”</p>
+                    <p class="pain reveal" data-delay="3">“Packing for this trip is <em>stressful</em>.”</p>
+                </div>
+                <p class="pains-answer reveal">
+                    Glook answers all of them. See clothes on <strong>you</strong> before checkout,
+                    get styling advice from Gem, and plan every outfit ahead of time.
+                </p>
+            </div>
+        </section>
+
+        <!-- ============ Three core benefits ============ -->
+        <section class="benefits">
+            <div class="wrap">
+                <div class="section-head reveal">
+                    <span class="eyebrow">Why Glook</span>
+                    <h2 class="section-title">Three ways Glook changes <em>how you shop</em></h2>
+                </div>
+
+                <div class="benefit-grid">
+                    <article class="benefit reveal">
+                        <div class="benefit-body">
+                            <span class="benefit-num">No. 1</span>
+                            <h3>Try it on virtually</h3>
+                            <p>See how clothes actually look on your avatar, from fit to colour to vibe, before anything reaches your cart.</p>
                         </div>
-                        <div class="floating-card card-2">
-                            <img src="./assets/how-it-works/avatar-personal.png" alt="Avatar Creation">
+                        <div class="benefit-media">
+                            <img src="./assets/iphone_screenshots/iphone_rounded_corners_03.png" alt="A finished virtual try-on result in Glook" loading="lazy">
                         </div>
-                        <div class="floating-card card-3">
-                            <img src="./assets/how-it-works/tryon-done.png" alt="Virtual Try-On">
+                    </article>
+
+                    <article class="benefit reveal" data-delay="1">
+                        <div class="benefit-body">
+                            <span class="benefit-num">No. 2</span>
+                            <h3>Ask your AI stylist</h3>
+                            <p>Get outfit ideas for dates, trips, work, and everyday style from Gem, your personal stylist who knows your taste.</p>
                         </div>
+                        <div class="benefit-media">
+                            <video src="./assets/gem-chat.mp4" autoplay muted loop playsinline preload="metadata" aria-label="Chatting with Gem, the Glook AI stylist"></video>
+                        </div>
+                    </article>
+
+                    <article class="benefit reveal" data-delay="2">
+                        <div class="benefit-body">
+                            <span class="benefit-num">No. 3</span>
+                            <h3>Plan and shop smarter</h3>
+                            <p>Save looks to your wardrobe, plan outfits on a calendar, and compare prices across stores before you buy.</p>
+                        </div>
+                        <div class="benefit-media">
+                            <img src="./assets/iphone_screenshots/iphone_rounded_corners_06.png" alt="The Glook outfit planner calendar" loading="lazy">
+                        </div>
+                    </article>
+                </div>
+            </div>
+        </section>
+
+        <!-- ============ How it works ============ -->
+        <section class="how" id="how-it-works">
+            <div class="wrap">
+                <div class="section-head reveal">
+                    <span class="eyebrow">How it works</span>
+                    <h2 class="section-title">From scroll to <em>wardrobe</em> in three steps</h2>
+                    <p class="section-sub">No fitting rooms. No guesswork. Just you, your avatar, and clothes that already fit your life.</p>
+                </div>
+
+                <article class="step">
+                    <div class="step-copy reveal">
+                        <span class="step-num">01</span>
+                        <h3>Discover clothes</h3>
+                        <p>Browse a feed tuned to your taste, search millions of pieces, and tell Glook which brands you already love.</p>
+                        <ul>
+                            <li>A discovery feed that learns your style</li>
+                            <li>Search across stores in one place</li>
+                            <li>Pick your favourite brands once and Glook remembers</li>
+                        </ul>
+                    </div>
+                    <div class="step-visual reveal" data-delay="1">
+                        <div class="phone is-back"><img src="./assets/iphone_screenshots/iphone_rounded_corners_05.png" alt="Choosing favourite brands in Glook" loading="lazy"></div>
+                        <div class="phone is-front"><img src="./assets/iphone_screenshots/iphone_rounded_corners_01.png" alt="The Glook discovery feed" loading="lazy"></div>
+                    </div>
+                </article>
+
+                <article class="step">
+                    <div class="step-copy reveal">
+                        <span class="step-num">02</span>
+                        <h3>Try them on your avatar</h3>
+                        <p>Create your avatar, drop any top, bottom, or full outfit on it, and judge the look in seconds.</p>
+                        <ul>
+                            <li>Your avatar, your body, your background</li>
+                            <li>Mix and match pieces on the fly</li>
+                            <li>Bring looks to life with video</li>
+                        </ul>
+                    </div>
+                    <div class="step-visual reveal" data-delay="1">
+                        <div class="phone is-back"><img src="./assets/iphone_screenshots/iphone_rounded_corners_02.png" alt="Selecting items to try on" loading="lazy"></div>
+                        <div class="phone is-front"><img src="./assets/iphone_screenshots/iphone_rounded_corners_03.png" alt="The finished try-on result" loading="lazy"></div>
+                    </div>
+                </article>
+
+                <article class="step">
+                    <div class="step-copy reveal">
+                        <span class="step-num">03</span>
+                        <h3>Save, plan, and shop</h3>
+                        <p>Keep what works in your wardrobe, plan outfits for the week ahead, and buy at the best price when you're ready.</p>
+                        <ul>
+                            <li>Build a wardrobe of looks that suit you</li>
+                            <li>Plan outfits on a calendar</li>
+                            <li>Compare prices before checkout</li>
+                        </ul>
+                    </div>
+                    <div class="step-visual reveal" data-delay="1">
+                        <div class="phone is-back"><img src="./assets/iphone_screenshots/iphone_rounded_corners_04.png" alt="Price comparison details in Glook" loading="lazy"></div>
+                        <div class="phone is-front"><img src="./assets/iphone_screenshots/iphone_rounded_corners_06.png" alt="The outfit planner calendar" loading="lazy"></div>
+                    </div>
+                </article>
+            </div>
+        </section>
+
+        <!-- ============ Occasions ============ -->
+        <section class="occasions" id="occasions">
+            <div class="wrap">
+                <div class="section-head reveal">
+                    <span class="eyebrow">Made for real life</span>
+                    <h2 class="section-title">Dressed for <em>every moment</em> that matters</h2>
+                </div>
+
+                <div class="occasion-list">
+                    <div class="occasion reveal">
+                        <span class="occasion-idx">i.</span>
+                        <h3>Date night</h3>
+                        <p>Preview the whole look on your avatar before the big evening. No last-minute mirror panic.</p>
+                    </div>
+                    <div class="occasion reveal">
+                        <span class="occasion-idx">ii.</span>
+                        <h3>Job interviews</h3>
+                        <p>Test sharp, confident looks ahead of time so the only thing you rehearse is your answers.</p>
+                    </div>
+                    <div class="occasion reveal">
+                        <span class="occasion-idx">iii.</span>
+                        <h3>Vacation packing</h3>
+                        <p>Plan a week of outfits on the calendar before you zip the suitcase. Pack less, wear more.</p>
+                    </div>
+                    <div class="occasion reveal">
+                        <span class="occasion-idx">iv.</span>
+                        <h3>Everyday outfits</h3>
+                        <p>Stop staring at a full closet with nothing to wear. Gem suggests combinations you already own.</p>
+                    </div>
+                    <div class="occasion reveal">
+                        <span class="occasion-idx">v.</span>
+                        <h3>Shopping without regret</h3>
+                        <p>See it on you, compare the price, then decide. Fewer returns, fewer never-worn purchases.</p>
                     </div>
                 </div>
             </div>
-        </div>
-    </section>
+        </section>
 
-    <!-- How It Works Section -->
-    <section class="how-it-works" id="how-it-works">
-        <div class="container">
-            <div class="how-intro" data-stage="intro">
-                <span class="section-label">How it works</span>
-                <h2 class="section-title">Experience Glook in three effortless stages</h2>
-                <p class="section-subtitle">Scroll to see how you discover new looks, bring them onto your avatar, and step out with a finished fit.</p>
-            </div>
-
-            <article class="how-slide" data-stage="discover">
-                <div class="how-slide__content">
-                    <span class="how-slide__badge">1</span>
-                    <h3>Discover your perfect style</h3>
-                    <p>Let Emma, Style Stream, and personalised search surface looks that match your vibe.</p>
-                    <ul class="how-slide__list">
-                        <li>Chat with Emma for curated outfits.</li>
-                        <li>Swipe Style Stream to catch trending drops.</li>
-                        <li>Search millions of pieces with filters that know you.</li>
-                    </ul>
-                </div>
-                <div class="how-slide__visual how-visual how-visual--discover">
-                    <figure class="device device--discover device--discover-left">
-                        <img src="./assets/how-it-works/tiktok-style-stream.png" alt="Style Stream interface">
-                    </figure>
-                    <figure class="device device--discover device--discover-center">
-                        <video src="./assets/how-it-works/personal-stylist.mp4" autoplay muted loop playsinline preload="metadata"></video>
-                    </figure>
-                    <figure class="device device--discover device--discover-right">
-                        <video src="./assets/how-it-works/personalized-search.mp4" autoplay muted loop playsinline preload="metadata"></video>
-                    </figure>
-                </div>
-            </article>
-
-            <article class="how-slide" data-stage="avatar">
-                <div class="how-slide__content">
-                    <span class="how-slide__badge">2</span>
-                    <h3>Create your avatar & try it on</h3>
-                    <p>Build a digital twin in seconds, then drop outfits straight on for instant feedback.</p>
-                    <ul class="how-slide__list">
-                        <li>Create or select an avatar from a selfie or saved profile.</li>
-                        <li>Layer outfits instantly and swap pieces on the fly.</li>
-                        <li>Compare final looks before saving or sharing.</li>
-                    </ul>
-                </div>
-                <div class="how-slide__visual how-visual how-visual--avatar">
-                    <figure class="device device--avatar device--avatar-top">
-                        <img src="./assets/how-it-works/avatar-personal.png" alt="Avatar setup interface">
-                    </figure>
-                    <figure class="device device--avatar device--avatar-middle">
-                        <img src="./assets/how-it-works/selected-tryon.png" alt="Try-on in progress">
-                    </figure>
-                    <figure class="device device--avatar device--avatar-bottom">
-                        <img src="./assets/how-it-works/tryon-done.png" alt="Finished outfit on avatar">
-                    </figure>
-                </div>
-            </article>
-
-            <article class="how-slide" data-stage="bring-to-life">
-                <div class="how-slide__content">
-                    <span class="how-slide__badge">3</span>
-                    <h3>Bring it to life</h3>
-                    <p>Save the look, share it with your crew, or check out in a tap; your fit is ready.</p>
-                    <ul class="how-slide__list">
-                        <li>Export polished lookbooks and moodboards.</li>
-                        <li>Send outfits to friends or stylists for feedback.</li>
-                        <li>Shop the exact pieces when you’re ready.</li>
-                    </ul>
-                </div>
-                <div class="how-slide__visual how-visual how-visual--bring">
-                    <figure class="device device--bring">
-                        <video src="./assets/how-it-works/bring-to-life.mp4" autoplay muted loop playsinline preload="metadata" poster="./assets/how-it-works/tryon-done.png"></video>
-                    </figure>
-                </div>
-            </article>
-        </div>
-    </section>
-
-    <!-- Download Section -->
-    <section class="download" id="download">
-        <div class="container">
-            <div class="download-content">
-                <div class="download-text">
-                    <h2 class="download-title">Ready to transform your fashion experience?</h2>
-                    <p class="download-subtitle">
-                        Join thousands of fashion enthusiasts who are already using Glook 
-                        to discover their perfect style with AI.
-                    </p>
-                    
-                    <div class="download-stats">
-                        <div class="stat">
-                            <span class="stat-number">10K+</span>
-                            <span class="stat-label">Downloads</span>
-                        </div>
-                        <div class="stat">
-                            <span class="stat-number">4.8★</span>
-                            <span class="stat-label">App Store Rating</span>
-                        </div>
-                        <div class="stat">
-                            <span class="stat-number">95%</span>
-                            <span class="stat-label">User Satisfaction</span>
-                        </div>
-                    </div>
-                </div>
-
-                <div class="download-actions">
-                    <div class="store-buttons">
-                        <a href="https://apps.apple.com/ca/app/colors-of-life-ai-fashion/id6752363646" class="store-button app-store" target="_blank" rel="noopener">
-                            <img src="./assets/app-store-badge.png" alt="Download on the App Store">
-                        </a>
-                    </div>
-                    
-                    <p class="download-note">
-                        Free to download • Currently on iOS (Android coming soon)
-                    </p>
+        <!-- ============ Screenshot gallery ============ -->
+        <section class="gallery">
+            <div class="wrap">
+                <div class="section-head reveal">
+                    <span class="eyebrow">Inside the app</span>
+                    <h2 class="section-title">A look <em>inside Glook</em></h2>
                 </div>
             </div>
 
-        </div>
-    </section>
+            <div class="gallery-track">
+                <figure class="shot">
+                    <div class="phone"><img src="./assets/iphone_screenshots/iphone_rounded_corners_02.png" alt="Try-on screen with outfit pieces selected" loading="lazy"></div>
+                    <figcaption><strong>One-tap try-on</strong>Pick a top and bottom, hit try on.</figcaption>
+                </figure>
+                <figure class="shot">
+                    <div class="phone"><img src="./assets/iphone_screenshots/iphone_rounded_corners_03.png" alt="Finished try-on result on an avatar" loading="lazy"></div>
+                    <figcaption><strong>The result</strong>Your avatar, wearing the real thing.</figcaption>
+                </figure>
+                <figure class="shot">
+                    <div class="phone"><img src="./assets/iphone_screenshots/iphone_rounded_corners_01.png" alt="Discovery feed of clothing" loading="lazy"></div>
+                    <figcaption><strong>Discover</strong>A feed tuned to your vibe.</figcaption>
+                </figure>
+                <figure class="shot">
+                    <div class="phone"><img src="./assets/iphone_screenshots/iphone_rounded_corners_04.png" alt="Price details with lowest, average, and highest prices" loading="lazy"></div>
+                    <figcaption><strong>Price check</strong>Lowest, average, and highest at a glance.</figcaption>
+                </figure>
+                <figure class="shot">
+                    <div class="phone"><img src="./assets/iphone_screenshots/iphone_rounded_corners_05.png" alt="Brand personalization screen" loading="lazy"></div>
+                    <figcaption><strong>Your brands</strong>Tell Glook what you already love.</figcaption>
+                </figure>
+                <figure class="shot">
+                    <div class="phone"><img src="./assets/iphone_screenshots/iphone_rounded_corners_06.png" alt="Outfit planner calendar" loading="lazy"></div>
+                    <figcaption><strong>Outfit planner</strong>Plan the week before it starts.</figcaption>
+                </figure>
+                <figure class="shot">
+                    <div class="phone"><img src="./assets/iphone_screenshots/iphone_rounded_corners_07.png" alt="Avatar settings with backgrounds and poses" loading="lazy"></div>
+                    <figcaption><strong>Avatar studio</strong>Backgrounds, colours, and poses.</figcaption>
+                </figure>
+            </div>
+            <p class="gallery-hint">Scroll sideways →</p>
+        </section>
 
-    <!-- Footer -->
+        <!-- ============ Trust ============ -->
+        <section class="trust">
+            <div class="wrap">
+                <div class="section-head reveal">
+                    <span class="eyebrow">Honest by design</span>
+                    <h2 class="section-title">Built in the open, <em>with our users</em></h2>
+                </div>
+
+                <div class="trust-grid reveal">
+                    <div class="trust-cell">
+                        <span class="trust-icon">✦</span>
+                        <h3>Free to download</h3>
+                        <p>Glook is free to try on iOS. No card needed to start.</p>
+                    </div>
+                    <div class="trust-cell">
+                        <span class="trust-icon">✦</span>
+                        <h3>Shaped by early users</h3>
+                        <p>Built with feedback from our early community, and yours is next.</p>
+                    </div>
+                    <div class="trust-cell">
+                        <span class="trust-icon">✦</span>
+                        <h3>Privacy-first controls</h3>
+                        <p>Your photos and data stay yours. Delete your account and data anytime from the app.</p>
+                    </div>
+                    <div class="trust-cell">
+                        <span class="trust-icon">✦</span>
+                        <h3>Real human support</h3>
+                        <p>Questions or problems? Write to <a href="mailto:support@glook.store">support@glook.store</a>.</p>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- ============ FAQ ============ -->
+        <section class="faq" id="faq">
+            <div class="wrap faq-cols">
+                <div class="faq-intro reveal">
+                    <span class="eyebrow">Questions</span>
+                    <h2 class="section-title">Asked &amp; <em>answered</em></h2>
+                    <p>Everything people usually want to know before their first try-on.</p>
+                </div>
+
+                <div class="faq-list reveal" data-delay="1">
+                    <details class="faq-item">
+                        <summary>Is Glook free?</summary>
+                        <p class="faq-a">Yes. Glook is free to download and includes free try-ons to get you started. A Pro subscription unlocks more try-ons, video generation, and heavier styling use.</p>
+                    </details>
+                    <details class="faq-item">
+                        <summary>How does virtual try-on work?</summary>
+                        <p class="faq-a">You create a personal avatar, pick any piece of clothing you discover in the app, and Glook's AI renders that exact item on your avatar in seconds, with true fit, drape, and colour.</p>
+                    </details>
+                    <details class="faq-item">
+                        <summary>Do I need to upload a photo?</summary>
+                        <p class="faq-a">For the most personal results, you create your avatar from a clear, well-lit photo of yourself. You stay in control of your photos and can remove them whenever you like.</p>
+                    </details>
+                    <details class="faq-item">
+                        <summary>Can I delete my data?</summary>
+                        <p class="faq-a">Yes. You can delete your account and associated data directly from the app's profile settings, or email <a href="mailto:support@glook.store">support@glook.store</a> and we'll handle it for you. See our <a href="./privacy.html">privacy policy</a> for details.</p>
+                    </details>
+                    <details class="faq-item">
+                        <summary>Is Glook available on Android?</summary>
+                        <p class="faq-a">Glook is live on iOS today. The Android version is on its way to Google Play, and it's coming very soon.</p>
+                    </details>
+                    <details class="faq-item">
+                        <summary>Who do I contact for support?</summary>
+                        <p class="faq-a">Email <a href="mailto:support@glook.store">support@glook.store</a> or use the <a href="./contact.html">contact page</a>. We aim to reply within 1–2 business days.</p>
+                    </details>
+                    <details class="faq-item">
+                        <summary>Can brands partner with Glook?</summary>
+                        <p class="faq-a">Yes. We work with brands and creators on discovery and try-on placements. Visit our <a href="./partners.html">partner page</a> to get in touch.</p>
+                    </details>
+                </div>
+            </div>
+        </section>
+
+        <!-- ============ Feedback CTA ============ -->
+        <section class="feedback">
+            <div class="wrap reveal">
+                <span class="eyebrow">You're early, and that's the fun part</span>
+                <h2 class="section-title">Help build the future of <em>AI styling</em></h2>
+                <p>Found a bug, a confusing flow, or have an outfit idea Glook should handle? Send it straight to the team. Early feedback shapes what we build next.</p>
+                <div class="btn-row">
+                    <a href="./contact.html" class="btn btn-solid">Send feedback</a>
+                    <a href="#download" class="btn btn-line">Download Glook</a>
+                </div>
+            </div>
+        </section>
+
+        <!-- ============ Download ============ -->
+        <section class="download" id="download">
+            <div class="wrap">
+                <div class="download-card reveal">
+                    <div>
+                        <h2>Your next outfit is already <em>waiting for you.</em></h2>
+                        <p class="dl-sub">Download Glook, create your avatar, and try on your first look in minutes.</p>
+
+                        <div class="hero-actions">
+                            <a class="store-badge" href="https://apps.apple.com/ca/app/colors-of-life-ai-fashion/id6752363646" target="_blank" rel="noopener">
+                                <img src="./assets/app-store-badge.png" alt="Download Glook on the App Store">
+                            </a>
+                            <span class="store-badge is-soon" aria-label="Google Play, coming soon">
+                                <img src="./assets/google-play-badge.png" alt="Google Play badge">
+                                <span class="store-soon-tag">Coming soon</span>
+                            </span>
+                        </div>
+                        <p class="hero-note">Free to download • Available on iOS • Android coming to Google Play</p>
+                    </div>
+
+                    <div class="download-qr">
+                        <img src="./assets/qr-appstore.svg" alt="QR code linking to Glook on the App Store">
+                        <p>Scan with your phone to download</p>
+                    </div>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <!-- ============ Footer ============ -->
     <footer class="footer">
-        <div class="container">
-            <div class="footer-content">
+        <div class="wrap">
+            <div class="footer-grid">
                 <div class="footer-brand">
-                    <div class="footer-logo">
-                        <img src="./assets/icon.png" alt="Glook">
-                        <span>Glook</span>
-                    </div>
-                    <p class="footer-description">
-                        Revolutionizing fashion discovery with AI-powered virtual try-on technology.
-                    </p>
+                    <img src="./assets/glook-wordmark.png" alt="Glook" class="footer-wordmark">
+                    <p>Your AI dressing room and personal stylist, in your pocket.</p>
                 </div>
-                
-                <div class="footer-links">
-                    <div class="link-group">
-                        <h4>Product</h4>
-                        <a href="#how-it-works">How It Works</a>
+
+                <div>
+                    <h4>Product</h4>
+                    <nav>
+                        <a href="#how-it-works">How it works</a>
+                        <a href="#occasions">Occasions</a>
+                        <a href="#faq">FAQ</a>
                         <a href="#download">Download</a>
-                    </div>
-                    <div class="link-group">
-                        <h4>Company</h4>
-                        <a href="./about.html">About Us</a>
+                    </nav>
+                </div>
+
+                <div>
+                    <h4>Company</h4>
+                    <nav>
+                        <a href="./about.html">About us</a>
                         <a href="./contact.html">Contact</a>
-                        <a href="./feedback.html">Partner with us</a>
-                    </div>
-                    <div class="link-group">
-                        <h4>Support</h4>
+                        <a href="./partners.html">Partner with us</a>
+                    </nav>
+                </div>
+
+                <div>
+                    <h4>Support</h4>
+                    <nav>
                         <a href="mailto:support@glook.store">Email support</a>
                         <a href="./privacy.html">Privacy</a>
                         <a href="./terms.html">Terms</a>
-                    </div>
+                    </nav>
                 </div>
             </div>
-            
+
             <div class="footer-bottom">
-                <p>&copy; 2025 Glook. All rights reserved.</p>
+                <p>&copy; 2026 Glook. All rights reserved.</p>
+                <p>Made with care for people who love getting dressed.</p>
             </div>
         </div>
     </footer>
 
-    <!-- JavaScript -->
-    <script src="./animations.js" defer></script>
+    <script src="./home.js" defer></script>
 </body>
 </html>

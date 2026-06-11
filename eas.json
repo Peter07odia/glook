@@ -19,19 +19,6 @@
       "autoIncrement": true,
       "ios": {
         "buildConfiguration": "Release"
-      },
-      "env": {
-        "EXPO_PUBLIC_SUPABASE_URL": "$EXPO_PUBLIC_SUPABASE_URL",
-        "EXPO_PUBLIC_SUPABASE_ANON_KEY": "$EXPO_PUBLIC_SUPABASE_ANON_KEY",
-        "EXPO_PUBLIC_GOOGLE_GEMINI_API_KEY": "$EXPO_PUBLIC_GOOGLE_GEMINI_API_KEY",
-        "EXPO_PUBLIC_GOOGLE_SEARCH_ENGINE_ID": "$EXPO_PUBLIC_GOOGLE_SEARCH_ENGINE_ID",
-        "EXPO_PUBLIC_GOOGLE_SHOPPING_ENABLED": "true",
-        "EXPO_PUBLIC_GOOGLE_SHOPPING_API_KEY": "$EXPO_PUBLIC_GOOGLE_SHOPPING_API_KEY",
-        "EXPO_PUBLIC_BRAVE_API_KEY": "$EXPO_PUBLIC_BRAVE_API_KEY",
-        "EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID": "$EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID",
-        "EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID": "$EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID",
-        "EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID": "$EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID",
-        "EXPO_PUBLIC_APP_SCHEME": "colorsoflife"
       }
     },
     "production-testflight": {
@@ -44,7 +31,18 @@
     }
   },
   "submit": {
-    "production": {},
+    "production": {
+      "android": {
+        "track": "production",
+        "releaseStatus": "draft"
+      }
+    },
+    "internal": {
+      "android": {
+        "track": "internal",
+        "releaseStatus": "completed"
+      }
+    },
     "production-testflight": {}
   }
 }

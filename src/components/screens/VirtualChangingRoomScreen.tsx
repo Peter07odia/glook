@@ -110,6 +110,8 @@ const LONG_TRY_ON_PROCESSING_MESSAGES = [
   'Keeping the full outfit sharp and aligned...',
 ];
 
+const TRY_ON_RESULT_POLL_ATTEMPTS = 60; // 60 * 1s = 1 minute foreground wait
+
 const getRandomTryOnProcessingMessageIndex = (currentIndex?: number, messageCount = TRY_ON_PROCESSING_MESSAGES.length) => {
   if (messageCount <= 1) {
     return 0;
@@ -1064,6 +1066,18 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
         );
 
         setUserAvatars(customAvatars);
+
+        const preferredUserAvatar = customAvatars[0];
+        if (
+          preferredUserAvatar &&
+          avatarSettings.selectedType === 'default' &&
+          avatarSettings.selectedId === 'default-george'
+        ) {
+          setAvatarSettings({ selectedId: preferredUserAvatar.id, selectedType: 'user' });
+          setDefaultAvatarType('user');
+          setDefaultModelId(preferredUserAvatar.id);
+          console.log('✅ Auto-selected latest user avatar for try-on:', preferredUserAvatar.id);
+        }
       }
     } catch (error) {
       console.error('Failed to load user avatars:', error);
@@ -1516,7 +1530,13 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
 
   // Handle try-on result display
   const handleTryOnResult = (tryOnResult: any) => {
-    console.log('🎯 Handling try-on result:', tryOnResult);
+    console.log('🎯 Handling try-on result:', {
+      id: tryOnResult?.id,
+      status: tryOnResult?.processing_status,
+      hasImage: !!tryOnResult?.result_image_url,
+      imageUrlPrefix: tryOnResult?.result_image_url?.substring?.(0, 80),
+      timestamp: new Date().toISOString(),
+    });
 
     // Clear all timeouts to prevent timeout alert after successful results
     if (initialTimeoutRef.current) {
@@ -1691,6 +1711,16 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
 
   // One-shot outfit apply: stage all categories first, then run a single generation
   const handleVirtualTryOn = async () => {
+    const applyStartedAt = Date.now();
+    const logTryOnTiming = (stage: string, data: Record<string, unknown> = {}) => {
+      console.log('⏱️ Try-on timing:', {
+        stage,
+        elapsedMs: Date.now() - applyStartedAt,
+        timestamp: new Date().toISOString(),
+        ...data,
+      });
+    };
+
     if (!showTryOnButton) {
       console.warn('⚠️ Apply outfit blocked - no staged draft changes');
       return;
@@ -1766,6 +1796,12 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
       baseImagePolicy: isComposite ? 'composite_canvas' : 'original_avatar',
       draftSignature: getOutfitSignature(draftSnapshot)
     });
+    logTryOnTiming('apply_pressed', {
+      attemptNumber,
+      isComposite,
+      selectedType: avatarSettings.selectedType,
+      preflightItemCount: preflightItems.length,
+    });
 
     setIsProcessingTryOn(true);
     setIsLongTryOnPath(isLongPathRequest);
@@ -1776,6 +1812,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
     try {
       const { data: { session } } = await supabase.auth.getSession();
       const userId = session?.user?.id || 'anonymous-user';
+      logTryOnTiming('session_loaded', { hasUser: !!session?.user });
 
       let avatarId: string;
       let avatarUrl: string = '';
@@ -1805,6 +1842,11 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
           console.log('✅ Got default model from service:', avatarId);
         }
       }
+      logTryOnTiming('avatar_resolved', {
+        avatarId,
+        selectedType: avatarSettings.selectedType,
+        hasAvatarUrl: !!avatarUrl,
+      });
 
       // In composite mode, override avatarUrl with previous canvas result
       if (isComposite) {
@@ -1849,6 +1891,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
       if (outfitEntries.length === 0) {
         throw new Error('No outfit items available for try-on');
       }
+      logTryOnTiming('outfit_entries_resolved', { outfitEntryCount: outfitEntries.length });
 
       const requestedItems = outfitEntries.map(({ item }) => item);
       const blockedSafetyItem =
@@ -1900,6 +1943,10 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
         imageSource: item.inputSource,
         dimensions: item.inputDimensions || null,
       })));
+      logTryOnTiming('selected_items_prepared', {
+        selectedItemCount: selectedItems.length,
+        sources: selectedItems.map(item => item.inputSource),
+      });
 
       const isUserAvatar = avatarSettings.selectedType === 'user';
       const requestMetadata = {
@@ -1955,6 +2002,12 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
         })),
         tryOnMode: selectedItems.length > 1 ? 'outfit' : 'single'
       });
+      logTryOnTiming('edge_function_returned', {
+        success: result.success,
+        tryonResultId: result.tryonResultId,
+        background: result.background,
+        processingStatus: result.processingStatus,
+      });
 
       if (!result.success) {
         const requestError: any = new Error(result.error || result.message || 'Failed to start virtual try-on');
@@ -1980,8 +2033,14 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
           processingStatus: result.processingStatus,
         });
         const dbResult = result.background || result.processingStatus === 'processing'
-          ? await virtualTryOnService.pollTryOnResult(result.tryonResultId, 100)
+          ? await virtualTryOnService.pollTryOnResult(result.tryonResultId, TRY_ON_RESULT_POLL_ATTEMPTS)
           : await virtualTryOnService.getTryOnResult(result.tryonResultId);
+        logTryOnTiming('db_result_returned', {
+          found: !!dbResult,
+          status: dbResult?.processing_status,
+          hasImage: !!dbResult?.result_image_url,
+          resultId: dbResult?.id,
+        });
 
         if (dbResult && dbResult.result_image_url) {
           handleTryOnResult({
@@ -2666,6 +2725,22 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
                   source={displayedAvatarSource as ImageSourcePropType}
                   style={styles.avatarImage as ImageStyle}
                   resizeMode="contain"
+                  onLoad={() => {
+                    console.log('🖼️ Avatar canvas image loaded:', {
+                      isTryOnResult: !!canvasTryOnResult?.result_image_url,
+                      resultId: canvasTryOnResult?.id,
+                      timestamp: new Date().toISOString(),
+                    });
+                  }}
+                  onError={(event) => {
+                    console.error('🖼️ Avatar canvas image failed to load:', {
+                      isTryOnResult: !!canvasTryOnResult?.result_image_url,
+                      resultId: canvasTryOnResult?.id,
+                      error: event.nativeEvent?.error,
+                      source: canvasTryOnResult?.result_image_url?.substring(0, 120),
+                      timestamp: new Date().toISOString(),
+                    });
+                  }}
                 />
               ) : (
                 <View style={styles.emptyAvatarPlaceholder} />

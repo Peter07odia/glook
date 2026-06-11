@@ -158,6 +158,8 @@ export interface UserAvatar {
   created_at: string;
 }
 
+const TRY_ON_RESULT_POLL_INTERVAL_MS = 1000;
+
 class VirtualTryOnService {
   /**
    * Create a user avatar using the Gemini image generation edge function
@@ -1396,6 +1398,14 @@ class VirtualTryOnService {
   /**
    * Get virtual try-on results for user
    */
+  private normalizeMaybeSingleTryOnResult(data: TryOnResult | TryOnResult[] | null | undefined): TryOnResult | null {
+    if (Array.isArray(data)) {
+      return data[0] ?? null;
+    }
+
+    return data ?? null;
+  }
+
   private async enrichResultsWithVariations(results: TryOnResult[]): Promise<TryOnResult[]> {
     if (!results.length) {
       return results;
@@ -1421,10 +1431,32 @@ class VirtualTryOnService {
       variationsByResult.get(variation.tryon_result_id)!.push(variation);
     });
 
-    return results.map(result => ({
-      ...result,
-      variations: variationsByResult.get(result.id) ?? [],
-    }));
+    return results.map(result => {
+      const variations = variationsByResult.get(result.id) ?? [];
+      const hasBaseVariation = variations.some(variation => variation.variation_type === 'base');
+
+      if (!hasBaseVariation && result.result_image_url) {
+        variations.unshift({
+          id: `base-${result.id}`,
+          user_id: result.user_id,
+          tryon_result_id: result.id,
+          variation_type: 'base',
+          variation_value: 'Original',
+          image_url: result.result_image_url,
+          metadata: {
+            ...(result.processing_metadata ?? {}),
+            synthetic: true,
+            sourceResultId: result.id,
+          },
+          created_at: result.created_at,
+        });
+      }
+
+      return {
+        ...result,
+        variations,
+      };
+    });
   }
 
   private async getEnrichedTryOnResultsForUser(userId: string): Promise<TryOnResult[]> {
@@ -1439,7 +1471,6 @@ class VirtualTryOnService {
     }
 
     const baseResults = (data || []) as TryOnResult[];
-    await Promise.all(baseResults.map(result => this.ensureBaseVariation(userId, result)));
     return await this.enrichResultsWithVariations(baseResults);
   }
 
@@ -1596,7 +1627,13 @@ class VirtualTryOnService {
         result_image_url: latestSessionResult.result_image_url ?? deduplicatedGallery[deduplicatedGallery.length - 1]?.image_url,
         result_video_url: latestSessionResult.result_video_url,
         processing_status: latestSessionResult.processing_status,
-        clothing_item_data: latestSessionResult.clothing_item_data,
+        clothing_item_data: {
+          items: orderedSessionResults.flatMap((result) => this.extractResultClothingItems(result)),
+          totalItems: orderedSessionResults.reduce(
+            (total, result) => total + this.extractResultClothingItems(result).length,
+            0,
+          ),
+        },
         processing_metadata: {
           ...(latestSessionResult.processing_metadata ?? {}),
           session_root_result_id: rootId,
@@ -1677,17 +1714,19 @@ class VirtualTryOnService {
         throw new Error(error.message);
       }
 
-      if (!data) {
+      const result = this.normalizeMaybeSingleTryOnResult(data as TryOnResult | TryOnResult[] | null);
+
+      if (!result) {
         return null;
       }
 
       try {
-        await this.ensureBaseVariation(user.id, data as TryOnResult);
-        const [enriched] = await this.enrichResultsWithVariations([data as TryOnResult]);
+        await this.ensureBaseVariation(user.id, result);
+        const [enriched] = await this.enrichResultsWithVariations([result]);
         return enriched;
       } catch (variationError) {
         console.error('Failed to enrich try-on result with variations:', variationError);
-        return data as TryOnResult;
+        return result;
       }
     } catch (error) {
       console.error('Failed to get try-on result:', error);
@@ -1705,8 +1744,10 @@ class VirtualTryOnService {
     }
 
     let attempts = 0;
+    const pollStartedAt = Date.now();
     
     while (attempts < maxAttempts) {
+      const pollAttempt = attempts + 1;
       const { data, error } = await supabase
         .from('virtual_tryon_results')
         .select('*')
@@ -1718,28 +1759,43 @@ class VirtualTryOnService {
         throw new Error(error.message);
       }
 
-      const result = data as TryOnResult | null;
+      const result = this.normalizeMaybeSingleTryOnResult(data as TryOnResult | TryOnResult[] | null);
       
       if (result) {
+        const asyncJob = result.processing_metadata?.async_job || {};
+        console.log('🔁 Try-on poll status:', {
+          tryonResultId,
+          attempt: pollAttempt,
+          elapsedMs: Date.now() - pollStartedAt,
+          responseShape: Array.isArray(data) ? 'array' : 'object',
+          rowCount: Array.isArray(data) ? (data as TryOnResult[]).length : undefined,
+          status: result.processing_status,
+          asyncStatus: asyncJob.status,
+          hasImage: !!result.result_image_url,
+          updatedAt: result.updated_at,
+        });
+
         if (result.processing_status === 'completed') {
-          try {
-            await this.ensureBaseVariation(user.id, result);
-            const [enriched] = await this.enrichResultsWithVariations([result]);
-            return enriched;
-          } catch (variationError) {
-            console.error('Failed to enrich completed try-on result:', variationError);
-            return result;
-          }
+          void this.ensureBaseVariation(user.id, result).catch((variationError) => {
+            console.error('Failed to create completed try-on base variation:', variationError);
+          });
+          return result;
         }
 
         if (result.processing_status === 'failed') {
           return result;
         }
+      } else {
+        console.log('🔁 Try-on poll status:', {
+          tryonResultId,
+          attempt: pollAttempt,
+          elapsedMs: Date.now() - pollStartedAt,
+          status: 'missing',
+          hasImage: false,
+        });
       }
       
-      // Wait 5 seconds before next attempt to avoid hammering Auth/PostgREST while
-      // the Edge Function waits on Gemini image generation.
-      await new Promise(resolve => setTimeout(resolve, 5000));
+      await new Promise(resolve => setTimeout(resolve, TRY_ON_RESULT_POLL_INTERVAL_MS));
       attempts++;
     }
     

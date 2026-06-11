@@ -160,7 +160,7 @@ export default function DiscoverScreen() {
 
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
-      {/* "Search your vibe" bar */}
+      {/* "Search styles and pieces" bar */}
       <View style={styles.headerRow}>
         <TouchableOpacity
           style={styles.searchBar}
@@ -169,7 +169,7 @@ export default function DiscoverScreen() {
         >
           <SearchIcon size={18} color={colors.text.secondary} />
           <AppText variant="body" color="secondary" style={styles.searchPlaceholder}>
-            Search your vibe
+            Search styles and pieces
           </AppText>
           <View style={styles.searchBarSpacer} />
           <Camera size={18} color={colors.text.secondary} />

@@ -56,7 +56,7 @@ import { visionAnalysisService } from '../../services/visionAnalysisService';
 import { FashionSuggestion } from '../../services/fashionSuggestionsService';
 import { VisionAnalysisResult, OutfitAnalysis } from '../../types/vision';
 import { useUserStore } from '../../lib/store/userStore';
-import { usePlannerStore } from '../../lib/store/plannerStore';
+import { usePlannerStore, plannerDateUtils } from '../../lib/store/plannerStore';
 import { chatSessionService, ChatSessionMessage } from '../../services/chatSessionService';
 import { RootStackParamList, RootTabParamList } from '../../types/navigation';
 
@@ -1736,7 +1736,7 @@ const GeminiChatScreen: React.FC = () => {
 
   // Save a single outfit card to today's planner slot
   const handleSaveOutfitToPlanner = useCallback((messageId: string) => {
-    const today = new Date().toISOString().split('T')[0];
+    const today = plannerDateUtils.formatDateKey(new Date());
     setMessages(prev => prev.map(msg => {
       if (msg.id !== messageId || !msg.outfitData) return msg;
       setOutfitForDate(today, msg.outfitData);
@@ -3473,7 +3473,7 @@ const GeminiChatScreen: React.FC = () => {
         return (
           <OutfitEditModal
             visible
-            dateKey={new Date().toISOString().split('T')[0]}
+            dateKey={plannerDateUtils.formatDateKey(new Date())}
             title={outfit.name || 'Suggested Outfit'}
             outfit={outfit}
             wardrobeItems={wardrobeItemsRef.current}

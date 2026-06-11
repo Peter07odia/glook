@@ -254,3 +254,13 @@ export function isWeeklyPlanResponse(text: string): boolean {
   });
   return daysWithItems.length >= 3;
 }
+
+/**
+ * The 7 day names for the upcoming week in calendar order, starting today.
+ * Used to instruct the planning prompts so day 1 = today.
+ */
+export function getOrderedPlanDayNames(): string[] {
+  const names = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  const todayJsDay = new Date().getDay();
+  return Array.from({ length: 7 }, (_, i) => names[(todayJsDay + i) % 7]);
+}

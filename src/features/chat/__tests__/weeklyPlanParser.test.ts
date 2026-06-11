@@ -1,4 +1,4 @@
-import { getUpcomingWeekDates, parseWeeklyPlan } from '../weeklyPlanParser';
+import { getUpcomingWeekDates, parseWeeklyPlan, getOrderedPlanDayNames } from '../weeklyPlanParser';
 
 describe('getUpcomingWeekDates', () => {
   beforeEach(() => jest.useFakeTimers());
@@ -44,6 +44,18 @@ describe('parseWeeklyPlan day anchoring', () => {
       '2026-06-15', // Monday
       '2026-06-16', // Tuesday
       '2026-06-17', // Wednesday
+    ]);
+  });
+});
+
+describe('getOrderedPlanDayNames', () => {
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => jest.useRealTimers());
+
+  it('starts with today and wraps the week', () => {
+    jest.setSystemTime(new Date(2026, 5, 11, 10, 0, 0)); // Thursday
+    expect(getOrderedPlanDayNames()).toEqual([
+      'Thursday', 'Friday', 'Saturday', 'Sunday', 'Monday', 'Tuesday', 'Wednesday',
     ]);
   });
 });

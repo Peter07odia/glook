@@ -11,7 +11,7 @@
 
 import { GeminiService } from './ai/base/GeminiService';
 import { AIServiceConfig } from './ai/base/ServiceConfig';
-import { isWeeklyPlanResponse } from '../features/chat/weeklyPlanParser';
+import { isWeeklyPlanResponse, getOrderedPlanDayNames } from '../features/chat/weeklyPlanParser';
 
 export type PipelineStage = 'strategy' | 'selection' | 'critique' | 'complete' | 'fallback';
 
@@ -124,7 +124,8 @@ export class WeeklyPlanPipeline {
    * Step 1: Generate styling strategy per day
    */
   private async stepStrategy(fullContext: string): Promise<string> {
-    const prompt = `${fullContext}\n\nCreate a day-by-day styling strategy for the upcoming week (7 days starting today). Focus on approach, not specific items. Cover all 7 days.`;
+    const dayNames = getOrderedPlanDayNames();
+    const prompt = `${fullContext}\n\nCreate a day-by-day styling strategy for the upcoming week. Today is ${dayNames[0]}. Cover the 7 days in this exact order: ${dayNames.join(', ')}. Focus on approach, not specific items.`;
     return this.gemini.generateSingleTurn(prompt, STRATEGY_SYSTEM, 800);
   }
 
@@ -132,7 +133,8 @@ export class WeeklyPlanPipeline {
    * Step 2: Select specific items based on strategy
    */
   private async stepSelection(fullContext: string, strategy: string, userMessage: string): Promise<string> {
-    const prompt = `${fullContext}\n\n[Styling Strategy]\n${strategy}\n\nNow select specific items for ALL 7 DAYS following this strategy. ${userMessage}\n\nYou MUST provide outfits for all 7 days (Monday through Sunday). Each day needs 3-5 items. Use [w:Item Name] for wardrobe items and [s:Item Description] for new suggestions. Include "Why it works:" after each day.`;
+    const dayNames = getOrderedPlanDayNames();
+    const prompt = `${fullContext}\n\n[Styling Strategy]\n${strategy}\n\nNow select specific items for ALL 7 DAYS following this strategy. ${userMessage}\n\nToday is ${dayNames[0]}. You MUST provide outfits for all 7 days in this exact order: ${dayNames.join(', ')}. Each day needs 3-5 items. Use [w:Item Name] for wardrobe items and [s:Item Description] for new suggestions. Include "Why it works:" after each day.`;
     return this.gemini.generateSingleTurn(prompt, SELECTION_SYSTEM, 4000);
   }
 

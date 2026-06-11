@@ -1,0 +1,24 @@
+/**
+ * Shared garment-category inference from an item name.
+ * Order matters: one-piece and outerwear words win over fabric/top words
+ * ("shirt dress" is a dress, "knit cardigan" is outerwear).
+ */
+
+export type WardrobeCategory =
+  | 'tops'
+  | 'bottoms'
+  | 'outerwear'
+  | 'dresses'
+  | 'footwear'
+  | 'accessories';
+
+export function inferCategory(name: string): WardrobeCategory | undefined {
+  const lower = name.toLowerCase();
+  if (/\b(dress|gown|jumpsuit|romper)\b/.test(lower)) return 'dresses';
+  if (/\b(jacket|coat|blazer|cardigan|vest|parka|trench)\b/.test(lower)) return 'outerwear';
+  if (/\b(shoes?|sneakers|boots|sandals|loafers|heels|flats|oxfords|trainers)\b/.test(lower)) return 'footwear';
+  if (/\b(pants|jeans|trousers|chinos|shorts|skirt|leggings?|joggers)\b/.test(lower)) return 'bottoms';
+  if (/\b(shirt|top|blouse|tee|t-shirt|sweater|hoodie|polo|tank|turtleneck|camisole|bodysuit)\b/.test(lower)) return 'tops';
+  if (/\b(bag|hat|cap|belt|scarf|watch|sunglasses|jewelry|necklace|bracelet|earrings?|purse|handbag|tote|clutch|gloves|tie)\b/.test(lower)) return 'accessories';
+  return undefined;
+}

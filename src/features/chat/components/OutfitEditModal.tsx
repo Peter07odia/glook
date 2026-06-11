@@ -19,6 +19,7 @@ import { getDayNameForDate } from '../weeklyPlanParser';
 import { googleSearchService, SearchResult } from '../../../services/search/GoogleSearchService';
 import { braveSearchService } from '../../../services/search/BraveSearchService';
 import { searchItemToWardrobeService } from '../../../services/searchItemToWardrobeService';
+import { inferCategory } from '../categoryInference';
 import { AppSpinner } from '../../../components/ui/FashionLoader';
 
 interface OutfitEditModalProps {
@@ -127,18 +128,6 @@ const OutfitEditModal: React.FC<OutfitEditModalProps> = ({
       return wardrobeItems.filter(wi => wi.category_type === categoryType);
     };
   }, [wardrobeItems]);
-
-  // Infer category from outfit item name for filtering
-  const inferCategory = (name: string): string | undefined => {
-    const lower = name.toLowerCase();
-    if (/\b(shirt|top|blouse|tee|t-shirt|sweater|hoodie|polo|tank)\b/.test(lower)) return 'tops';
-    if (/\b(pants|jeans|trousers|shorts|skirt|legging)\b/.test(lower)) return 'bottoms';
-    if (/\b(jacket|coat|blazer|cardigan|vest|parka)\b/.test(lower)) return 'outerwear';
-    if (/\b(dress|jumpsuit|romper)\b/.test(lower)) return 'dresses';
-    if (/\b(shoes|sneakers|boots|sandals|loafers|heels|flats)\b/.test(lower)) return 'footwear';
-    if (/\b(bag|hat|belt|scarf|watch|sunglasses|jewelry|necklace|bracelet|earring)\b/.test(lower)) return 'accessories';
-    return undefined;
-  };
 
   const handleSelectReplacement = (itemIndex: number, wardrobeItem: SavedWardrobeItem) => {
     onSwapItem(itemIndex, {

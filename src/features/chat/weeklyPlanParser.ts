@@ -174,39 +174,21 @@ function generateOutfitName(dayName: string, items: OutfitItem[]): string {
 }
 
 /**
- * Get the dates for the upcoming week starting from today
+ * Map weekday index (0=Monday … 6=Sunday) to the date (YYYY-MM-DD, local time)
+ * of that weekday's next occurrence within the upcoming 7 days, today inclusive.
+ * Exported for testing.
  */
-function getUpcomingWeekDates(): Record<number, string> {
+export function getUpcomingWeekDates(): Record<number, string> {
   const dates: Record<number, string> = {};
   const today = new Date();
-  const currentDayOfWeek = today.getDay(); // 0=Sunday
 
   for (let i = 0; i < 7; i++) {
-    const date = new Date(today);
-    // Calculate offset: Monday=0 maps to JS Sunday=0
-    // Find next Monday, then add i days
-    const daysUntilMonday = (1 - currentDayOfWeek + 7) % 7 || 7;
-    // If today is within the current week and it's still early, use this week
-    const offset = currentDayOfWeek === 0
-      ? 1 + i // Sunday → start from tomorrow (Monday)
-      : currentDayOfWeek === 1
-        ? i // Monday → start from today
-        : (8 - currentDayOfWeek + i); // Other days → start from next Monday
-
-    date.setDate(today.getDate() + (i === 0 && currentDayOfWeek >= 1 && currentDayOfWeek <= 5
-      ? 0 // For weekdays, start from today
-      : offset > 7 ? offset : i));
-
-    // Simpler approach: just map to the next 7 days starting from today
-    const simpleDate = new Date(today);
-    simpleDate.setDate(today.getDate() + i);
-
-    const year = simpleDate.getFullYear();
-    const month = String(simpleDate.getMonth() + 1).padStart(2, '0');
-    const day = String(simpleDate.getDate()).padStart(2, '0');
-
-    // Map dayIndex (0=Monday) to the i-th day from today
-    dates[i] = `${year}-${month}-${day}`;
+    const date = new Date(today.getFullYear(), today.getMonth(), today.getDate() + i);
+    const dayIndex = (date.getDay() + 6) % 7; // JS 0=Sunday → 0=Monday
+    const year = date.getFullYear();
+    const month = String(date.getMonth() + 1).padStart(2, '0');
+    const day = String(date.getDate()).padStart(2, '0');
+    dates[dayIndex] = `${year}-${month}-${day}`;
   }
 
   return dates;

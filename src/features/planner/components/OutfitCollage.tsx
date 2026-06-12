@@ -98,7 +98,7 @@ export const OutfitCollage: React.FC<OutfitCollageProps> = ({
       </View>
     );
 
-    if (isSuggestion && editMode && onSuggestionPress) {
+    if (isSuggestion && onSuggestionPress) {
       return (
         <TouchableOpacity key={item.id} activeOpacity={0.7} onPress={() => onSuggestionPress(item)}>
           {card}

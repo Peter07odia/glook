@@ -2915,6 +2915,11 @@ const GeminiChatScreen: React.FC = () => {
           weeklyPlanData={item.weeklyPlanData}
           onEditDay={(dateKey) => setEditingDay({ messageId: item.id, dateKey })}
           onSaveDay={(dateKey) => handleSaveDayToPlanner(item.id, dateKey)}
+          onSaveAll={() => {
+            Object.keys(item.weeklyPlanData!.outfits).forEach(dateKey =>
+              handleSaveDayToPlanner(item.id, dateKey)
+            );
+          }}
           onSuggestionPress={(outfitItem) => {
             sendQuickMessage(`Find me a ${outfitItem.name}`);
           }}

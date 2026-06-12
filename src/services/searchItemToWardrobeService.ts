@@ -591,7 +591,9 @@ class SearchItemToWardrobeService {
           imageUrl,
           {
             existingStyleAttributes: styleAttributesForCategorization,
-            renameIfJunk: { currentName: cleanedTitle },
+            // Judge junkiness on the RAW source title — cleaning strips the very
+            // signals (pipes, category lists) the junk detector looks for.
+            renameIfJunk: { currentName: item.title },
           }
         ).catch(categorizationError => {
           logger.warn('Background categorization failed', {

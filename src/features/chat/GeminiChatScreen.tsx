@@ -2754,22 +2754,58 @@ const GeminiChatScreen: React.FC = () => {
     Icon: OCCASION_ICON_BY_ID[occasion.id]
   })), []);
 
-  const handleOccasionSelect = useCallback(async (occasion: typeof OCCASIONS[number]) => {
+  // Sends the occasion request with full stylist context. detailSuffix is an
+  // optional extra sentence from the detail-chips step (Task 12).
+  const sendOccasionRequest = useCallback(async (
+    occasion: typeof OCCASIONS[number],
+    detailSuffix?: string
+  ) => {
+    if (isTyping) return;
     setShowOccasionPicker(false);
     Keyboard.dismiss();
 
-    // Wardrobe context goes through contextSummary, not the user message
-    const wardrobeSummary = user?.id
-      ? await wardrobeContextService.getSummary(user.id).catch(() => null)
-      : null;
+    const promptText = detailSuffix ? `${occasion.prompt} ${detailSuffix}` : occasion.prompt;
 
-    const extraContext = wardrobeSummary
-      ? `[Wardrobe]\n${wardrobeSummary}\n\nUse [w:Item Name] for wardrobe items and [s:Item Description] for new suggestions.`
-      : undefined;
+    // Instant feedback: render the user message before any network work.
+    const userMessage: ChatMessage = {
+      id: Date.now().toString(),
+      text: promptText,
+      isUser: true,
+      timestamp: new Date(),
+    };
+    appendMessage(userMessage);
+    const sessionIdPromise = persistSessionMessage(userMessage);
 
-    void sendChatMessage(occasion.prompt, { skipSearch: true, extraContext });
+    // Same context package the weekly planner gets.
+    const [weatherSummary, wardrobeSummary] = await Promise.all([
+      weatherService.getWeatherSummary().catch(() => null),
+      user?.id ? wardrobeContextService.getRichSummary(user.id).catch(() => null) : null,
+    ]);
+    const tasteProfile = useFeedbackStore.getState().getTasteProfile();
+    const todayLabel = new Date().toLocaleDateString(undefined, {
+      weekday: 'long', month: 'long', day: 'numeric',
+    });
+
+    const contextParts: string[] = [`[Date]\nToday is ${todayLabel}.`];
+    if (weatherSummary) contextParts.push(`[Weather]\n${weatherSummary}`);
+    if (wardrobeSummary) contextParts.push(`[Wardrobe]\n${wardrobeSummary}`);
+    if (tasteProfile) contextParts.push(`[User Preferences]\n${tasteProfile}`);
+    contextParts.push(
+      'Instructions: Build ONE complete head-to-toe outfit for this occasion: top + bottom (or a dress/one-piece) + footwear, plus outerwear or one accessory when it elevates the look. Use the user\'s wardrobe items first and fill gaps with suggestions. Use [w:Item Name] for wardrobe items and [s:Item Description] for new suggestions.'
+    );
+
+    void sendChatMessage(promptText, {
+      skipSearch: true,
+      extraContext: contextParts.join('\n\n'),
+      preRenderedUserMessage: userMessage,
+      preRenderedSessionId: await sessionIdPromise,
+    });
     setTimeout(() => textInputRef.current?.focus(), 120);
-  }, [sendChatMessage, user?.id]);
+  }, [sendChatMessage, user?.id, isTyping, appendMessage, persistSessionMessage]);
+
+  const handleOccasionSelect = useCallback((occasion: typeof OCCASIONS[number]) => {
+    void sendOccasionRequest(occasion);
+  }, [sendOccasionRequest]);
 
   const quickActions = useMemo(() => [
     {

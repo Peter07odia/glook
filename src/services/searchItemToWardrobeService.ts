@@ -8,6 +8,7 @@ import { normalizeItemSafetyStatus, type ItemSafetyStatus } from '../lib/itemSaf
 import { garmentPreparationService } from './garmentPreparationService';
 import type { GarmentPreparationRequest, PreparedGarmentAsset } from './garmentPreparationModel';
 import { detectOutfitSetFromText } from './itemSetDetection';
+import { cleanSearchTitle, looksLikeJunkName } from './wardrobeNameUtils';
 
 const pipelineLogsEnabled = process.env.EXPO_PUBLIC_ENABLE_PIPELINE_LOGS === 'true'
   || process.env.EXPO_PUBLIC_ENABLE_VERBOSE_LOGS === 'true';
@@ -503,8 +504,10 @@ class SearchItemToWardrobeService {
         outfitSetDetection,
       );
 
+      const cleanedTitle = cleanSearchTitle(item.title);
+
       const fashionItemData = {
-        name: item.title,
+        name: cleanedTitle,
         description: `${item.title} from ${item.brand || 'search'}`,
         price: this.parsePrice(item.price),
         original_price: this.parsePrice(item.originalPrice),
@@ -578,20 +581,24 @@ class SearchItemToWardrobeService {
 
       logger.info('Fashion item created successfully', { itemId: createdItemId }, 'wardrobe');
 
-      // Enrich with AI categorization (best-effort)
-      try {
-        await itemCategorizationService.categorizeAndUpdateFashionItem(
+      // Background: categorize + gender + possibly rename from vision analysis.
+      // Search saves previously hardcoded gender_target 'unknown' and never
+      // ran categorization — this is why the stylist mixed genders. Fire and
+      // forget so the save itself stays fast.
+      if (createdItemId && imageUrl) {
+        itemCategorizationService.categorizeAndUpdateFashionItem(
           createdItemId,
           imageUrl,
           {
-            existingStyleAttributes: styleAttributesForCategorization
+            existingStyleAttributes: styleAttributesForCategorization,
+            renameIfJunk: { currentName: cleanedTitle },
           }
-        );
-      } catch (categorizationError) {
-        logger.error('Failed to categorize fashion item', {
-          itemId: createdItemId,
-          error: categorizationError instanceof Error ? categorizationError.message : categorizationError
-        }, 'wardrobe');
+        ).catch(categorizationError => {
+          logger.warn('Background categorization failed', {
+            itemId: createdItemId,
+            error: categorizationError instanceof Error ? categorizationError.message : categorizationError
+          }, 'wardrobe');
+        });
       }
 
       return createdItemId;
@@ -1078,7 +1085,10 @@ class SearchItemToWardrobeService {
         ? `${item.analysis.colors.primary.charAt(0).toUpperCase()}${item.analysis.colors.primary.slice(1)} `
         : '';
       const generatedName = `${colorDescriptor}${displayCategory}`.trim();
-      const itemName = item.displayName || (generatedName.length > 0
+      // A displayName that is a filename ("IMG_7243-…") must never become the
+      // item name — prefer the vision-generated "Color Category" name instead.
+      const displayNameUsable = item.displayName && !looksLikeJunkName(item.displayName);
+      const itemName = (displayNameUsable && item.displayName) || (generatedName.length > 0
         ? generatedName
         : `My Fashion Item ${new Date().toLocaleDateString()}`);
 

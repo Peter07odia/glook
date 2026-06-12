@@ -97,7 +97,8 @@ class WardrobeContextService {
       }
 
       const parts: string[] = [`User's wardrobe (${items.length} items):`];
-      const RICH_CAP = 5;
+      const RICH_CAP = 5;        // full metadata for the first N per category
+      const COMPACT_CAP = 25;    // name+color only for the next N per category
 
       for (const [category, catItems] of Object.entries(byCategory)) {
         const label = CATEGORY_LABELS[category] || category;
@@ -110,9 +111,22 @@ class WardrobeContextService {
           parts.push(`- ${name}${meta}`);
         }
 
-        const remaining = catItems.length - RICH_CAP;
-        if (remaining > 0) {
-          parts.push(`  ...and ${remaining} more`);
+        // Gem can only style items it can see: list the rest compactly so the
+        // whole wardrobe is usable, not just a 5-item sample.
+        const compactItems = catItems.slice(RICH_CAP, RICH_CAP + COMPACT_CAP);
+        if (compactItems.length) {
+          const compact = compactItems
+            .map(item => {
+              const color = item.style_attributes?.categorization?.colors?.primary;
+              return color ? `${item.name} (${color})` : item.name;
+            })
+            .join('; ');
+          parts.push(`  Also available: ${compact}`);
+        }
+
+        const overflow = catItems.length - RICH_CAP - compactItems.length;
+        if (overflow > 0) {
+          parts.push(`  ...and ${overflow} more`);
         }
       }
 

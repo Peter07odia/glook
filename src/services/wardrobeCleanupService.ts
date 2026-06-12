@@ -13,8 +13,10 @@ import { logger } from '../lib/logger';
 
 const AUTO_RUN_KEY = (userId: string) => `wardrobe_cleanup_done_${userId}`;
 const DEFAULT_BATCH = 30; // bound vision-API cost per run
+const MAX_AUTO_RUNS = 3;
 
 export interface CleanupResult {
+  totalItems: number;
   candidates: number;
   updated: number;
   failed: number;
@@ -45,12 +47,17 @@ class WardrobeCleanupService {
     return this.running;
   }
 
-  /** Run cleanup for a user. Sequential vision calls; bounded batch. */
+  /**
+   * Run cleanup for a user. Sequential vision calls; bounded batch.
+   * Returns null (not a zeroed result) when another run is already in
+   * progress, so callers can distinguish "ran with nothing to do" from
+   * "didn't run at all".
+   */
   async cleanupWardrobe(
     userId: string,
     onProgress?: (done: number, total: number) => void
-  ): Promise<CleanupResult> {
-    if (this.running) return { candidates: 0, updated: 0, failed: 0, skipped: 0 };
+  ): Promise<CleanupResult | null> {
+    if (this.running) return null;
     this.running = true;
     try {
       const items = await searchItemToWardrobeService.getWardrobeItems(userId);
@@ -76,23 +83,39 @@ class WardrobeCleanupService {
       }
 
       logger.info('Wardrobe cleanup finished', { userId, candidates: candidates.length, updated, failed }, 'wardrobe');
-      return { candidates: candidates.length, updated, failed, skipped: items.length - candidates.length };
+      return {
+        totalItems: items.length,
+        candidates: candidates.length,
+        updated,
+        failed,
+        skipped: items.length - candidates.length,
+      };
     } finally {
       this.running = false;
     }
   }
 
-  /** Auto-run once per user, in the background. Safe to call on every wardrobe visit. */
+  /**
+   * Auto-run on wardrobe visits, at most MAX_AUTO_RUNS background passes per
+   * user. A clean finish (everything processed) marks done immediately; a
+   * capped/failed pass increments the counter so stuck items can't burn
+   * vision quota on every visit forever. Manual cleanup stays available.
+   */
   async autoCleanupOnce(userId: string): Promise<void> {
     try {
-      const done = await AsyncStorage.getItem(AUTO_RUN_KEY(userId));
-      if (done) return;
+      const raw = await AsyncStorage.getItem(AUTO_RUN_KEY(userId));
+      // Legacy ISO-date markers (and garbage) parse to a number >= MAX_AUTO_RUNS or NaN — treat both as done.
+      const runs = raw === null ? 0 : (Number.isNaN(parseInt(raw, 10)) ? MAX_AUTO_RUNS : parseInt(raw, 10));
+      if (runs >= MAX_AUTO_RUNS) return;
+
       const result = await this.cleanupWardrobe(userId);
-      // Only mark done when nothing was left behind by the batch cap —
-      // otherwise the next visit picks up the remainder.
-      if (result.candidates < DEFAULT_BATCH) {
-        await AsyncStorage.setItem(AUTO_RUN_KEY(userId), new Date().toISOString());
-      }
+      if (!result) return; // another run in progress — leave the counter alone
+
+      const finished = result.totalItems > 0 && result.candidates < DEFAULT_BATCH && result.failed === 0;
+      await AsyncStorage.setItem(
+        AUTO_RUN_KEY(userId),
+        String(finished ? MAX_AUTO_RUNS : runs + 1)
+      );
     } catch (err) {
       logger.warn('Auto wardrobe cleanup failed', { err }, 'wardrobe');
     }

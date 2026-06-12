@@ -1,0 +1,1418 @@
+# Wardrobe Intelligence Overhaul Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** Make outfit plans trustworthy by fixing wardrobe data quality at the source (clean names, real categories, real genders), feeding gender + composition rules to the AI stylist, adding a deterministic duplicate-slot guard, and making swap actually work with the user's wardrobe.
+
+**Architecture:** Three layers. (1) Data: a new pure name-utils module cleans names at save time; the existing `itemCategorizationService` gains a rename option and a new `wardrobeCleanupService` backfills existing items (auto-once + manual button). (2) Generation: profile gender (from `useUserStore`, reusing `buildPersonalizationProfile.allowedExternalTargets`) filters the wardrobe summary and is stated in prompts alongside an explicit composition contract; the critique step enforces both. (3) Guards/UX: `validateOutfit` gains `duplicateSlots`, and `OutfitEditModal` gets correct category filtering plus a wardrobe section for suggestions.
+
+**Tech Stack:** React Native 0.81 + Expo 54, TypeScript, Supabase (`fashion_items.gender_target` column already exists), Gemini vision via existing `visionAnalysisService`, Jest (`jest-expo`).
+
+**User decisions already made:** Outfits match the user's profile gender (other-gender items stay in wardrobe but are excluded from plans). Cleanup runs automatically once in the background on wardrobe visit, plus a manual re-run button.
+
+**Verification commands (every task):**
+- Tests: `CI=true npx jest <pattern> --runInBand --forceExit` — NEVER plain `npm test` (hangs ~40 min on an open handle from networkDebug.ts).
+- Types: `npx tsc --noEmit` — there are ~270 PRE-EXISTING errors in `src/services/*` and `src/lib/*` (Supabase generated-type drift). Only verify ZERO errors mentioning the files you touched (grep the output).
+- Stage ONLY the files listed per task. NEVER `git add -A`.
+
+**Key existing code facts (verified):**
+- `SavedWardrobeItem` is in `src/services/searchItemToWardrobeService.ts:33-53`; `getWardrobeItems` is ~line 933 with a Supabase select at ~line 935 that does NOT include `gender_target`.
+- `itemCategorizationService.categorizeAndUpdateFashionItem(fashionItemId, imageUrl, options)` (src/services/itemCategorizationService.ts:59) runs Gemini vision and updates `style_attributes`, `gender_target`, `category_id` — but never `name`. `categorizeExistingWardrobeItems(ids, imageMap, styleAttributeMap, options)` (line 142) loops it.
+- `VisionAnalysisResult` (src/types/vision.ts) has `category`, `subCategory?`, `colors.primary`, `styles`, `description`, `genderTarget?: 'male'|'female'|'unisex'|'unknown'`.
+- Profile: `useUserStore` from `src/lib/store/userStore` holds the profile (`gender: 'male'|'female'|'non-binary'|'prefer-not-to-say'|null`). `buildPersonalizationProfile(profile)` from `src/lib/personalization.ts` returns `allowedExternalTargets: ItemTarget[]` (`ItemTarget = 'male'|'female'|'unisex'|'unknown'`).
+- `wardrobeContextService.getRichSummary(userId)` (src/services/wardrobeContextService.ts:~85) groups by `category_type || 'uncategorized'`; called from GeminiChatScreen at ~2629 (occasion) and ~2816 (weekly).
+- `validateOutfit` (src/features/chat/outfitValidator.ts) returns `{ missingSlots, clashWarning }`; called at 5 GeminiChatScreen sites (3 parse-time + 2 swap handlers).
+- `OutfitEditModal` (src/features/chat/components/OutfitEditModal.tsx): swap candidates = `wardrobeItems.filter(wi => wi.category_type === categoryType)` with silent fallback to ALL items when <2 match (line ~125-130, ~175); suggestions only get web "Find" (no wardrobe option); `handleSelectSearchResult` labels web picks `source: 'wardrobe'` (line ~103).
+- Weekly pipeline prompts: `src/services/weeklyPlanPipeline.ts` — `SELECTION_SYSTEM = AIServiceConfig.PROMPTS.EMMA_PERSONALITY`, selection prompt says only "Each day needs 3-5 items"; `CRITIQUE_SYSTEM` has 5 numbered rules.
+- Search saves: `name: item.title` raw + `gender_target: 'unknown'` hardcoded (~line 490-520). Upload saves: `itemName = item.displayName || generatedName` (~line 1081) where callers pass `displayName: request.sourceTitle || request.label` (lines 1301, 1338) — filenames leak in.
+- WardrobeScreen: `src/components/screens/WardrobeScreen.tsx`, `loadItems` at ~line 341 calls `getWardrobeItems`.
+
+---
+
+## Phase A — Clean data at the source
+
+### Task 1: Name utilities module (pure functions, TDD)
+
+**Files:**
+- Create: `src/services/wardrobeNameUtils.ts`
+- Test: `src/services/__tests__/wardrobeNameUtils.test.ts`
+
+- [ ] **Step 1: Write the failing tests**
+
+Create `src/services/__tests__/wardrobeNameUtils.test.ts`:
+
+```ts
+import { cleanSearchTitle, looksLikeJunkName, buildItemDisplayName } from '../wardrobeNameUtils';
+
+describe('cleanSearchTitle', () => {
+  it('truncates at SEO separators and strips site suffixes', () => {
+    expect(cleanSearchTitle('v-waist long baggy jeans in Blue | Saint Laurent | YSL EN-RO'))
+      .toBe('v-waist long baggy jeans in Blue');
+    expect(cleanSearchTitle('CHAIN BAGS - WOMEN HANDBAGS | CELINE'))
+      .toBe('Chain Bags');
+  });
+
+  it('de-shouts ALL-CAPS titles to title case', () => {
+    expect(cleanSearchTitle('WOMEN HANDBAGS LEATHER')).toBe('Women Handbags Leather');
+  });
+
+  it('caps length at 60 chars without cutting words', () => {
+    const long = 'Super soft oversized premium heavyweight organic cotton crewneck sweatshirt for everyday wear';
+    const cleaned = cleanSearchTitle(long);
+    expect(cleaned.length).toBeLessThanOrEqual(60);
+    expect(cleaned.endsWith(' ')).toBe(false);
+  });
+
+  it('keeps already-clean titles unchanged', () => {
+    expect(cleanSearchTitle('Black Crew Neck Tee')).toBe('Black Crew Neck Tee');
+  });
+});
+
+describe('looksLikeJunkName', () => {
+  it('detects filename-style names', () => {
+    expect(looksLikeJunkName('IMG_7243-BAD168E0-6E15-4763-91D2')).toBe(true);
+    expect(looksLikeJunkName('DSC04211.jpg')).toBe(true);
+    expect(looksLikeJunkName('photo_2024-11-02 14.22.01')).toBe(true);
+  });
+
+  it('detects SEO/category-page titles', () => {
+    expect(looksLikeJunkName("Women's denim: jackets, pants & skirts | Dolce&Gabbana®")).toBe(true);
+    expect(looksLikeJunkName('CHAIN BAGS - WOMEN HANDBAGS | CELINE')).toBe(true);
+  });
+
+  it('accepts normal garment names', () => {
+    expect(looksLikeJunkName('Black Crew Neck Tee')).toBe(false);
+    expect(looksLikeJunkName('Pink Mini Bag')).toBe(false);
+    expect(looksLikeJunkName("Women's High-Rise Ponte Pants")).toBe(false);
+  });
+});
+
+describe('buildItemDisplayName', () => {
+  it('builds Color + SubCategory from analysis', () => {
+    const analysis: any = {
+      category: 'accessories',
+      subCategory: 'mini bag',
+      colors: { primary: 'pink' },
+      description: 'A pink leather mini crossbody bag',
+      styles: [],
+      confidence: 0.9,
+    };
+    expect(buildItemDisplayName(analysis)).toBe('Pink Mini Bag');
+  });
+
+  it('falls back to category when no subCategory', () => {
+    const analysis: any = {
+      category: 'footwear',
+      colors: { primary: 'white' },
+      description: '',
+      styles: [],
+      confidence: 0.9,
+    };
+    expect(buildItemDisplayName(analysis)).toBe('White Footwear');
+  });
+
+  it('prepends brand when provided', () => {
+    const analysis: any = {
+      category: 'tops',
+      subCategory: 't-shirt',
+      colors: { primary: 'beige' },
+      description: '',
+      styles: [],
+      confidence: 0.9,
+    };
+    expect(buildItemDisplayName(analysis, 'Dior')).toBe('Beige Dior T-shirt');
+  });
+
+  it('returns null when analysis has no category', () => {
+    expect(buildItemDisplayName({ colors: {} } as any)).toBeNull();
+  });
+});
+```
+
+- [ ] **Step 2: Run tests to verify they fail**
+
+Run: `CI=true npx jest wardrobeNameUtils --runInBand --forceExit`
+Expected: FAIL — module not found.
+
+- [ ] **Step 3: Implement the module**
+
+Create `src/services/wardrobeNameUtils.ts`:
+
+```ts
+/**
+ * Wardrobe item naming hygiene.
+ * Web titles and photo filenames make terrible garment names — the AI stylist
+ * reads names verbatim, so junk in the name means junk in every outfit plan.
+ */
+
+import type { VisionAnalysisResult } from '../types/vision';
+
+const SITE_SUFFIX = /\s*[|–—]\s*[^|–—]*$/;
+const SEPARATORS = /\s+[|–—]\s+|\s+- \s*/;
+const MAX_LEN = 60;
+
+function toTitleCase(s: string): string {
+  return s.replace(/\w\S*/g, w => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase());
+}
+
+/**
+ * Deterministic cleanup of a web search title: take the first segment before
+ * any | – — separator, strip a trailing "- SITE" suffix, de-shout ALL CAPS,
+ * and cap length at a word boundary.
+ */
+export function cleanSearchTitle(title: string): string {
+  let t = title.trim();
+
+  // First segment before pipe/dash separators ("Name | Brand | Site-Junk")
+  const firstSegment = t.split(SEPARATORS)[0]?.trim();
+  if (firstSegment && firstSegment.length >= 8) t = firstSegment;
+  else t = t.replace(SITE_SUFFIX, '').trim();
+
+  // De-shout: if >60% of letters are uppercase, title-case it
+  const letters = t.replace(/[^a-zA-Z]/g, '');
+  if (letters.length > 3) {
+    const upper = letters.replace(/[^A-Z]/g, '').length;
+    if (upper / letters.length > 0.6) t = toTitleCase(t);
+  }
+
+  // Cap length at a word boundary
+  if (t.length > MAX_LEN) {
+    t = t.slice(0, MAX_LEN + 1);
+    const lastSpace = t.lastIndexOf(' ');
+    if (lastSpace > 20) t = t.slice(0, lastSpace);
+    t = t.trim();
+  }
+
+  return t;
+}
+
+/**
+ * Heuristic: is this name unusable as a garment name?
+ * Filenames, UUID fragments, multi-category SEO listings, shouting titles.
+ */
+export function looksLikeJunkName(name: string): boolean {
+  const n = name.trim();
+  if (!n) return true;
+
+  // Filename patterns: IMG_/DSC prefixes, image extensions, long hex/uuid runs
+  if (/^(img|dsc|pxl|photo|screenshot|image)[\s_-]/i.test(n)) return true;
+  if (/\.(jpe?g|png|heic|webp)$/i.test(n)) return true;
+  if (/[0-9a-f]{8}[-_][0-9a-f]{4}/i.test(n)) return true;
+  if (/\d{4}-\d{2}-\d{2}[\s_]\d{2}[.:]\d{2}/.test(n)) return true;
+
+  // SEO/category-page titles: a colon-or-comma list of garment words, or
+  // pipe-separated segments, or registered-trademark site names
+  const categoryWords = (n.toLowerCase().match(/\b(jackets|pants|skirts|bags|handbags|shoes|dresses|tops|jeans|accessories)\b/g) || []).length;
+  if (categoryWords >= 2) return true;
+  if (/[|®™]/.test(n)) return true;
+
+  // Shouting with no lowercase at all and 3+ words
+  const letters = n.replace(/[^a-zA-Z]/g, '');
+  if (letters.length > 8 && !/[a-z]/.test(n) && n.split(/\s+/).length >= 3) return true;
+
+  return false;
+}
+
+/**
+ * Build a clean display name from a Gemini vision analysis:
+ * "Pink Mini Bag", "Beige Dior T-Shirt". Returns null when the analysis
+ * lacks a category (caller keeps the existing name).
+ */
+export function buildItemDisplayName(
+  analysis: VisionAnalysisResult,
+  brand?: string | null
+): string | null {
+  const garment = analysis.subCategory || analysis.category;
+  if (!garment) return null;
+
+  const parts: string[] = [];
+  if (analysis.colors?.primary) parts.push(analysis.colors.primary);
+  if (brand) parts.push(brand);
+  parts.push(garment);
+
+  return toTitleCase(parts.join(' ').replace(/\s+/g, ' ').trim());
+}
+```
+
+- [ ] **Step 4: Run tests to verify they pass**
+
+Run: `CI=true npx jest wardrobeNameUtils --runInBand --forceExit`
+Expected: PASS (11 tests). If a heuristic test fails, fix the IMPLEMENTATION regexes (the test fixtures are real names from the user's wardrobe — they are the spec).
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add src/services/wardrobeNameUtils.ts src/services/__tests__/wardrobeNameUtils.test.ts
+git commit -m "feat(wardrobe): name hygiene utils - clean titles, junk detection, vision-based names"
+```
+
+---
+
+### Task 2: Rename support in the categorization service
+
+**Files:**
+- Modify: `src/services/itemCategorizationService.ts` (CategorizeOptions + categorizeAndUpdateFashionItem)
+
+- [ ] **Step 1: Extend CategorizeOptions**
+
+Find the `CategorizeOptions` interface (grep `CategorizeOptions` in the file) and add one field:
+
+```ts
+  /** When set, rename the item from vision analysis if its current name is junk. */
+  renameIfJunk?: { currentName: string };
+```
+
+- [ ] **Step 2: Apply the rename in categorizeAndUpdateFashionItem**
+
+In `categorizeAndUpdateFashionItem` (line ~59), the update payload is built at ~line 98:
+
+```ts
+      const updatePayload: Record<string, any> = {
+        style_attributes: updatedStyleAttributes,
+        gender_target: genderTarget,
+      };
+```
+
+Directly after it (before the `if (supabaseCategoryId)` block), add:
+
+```ts
+      if (options.renameIfJunk && looksLikeJunkName(options.renameIfJunk.currentName)) {
+        const brand = updatedStyleAttributes?.brand || styleAttributes?.brand || null;
+        const cleanName = buildItemDisplayName(analysis, brand);
+        if (cleanName) {
+          updatePayload.name = cleanName;
+        }
+      }
+```
+
+Add the import at the top of the file:
+
+```ts
+import { looksLikeJunkName, buildItemDisplayName } from './wardrobeNameUtils';
+```
+
+- [ ] **Step 3: Verify and commit**
+
+Run: `npx tsc --noEmit` — zero errors mentioning itemCategorizationService (it may have pre-existing errors; diff the error set against `git stash` if unsure, add none).
+Run: `CI=true npx jest src/services --runInBand --forceExit` — all pass.
+
+```bash
+git add src/services/itemCategorizationService.ts
+git commit -m "feat(wardrobe): categorization can rename junk-named items from vision analysis"
+```
+
+---
+
+### Task 3: Clean names + categorization at save time
+
+**Files:**
+- Modify: `src/services/searchItemToWardrobeService.ts` (search save path ~490-545, upload name derivation ~1081)
+
+- [ ] **Step 1: Clean the search-save name and trigger background categorization**
+
+In the search save path (~line 490-520), the item is created with `name: item.title`. Change BOTH occurrences in `fashionItemData` construction:
+
+```ts
+      const cleanedTitle = cleanSearchTitle(item.title);
+
+      const fashionItemData = {
+        name: cleanedTitle,
+        description: `${item.title} from ${item.brand || 'search'}`,
+        ...
+```
+
+(Keep `description` using the raw `item.title` — full provenance lives there. The `detectOutfitSetFromText` call just above also uses `name: item.title`; leave that as-is since detection benefits from the full title.)
+
+Add the import:
+
+```ts
+import { cleanSearchTitle, looksLikeJunkName } from './wardrobeNameUtils';
+```
+
+After the insert succeeds (read the code after the `.insert(...)` call — it returns the created row; find where the new fashion item id is available, e.g. `data.id`), add a fire-and-forget categorization so search items finally get category + gender + a vision-quality name:
+
+```ts
+      // Background: categorize + gender + possibly rename from vision analysis.
+      // Search saves previously hardcoded gender_target 'unknown' and never
+      // ran categorization — this is why the stylist mixed genders.
+      if (data?.id && imageUrl) {
+        itemCategorizationService.categorizeAndUpdateFashionItem(data.id, imageUrl, {
+          renameIfJunk: { currentName: cleanedTitle },
+        }).catch(err => logger.warn('Background categorization failed', { err }, 'wardrobe'));
+      }
+```
+
+Check whether `itemCategorizationService` is already imported in this file (it is — used at line ~1148); if the import is type-only or scoped differently, adjust. IMPORTANT: verify the actual variable name holding the inserted row (`data`) and the in-scope image variable (`imageUrl`) by reading the surrounding code; adapt names, keep behavior.
+
+- [ ] **Step 2: Stop filenames becoming upload names**
+
+At ~line 1081 the upload path does:
+
+```ts
+      const itemName = item.displayName || (generatedName.length > 0
+        ? generatedName
+        : `My Fashion Item ${new Date().toLocaleDateString()}`);
+```
+
+Replace with:
+
+```ts
+      // A displayName that is a filename ("IMG_7243-…") must never become the
+      // item name — prefer the vision-generated "Color Category" name instead.
+      const displayNameUsable = item.displayName && !looksLikeJunkName(item.displayName);
+      const itemName = (displayNameUsable && item.displayName) || (generatedName.length > 0
+        ? generatedName
+        : `My Fashion Item ${new Date().toLocaleDateString()}`);
+```
+
+- [ ] **Step 3: Verify and commit**
+
+Run: `npx tsc --noEmit` — no NEW errors in searchItemToWardrobeService.ts (it has pre-existing errors; compare counts before/after with `git stash` if needed).
+Run: `CI=true npx jest src/services src/features/chat --runInBand --forceExit` — all pass.
+
+```bash
+git add src/services/searchItemToWardrobeService.ts
+git commit -m "feat(wardrobe): clean names and run categorization when saving items"
+```
+
+---
+
+### Task 4: Expose gender_target on wardrobe items
+
+**Files:**
+- Modify: `src/services/searchItemToWardrobeService.ts` (SavedWardrobeItem type ~33-53, select ~935, mapping ~1000-1032)
+
+- [ ] **Step 1: Add the field to the type**
+
+In `SavedWardrobeItem` (line ~33), after `category_type`, add:
+
+```ts
+  gender_target?: 'male' | 'female' | 'unisex' | 'unknown';
+```
+
+- [ ] **Step 2: Select and map it**
+
+In `getWardrobeItems`'s select string (~line 935), the `fashion_items (...)` field list includes `id, name, price, images, flat_lay_url, ...`. Add `gender_target,` to that list (inside the `fashion_items (...)` parens, e.g. after `name,`).
+
+In the mapping object (~line 1000, the `return { id: fashionItem.id, ... }` block), after `category_type: categoryType,` add:
+
+```ts
+            gender_target: fashionItem.gender_target || 'unknown',
+```
+
+- [ ] **Step 3: Verify and commit**
+
+Run: `npx tsc --noEmit` — no NEW errors in the file.
+Run: `CI=true npx jest src/features/chat --runInBand --forceExit` — all pass (enrichment tests construct SavedWardrobeItem via casts; unaffected).
+
+```bash
+git add src/services/searchItemToWardrobeService.ts
+git commit -m "feat(wardrobe): expose gender_target on wardrobe items"
+```
+
+---
+
+## Phase B — Retroactive cleanup of existing items
+
+### Task 5: Wardrobe cleanup service (TDD on candidate selection)
+
+**Files:**
+- Create: `src/services/wardrobeCleanupService.ts`
+- Test: `src/services/__tests__/wardrobeCleanupService.test.ts`
+
+- [ ] **Step 1: Write the failing tests for candidate selection**
+
+Create `src/services/__tests__/wardrobeCleanupService.test.ts`:
+
+```ts
+import { selectCleanupCandidates } from '../wardrobeCleanupService';
+
+const item = (overrides: Record<string, any>) => ({
+  id: 'id-1',
+  name: 'Black Crew Neck Tee',
+  image_url: 'https://img/x.jpg',
+  category_type: 'tops',
+  gender_target: 'female',
+  style_attributes: { categorization: { status: 'complete' } },
+  ...overrides,
+});
+
+describe('selectCleanupCandidates', () => {
+  it('picks junk-named items', () => {
+    const items = [item({ id: 'a', name: 'IMG_7243-BAD168E0-6E15' }), item({ id: 'b' })];
+    expect(selectCleanupCandidates(items as any).map(i => i.id)).toEqual(['a']);
+  });
+
+  it('picks items missing a category', () => {
+    const items = [item({ id: 'a', category_type: undefined }), item({ id: 'b' })];
+    expect(selectCleanupCandidates(items as any).map(i => i.id)).toEqual(['a']);
+  });
+
+  it('picks items with unknown gender', () => {
+    const items = [item({ id: 'a', gender_target: 'unknown' }), item({ id: 'b' })];
+    expect(selectCleanupCandidates(items as any).map(i => i.id)).toEqual(['a']);
+  });
+
+  it('skips items with no image (vision needs one)', () => {
+    const items = [item({ id: 'a', name: 'IMG_1', image_url: '', flat_lay_url: undefined })];
+    expect(selectCleanupCandidates(items as any)).toEqual([]);
+  });
+
+  it('caps the batch at the provided limit', () => {
+    const items = Array.from({ length: 40 }, (_, i) => item({ id: `a${i}`, gender_target: 'unknown' }));
+    expect(selectCleanupCandidates(items as any, 30)).toHaveLength(30);
+  });
+});
+```
+
+- [ ] **Step 2: Run tests to verify they fail**
+
+Run: `CI=true npx jest wardrobeCleanupService --runInBand --forceExit`
+Expected: FAIL — module not found.
+
+- [ ] **Step 3: Implement the service**
+
+Create `src/services/wardrobeCleanupService.ts`:
+
+```ts
+/**
+ * One-time + on-demand wardrobe data cleanup.
+ * Re-runs Gemini vision on items whose name/category/gender are unusable so
+ * the AI stylist (and swap filtering) get trustworthy data. Auto-runs once per
+ * user (AsyncStorage marker); the wardrobe screen offers a manual re-run.
+ */
+
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { searchItemToWardrobeService, SavedWardrobeItem } from './searchItemToWardrobeService';
+import { itemCategorizationService } from './itemCategorizationService';
+import { looksLikeJunkName } from './wardrobeNameUtils';
+import { logger } from '../lib/logger';
+
+const AUTO_RUN_KEY = (userId: string) => `wardrobe_cleanup_done_${userId}`;
+const DEFAULT_BATCH = 30; // bound vision-API cost per run
+
+export interface CleanupResult {
+  candidates: number;
+  updated: number;
+  failed: number;
+  skipped: number;
+}
+
+/** Pure: which items need cleanup. Exported for testing. */
+export function selectCleanupCandidates(
+  items: SavedWardrobeItem[],
+  limit: number = DEFAULT_BATCH
+): SavedWardrobeItem[] {
+  return items
+    .filter(item => {
+      const image = item.image_url || item.flat_lay_url;
+      if (!image) return false; // vision needs an image
+      const junkName = looksLikeJunkName(item.name);
+      const noCategory = !item.category_type;
+      const noGender = !item.gender_target || item.gender_target === 'unknown';
+      return junkName || noCategory || noGender;
+    })
+    .slice(0, limit);
+}
+
+class WardrobeCleanupService {
+  private running = false;
+
+  isRunning(): boolean {
+    return this.running;
+  }
+
+  /** Run cleanup for a user. Sequential vision calls; bounded batch. */
+  async cleanupWardrobe(
+    userId: string,
+    onProgress?: (done: number, total: number) => void
+  ): Promise<CleanupResult> {
+    if (this.running) return { candidates: 0, updated: 0, failed: 0, skipped: 0 };
+    this.running = true;
+    try {
+      const items = await searchItemToWardrobeService.getWardrobeItems(userId);
+      const candidates = selectCleanupCandidates(items);
+      let updated = 0;
+      let failed = 0;
+
+      for (let i = 0; i < candidates.length; i++) {
+        const item = candidates[i];
+        const imageUrl = item.image_url || item.flat_lay_url!;
+        const result = await itemCategorizationService.categorizeAndUpdateFashionItem(
+          item.id,
+          imageUrl,
+          {
+            force: true,
+            renameIfJunk: { currentName: item.name },
+            existingStyleAttributes: item.style_attributes ?? undefined,
+          }
+        );
+        if (result.categoryType) updated += 1;
+        else failed += 1;
+        onProgress?.(i + 1, candidates.length);
+      }
+
+      logger.info('Wardrobe cleanup finished', { userId, candidates: candidates.length, updated, failed }, 'wardrobe');
+      return { candidates: candidates.length, updated, failed, skipped: items.length - candidates.length };
+    } finally {
+      this.running = false;
+    }
+  }
+
+  /** Auto-run once per user, in the background. Safe to call on every wardrobe visit. */
+  async autoCleanupOnce(userId: string): Promise<void> {
+    try {
+      const done = await AsyncStorage.getItem(AUTO_RUN_KEY(userId));
+      if (done) return;
+      const result = await this.cleanupWardrobe(userId);
+      // Only mark done when nothing was left behind by the batch cap —
+      // otherwise the next visit picks up the remainder.
+      if (result.candidates < DEFAULT_BATCH) {
+        await AsyncStorage.setItem(AUTO_RUN_KEY(userId), new Date().toISOString());
+      }
+    } catch (err) {
+      logger.warn('Auto wardrobe cleanup failed', { err }, 'wardrobe');
+    }
+  }
+}
+
+export const wardrobeCleanupService = new WardrobeCleanupService();
+```
+
+NOTE for implementer: verify the `logger` import path by checking how `searchItemToWardrobeService.ts` imports it (it uses `logger` from a lib path — copy that exact import). Verify `AsyncStorage` package name matches other usages in the repo (`grep -rn "@react-native-async-storage" src | head -1`). Verify `SavedWardrobeItem` is exported from searchItemToWardrobeService (it is imported by OutfitEditModal already). Verify `CategorizeOptions` includes `force` and `existingStyleAttributes` (it does — used by categorizeExistingWardrobeItems).
+
+- [ ] **Step 4: Run tests to verify they pass**
+
+Run: `CI=true npx jest wardrobeCleanupService --runInBand --forceExit`
+Expected: PASS (5 tests).
+
+- [ ] **Step 5: Verify types and commit**
+
+Run: `npx tsc --noEmit` — zero errors mentioning wardrobeCleanupService.
+
+```bash
+git add src/services/wardrobeCleanupService.ts src/services/__tests__/wardrobeCleanupService.test.ts
+git commit -m "feat(wardrobe): cleanup service - vision re-analysis for junk items, auto-once + manual"
+```
+
+---
+
+### Task 6: Wire cleanup into the wardrobe screen (auto + manual button)
+
+**Files:**
+- Modify: `src/components/screens/WardrobeScreen.tsx`
+
+- [ ] **Step 1: Auto-run after load**
+
+In `loadItems` (~line 341), after items load successfully (after `setWardrobeItems`/formatted items are set — read the function to find the success point), add a fire-and-forget:
+
+```ts
+      // One-time background data cleanup (names/categories/genders) — see wardrobeCleanupService
+      if (authUser?.id) {
+        void wardrobeCleanupService.autoCleanupOnce(authUser.id);
+      }
+```
+
+Add the import:
+
+```ts
+import { wardrobeCleanupService } from '../../services/wardrobeCleanupService';
+```
+
+- [ ] **Step 2: Manual re-run UI**
+
+Add state near the screen's other useState calls:
+
+```ts
+  const [cleanupProgress, setCleanupProgress] = useState<{ done: number; total: number } | null>(null);
+```
+
+Add a handler near the other callbacks:
+
+```ts
+  const handleCleanupWardrobe = async () => {
+    if (!authUser?.id || wardrobeCleanupService.isRunning()) return;
+    setCleanupProgress({ done: 0, total: 0 });
+    try {
+      const result = await wardrobeCleanupService.cleanupWardrobe(authUser.id, (done, total) =>
+        setCleanupProgress({ done, total })
+      );
+      if (result.updated > 0) await loadItems();
+    } finally {
+      setCleanupProgress(null);
+    }
+  };
+```
+
+Render a compact banner ABOVE the main items list/grid (find the primary FlatList/ScrollView that renders wardrobe items — place this directly before it in the JSX). Show it only when there are items needing cleanup or cleanup is running:
+
+```tsx
+        {cleanupProgress ? (
+          <View style={styles.cleanupBanner}>
+            <Text style={styles.cleanupBannerText}>
+              Organizing wardrobe… {cleanupProgress.total ? `${cleanupProgress.done}/${cleanupProgress.total}` : ''}
+            </Text>
+          </View>
+        ) : wardrobeItems.some(item => looksLikeJunkName(item.name) || !item.category) ? (
+          <TouchableOpacity style={styles.cleanupBanner} onPress={handleCleanupWardrobe} activeOpacity={0.8}>
+            <Text style={styles.cleanupBannerText}>Some items need organizing — tap to clean up names & categories</Text>
+          </TouchableOpacity>
+        ) : null}
+```
+
+IMPORTANT adaptation notes: (a) the formatted item shape in this screen may use a different field than `category` — read the `formattedItems` mapping (~line 367) and use whichever field carries the category, or fall back to checking only `looksLikeJunkName(item.name)`; (b) import `looksLikeJunkName` from `'../../services/wardrobeNameUtils'`; (c) `TouchableOpacity`/`View`/`Text` are already imported in this screen.
+
+Add styles to the screen's StyleSheet:
+
+```ts
+  cleanupBanner: {
+    marginHorizontal: 16,
+    marginBottom: 8,
+    backgroundColor: 'rgba(99, 102, 241, 0.08)',
+    borderRadius: 12,
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+  },
+  cleanupBannerText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#4F46E5',
+    textAlign: 'center',
+  },
+```
+
+- [ ] **Step 3: Verify and commit**
+
+Run: `npx tsc --noEmit` — zero errors mentioning WardrobeScreen (this file currently has pre-existing errors per the repo-wide list — verify you add NONE by comparing grep counts before/after).
+Run: `CI=true npx jest src/services --runInBand --forceExit` — all pass.
+
+```bash
+git add src/components/screens/WardrobeScreen.tsx
+git commit -m "feat(wardrobe): auto cleanup on visit plus manual clean-up banner"
+```
+
+---
+
+## Phase C — Gender + composition intelligence for Gem
+
+### Task 7: Gender-filtered, category-annotated wardrobe summary (TDD)
+
+**Files:**
+- Modify: `src/services/wardrobeContextService.ts` (getRichSummary)
+- Test: `src/services/__tests__/wardrobeContextService.test.ts` (create)
+
+- [ ] **Step 1: Extract a pure formatter and write failing tests**
+
+Create `src/services/__tests__/wardrobeContextService.test.ts`:
+
+```ts
+import { formatRichSummary } from '../wardrobeContextService';
+
+const item = (overrides: Record<string, any>) => ({
+  id: 'x',
+  name: 'Black Crew Neck Tee',
+  image_url: 'https://img/x.jpg',
+  category_type: 'tops',
+  gender_target: 'female',
+  brand: null,
+  style_attributes: { categorization: { colors: { primary: 'black' } } },
+  ...overrides,
+});
+
+describe('formatRichSummary', () => {
+  it('excludes items whose gender conflicts with allowed targets', () => {
+    const items = [
+      item({ name: 'Dior Mens Oblique Tee', gender_target: 'male' }),
+      item({ name: 'SKIMS Rib Tank', gender_target: 'female' }),
+      item({ name: 'Plain White Tee', gender_target: 'unisex' }),
+      item({ name: 'Mystery Top', gender_target: 'unknown' }),
+    ];
+    const summary = formatRichSummary(items as any, { allowedGenders: ['female', 'unisex', 'unknown'] })!;
+    expect(summary).not.toContain('Dior Mens Oblique Tee');
+    expect(summary).toContain('SKIMS Rib Tank');
+    expect(summary).toContain('Plain White Tee');
+    expect(summary).toContain('Mystery Top');
+  });
+
+  it('keeps everything when no filter is provided', () => {
+    const items = [item({ name: 'Dior Mens Oblique Tee', gender_target: 'male' })];
+    expect(formatRichSummary(items as any, {})).toContain('Dior Mens Oblique Tee');
+  });
+
+  it('groups items under a category header with a count', () => {
+    const items = [item({})];
+    const summary = formatRichSummary(items as any, {})!;
+    // CATEGORY_LABELS may decorate the label — assert the stable parts only
+    expect(summary).toContain('(1)');
+    expect(summary).toContain('Black Crew Neck Tee');
+  });
+
+  it('returns the empty-wardrobe message for no items', () => {
+    expect(formatRichSummary([], {})).toBe('User has no wardrobe items saved yet.');
+  });
+});
+```
+
+- [ ] **Step 2: Run tests to verify they fail**
+
+Run: `CI=true npx jest wardrobeContextService --runInBand --forceExit`
+Expected: FAIL — `formatRichSummary` is not exported.
+
+- [ ] **Step 3: Refactor getRichSummary into a pure exported formatter**
+
+In `src/services/wardrobeContextService.ts`, the body of `getRichSummary` (everything between `const items = await searchItemToWardrobeService.getWardrobeItems(userId);` and the final `return parts.join('\n');`) becomes a module-level exported pure function. Final shape:
+
+```ts
+import type { SavedWardrobeItem } from './searchItemToWardrobeService';
+import type { ItemTarget } from '../lib/personalization';
+
+export interface RichSummaryOptions {
+  /** Keep only items whose gender_target is in this list (unknown/missing always kept). */
+  allowedGenders?: ItemTarget[];
+}
+
+/** Pure prompt-text builder. Exported for testing and reuse. */
+export function formatRichSummary(
+  items: SavedWardrobeItem[],
+  options: RichSummaryOptions
+): string | null {
+  if (!items.length) return 'User has no wardrobe items saved yet.';
+
+  const allowed = options.allowedGenders;
+  const visible = allowed
+    ? items.filter(item => {
+        const g = item.gender_target || 'unknown';
+        return g === 'unknown' || allowed.includes(g);
+      })
+    : items;
+
+  if (!visible.length) return 'User has no wardrobe items saved yet.';
+
+  const byCategory: Record<string, SavedWardrobeItem[]> = {};
+  for (const item of visible) {
+    const cat = item.category_type || 'uncategorized';
+    if (!byCategory[cat]) byCategory[cat] = [];
+    byCategory[cat].push(item);
+  }
+
+  const parts: string[] = [`User's wardrobe (${visible.length} items):`];
+  const RICH_CAP = 5;
+  const COMPACT_CAP = 25;
+
+  for (const [category, catItems] of Object.entries(byCategory)) {
+    const label = CATEGORY_LABELS[category] || category;
+    parts.push(`\n${label} (${catItems.length}):`);
+
+    const richItems = catItems.slice(0, RICH_CAP);
+    for (const item of richItems) {
+      const name = item.brand ? `${item.brand} ${item.name}` : item.name;
+      const meta = extractMetadataForItem(item);
+      parts.push(`- ${name}${meta}`);
+    }
+
+    const compactItems = catItems.slice(RICH_CAP, RICH_CAP + COMPACT_CAP);
+    if (compactItems.length) {
+      const compact = compactItems
+        .map(item => {
+          const color = item.style_attributes?.categorization?.colors?.primary;
+          return color ? `${item.name} (${color})` : item.name;
+        })
+        .join('; ');
+      parts.push(`  Also available: ${compact}`);
+    }
+
+    const overflow = catItems.length - RICH_CAP - compactItems.length;
+    if (overflow > 0) {
+      parts.push(`  ...and ${overflow} more`);
+    }
+  }
+
+  return parts.join('\n');
+}
+```
+
+IMPORTANT adaptation: `extractMetadata` is currently a private method (`this.extractMetadata`). Either (a) convert it to a module-level function `extractMetadataForItem(item)` and have the class method delegate to it, or (b) export it as-is if it doesn't use `this` internally — read it (line ~157) and pick the minimal refactor. `CATEGORY_LABELS` is already a module-level constant (line ~48) — reachable as-is.
+
+Then shrink the class method to:
+
+```ts
+  async getRichSummary(userId: string, options: RichSummaryOptions = {}): Promise<string | null> {
+    if (!userId) return null;
+    try {
+      const items = await searchItemToWardrobeService.getWardrobeItems(userId);
+      return formatRichSummary(items, options);
+    } catch (error) {
+      console.error('Failed to build rich wardrobe summary:', error);
+      return null;
+    }
+  }
+```
+
+- [ ] **Step 4: Run tests to verify they pass**
+
+Run: `CI=true npx jest wardrobeContextService --runInBand --forceExit`
+Expected: PASS (4 tests).
+
+- [ ] **Step 5: Verify nothing else broke, commit**
+
+Run: `CI=true npx jest src/features/chat src/services --runInBand --forceExit` — all pass.
+Run: `npx tsc --noEmit` — zero errors mentioning wardrobeContextService.
+
+```bash
+git add src/services/wardrobeContextService.ts src/services/__tests__/wardrobeContextService.test.ts
+git commit -m "feat(chat): gender-filtered wardrobe summary with pure testable formatter"
+```
+
+---
+
+### Task 8: Pass profile gender into all three stylist flows
+
+**Files:**
+- Modify: `src/features/chat/GeminiChatScreen.tsx` (occasion site ~2629, weekly site ~2816, plus the `[User]`/gender context lines at both, and the wardrobeItemsRef gender filter)
+
+- [ ] **Step 1: Build the gender context once**
+
+Near the top of the component (after the existing `user` / store hooks — find where `useUserStore` or the auth user is accessed; if GeminiChatScreen does not import `useUserStore` yet, add it), add:
+
+```ts
+import { useUserStore } from '../../lib/store/userStore';
+import { buildPersonalizationProfile } from '../../lib/personalization';
+```
+
+Inside the component:
+
+```ts
+  // Gender-aware styling: outfits use only items matching the user's profile
+  // gender (plus unisex/unknown). Decided with the user 2026-06-12.
+  const profileUser = useUserStore(state => state.user);
+  const personalization = useMemo(
+    () => (profileUser ? buildPersonalizationProfile(profileUser) : null),
+    [profileUser]
+  );
+  const allowedGenders = personalization?.allowedExternalTargets;
+  const genderLine = profileUser?.gender === 'male' ? "The user is a man — select menswear only (unisex is fine)."
+    : profileUser?.gender === 'female' ? "The user is a woman — select womenswear only (unisex is fine)."
+    : null;
+```
+
+NOTE: verify the store's profile field name by reading `src/lib/store/userStore.ts` (discoverFeedService uses `useUserStore.getState().user`). Verify `buildPersonalizationProfile` accepts that object (discoverFeedService passes it directly — same pattern).
+
+- [ ] **Step 2: Use it at the occasion site (~line 2629)**
+
+Change:
+
+```ts
+        user?.id ? wardrobeContextService.getRichSummary(user.id).catch(() => null) : null,
+```
+
+to:
+
+```ts
+        user?.id ? wardrobeContextService.getRichSummary(user.id, { allowedGenders }).catch(() => null) : null,
+```
+
+And in the same function's `contextParts` assembly, after the `[Date]` entry add:
+
+```ts
+      if (genderLine) contextParts.push(`[User]\n${genderLine}`);
+```
+
+Add `allowedGenders` and `genderLine` to the `sendOccasionRequest` useCallback dependency array.
+
+- [ ] **Step 3: Use it at the weekly site (~line 2816)**
+
+Apply the identical `getRichSummary(user.id, { allowedGenders })` change. Then find where the weekly flow assembles its context for the pipeline (the `PipelineContext`/`extraContext` built around that call — read the surrounding block) and inject the gender line the same way: if the flow builds a `contextParts`-style array, add `[User]\n${genderLine}`; if it fills `PipelineContext.stylingConstraints`, prepend the gender line to that string:
+
+```ts
+      const stylingConstraintsWithGender = genderLine
+        ? `[User]\n${genderLine}\n\n${stylingConstraints ?? ''}`.trim()
+        : stylingConstraints;
+```
+
+Use whichever variable the code actually passes; update the dependency array of the enclosing useCallback (`startWeeklyPlanChat`) with `allowedGenders` and `genderLine`.
+
+- [ ] **Step 4: Filter the matching pool too**
+
+`wardrobeItemsRef.current` feeds `enrichOutfitItems` matching. Filter all four load sites (lines ~933, ~2010, ~2046, ~2695 — grep `wardrobeItemsRef.current =`) through a single helper added near the ref declaration:
+
+```ts
+  const filterWardrobeByGender = useCallback((items: SavedWardrobeItem[]) => {
+    if (!allowedGenders) return items;
+    return items.filter(item => {
+      const g = item.gender_target || 'unknown';
+      return g === 'unknown' || allowedGenders.includes(g);
+    });
+  }, [allowedGenders]);
+```
+
+and wrap each assignment: `wardrobeItemsRef.current = filterWardrobeByGender(items);` (adapt each site's variable name; check `SavedWardrobeItem` is imported in this file — it is, via the modal usage; if not, import the type). Update enclosing useCallback dependency arrays where required by lint/tsc.
+
+- [ ] **Step 5: Verify and commit**
+
+Run: `npx tsc --noEmit` — zero errors mentioning GeminiChatScreen.
+Run: `CI=true npx jest src/features/chat --runInBand --forceExit` — all pass.
+
+```bash
+git add src/features/chat/GeminiChatScreen.tsx
+git commit -m "feat(chat): outfits respect profile gender across weekly, occasion and matching"
+```
+
+---
+
+### Task 9: Composition contract in the pipeline prompts
+
+**Files:**
+- Modify: `src/services/weeklyPlanPipeline.ts` (stepSelection prompt ~line 135, CRITIQUE_SYSTEM ~line 45)
+
+- [ ] **Step 1: Selection prompt gets the contract**
+
+In `stepSelection`, the prompt currently says "Each day needs 3-5 items." Replace that sentence with:
+
+```
+Each day MUST follow this structure: exactly ONE top (or ONE dress instead of top+bottom), exactly ONE bottom, exactly ONE pair of footwear, at most ONE outerwear piece, and at most ONE bag. Never two bags, never two bottoms, never mix menswear and womenswear in the same outfit.
+```
+
+(Insert it into the existing template string in place of the old sentence; keep everything else.)
+
+- [ ] **Step 2: Critique system gets two new rules**
+
+In `CRITIQUE_SYSTEM`, after rule `5. ACCESSORY GAPS: ...`, add:
+
+```
+6. BROKEN COMPOSITION: A day with two or more bottoms, two or more bags, two or more pairs of shoes, or no top/dress is broken and MUST be corrected.
+7. GENDER MIXING: Menswear and womenswear items combined in one outfit MUST be corrected to a single consistent gender.
+```
+
+- [ ] **Step 3: Extend the occasion instruction too**
+
+In `src/features/chat/GeminiChatScreen.tsx`, the `sendOccasionRequest` Instructions string ("Build ONE complete head-to-toe outfit…") — append this sentence before the `Use [w:Item Name]…` sentence:
+
+```
+Use at most one bag and exactly one pair of footwear; never two bottoms.
+```
+
+- [ ] **Step 4: Verify and commit**
+
+Run: `npx tsc --noEmit` — zero errors mentioning weeklyPlanPipeline or GeminiChatScreen.
+Run: `CI=true npx jest src/features/chat --runInBand --forceExit` — all pass.
+
+```bash
+git add src/services/weeklyPlanPipeline.ts src/features/chat/GeminiChatScreen.tsx
+git commit -m "feat(chat): composition and gender rules in weekly plan and occasion prompts"
+```
+
+---
+
+## Phase D — Deterministic duplicate guard
+
+### Task 10: validateOutfit detects duplicate slots (TDD)
+
+**Files:**
+- Modify: `src/features/chat/outfitValidator.ts`
+- Modify: `src/features/planner/types.ts` (one field)
+- Modify: `src/features/planner/components/OutfitCollage.tsx` (one nudge row)
+- Modify: `src/features/chat/GeminiChatScreen.tsx` (5 validation call sites)
+- Test: `src/features/chat/__tests__/outfitValidator.test.ts`
+
+- [ ] **Step 1: Write the failing tests**
+
+Append to `src/features/chat/__tests__/outfitValidator.test.ts` (reuse the existing `item()` factory in that file):
+
+```ts
+describe('duplicate slots', () => {
+  it('flags two bottoms', () => {
+    const result = validateOutfit([
+      item('White tee'),
+      item('Blue baggy jeans'),
+      item('Black skinny jeans'),
+      item('White sneakers'),
+    ]);
+    expect(result.duplicateSlots).toEqual(['2 bottoms']);
+  });
+
+  it('flags two bags', () => {
+    const result = validateOutfit([
+      item('White tee'),
+      item('Blue jeans'),
+      item('White sneakers'),
+      item('Pink mini bag'),
+      item('Chain handbag'),
+    ]);
+    expect(result.duplicateSlots).toEqual(['2 bags']);
+  });
+
+  it('does not flag a clean outfit', () => {
+    const result = validateOutfit([
+      item('White tee'),
+      item('Blue jeans'),
+      item('White sneakers'),
+      item('Pink mini bag'),
+    ]);
+    expect(result.duplicateSlots).toEqual([]);
+  });
+
+  it('allows a layering second top but flags a third', () => {
+    const result = validateOutfit([
+      item('White tank top'),
+      item('Flannel shirt'),
+      item('Striped tee'),
+      item('Blue jeans'),
+      item('White sneakers'),
+    ]);
+    expect(result.duplicateSlots).toEqual(['3 tops']);
+  });
+});
+```
+
+- [ ] **Step 2: Run tests to verify they fail**
+
+Run: `CI=true npx jest outfitValidator --runInBand --forceExit`
+Expected: FAIL — `duplicateSlots` undefined.
+
+- [ ] **Step 3: Implement**
+
+In `src/features/chat/outfitValidator.ts`, extend the interface and function:
+
+```ts
+export interface OutfitValidation {
+  /** Human-readable missing slot names, e.g. ['bottoms', 'shoes'] */
+  missingSlots: string[];
+  /** e.g. "red + mustard" when two warm tones compete, else null */
+  clashWarning: string | null;
+  /** Over-filled slots, e.g. ['2 bottoms', '2 bags'] */
+  duplicateSlots: string[];
+}
+
+const BAG_WORDS = /\b(bag|handbag|purse|tote|clutch)\b/i;
+
+export function validateOutfit(items: OutfitItem[]): OutfitValidation {
+  const inferred = items.map(item => inferCategory(item.name));
+  const categories = new Set(inferred.filter(Boolean));
+
+  const missingSlots: string[] = [];
+  if (!categories.has('dresses')) {
+    if (!categories.has('tops')) missingSlots.push('top');
+    if (!categories.has('bottoms')) missingSlots.push('bottoms');
+  }
+  if (!categories.has('footwear')) missingSlots.push('shoes');
+
+  // Duplicates: an outfit needs one of each slot, not a pile. A second top is
+  // allowed (layering); a second bottom/shoe/dress/bag never is.
+  const count = (cat: string) => inferred.filter(c => c === cat).length;
+  const bagCount = items.filter(i => BAG_WORDS.test(i.name)).length;
+  const duplicateSlots: string[] = [];
+  if (count('bottoms') > 1) duplicateSlots.push(`${count('bottoms')} bottoms`);
+  if (count('dresses') > 1) duplicateSlots.push(`${count('dresses')} dresses`);
+  if (count('footwear') > 1) duplicateSlots.push(`${count('footwear')} pairs of shoes`);
+  if (count('tops') > 2) duplicateSlots.push(`${count('tops')} tops`);
+  if (bagCount > 1) duplicateSlots.push(`${bagCount} bags`);
+
+  return {
+    missingSlots,
+    clashWarning: findOutfitColorClash(items.map(i => i.name)),
+    duplicateSlots,
+  };
+}
+```
+
+(Note "2 pairs of shoes" vs the test's `'2 bottoms'` strings — tests assert bottoms/bags/tops exactly as written above; the footwear phrasing only appears in this code, no test asserts it. Keep them consistent with the code shown.)
+
+- [ ] **Step 4: Run tests to verify they pass**
+
+Run: `CI=true npx jest outfitValidator --runInBand --forceExit`
+Expected: PASS (9 tests: 5 existing + 4 new).
+
+- [ ] **Step 5: Store and render the new field**
+
+`src/features/planner/types.ts`, in `PlannedOutfit` after `clashWarning?: string;`:
+
+```ts
+  /** Over-filled slots (e.g. ['2 bags']) — set by outfitValidator */
+  duplicateSlots?: string[];
+```
+
+`src/features/chat/GeminiChatScreen.tsx` — at ALL FIVE existing validation sites (grep `validateOutfit(`; three parse-time loops + `handleSwapOutfitItem` + `handleSwapSingleOutfitItem`), alongside the existing two assignments add the third with identical normalization:
+
+```ts
+                parsed.outfits[dk].duplicateSlots = validation.duplicateSlots.length ? validation.duplicateSlots : undefined;
+```
+
+(adapt the receiver per site: `outfit.duplicateSlots = ...` in the swap handlers / single-outfit path, the `outfitData` spread in `handleSwapSingleOutfitItem` gains `duplicateSlots: validation.duplicateSlots.length ? validation.duplicateSlots : undefined,`).
+
+`src/features/planner/components/OutfitCollage.tsx` — after the existing `clashWarning` nudge block, add (same styles, already defined):
+
+```tsx
+      {outfit.duplicateSlots?.length ? (
+        <View style={styles.validationRow}>
+          <Text style={styles.validationText}>
+            Too many: {outfit.duplicateSlots.join(', ')} — tap the card to swap one out
+          </Text>
+        </View>
+      ) : null}
+```
+
+- [ ] **Step 6: Verify and commit**
+
+Run: `npx tsc --noEmit` — zero errors in the four files.
+Run: `CI=true npx jest src/features/chat --runInBand --forceExit` — all pass.
+
+```bash
+git add src/features/chat/outfitValidator.ts src/features/chat/__tests__/outfitValidator.test.ts src/features/planner/types.ts src/features/planner/components/OutfitCollage.tsx src/features/chat/GeminiChatScreen.tsx
+git commit -m "feat(chat): duplicate-slot detection - no more two bags or three pants"
+```
+
+---
+
+## Phase E — Real swap
+
+### Task 11: Shared wardrobe-item category helper (TDD)
+
+**Files:**
+- Modify: `src/features/chat/categoryInference.ts`
+- Test: `src/features/chat/__tests__/categoryInference.test.ts` (append; file exists)
+
+- [ ] **Step 1: Write the failing tests**
+
+Append to `src/features/chat/__tests__/categoryInference.test.ts`:
+
+```ts
+import { wardrobeItemCategory } from '../categoryInference';
+
+describe('wardrobeItemCategory', () => {
+  it('trusts a stored category_type', () => {
+    expect(wardrobeItemCategory({ category_type: 'bottoms', name: 'Weird jacket name' })).toBe('bottoms');
+  });
+
+  it('ignores outfit_set and infers from name', () => {
+    expect(wardrobeItemCategory({ category_type: 'outfit_set', name: 'Blue baggy jeans' })).toBe('bottoms');
+  });
+
+  it('infers from name when category_type missing', () => {
+    expect(wardrobeItemCategory({ name: 'Chain handbag' })).toBe('accessories');
+  });
+});
+```
+
+(Check the existing import line in that test file and merge.)
+
+- [ ] **Step 2: Run to verify failure**
+
+Run: `CI=true npx jest categoryInference --runInBand --forceExit`
+Expected: FAIL — not exported.
+
+- [ ] **Step 3: Implement**
+
+Append to `src/features/chat/categoryInference.ts`:
+
+```ts
+/**
+ * Effective category of a stored wardrobe item: trust category_type when it is
+ * a real garment category; 'outfit_set' rows and missing values fall back to
+ * name inference. Single source of truth for matching AND swap filtering.
+ */
+export function wardrobeItemCategory(item: {
+  category_type?: string | null;
+  name: string;
+}): WardrobeCategory | undefined {
+  if (item.category_type && item.category_type !== 'outfit_set') {
+    return item.category_type as WardrobeCategory;
+  }
+  return inferCategory(item.name);
+}
+```
+
+- [ ] **Step 4: Run to verify pass, then reuse it in enrichPlanItems**
+
+Run: `CI=true npx jest categoryInference --runInBand --forceExit` — PASS.
+
+In `src/features/chat/enrichPlanItems.ts`, `findBestMatch` has this block (lines ~68-75):
+
+```ts
+      const storedCategory =
+        wi.category_type && wi.category_type !== 'outfit_set'
+          ? (wi.category_type as WardrobeCategory)
+          : undefined;
+      const wiCategory = storedCategory || inferCategory(wi.name);
+```
+
+Replace those five lines with:
+
+```ts
+      const wiCategory = wardrobeItemCategory(wi);
+```
+
+and update the import from `'./categoryInference'` to include `wardrobeItemCategory` (drop `WardrobeCategory` from the import if now unused — check remaining usages first).
+
+Run: `CI=true npx jest enrichPlanItems --runInBand --forceExit` — all 12 existing tests still pass (behavior identical).
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add src/features/chat/categoryInference.ts src/features/chat/__tests__/categoryInference.test.ts src/features/chat/enrichPlanItems.ts
+git commit -m "refactor(chat): single wardrobeItemCategory helper for matching and swap"
+```
+
+---
+
+### Task 12: Fix the swap experience in OutfitEditModal
+
+**Files:**
+- Modify: `src/features/chat/components/OutfitEditModal.tsx`
+
+- [ ] **Step 1: Correct category filtering, no silent fallback-to-everything**
+
+Replace `getFilteredWardrobe` (lines ~125-130):
+
+```ts
+  // Filter wardrobe items by category when swapping. Uses the same category
+  // logic as outfit matching (stored category, else name inference) and never
+  // falls back to the full wardrobe — wrong-category swaps are worse than an
+  // empty list with a clear message.
+  const getFilteredWardrobe = useMemo(() => {
+    return (categoryType?: string) => {
+      if (!categoryType) return wardrobeItems;
+      return wardrobeItems.filter(wi => wardrobeItemCategory(wi) === categoryType);
+    };
+  }, [wardrobeItems]);
+```
+
+Add `wardrobeItemCategory` to the existing `'../categoryInference'` import.
+
+In the render body (~line 175), replace:
+
+```ts
+            const filtered = getFilteredWardrobe(category);
+            // Fall back to full list if filtered is too small
+            const candidates = filtered.length >= 2 ? filtered : wardrobeItems;
+```
+
+with:
+
+```ts
+            const candidates = getFilteredWardrobe(category);
+```
+
+In the wardrobe-replacement picker JSX (`isExpanded && !isSuggestion` block, ~line 304), the FlatList currently renders unconditionally. Guard it:
+
+```tsx
+                {isExpanded && !isSuggestion && (
+                  <View style={styles.wardrobePicker}>
+                    <Text style={styles.pickerLabel}>
+                      Choose replacement{category ? ` (${category})` : ''}
+                    </Text>
+                    {candidates.length ? (
+                      <FlatList
+                        ... (existing FlatList unchanged) ...
+                      />
+                    ) : (
+                      <Text style={styles.noResults}>
+                        No {category ?? 'matching'} items in your wardrobe yet
+                      </Text>
+                    )}
+                  </View>
+                )}
+```
+
+(`styles.noResults` already exists — used by the search picker.)
+
+- [ ] **Step 2: Suggestions get a wardrobe section above web results**
+
+In the suggestion picker block (`isExpanded && isSuggestion`, ~line 260), ABOVE the existing "Search results" label and list, insert a wardrobe section using the same candidates:
+
+```tsx
+                {isExpanded && isSuggestion && (
+                  <View style={styles.wardrobePicker}>
+                    {candidates.length ? (
+                      <>
+                        <Text style={styles.pickerLabel}>From your wardrobe</Text>
+                        <FlatList
+                          data={candidates}
+                          horizontal
+                          showsHorizontalScrollIndicator={false}
+                          keyExtractor={wi => wi.id}
+                          contentContainerStyle={styles.pickerList}
+                          renderItem={({ item: wi }) => (
+                            <TouchableOpacity
+                              style={styles.pickerItem}
+                              onPress={() => handleSelectReplacement(index, wi)}
+                            >
+                              <Image
+                                source={{ uri: wi.flat_lay_url || wi.image_url }}
+                                style={styles.pickerImage}
+                              />
+                              <Text style={styles.pickerName} numberOfLines={1}>{wi.name}</Text>
+                            </TouchableOpacity>
+                          )}
+                        />
+                      </>
+                    ) : null}
+                    <Text style={styles.pickerLabel}>
+                      Search results for "{item.name}"
+                    </Text>
+                    ... (existing search results content unchanged) ...
+                  </View>
+                )}
+```
+
+(The `candidates` variable from Step 1 is computed per-item in the same map scope — it applies to suggestions too since `category = inferCategory(item.name)` already runs for every row.)
+
+- [ ] **Step 3: Stop mislabeling web picks as wardrobe; link real wardrobe picks by id**
+
+In `handleSelectSearchResult` (~line 96), change `source: 'wardrobe'` to `source: 'suggestion'` and add the url so Shop/Find keep working:
+
+```ts
+    onSwapItem(itemIndex, {
+      id: `search-${result.id}-${Date.now()}`,
+      name: result.title,
+      image: result.image || undefined,
+      brand: result.brand,
+      price: result.price ? parseFloat(result.price.replace(/[^0-9.]/g, '')) || undefined : undefined,
+      url: result.url,
+      source: 'suggestion'
+    });
+```
+
+In `handleSelectReplacement` (~line 132), add the wardrobe id linkage (field added to `OutfitItem` in the previous overhaul):
+
+```ts
+    onSwapItem(itemIndex, {
+      id: `wardrobe-${wardrobeItem.id}-${Date.now()}`,
+      name: wardrobeItem.name,
+      image: wardrobeItem.flat_lay_url || wardrobeItem.image_url || undefined,
+      brand: wardrobeItem.brand,
+      price: wardrobeItem.price,
+      wardrobeItemId: wardrobeItem.id,
+      source: 'wardrobe'
+    });
+```
+
+- [ ] **Step 4: Verify and commit**
+
+Run: `npx tsc --noEmit` — zero errors mentioning OutfitEditModal.
+Run: `CI=true npx jest src/features/chat --runInBand --forceExit` — all pass.
+
+```bash
+git add src/features/chat/components/OutfitEditModal.tsx
+git commit -m "fix(chat): swap shows correct-category wardrobe items; suggestions swappable from wardrobe"
+```
+
+---
+
+## Final Verification
+
+- [ ] Full suite: `CI=true npx jest --runInBand --forceExit` — all green (~290 tests).
+- [ ] `npx tsc --noEmit` — no NEW errors in any touched file.
+- [ ] Manual smoke test on device (`npm run ios`):
+  1. Open Wardrobe — cleanup banner appears (you have junk-named items); tap it; watch progress; items get readable names, categories, genders.
+  2. Tap "Plan my weekly fits" — every outfit is single-gender matching your profile, exactly one bottom, at most one bag; junk names no longer appear in cards.
+  3. Force a duplicate by swapping a second bag in — the "Too many: 2 bags" nudge appears.
+  4. Tap Swap on a pants item — the picker shows ONLY bottoms from your wardrobe (or a clear empty message), never bags.
+  5. Tap a suggestion's Find — a "From your wardrobe" row appears above web results; picking a wardrobe item marks it "From wardrobe"; picking a web result marks it "Suggestion".
+  6. Saved plans reflect all of the above after reopening the conversation.
+
+## Out of Scope (explicitly deferred)
+
+- Editing item names manually in the wardrobe UI (rename flow) — separate feature.
+- A server-side (Edge Function) batch cleanup — client-side batches of 30 suffice for current wardrobe sizes.
+- Re-persisting weekly plans after background image enrichment (known limitation from the previous overhaul).
+- Gender handling for 'non-binary'/'prefer-not-to-say' beyond "no filtering" (current personalization behavior is reused as-is).

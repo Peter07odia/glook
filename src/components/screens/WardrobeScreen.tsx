@@ -33,6 +33,8 @@ import { CategoryEditModal } from '../ui/CategoryEditModal';
 import { AddItemCard, AddItemCardHandle, PendingWardrobeItem } from '../ui/AddItemCard';
 import { CategoryType } from '../../types/fashion';
 import FeatureTip from '../tutorial/FeatureTip';
+import { wardrobeCleanupService } from '../../services/wardrobeCleanupService';
+import { looksLikeJunkName } from '../../services/wardrobeNameUtils';
 
 const { width } = Dimensions.get('window');
 
@@ -274,6 +276,7 @@ export default function WardrobeScreen() {
   const [selectedItemForEdit, setSelectedItemForEdit] = useState<any>(null);
   const [isUpdatingCategory, setIsUpdatingCategory] = useState(false);
   const [pendingItems, setPendingItems] = useState<PendingWardrobeItem[]>([]);
+  const [cleanupProgress, setCleanupProgress] = useState<{ done: number; total: number } | null>(null);
   const pendingRemovalTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   const addItemCardRef = useRef<AddItemCardHandle>(null);
 
@@ -401,7 +404,12 @@ export default function WardrobeScreen() {
       });
 
       setWardrobeItems(formattedItems as any);
-      
+
+      // One-time background data cleanup (names/categories/genders) — see wardrobeCleanupService
+      if (authUser?.id) {
+        void wardrobeCleanupService.autoCleanupOnce(authUser.id);
+      }
+
     } catch (error) {
       if (enableVerboseLogging) {
         console.error('Failed to load wardrobe items from Supabase:', error);
@@ -410,6 +418,19 @@ export default function WardrobeScreen() {
       setWardrobeItems([]);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleCleanupWardrobe = async () => {
+    if (!authUser?.id || wardrobeCleanupService.isRunning()) return;
+    setCleanupProgress({ done: 0, total: 0 });
+    try {
+      const result = await wardrobeCleanupService.cleanupWardrobe(authUser.id, (done, total) =>
+        setCleanupProgress({ done, total })
+      );
+      if (result && result.updated > 0) await loadItems();
+    } finally {
+      setCleanupProgress(null);
     }
   };
 
@@ -738,6 +759,18 @@ export default function WardrobeScreen() {
             <Text style={styles.loadingText}>Loading items...</Text>
           </View>
         )}
+
+        {cleanupProgress ? (
+          <View style={styles.cleanupBanner}>
+            <Text style={styles.cleanupBannerText}>
+              Organizing wardrobe… {cleanupProgress.total ? `${cleanupProgress.done}/${cleanupProgress.total}` : ''}
+            </Text>
+          </View>
+        ) : wardrobeItems.some(item => looksLikeJunkName(item.name) || !item.category) ? (
+          <TouchableOpacity style={styles.cleanupBanner} onPress={handleCleanupWardrobe} activeOpacity={0.8}>
+            <Text style={styles.cleanupBannerText}>Some items need organizing — tap to clean up names & categories</Text>
+          </TouchableOpacity>
+        ) : null}
         
         
         
@@ -1172,5 +1205,19 @@ const styles = StyleSheet.create({
     color: colors.text.primary,
     marginBottom: 12,
     paddingHorizontal: 4,
+  },
+  cleanupBanner: {
+    marginHorizontal: 16,
+    marginBottom: 8,
+    backgroundColor: 'rgba(99, 102, 241, 0.08)',
+    borderRadius: 12,
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+  },
+  cleanupBannerText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#4F46E5',
+    textAlign: 'center',
   },
 });

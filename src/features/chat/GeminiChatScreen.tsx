@@ -83,6 +83,7 @@ import WeeklyPlanCollages from './components/WeeklyPlanCollages';
 import { OutfitCollage } from '../planner/components/OutfitCollage';
 import type { OutfitItem, PlannedOutfit } from '../planner/types';
 import OutfitEditModal from './components/OutfitEditModal';
+import SaveDateSheet from './components/SaveDateSheet';
 import { ItemChip } from './itemChipParser';
 import PlannerSheet from '../planner/PlannerSheet';
 import FeatureTip from '../../components/tutorial/FeatureTip';
@@ -756,6 +757,7 @@ const GeminiChatScreen: React.FC = () => {
   const weeklyPlanLaunchRef = useRef(false);
   const [editingDay, setEditingDay] = useState<{ messageId: string; dateKey: string } | null>(null);
   const [editingSingleOutfit, setEditingSingleOutfit] = useState<{ messageId: string } | null>(null);
+  const [savingOutfitMessageId, setSavingOutfitMessageId] = useState<string | null>(null);
   const [selectedStyleContext, setSelectedStyleContext] = useState<SelectedStyleContext | null>(null);
   const [shoppingClarification, setShoppingClarification] = useState<ShoppingClarificationState | null>(null);
 
@@ -1753,15 +1755,22 @@ const GeminiChatScreen: React.FC = () => {
     }));
   }, [setOutfitForDate]);
 
-  // Save a single outfit card to today's planner slot
+  // Open the day chooser for a single outfit card
   const handleSaveOutfitToPlanner = useCallback((messageId: string) => {
-    const today = plannerDateUtils.formatDateKey(new Date());
+    setSavingOutfitMessageId(messageId);
+  }, []);
+
+  // Persist the outfit to the chosen day
+  const handleSaveOutfitToDate = useCallback((dateKey: string) => {
+    const messageId = savingOutfitMessageId;
+    setSavingOutfitMessageId(null);
+    if (!messageId) return;
     setMessages(prev => prev.map(msg => {
       if (msg.id !== messageId || !msg.outfitData) return msg;
-      setOutfitForDate(today, msg.outfitData);
+      setOutfitForDate(dateKey, msg.outfitData);
       return { ...msg, outfitSaved: true };
     }));
-  }, [setOutfitForDate]);
+  }, [savingOutfitMessageId, setOutfitForDate]);
 
   const sendChatMessage = useCallback(async (
     rawText: string,
@@ -3591,6 +3600,11 @@ const GeminiChatScreen: React.FC = () => {
       ) : null}
 
       <PlannerSheet />
+      <SaveDateSheet
+        visible={!!savingOutfitMessageId}
+        onClose={() => setSavingOutfitMessageId(null)}
+        onSelect={handleSaveOutfitToDate}
+      />
       <FeatureTip id="tip_chat_planner" />
       {editingDay && (() => {
         const msg = messages.find(m => m.id === editingDay.messageId);

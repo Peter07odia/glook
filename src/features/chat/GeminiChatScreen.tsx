@@ -63,6 +63,7 @@ import { RootStackParamList, RootTabParamList } from '../../types/navigation';
 import { ChatMessage, ClarificationChip, ShoppingClarificationState } from './types';
 import {
   CHAT_OCCASIONS,
+  OCCASION_DETAIL_QUESTIONS,
   applyClarificationChip,
   applyTypedClarificationReply,
   classifyExpectedResponseKind,
@@ -746,7 +747,9 @@ const GeminiChatScreen: React.FC = () => {
 
   const [streamingStatus, setStreamingStatus] = useState<string | null>(null);
   const [showOccasionPicker, setShowOccasionPicker] = useState(false);
+  const [occasionStep, setOccasionStep] = useState<typeof OCCASIONS[number] | null>(null);
   const streamingMessageIdRef = useRef<string | null>(null);
+  const emptyStateScrollRef = useRef<ScrollView>(null);
 
   // Weekly plan editing state
   const wardrobeItemsRef = useRef<any[]>([]);
@@ -2815,8 +2818,16 @@ const GeminiChatScreen: React.FC = () => {
   }, [sendChatMessage, user?.id, isTyping, appendMessage, persistSessionMessage]);
 
   const handleOccasionSelect = useCallback((occasion: typeof OCCASIONS[number]) => {
-    void sendOccasionRequest(occasion);
-  }, [sendOccasionRequest]);
+    setOccasionStep(occasion);
+    setTimeout(() => emptyStateScrollRef.current?.scrollToEnd({ animated: true }), 80);
+  }, []);
+
+  const handleOccasionDetail = useCallback((option: { label: string; promptSuffix: string } | null) => {
+    const occasion = occasionStep;
+    setOccasionStep(null);
+    if (!occasion) return;
+    void sendOccasionRequest(occasion, option?.promptSuffix);
+  }, [occasionStep, sendOccasionRequest]);
 
   const quickActions = useMemo(() => [
     {
@@ -2852,7 +2863,11 @@ const GeminiChatScreen: React.FC = () => {
       description: 'Get outfit advice for any event or setting.',
       Icon: Sparkles,
       onPress: () => {
-        setShowOccasionPicker(prev => !prev);
+        setShowOccasionPicker(prev => {
+          if (prev) setOccasionStep(null);
+          return !prev;
+        });
+        setTimeout(() => emptyStateScrollRef.current?.scrollToEnd({ animated: true }), 80);
       }
     }
   ], [navigation, startWeeklyPlanChat]);
@@ -3416,7 +3431,9 @@ const GeminiChatScreen: React.FC = () => {
         </View>
 
         {messages.length === 0 ? (
-          <ScrollView contentContainerStyle={[styles.emptyStateContent, { paddingBottom: messageContentPaddingBottom }]}
+          <ScrollView
+            ref={emptyStateScrollRef}
+            contentContainerStyle={[styles.emptyStateContent, { paddingBottom: messageContentPaddingBottom }]}
             keyboardShouldPersistTaps="handled"
           >
             <View style={styles.quickActionsGrid}>
@@ -3435,20 +3452,47 @@ const GeminiChatScreen: React.FC = () => {
 
             {showOccasionPicker && (
               <View style={styles.occasionPickerContainer}>
-                <Text style={styles.occasionPickerTitle}>What's the occasion?</Text>
-                <View style={styles.occasionGrid}>
-                  {OCCASIONS.map((occasion) => (
-                    <TouchableOpacity
-                      key={occasion.id}
-                      style={styles.occasionTile}
-                      onPress={() => handleOccasionSelect(occasion)}
-                      activeOpacity={0.85}
-                    >
-                      <occasion.Icon size={20} color={colors.primary} />
-                      <Text style={styles.occasionTileLabel}>{occasion.label}</Text>
-                    </TouchableOpacity>
-                  ))}
-                </View>
+                {occasionStep ? (
+                  <>
+                    <Text style={styles.occasionPickerTitle}>{OCCASION_DETAIL_QUESTIONS[occasionStep.id].question}</Text>
+                    <View style={styles.occasionGrid}>
+                      {OCCASION_DETAIL_QUESTIONS[occasionStep.id].options.map((option) => (
+                        <TouchableOpacity
+                          key={option.label}
+                          style={styles.occasionTile}
+                          onPress={() => handleOccasionDetail(option)}
+                          activeOpacity={0.85}
+                        >
+                          <Text style={styles.occasionTileLabel}>{option.label}</Text>
+                        </TouchableOpacity>
+                      ))}
+                      <TouchableOpacity
+                        style={styles.occasionTile}
+                        onPress={() => handleOccasionDetail(null)}
+                        activeOpacity={0.85}
+                      >
+                        <Text style={styles.occasionTileLabel}>Skip</Text>
+                      </TouchableOpacity>
+                    </View>
+                  </>
+                ) : (
+                  <>
+                    <Text style={styles.occasionPickerTitle}>What's the occasion?</Text>
+                    <View style={styles.occasionGrid}>
+                      {OCCASIONS.map((occasion) => (
+                        <TouchableOpacity
+                          key={occasion.id}
+                          style={styles.occasionTile}
+                          onPress={() => handleOccasionSelect(occasion)}
+                          activeOpacity={0.85}
+                        >
+                          <occasion.Icon size={20} color={colors.primary} />
+                          <Text style={styles.occasionTileLabel}>{occasion.label}</Text>
+                        </TouchableOpacity>
+                      ))}
+                    </View>
+                  </>
+                )}
               </View>
             )}
           </ScrollView>

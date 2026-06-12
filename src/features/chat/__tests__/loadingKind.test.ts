@@ -3,6 +3,7 @@ import {
   classifyExpectedResponseKind,
   getChatFailureMessage,
   resolveShoppingSearchIntent,
+  OCCASION_DETAIL_QUESTIONS,
 } from '../utils';
 
 describe('classifyExpectedResponseKind', () => {
@@ -98,5 +99,19 @@ describe('CHAT_OCCASIONS', () => {
 
     expect(wedding?.prompt).toBe('I need an outfit for a wedding.');
     expect(wedding?.prompt).not.toMatch(/upstag|couple/i);
+  });
+});
+
+describe('OCCASION_DETAIL_QUESTIONS', () => {
+  it('defines one follow-up question with 2-4 options for every occasion', () => {
+    for (const occasion of CHAT_OCCASIONS) {
+      const detail = OCCASION_DETAIL_QUESTIONS[occasion.id];
+      expect(detail.question.length).toBeGreaterThan(0);
+      expect(detail.options.length).toBeGreaterThanOrEqual(2);
+      expect(detail.options.length).toBeLessThanOrEqual(4);
+      for (const option of detail.options) {
+        expect(option.promptSuffix.trim().length).toBeGreaterThan(0);
+      }
+    }
   });
 });

@@ -19,6 +19,84 @@ export const CHAT_OCCASIONS = [
   { id: 'casual', label: 'Casual Weekend', prompt: 'Help me with a relaxed weekend outfit, effortless but stylish.' }
 ] as const;
 
+export interface OccasionDetailOption {
+  label: string;
+  /** Sentence appended to the occasion prompt when this chip is tapped. */
+  promptSuffix: string;
+}
+
+/** One deterministic follow-up question per occasion — a real stylist asks before dressing you. */
+export const OCCASION_DETAIL_QUESTIONS: Record<
+  typeof CHAT_OCCASIONS[number]['id'],
+  { question: string; options: OccasionDetailOption[] }
+> = {
+  work: {
+    question: 'What kind of work day?',
+    options: [
+      { label: 'Big meeting', promptSuffix: 'I have an important meeting, so lean polished and sharp.' },
+      { label: 'Regular day', promptSuffix: 'Just a regular day at the office.' },
+      { label: 'Casual office', promptSuffix: 'My office is fairly casual, so smart casual works.' },
+    ],
+  },
+  party: {
+    question: 'What kind of night?',
+    options: [
+      { label: 'Dinner & drinks', promptSuffix: 'It is a dinner and drinks kind of night.' },
+      { label: 'Club / dancing', promptSuffix: 'We are going dancing, so something I can move in.' },
+      { label: 'House party', promptSuffix: 'It is a relaxed house party.' },
+    ],
+  },
+  wedding: {
+    question: "What's the dress code?",
+    options: [
+      { label: 'Black tie', promptSuffix: 'The dress code is black tie.' },
+      { label: 'Cocktail', promptSuffix: 'The dress code is cocktail attire.' },
+      { label: 'Semi-formal', promptSuffix: 'The dress code is semi-formal.' },
+      { label: 'Not sure', promptSuffix: 'I am not sure of the dress code, so keep it safely elegant.' },
+    ],
+  },
+  vacation: {
+    question: 'What kind of trip?',
+    options: [
+      { label: 'Beach / warm', promptSuffix: 'It is a warm beach destination.' },
+      { label: 'City break', promptSuffix: 'It is a city trip with lots of walking.' },
+      { label: 'Cooler weather', promptSuffix: 'The destination is on the cooler side.' },
+    ],
+  },
+  date: {
+    question: "What's the plan?",
+    options: [
+      { label: 'Dinner', promptSuffix: 'We are going to dinner.' },
+      { label: 'Drinks', promptSuffix: 'We are meeting for drinks.' },
+      { label: 'Daytime', promptSuffix: 'It is a daytime date.' },
+    ],
+  },
+  formal: {
+    question: 'How formal?',
+    options: [
+      { label: 'Black tie', promptSuffix: 'It is black tie.' },
+      { label: 'Business formal', promptSuffix: 'It is business formal.' },
+      { label: 'Cocktail', promptSuffix: 'It is cocktail attire.' },
+    ],
+  },
+  athleisure: {
+    question: "What's the vibe?",
+    options: [
+      { label: 'Gym-ready', promptSuffix: 'I want it gym-ready but presentable.' },
+      { label: 'Errands', promptSuffix: 'It is for errands, comfort first.' },
+      { label: 'Coffee with friends', promptSuffix: 'I am meeting friends casually.' },
+    ],
+  },
+  casual: {
+    question: 'Where are you headed?',
+    options: [
+      { label: 'Brunch', promptSuffix: 'We are doing weekend brunch.' },
+      { label: 'Hanging out', promptSuffix: 'Just hanging out, comfort first.' },
+      { label: 'Walking around', promptSuffix: 'Lots of walking, keep it comfortable.' },
+    ],
+  },
+};
+
 export type ShoppingSearchResolution =
   | {
       action: 'clarify';

@@ -2776,30 +2776,41 @@ const GeminiChatScreen: React.FC = () => {
     appendMessage(userMessage);
     const sessionIdPromise = persistSessionMessage(userMessage);
 
-    // Same context package the weekly planner gets.
-    const [weatherSummary, wardrobeSummary] = await Promise.all([
-      weatherService.getWeatherSummary().catch(() => null),
-      user?.id ? wardrobeContextService.getRichSummary(user.id).catch(() => null) : null,
-    ]);
-    const tasteProfile = useFeedbackStore.getState().getTasteProfile();
-    const todayLabel = new Date().toLocaleDateString(undefined, {
-      weekday: 'long', month: 'long', day: 'numeric',
-    });
+    try {
+      // Same context package the weekly planner gets.
+      const [weatherSummary, wardrobeSummary] = await Promise.all([
+        weatherService.getWeatherSummary().catch(() => null),
+        user?.id ? wardrobeContextService.getRichSummary(user.id).catch(() => null) : null,
+      ]);
+      const tasteProfile = useFeedbackStore.getState().getTasteProfile();
+      const todayLabel = new Date().toLocaleDateString(undefined, {
+        weekday: 'long', month: 'long', day: 'numeric',
+      });
 
-    const contextParts: string[] = [`[Date]\nToday is ${todayLabel}.`];
-    if (weatherSummary) contextParts.push(`[Weather]\n${weatherSummary}`);
-    if (wardrobeSummary) contextParts.push(`[Wardrobe]\n${wardrobeSummary}`);
-    if (tasteProfile) contextParts.push(`[User Preferences]\n${tasteProfile}`);
-    contextParts.push(
-      'Instructions: Build ONE complete head-to-toe outfit for this occasion: top + bottom (or a dress/one-piece) + footwear, plus outerwear or one accessory when it elevates the look. Use the user\'s wardrobe items first and fill gaps with suggestions. Use [w:Item Name] for wardrobe items and [s:Item Description] for new suggestions.'
-    );
+      const contextParts: string[] = [`[Date]\nToday is ${todayLabel}.`];
+      if (weatherSummary) contextParts.push(`[Weather]\n${weatherSummary}`);
+      if (wardrobeSummary) contextParts.push(`[Wardrobe]\n${wardrobeSummary}`);
+      if (tasteProfile) contextParts.push(`[User Preferences]\n${tasteProfile}`);
+      contextParts.push(
+        'Instructions: Build ONE complete head-to-toe outfit for this occasion: top + bottom (or a dress/one-piece) + footwear, plus outerwear or one accessory when it elevates the look. Use the user\'s wardrobe items first and fill gaps with suggestions. Use [w:Item Name] for wardrobe items and [s:Item Description] for new suggestions.'
+      );
 
-    void sendChatMessage(promptText, {
-      skipSearch: true,
-      extraContext: contextParts.join('\n\n'),
-      preRenderedUserMessage: userMessage,
-      preRenderedSessionId: await sessionIdPromise,
-    });
+      void sendChatMessage(promptText, {
+        skipSearch: true,
+        extraContext: contextParts.join('\n\n'),
+        preRenderedUserMessage: userMessage,
+        preRenderedSessionId: await sessionIdPromise,
+      });
+    } catch (error) {
+      console.error('❌ Occasion request failed:', error);
+      appendMessage({
+        id: `${Date.now()}-error`,
+        text: getChatFailureMessage(error),
+        isUser: false,
+        timestamp: new Date(),
+        isError: true
+      });
+    }
     setTimeout(() => textInputRef.current?.focus(), 120);
   }, [sendChatMessage, user?.id, isTyping, appendMessage, persistSessionMessage]);
 

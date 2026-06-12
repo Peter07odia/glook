@@ -1,4 +1,4 @@
-import { getUpcomingWeekDates, parseWeeklyPlan, getOrderedPlanDayNames } from '../weeklyPlanParser';
+import { getUpcomingWeekDates, parseWeeklyPlan, getOrderedPlanDayNames, isWeeklyPlanResponse } from '../weeklyPlanParser';
 
 describe('getUpcomingWeekDates', () => {
   beforeEach(() => jest.useFakeTimers());
@@ -45,6 +45,21 @@ describe('parseWeeklyPlan day anchoring', () => {
       '2026-06-16', // Tuesday
       '2026-06-17', // Wednesday
     ]);
+  });
+});
+
+describe('isWeeklyPlanResponse', () => {
+  it('recognizes a 2-day weekend plan', () => {
+    const text = [
+      'Saturday: [w:Black Tee] [s:Grey joggers] [s:White sneakers]',
+      'Sunday: [w:Denim Jacket] [s:Cream knit] [s:Dark jeans]',
+    ].join('\n');
+    expect(isWeeklyPlanResponse(text)).toBe(true);
+  });
+
+  it('does not treat a single-day outfit as a weekly plan', () => {
+    const text = 'Saturday: [w:Black Tee] [s:Grey joggers]';
+    expect(isWeeklyPlanResponse(text)).toBe(false);
   });
 });
 

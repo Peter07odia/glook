@@ -1747,7 +1747,11 @@ const GeminiChatScreen: React.FC = () => {
             const c = wi?.style_attributes?.categorization?.colors;
             return c?.primary ? [c.primary] : [];
           }),
-          styles: outfit.rationale ? [outfit.rationale.slice(0, 30)] : [],
+          // Real style descriptors from item metadata, not rationale fragments
+          styles: outfit.items.flatMap(i => {
+            const wi = wardrobeItemsRef.current.find(w => w.name.toLowerCase() === i.name.toLowerCase());
+            return wi?.style_attributes?.categorization?.styles?.slice(0, 2) ?? [];
+          }),
           occasions: outfit.occasions,
         });
       }

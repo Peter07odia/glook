@@ -79,8 +79,8 @@ function splitIntoDayBlocks(text: string): DayBlock[] {
  * Matches patterns like "72°F / 58°F Partly Cloudy" or "65°F Sunny"
  */
 function extractWeatherNote(content: string): string | undefined {
-  const match = content.match(/(\d+°?F?\s*\/\s*\d+°?F?\s+[\w][\w\s]*)/i)
-    || content.match(/(\d+°?F?\s+(?:sunny|cloudy|rainy|windy|partly|overcast|clear|snow|storm|warm|cool|cold|hot)[\w\s]*)/i);
+  const match = content.match(/(\d+°?[FC]?\s*\/\s*\d+°?[FC]?\s+[\w][\w\s]*)/i)
+    || content.match(/(\d+°?[FC]?\s+(?:sunny|cloudy|rainy|windy|partly|overcast|clear|snow|storm|warm|cool|cold|hot)[\w\s]*)/i);
   return match ? match[1].trim() : undefined;
 }
 
@@ -247,12 +247,12 @@ export function parseWeeklyPlan(responseText: string): ParsedWeeklyPlan | null {
  */
 export function isWeeklyPlanResponse(text: string): boolean {
   const dayBlocks = splitIntoDayBlocks(text);
-  // Must have at least 3 days mentioned with item tags
   const daysWithItems = dayBlocks.filter(block => {
     const items = extractItems(block.content);
     return items.length > 0;
   });
-  return daysWithItems.length >= 3;
+  // 2+ days with items is a multi-day plan (weekend plans are valid plans)
+  return daysWithItems.length >= 2;
 }
 
 /**

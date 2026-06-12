@@ -22,9 +22,15 @@ function toTitleCase(s: string): string {
 export function cleanSearchTitle(title: string): string {
   let t = title.trim();
 
-  // First segment before pipe/dash separators ("Name | Brand | Site-Junk")
-  const firstSegment = t.split(SEPARATORS)[0]?.trim();
-  if (firstSegment && firstSegment.length >= 8) t = firstSegment;
+  // Strip trademark glyphs early so they don't end up embedded in the name
+  t = t.replace(/[®™]/g, '').trim();
+
+  // First segment (scanning left to right) that is long enough to be a real
+  // name ("Sale | Black Dress for Women | SiteName" -> "Black Dress for Women").
+  // Falls back to stripping a trailing "- SITE" suffix when no segment qualifies.
+  const segments = t.split(SEPARATORS).map(s => s.trim()).filter(Boolean);
+  const chosen = segments.find(s => s.length >= 8);
+  if (chosen) t = chosen;
   else t = t.replace(SITE_SUFFIX, '').trim();
 
   // De-shout: if >60% of letters are uppercase, title-case it
@@ -63,11 +69,14 @@ export function looksLikeJunkName(name: string): boolean {
   // pipe-separated segments, or registered-trademark site names
   const categoryWords = (n.toLowerCase().match(/\b(jackets|pants|skirts|bags|handbags|shoes|dresses|tops|jeans|accessories)\b/g) || []).length;
   if (categoryWords >= 2) return true;
-  if (/[|®™]/.test(n)) return true;
+  if (n.includes('|')) return true;
 
   // Shouting with no lowercase at all and 3+ words
   const letters = n.replace(/[^a-zA-Z]/g, '');
   if (letters.length > 8 && !/[a-z]/.test(n) && n.split(/\s+/).length >= 3) return true;
+
+  // Placeholder/default names from upload or generation flows
+  if (/^(untitled|new item|image|item|my fashion item)\s*\d*$/i.test(n)) return true;
 
   return false;
 }

@@ -22,6 +22,19 @@ describe('cleanSearchTitle', () => {
   it('keeps already-clean titles unchanged', () => {
     expect(cleanSearchTitle('Black Crew Neck Tee')).toBe('Black Crew Neck Tee');
   });
+
+  it('picks the longest segment when the first is a short junk word', () => {
+    expect(cleanSearchTitle('Sale | Black Dress for Women | SiteName'))
+      .toBe('Black Dress for Women');
+  });
+
+  it('strips trademark glyphs', () => {
+    expect(cleanSearchTitle("Levi's® 501 Jeans")).toBe("Levi's 501 Jeans");
+  });
+
+  it('drops dash-suffixed variants by design (vision rename restores color later)', () => {
+    expect(cleanSearchTitle('Nike Air Max 90 - White')).toBe('Nike Air Max 90');
+  });
 });
 
 describe('looksLikeJunkName', () => {
@@ -40,6 +53,15 @@ describe('looksLikeJunkName', () => {
     expect(looksLikeJunkName('Black Crew Neck Tee')).toBe(false);
     expect(looksLikeJunkName('Pink Mini Bag')).toBe(false);
     expect(looksLikeJunkName("Women's High-Rise Ponte Pants")).toBe(false);
+  });
+
+  it('does not treat trademark symbols as junk', () => {
+    expect(looksLikeJunkName('Ray-Ban® Aviator Sunglasses')).toBe(false);
+  });
+
+  it('detects placeholder names', () => {
+    expect(looksLikeJunkName('Untitled')).toBe(true);
+    expect(looksLikeJunkName('New Item 3')).toBe(true);
   });
 });
 

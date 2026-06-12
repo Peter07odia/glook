@@ -1684,6 +1684,9 @@ const GeminiChatScreen: React.FC = () => {
       }
       items[itemIndex] = newItem;
       outfit.items = items;
+      const validation = validateOutfit(items);
+      outfit.missingSlots = validation.missingSlots.length ? validation.missingSlots : undefined;
+      outfit.clashWarning = validation.clashWarning ?? undefined;
       outfits[dateKey] = outfit;
       return { ...msg, weeklyPlanData: { ...msg.weeklyPlanData, outfits } };
     }));
@@ -1702,7 +1705,16 @@ const GeminiChatScreen: React.FC = () => {
         });
       }
       items[itemIndex] = newItem;
-      return { ...msg, outfitData: { ...msg.outfitData, items } };
+      const validation = validateOutfit(items);
+      return {
+        ...msg,
+        outfitData: {
+          ...msg.outfitData,
+          items,
+          missingSlots: validation.missingSlots.length ? validation.missingSlots : undefined,
+          clashWarning: validation.clashWarning ?? undefined,
+        },
+      };
     }));
   }, []);
 

@@ -46,6 +46,7 @@ interface SavedWardrobeItem {
   original_url?: string;
   source_type: 'search' | 'user_upload' | 'discover_extraction';
   category_type?: 'outfit_set' | 'tops' | 'bottoms' | 'outerwear' | 'dresses' | 'footwear' | 'accessories';
+  gender_target?: 'male' | 'female' | 'unisex' | 'unknown';
   supabase_category_name?: string | null;
   categorization_confidence?: number;
   ai_analysis?: VisionAnalysisResult | null;
@@ -947,6 +948,7 @@ class SearchItemToWardrobeService {
           fashion_items (
             id,
             name,
+            gender_target,
             price,
             images,
             flat_lay_url,
@@ -1033,6 +1035,7 @@ class SearchItemToWardrobeService {
             original_url: fashionItem.style_attributes?.original_url,
             source_type: fashionItem.style_attributes?.source_type || 'search' as const,
             category_type: categoryType,
+            gender_target: fashionItem.gender_target || 'unknown',
             supabase_category_name: supabaseCategoryName,
             categorization_confidence: categorizationConfidence,
             ai_analysis: aiAnalysis,

@@ -4,8 +4,9 @@
  * Provides category counts + notable items so Emma can reference real wardrobe pieces.
  */
 
-import { searchItemToWardrobeService } from './searchItemToWardrobeService';
+import { searchItemToWardrobeService, SavedWardrobeItem } from './searchItemToWardrobeService';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import type { ItemTarget } from '../lib/personalization';
 
 const CACHE_KEY = 'wardrobe_context_cache';
 const CACHE_TTL = 10 * 60 * 1000; // 10 minutes
@@ -55,6 +56,86 @@ const CATEGORY_LABELS: Record<string, string> = {
   uncategorized: 'Other'
 };
 
+export interface RichSummaryOptions {
+  /** Keep only items whose gender_target is in this list (unknown/missing always kept). */
+  allowedGenders?: ItemTarget[];
+}
+
+/** Extract compact metadata string from a wardrobe item's style_attributes */
+function extractMetadataForItem(item: any): string {
+  const cat = item.style_attributes?.categorization;
+  if (!cat) return '';
+
+  const parts: string[] = [];
+  if (cat.colors?.primary) parts.push(`colors: ${[cat.colors.primary, cat.colors.secondary].filter(Boolean).join('/')}`);
+  if (cat.materials?.length) parts.push(`materials: ${cat.materials.slice(0, 2).join(', ')}`);
+  if (cat.patterns?.length) parts.push(`patterns: ${cat.patterns.slice(0, 2).join(', ')}`);
+  if (cat.occasions?.length) parts.push(`occasions: ${cat.occasions.slice(0, 3).join(', ')}`);
+  if (cat.seasons?.length) parts.push(`seasons: ${cat.seasons.join(', ')}`);
+  if (cat.styles?.length) parts.push(`styles: ${cat.styles.slice(0, 2).join(', ')}`);
+
+  return parts.length > 0 ? ` [${parts.join(', ')}]` : '';
+}
+
+/** Pure prompt-text builder. Exported for testing and reuse. */
+export function formatRichSummary(
+  items: SavedWardrobeItem[],
+  options: RichSummaryOptions
+): string | null {
+  if (!items.length) return 'User has no wardrobe items saved yet.';
+
+  const allowed = options.allowedGenders;
+  const visible = allowed
+    ? items.filter(item => {
+        const g = item.gender_target || 'unknown';
+        return g === 'unknown' || allowed.includes(g);
+      })
+    : items;
+
+  if (!visible.length) return 'User has no wardrobe items saved yet.';
+
+  const byCategory: Record<string, SavedWardrobeItem[]> = {};
+  for (const item of visible) {
+    const cat = item.category_type || 'uncategorized';
+    if (!byCategory[cat]) byCategory[cat] = [];
+    byCategory[cat].push(item);
+  }
+
+  const parts: string[] = [`User's wardrobe (${visible.length} items):`];
+  const RICH_CAP = 5;
+  const COMPACT_CAP = 25;
+
+  for (const [category, catItems] of Object.entries(byCategory)) {
+    const label = CATEGORY_LABELS[category] || category;
+    parts.push(`\n${label} (${catItems.length}):`);
+
+    const richItems = catItems.slice(0, RICH_CAP);
+    for (const item of richItems) {
+      const name = item.brand ? `${item.brand} ${item.name}` : item.name;
+      const meta = extractMetadataForItem(item);
+      parts.push(`- ${name}${meta}`);
+    }
+
+    const compactItems = catItems.slice(RICH_CAP, RICH_CAP + COMPACT_CAP);
+    if (compactItems.length) {
+      const compact = compactItems
+        .map(item => {
+          const color = item.style_attributes?.categorization?.colors?.primary;
+          return color ? `${item.name} (${color})` : item.name;
+        })
+        .join('; ');
+      parts.push(`  Also available: ${compact}`);
+    }
+
+    const overflow = catItems.length - RICH_CAP - compactItems.length;
+    if (overflow > 0) {
+      parts.push(`  ...and ${overflow} more`);
+    }
+  }
+
+  return parts.join('\n');
+}
+
 class WardrobeContextService {
   /**
    * Get wardrobe context for a user. Returns null if no items or not signed in.
@@ -82,55 +163,11 @@ class WardrobeContextService {
    * Includes AI-analyzed metadata (colors, materials, patterns, occasions, seasons)
    * for up to 5 items per category, with remaining items summarized as count.
    */
-  async getRichSummary(userId: string): Promise<string | null> {
+  async getRichSummary(userId: string, options: RichSummaryOptions = {}): Promise<string | null> {
     if (!userId) return null;
-
     try {
       const items = await searchItemToWardrobeService.getWardrobeItems(userId);
-      if (!items.length) return 'User has no wardrobe items saved yet.';
-
-      const byCategory: Record<string, typeof items> = {};
-      for (const item of items) {
-        const cat = item.category_type || 'uncategorized';
-        if (!byCategory[cat]) byCategory[cat] = [];
-        byCategory[cat].push(item);
-      }
-
-      const parts: string[] = [`User's wardrobe (${items.length} items):`];
-      const RICH_CAP = 5;        // full metadata for the first N per category
-      const COMPACT_CAP = 25;    // name+color only for the next N per category
-
-      for (const [category, catItems] of Object.entries(byCategory)) {
-        const label = CATEGORY_LABELS[category] || category;
-        parts.push(`\n${label} (${catItems.length}):`);
-
-        const richItems = catItems.slice(0, RICH_CAP);
-        for (const item of richItems) {
-          const name = item.brand ? `${item.brand} ${item.name}` : item.name;
-          const meta = this.extractMetadata(item);
-          parts.push(`- ${name}${meta}`);
-        }
-
-        // Gem can only style items it can see: list the rest compactly so the
-        // whole wardrobe is usable, not just a 5-item sample.
-        const compactItems = catItems.slice(RICH_CAP, RICH_CAP + COMPACT_CAP);
-        if (compactItems.length) {
-          const compact = compactItems
-            .map(item => {
-              const color = item.style_attributes?.categorization?.colors?.primary;
-              return color ? `${item.name} (${color})` : item.name;
-            })
-            .join('; ');
-          parts.push(`  Also available: ${compact}`);
-        }
-
-        const overflow = catItems.length - RICH_CAP - compactItems.length;
-        if (overflow > 0) {
-          parts.push(`  ...and ${overflow} more`);
-        }
-      }
-
-      return parts.join('\n');
+      return formatRichSummary(items, options);
     } catch (error) {
       console.error('Failed to build rich wardrobe summary:', error);
       return null;
@@ -165,22 +202,6 @@ class WardrobeContextService {
     } catch {
       return [];
     }
-  }
-
-  /** Extract compact metadata string from a wardrobe item's style_attributes */
-  private extractMetadata(item: any): string {
-    const cat = item.style_attributes?.categorization;
-    if (!cat) return '';
-
-    const parts: string[] = [];
-    if (cat.colors?.primary) parts.push(`colors: ${[cat.colors.primary, cat.colors.secondary].filter(Boolean).join('/')}`);
-    if (cat.materials?.length) parts.push(`materials: ${cat.materials.slice(0, 2).join(', ')}`);
-    if (cat.patterns?.length) parts.push(`patterns: ${cat.patterns.slice(0, 2).join(', ')}`);
-    if (cat.occasions?.length) parts.push(`occasions: ${cat.occasions.slice(0, 3).join(', ')}`);
-    if (cat.seasons?.length) parts.push(`seasons: ${cat.seasons.join(', ')}`);
-    if (cat.styles?.length) parts.push(`styles: ${cat.styles.slice(0, 2).join(', ')}`);
-
-    return parts.length > 0 ? ` [${parts.join(', ')}]` : '';
   }
 
   /** Force refresh — clears cache */

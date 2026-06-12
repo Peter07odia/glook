@@ -1,0 +1,45 @@
+import { formatRichSummary } from '../wardrobeContextService';
+
+const item = (overrides: Record<string, any>) => ({
+  id: 'x',
+  name: 'Black Crew Neck Tee',
+  image_url: 'https://img/x.jpg',
+  category_type: 'tops',
+  gender_target: 'female',
+  brand: null,
+  style_attributes: { categorization: { colors: { primary: 'black' } } },
+  ...overrides,
+});
+
+describe('formatRichSummary', () => {
+  it('excludes items whose gender conflicts with allowed targets', () => {
+    const items = [
+      item({ name: 'Dior Mens Oblique Tee', gender_target: 'male' }),
+      item({ name: 'SKIMS Rib Tank', gender_target: 'female' }),
+      item({ name: 'Plain White Tee', gender_target: 'unisex' }),
+      item({ name: 'Mystery Top', gender_target: 'unknown' }),
+    ];
+    const summary = formatRichSummary(items as any, { allowedGenders: ['female', 'unisex', 'unknown'] })!;
+    expect(summary).not.toContain('Dior Mens Oblique Tee');
+    expect(summary).toContain('SKIMS Rib Tank');
+    expect(summary).toContain('Plain White Tee');
+    expect(summary).toContain('Mystery Top');
+  });
+
+  it('keeps everything when no filter is provided', () => {
+    const items = [item({ name: 'Dior Mens Oblique Tee', gender_target: 'male' })];
+    expect(formatRichSummary(items as any, {})).toContain('Dior Mens Oblique Tee');
+  });
+
+  it('groups items under a category header with a count', () => {
+    const items = [item({})];
+    const summary = formatRichSummary(items as any, {})!;
+    // CATEGORY_LABELS may decorate the label — assert the stable parts only
+    expect(summary).toContain('(1)');
+    expect(summary).toContain('Black Crew Neck Tee');
+  });
+
+  it('returns the empty-wardrobe message for no items', () => {
+    expect(formatRichSummary([], {})).toBe('User has no wardrobe items saved yet.');
+  });
+});

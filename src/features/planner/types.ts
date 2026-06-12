@@ -8,6 +8,8 @@ export interface OutfitItem {
   source: 'wardrobe' | 'suggestion';
   /** Original URL for suggested items (for purchasing) */
   url?: string;
+  /** id of the matched wardrobe item when source === 'wardrobe' — set by enrichOutfitItems */
+  wardrobeItemId?: string;
 }
 
 /** A complete planned outfit for a date */

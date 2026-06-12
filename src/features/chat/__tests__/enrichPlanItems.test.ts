@@ -75,6 +75,28 @@ describe('enrichOutfitItems', () => {
     expect(result.name).toBe('Crimson velvet smoking slippers');
     expect(result.brand).toBe('Gucci');
   });
+
+  it('sets wardrobeItemId on a fuzzy-matched wardrobe item so taste signals survive name divergence', () => {
+    const wardrobe = [
+      wardrobeItem({ id: 'tee-123', name: 'Black Crew Neck Tee', category_type: 'tops' }),
+    ];
+
+    const [result] = enrichOutfitItems([planItem('Black Tee')], wardrobe);
+
+    expect(result.source).toBe('wardrobe');
+    expect(result.wardrobeItemId).toBe('tee-123');
+  });
+
+  it('does not set wardrobeItemId when an item is downgraded to a suggestion', () => {
+    const wardrobe = [
+      wardrobeItem({ id: 'tee', name: 'Plain White Tee', category_type: 'tops' }),
+    ];
+
+    const [result] = enrichOutfitItems([planItem('Crimson velvet smoking slippers')], wardrobe);
+
+    expect(result.source).toBe('suggestion');
+    expect(result.wardrobeItemId).toBeUndefined();
+  });
 });
 
 describe('mergeEnrichedOutfits', () => {

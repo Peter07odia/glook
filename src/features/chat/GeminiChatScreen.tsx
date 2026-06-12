@@ -1743,13 +1743,17 @@ const GeminiChatScreen: React.FC = () => {
           itemNames: outfit.items.map(i => i.name),
           timestamp: Date.now(),
           colors: outfit.items.flatMap(i => {
-            const wi = wardrobeItemsRef.current.find(w => w.name.toLowerCase() === i.name.toLowerCase());
+            const wi = wardrobeItemsRef.current.find(
+              w => (i.wardrobeItemId && w.id === i.wardrobeItemId) || w.name.toLowerCase() === i.name.toLowerCase()
+            );
             const c = wi?.style_attributes?.categorization?.colors;
             return c?.primary ? [c.primary] : [];
           }),
           // Real style descriptors from item metadata, not rationale fragments
           styles: outfit.items.flatMap(i => {
-            const wi = wardrobeItemsRef.current.find(w => w.name.toLowerCase() === i.name.toLowerCase());
+            const wi = wardrobeItemsRef.current.find(
+              w => (i.wardrobeItemId && w.id === i.wardrobeItemId) || w.name.toLowerCase() === i.name.toLowerCase()
+            );
             return wi?.style_attributes?.categorization?.styles?.slice(0, 2) ?? [];
           }),
           occasions: outfit.occasions,

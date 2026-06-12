@@ -164,7 +164,8 @@ export function enrichOutfitItems(
       name: rawName, // clean name without brand suffix
       image: match.flat_lay_url || match.image_url || undefined,
       brand: match.brand || rawBrand,
-      price: match.price
+      price: match.price,
+      wardrobeItemId: match.id
     };
   });
 }

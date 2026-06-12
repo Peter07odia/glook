@@ -1111,6 +1111,8 @@ const GeminiChatScreen: React.FC = () => {
     setIsLoadingModalVisible(false);
     setSelectedProduct(null);
     setShoppingClarification(null);
+    setShowOccasionPicker(false);
+    setOccasionStep(null);
     messagesRef.current = [];
     resetIntent();
     resetOutfitPlan();

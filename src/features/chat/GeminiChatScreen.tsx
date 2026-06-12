@@ -785,7 +785,10 @@ const GeminiChatScreen: React.FC = () => {
         id: sessionMessage.id || `${timestamp.getTime()}-${index}`,
         text: sessionMessage.content,
         isUser: sessionMessage.role === 'user',
-        timestamp
+        timestamp,
+        isWeeklyPlan: sessionMessage.metadata?.isWeeklyPlan,
+        weeklyPlanData: sessionMessage.metadata?.weeklyPlanData,
+        outfitData: sessionMessage.metadata?.outfitData,
       };
     });
   }, []);
@@ -831,7 +834,10 @@ const GeminiChatScreen: React.FC = () => {
       metadata: {
         searchTerms: chatMessage.currentSearchTerm ? [chatMessage.currentSearchTerm] : undefined,
         hasSearchOffer: Boolean(chatMessage.showSearchFeedback),
-        searchTriggered: Boolean(chatMessage.currentSearchTerm)
+        searchTriggered: Boolean(chatMessage.currentSearchTerm),
+        isWeeklyPlan: chatMessage.isWeeklyPlan || undefined,
+        weeklyPlanData: chatMessage.weeklyPlanData || undefined,
+        outfitData: chatMessage.outfitData || undefined,
       }
     };
 
@@ -2113,7 +2119,10 @@ const GeminiChatScreen: React.FC = () => {
         isUser: false,
         timestamp: new Date(),
         currentSearchTerm: autoSearch ? searchTerm : followUpSearchTerm,
-        showSearchFeedback: searchResults.length > 0
+        showSearchFeedback: searchResults.length > 0,
+        isWeeklyPlan,
+        weeklyPlanData,
+        outfitData,
       });
 
       if (response.conversationId && isUuid(response.conversationId)) {
@@ -2723,6 +2732,8 @@ const GeminiChatScreen: React.FC = () => {
             text: stripItemTags(finalText).slice(0, 500),
             isUser: false,
             timestamp: new Date(),
+            isWeeklyPlan,
+            weeklyPlanData,
           });
 
           setTimeout(() => textInputRef.current?.focus(), 120);

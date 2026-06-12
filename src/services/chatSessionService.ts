@@ -19,6 +19,9 @@ export interface ChatSessionMessage {
     recommendations?: any[];
     stylingTips?: string[];
     fashionSuggestions?: any[];
+    isWeeklyPlan?: boolean;
+    weeklyPlanData?: any;
+    outfitData?: any;
     suggestionsContext?: any;
     hasFashionSuggestions?: boolean;
     intentSnapshot?: ChatIntent;

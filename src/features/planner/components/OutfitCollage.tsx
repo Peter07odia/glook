@@ -176,6 +176,22 @@ export const OutfitCollage: React.FC<OutfitCollageProps> = ({
         </View>
       ) : null}
 
+      {/* Completeness / clash nudges from the deterministic validator */}
+      {outfit.missingSlots?.length ? (
+        <View style={styles.validationRow}>
+          <Text style={styles.validationText}>
+            Still needs: {outfit.missingSlots.join(', ')} — tap the card to complete it
+          </Text>
+        </View>
+      ) : null}
+      {outfit.clashWarning ? (
+        <View style={styles.validationRow}>
+          <Text style={styles.validationText}>
+            Heads up: {outfit.clashWarning} can compete — consider a neutral swap
+          </Text>
+        </View>
+      ) : null}
+
       {/* Occasion tags */}
       {outfit.occasions?.length ? (
         <View style={styles.occasionRow}>
@@ -347,6 +363,18 @@ const styles = StyleSheet.create({
     lineHeight: 18,
     color: colors.text.secondary,
     fontStyle: 'italic',
+  },
+  validationRow: {
+    marginTop: 8,
+    backgroundColor: 'rgba(255,149,0,0.08)',
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  validationText: {
+    fontSize: 12,
+    color: '#B36B00',
+    fontWeight: '600',
   },
   occasionRow: {
     flexDirection: 'row',

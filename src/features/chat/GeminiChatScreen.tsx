@@ -75,6 +75,7 @@ import { buildIntentSummary } from './intentSummary';
 import { stripItemTags, hasItemChips, extractAllChips } from './itemChipParser';
 import { isWeeklyPlanResponse, parseWeeklyPlan } from './weeklyPlanParser';
 import { enrichOutfitItems, buildOutfitFromChips, enrichSuggestionItemsFromWeb } from './enrichPlanItems';
+import { validateOutfit } from './outfitValidator';
 import RichMessageText from './RichMessageText';
 import SkeletonResultCard from './components/SkeletonResultCard';
 import WeeklyPlanCollages from './components/WeeklyPlanCollages';
@@ -1975,6 +1976,11 @@ const GeminiChatScreen: React.FC = () => {
               parsed.outfits[dk].items = enrichOutfitItems(parsed.outfits[dk].items, wardrobeItemsRef.current);
             }
           }
+          for (const dk of Object.keys(parsed.outfits)) {
+            const validation = validateOutfit(parsed.outfits[dk].items);
+            parsed.outfits[dk].missingSlots = validation.missingSlots.length ? validation.missingSlots : undefined;
+            parsed.outfits[dk].clashWarning = validation.clashWarning ?? undefined;
+          }
           weeklyPlanData = { outfits: parsed.outfits, savedDays: {} };
         }
       }
@@ -2003,6 +2009,9 @@ const GeminiChatScreen: React.FC = () => {
           if (wardrobeItemsRef.current.length > 0) {
             outfit.items = enrichOutfitItems(outfit.items, wardrobeItemsRef.current);
           }
+          const validation = validateOutfit(outfit.items);
+          outfit.missingSlots = validation.missingSlots.length ? validation.missingSlots : undefined;
+          outfit.clashWarning = validation.clashWarning ?? undefined;
 
           outfitData = outfit;
         }
@@ -2637,6 +2646,11 @@ const GeminiChatScreen: React.FC = () => {
                 for (const dk of Object.keys(parsed.outfits)) {
                   parsed.outfits[dk].items = enrichOutfitItems(parsed.outfits[dk].items, wardrobeItemsRef.current);
                 }
+              }
+              for (const dk of Object.keys(parsed.outfits)) {
+                const validation = validateOutfit(parsed.outfits[dk].items);
+                parsed.outfits[dk].missingSlots = validation.missingSlots.length ? validation.missingSlots : undefined;
+                parsed.outfits[dk].clashWarning = validation.clashWarning ?? undefined;
               }
               weeklyPlanData = { outfits: parsed.outfits, savedDays: {} };
             }

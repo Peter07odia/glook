@@ -44,6 +44,37 @@ function getColorPosition(colorName: string): number | null {
   return null;
 }
 
+/** Color words from longest to shortest so "burnt orange" beats "orange". */
+const COLOR_WORDS = Object.keys(COLOR_WHEEL).sort((a, b) => b.length - a.length);
+
+/**
+ * Detect competing warm tones among item names (the same rule used for
+ * wardrobe-wide analysis, applied to a single outfit). Returns a
+ * human-readable pair like "red + mustard", or null.
+ */
+export function findOutfitColorClash(itemNames: string[]): string | null {
+  const found: Array<{ color: string; pos: number }> = [];
+  for (const name of itemNames) {
+    // Word-boundary match: "tailored" must NOT match "red".
+    const colorWord = COLOR_WORDS.find(c => new RegExp(`\\b${c}\\b`, 'i').test(name));
+    if (colorWord === undefined) continue;
+    found.push({ color: colorWord, pos: COLOR_WHEEL[colorWord] });
+  }
+  for (let i = 0; i < found.length; i++) {
+    for (let j = i + 1; j < found.length; j++) {
+      const distance = Math.min(
+        Math.abs(found[i].pos - found[j].pos),
+        12 - Math.abs(found[i].pos - found[j].pos)
+      );
+      const bothWarm = found[i].pos <= 4 && found[j].pos <= 4;
+      if (bothWarm && distance >= 3 && distance <= 4) {
+        return `${found[i].color} + ${found[j].color}`;
+      }
+    }
+  }
+  return null;
+}
+
 interface ColorHarmonyResult {
   complementaryPairs: string[];
   analogousGroups: string[];

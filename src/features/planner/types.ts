@@ -28,6 +28,10 @@ export interface PlannedOutfit {
   occasions?: string[];
   /** Transition items for multi-occasion days (e.g. swap blazer for cardigan) */
   transitionItems?: OutfitItem[];
+  /** Slots the outfit is missing (e.g. ['shoes']) — set by outfitValidator */
+  missingSlots?: string[];
+  /** Competing-color warning (e.g. "red + mustard") — set by outfitValidator */
+  clashWarning?: string;
 }
 
 /** A day in the planner calendar */

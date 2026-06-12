@@ -1,0 +1,93 @@
+/**
+ * Wardrobe item naming hygiene.
+ * Web titles and photo filenames make terrible garment names — the AI stylist
+ * reads names verbatim, so junk in the name means junk in every outfit plan.
+ */
+
+import type { VisionAnalysisResult } from '../types/vision';
+
+const SITE_SUFFIX = /\s*[|–—]\s*[^|–—]*$/;
+const SEPARATORS = /\s+[|–—]\s+|\s+- \s*/;
+const MAX_LEN = 60;
+
+function toTitleCase(s: string): string {
+  return s.replace(/\w\S*/g, w => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase());
+}
+
+/**
+ * Deterministic cleanup of a web search title: take the first segment before
+ * any | – — separator, strip a trailing "- SITE" suffix, de-shout ALL CAPS,
+ * and cap length at a word boundary.
+ */
+export function cleanSearchTitle(title: string): string {
+  let t = title.trim();
+
+  // First segment before pipe/dash separators ("Name | Brand | Site-Junk")
+  const firstSegment = t.split(SEPARATORS)[0]?.trim();
+  if (firstSegment && firstSegment.length >= 8) t = firstSegment;
+  else t = t.replace(SITE_SUFFIX, '').trim();
+
+  // De-shout: if >60% of letters are uppercase, title-case it
+  const letters = t.replace(/[^a-zA-Z]/g, '');
+  if (letters.length > 3) {
+    const upper = letters.replace(/[^A-Z]/g, '').length;
+    if (upper / letters.length > 0.6) t = toTitleCase(t);
+  }
+
+  // Cap length at a word boundary
+  if (t.length > MAX_LEN) {
+    t = t.slice(0, MAX_LEN + 1);
+    const lastSpace = t.lastIndexOf(' ');
+    if (lastSpace > 20) t = t.slice(0, lastSpace);
+    t = t.trim();
+  }
+
+  return t;
+}
+
+/**
+ * Heuristic: is this name unusable as a garment name?
+ * Filenames, UUID fragments, multi-category SEO listings, shouting titles.
+ */
+export function looksLikeJunkName(name: string): boolean {
+  const n = name.trim();
+  if (!n) return true;
+
+  // Filename patterns: IMG_/DSC prefixes, image extensions, long hex/uuid runs
+  if (/^(img|dsc|pxl|photo|screenshot|image)[\s_-]/i.test(n)) return true;
+  if (/\.(jpe?g|png|heic|webp)$/i.test(n)) return true;
+  if (/[0-9a-f]{8}[-_][0-9a-f]{4}/i.test(n)) return true;
+  if (/\d{4}-\d{2}-\d{2}[\s_]\d{2}[.:]\d{2}/.test(n)) return true;
+
+  // SEO/category-page titles: a colon-or-comma list of garment words, or
+  // pipe-separated segments, or registered-trademark site names
+  const categoryWords = (n.toLowerCase().match(/\b(jackets|pants|skirts|bags|handbags|shoes|dresses|tops|jeans|accessories)\b/g) || []).length;
+  if (categoryWords >= 2) return true;
+  if (/[|®™]/.test(n)) return true;
+
+  // Shouting with no lowercase at all and 3+ words
+  const letters = n.replace(/[^a-zA-Z]/g, '');
+  if (letters.length > 8 && !/[a-z]/.test(n) && n.split(/\s+/).length >= 3) return true;
+
+  return false;
+}
+
+/**
+ * Build a clean display name from a Gemini vision analysis:
+ * "Pink Mini Bag", "Beige Dior T-Shirt". Returns null when the analysis
+ * lacks a category (caller keeps the existing name).
+ */
+export function buildItemDisplayName(
+  analysis: VisionAnalysisResult,
+  brand?: string | null
+): string | null {
+  const garment = analysis.subCategory || analysis.category;
+  if (!garment) return null;
+
+  const parts: string[] = [];
+  if (analysis.colors?.primary) parts.push(analysis.colors.primary);
+  if (brand) parts.push(brand);
+  parts.push(garment);
+
+  return toTitleCase(parts.join(' ').replace(/\s+/g, ' ').trim());
+}

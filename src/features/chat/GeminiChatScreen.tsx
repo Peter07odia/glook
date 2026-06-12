@@ -74,7 +74,7 @@ import {
 import { buildIntentSummary } from './intentSummary';
 import { stripItemTags, hasItemChips, extractAllChips } from './itemChipParser';
 import { isWeeklyPlanResponse, parseWeeklyPlan } from './weeklyPlanParser';
-import { enrichOutfitItems, buildOutfitFromChips, enrichSuggestionItemsFromWeb } from './enrichPlanItems';
+import { enrichOutfitItems, buildOutfitFromChips, enrichSuggestionItemsFromWeb, enrichWeeklyPlanSuggestions } from './enrichPlanItems';
 import { validateOutfit } from './outfitValidator';
 import RichMessageText from './RichMessageText';
 import SkeletonResultCard from './components/SkeletonResultCard';
@@ -2083,6 +2083,16 @@ const GeminiChatScreen: React.FC = () => {
         }).catch(() => { /* non-critical */ });
       }
 
+      if (weeklyPlanData) {
+        const planRef = weeklyPlanData;
+        enrichWeeklyPlanSuggestions(planRef.outfits).then(enrichedOutfits => {
+          setMessages(prev => prev.map(msg => {
+            if (msg.id !== assistantMessageId || !msg.weeklyPlanData) return msg;
+            return { ...msg, weeklyPlanData: { ...msg.weeklyPlanData, outfits: enrichedOutfits } };
+          }));
+        }).catch(() => { /* non-critical */ });
+      }
+
       void persistSessionMessage({
         id: assistantMessageId,
         text: stripItemTags(introText),
@@ -2681,6 +2691,17 @@ const GeminiChatScreen: React.FC = () => {
               planSaved: false,
             };
           }));
+
+          if (weeklyPlanData) {
+            const planRef = weeklyPlanData;
+            enrichWeeklyPlanSuggestions(planRef.outfits).then(enrichedOutfits => {
+              setMessages(prev => prev.map(msg => {
+                if (msg.id !== assistantMessageId || !msg.weeklyPlanData) return msg;
+                return { ...msg, weeklyPlanData: { ...msg.weeklyPlanData, outfits: enrichedOutfits } };
+              }));
+            }).catch(() => { /* non-critical */ });
+          }
+
           setIsTyping(false);
 
           void persistSessionMessage({

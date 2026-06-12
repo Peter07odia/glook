@@ -1,4 +1,4 @@
-import { enrichOutfitItems } from '../enrichPlanItems';
+import { enrichOutfitItems, pickBestSearchResult } from '../enrichPlanItems';
 import { OutfitItem } from '../../planner/types';
 import { SavedWardrobeItem } from '../../../services/searchItemToWardrobeService';
 
@@ -74,5 +74,27 @@ describe('enrichOutfitItems', () => {
     expect(result.source).toBe('suggestion');
     expect(result.name).toBe('Crimson velvet smoking slippers');
     expect(result.brand).toBe('Gucci');
+  });
+});
+
+describe('pickBestSearchResult', () => {
+  const result = (id: string, title: string, image?: string) =>
+    ({ id, title, image: image ?? 'https://img.example/' + id + '.jpg' } as any);
+
+  it('prefers the result whose title matches the description, not the first', () => {
+    const results = [
+      result('r1', 'Mens running shorts blue'),
+      result('r2', 'Linen midi skirt in sage green'),
+      result('r3', 'Sage green throw pillow'),
+    ];
+    expect(pickBestSearchResult('Linen midi skirt in sage green', results)?.id).toBe('r2');
+  });
+
+  it('skips results without images', () => {
+    const results = [
+      { id: 'r1', title: 'Linen midi skirt sage green', image: undefined } as any,
+      result('r2', 'Linen skirt green'),
+    ];
+    expect(pickBestSearchResult('Linen midi skirt in sage green', results)?.id).toBe('r2');
   });
 });

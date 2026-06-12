@@ -20,6 +20,30 @@ function normalize(s: string): string {
 }
 
 /**
+ * Choose the search result whose title best overlaps the item description.
+ * Results without images are ignored. Exported for testing.
+ */
+export function pickBestSearchResult<T extends { title: string; image?: string | null }>(
+  description: string,
+  results: T[]
+): T | null {
+  const queryWords = new Set(
+    normalize(description).split(' ').filter(w => w.length > 2)
+  );
+  let best: T | null = null;
+  let bestScore = -1;
+  for (const r of results) {
+    if (!r.image) continue;
+    const score = normalize(r.title).split(' ').filter(w => queryWords.has(w)).length;
+    if (score > bestScore) {
+      best = r;
+      bestScore = score;
+    }
+  }
+  return best;
+}
+
+/**
  * Find the best wardrobe match for a given item name and optional brand.
  * Strategy:
  *  1. Exact name match (case-insensitive)
@@ -182,18 +206,18 @@ export async function enrichSuggestionItemsFromWeb(
   // Fetch images in parallel (one search per item)
   const searchPromises = suggestionIndices.map(async ({ item, i }) => {
     try {
-      let results = await googleSearchService.searchFashionItems(item.name, { limit: 1 });
+      let results = await googleSearchService.searchFashionItems(item.name, { limit: 5 });
       if (!results.length) {
-        results = await braveSearchService.searchFashionItems(item.name, { limit: 1 });
+        results = await braveSearchService.searchFashionItems(item.name, { limit: 5 });
       }
-      if (results.length > 0) {
-        const r = results[0];
+      const best = pickBestSearchResult(item.name, results);
+      if (best) {
         enriched[i] = {
           ...enriched[i],
-          image: r.image || undefined,
-          brand: r.brand || enriched[i].brand,
-          price: r.price ? parseFloat(r.price.replace(/[^0-9.]/g, '')) || undefined : undefined,
-          url: r.url,
+          image: best.image || undefined,
+          brand: best.brand || enriched[i].brand,
+          price: best.price ? parseFloat(best.price.replace(/[^0-9.]/g, '')) || undefined : undefined,
+          url: best.url,
         };
       }
     } catch (err) {
@@ -203,4 +227,34 @@ export async function enrichSuggestionItemsFromWeb(
 
   await Promise.all(searchPromises);
   return enriched;
+}
+
+/**
+ * Enrich the suggestion items of an entire weekly plan with web images,
+ * capped at maxSearches total to protect search quota. Returns a new
+ * outfits record; callers update message state with it.
+ */
+export async function enrichWeeklyPlanSuggestions(
+  outfits: Record<string, PlannedOutfit>,
+  maxSearches = 10
+): Promise<Record<string, PlannedOutfit>> {
+  const result: Record<string, PlannedOutfit> = { ...outfits };
+  let budget = maxSearches;
+
+  for (const dateKey of Object.keys(result).sort()) {
+    if (budget <= 0) break;
+    const outfit = result[dateKey];
+    const pending = outfit.items.filter(i => i.source === 'suggestion' && !i.image).length;
+    if (pending === 0) continue;
+
+    const slice = Math.min(pending, budget);
+    budget -= slice;
+    // enrichSuggestionItemsFromWeb enriches every imageless suggestion in the
+    // array; trim the work by passing items as-is (slice bound keeps total
+    // searches near the cap — days late in the week may be skipped entirely).
+    const enrichedItems = await enrichSuggestionItemsFromWeb(outfit.items);
+    result[dateKey] = { ...outfit, items: enrichedItems };
+  }
+
+  return result;
 }

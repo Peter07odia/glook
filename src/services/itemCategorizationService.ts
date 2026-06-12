@@ -4,6 +4,7 @@ import { visionAnalysisService } from './visionAnalysisService';
 import { FashionCategory, VisionAnalysisResult } from '../types/vision';
 import { ItemTarget, normalizeItemTarget } from '../lib/personalization';
 import { detectOutfitSetFromText } from './itemSetDetection';
+import { looksLikeJunkName, buildItemDisplayName } from './wardrobeNameUtils';
 
 export type CategoryType = 'outfit_set' | 'tops' | 'bottoms' | 'outerwear' | 'dresses' | 'footwear' | 'accessories';
 
@@ -16,6 +17,8 @@ interface CategorizeOptions {
   force?: boolean;
   skipCategoryLookup?: boolean;
   existingStyleAttributes?: Record<string, any> | null;
+  /** When set, rename the item from vision analysis if its current name is junk. */
+  renameIfJunk?: { currentName: string };
 }
 
 interface CategorizeResponse {
@@ -99,6 +102,14 @@ class ItemCategorizationService {
         style_attributes: updatedStyleAttributes,
         gender_target: genderTarget,
       };
+
+      if (options.renameIfJunk && looksLikeJunkName(options.renameIfJunk.currentName)) {
+        const brand = updatedStyleAttributes?.brand || styleAttributes?.brand || null;
+        const cleanName = buildItemDisplayName(analysis, brand);
+        if (cleanName) {
+          updatePayload.name = cleanName;
+        }
+      }
 
       if (supabaseCategoryId) {
         updatePayload.category_id = supabaseCategoryId;

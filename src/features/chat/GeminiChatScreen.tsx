@@ -3653,6 +3653,7 @@ const GeminiChatScreen: React.FC = () => {
               handleSwapSingleOutfitItem(editingSingleOutfit.messageId, itemIndex, newItem)
             }
             onSave={() => {
+              closeSheet();
               handleSaveOutfitToPlanner(editingSingleOutfit.messageId);
             }}
             onSearchForItem={(name) => {

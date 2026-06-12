@@ -192,14 +192,16 @@ export function buildOutfitFromChips(chips: ItemChip[], outfitName?: string): Pl
  * Fetches the first image result for each suggestion item in parallel.
  */
 export async function enrichSuggestionItemsFromWeb(
-  items: OutfitItem[]
+  items: OutfitItem[],
+  maxItems: number = Infinity
 ): Promise<OutfitItem[]> {
   const enriched = [...items];
 
   // Find suggestion items that need images
   const suggestionIndices = items
     .map((item, i) => ({ item, i }))
-    .filter(({ item }) => item.source === 'suggestion' && !item.image);
+    .filter(({ item }) => item.source === 'suggestion' && !item.image)
+    .slice(0, maxItems);
 
   if (suggestionIndices.length === 0) return enriched;
 
@@ -230,6 +232,34 @@ export async function enrichSuggestionItemsFromWeb(
 }
 
 /**
+ * Apply web-enrichment results onto the CURRENT outfits record without
+ * reverting concurrent user edits: only imageless suggestion items still
+ * present (matched by name) receive image/brand/price/url from the
+ * enriched snapshot; everything else is left untouched.
+ */
+export function mergeEnrichedOutfits(
+  current: Record<string, PlannedOutfit>,
+  enriched: Record<string, PlannedOutfit>
+): Record<string, PlannedOutfit> {
+  const result: Record<string, PlannedOutfit> = { ...current };
+  for (const dateKey of Object.keys(enriched)) {
+    const cur = result[dateKey];
+    if (!cur) continue;
+    const enrichedItems = enriched[dateKey].items;
+    let changed = false;
+    const items = cur.items.map(item => {
+      if (item.image || item.source !== 'suggestion') return item;
+      const match = enrichedItems.find(e => e.name === item.name && e.image);
+      if (!match) return item;
+      changed = true;
+      return { ...item, image: match.image, brand: match.brand ?? item.brand, price: match.price, url: match.url };
+    });
+    if (changed) result[dateKey] = { ...cur, items };
+  }
+  return result;
+}
+
+/**
  * Enrich the suggestion items of an entire weekly plan with web images,
  * capped at maxSearches total to protect search quota. Returns a new
  * outfits record; callers update message state with it.
@@ -249,10 +279,11 @@ export async function enrichWeeklyPlanSuggestions(
 
     const slice = Math.min(pending, budget);
     budget -= slice;
-    // enrichSuggestionItemsFromWeb enriches every imageless suggestion in the
-    // array; trim the work by passing items as-is (slice bound keeps total
-    // searches near the cap — days late in the week may be skipped entirely).
-    const enrichedItems = await enrichSuggestionItemsFromWeb(outfit.items);
+    // Pass the slice bound through so enrichSuggestionItemsFromWeb only
+    // searches for the first `slice` imageless suggestions in this outfit —
+    // this strictly caps total searches at maxSearches (days late in the
+    // week may be skipped entirely once the budget is exhausted).
+    const enrichedItems = await enrichSuggestionItemsFromWeb(outfit.items, slice);
     result[dateKey] = { ...outfit, items: enrichedItems };
   }
 

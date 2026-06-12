@@ -1,5 +1,5 @@
-import { enrichOutfitItems, pickBestSearchResult } from '../enrichPlanItems';
-import { OutfitItem } from '../../planner/types';
+import { enrichOutfitItems, pickBestSearchResult, mergeEnrichedOutfits } from '../enrichPlanItems';
+import { OutfitItem, PlannedOutfit } from '../../planner/types';
 import { SavedWardrobeItem } from '../../../services/searchItemToWardrobeService';
 
 const wardrobeItem = (overrides: Partial<SavedWardrobeItem>): SavedWardrobeItem =>
@@ -74,6 +74,101 @@ describe('enrichOutfitItems', () => {
     expect(result.source).toBe('suggestion');
     expect(result.name).toBe('Crimson velvet smoking slippers');
     expect(result.brand).toBe('Gucci');
+  });
+});
+
+describe('mergeEnrichedOutfits', () => {
+  const outfit = (overrides: Partial<PlannedOutfit>): PlannedOutfit => ({
+    name: 'Outfit',
+    items: [],
+    createdAt: Date.now(),
+    ...overrides,
+  });
+
+  const suggestion = (name: string, overrides: Partial<OutfitItem> = {}): OutfitItem => ({
+    id: `s-${name}`,
+    name,
+    source: 'suggestion',
+    ...overrides,
+  });
+
+  it('patches image/brand/price/url onto an imageless suggestion item matched by name', () => {
+    const current = {
+      '2026-06-15': outfit({ items: [suggestion('Brown loafers')] }),
+    };
+    const enriched = {
+      '2026-06-15': outfit({
+        items: [
+          suggestion('Brown loafers', {
+            image: 'https://img.example/loafers.jpg',
+            brand: 'Clarks',
+            price: 89,
+            url: 'https://shop.example/loafers',
+          }),
+        ],
+      }),
+    };
+
+    const result = mergeEnrichedOutfits(current, enriched);
+
+    expect(result['2026-06-15'].items[0]).toMatchObject({
+      name: 'Brown loafers',
+      image: 'https://img.example/loafers.jpg',
+      brand: 'Clarks',
+      price: 89,
+      url: 'https://shop.example/loafers',
+    });
+  });
+
+  it('preserves a concurrently swapped item and other outfit fields', () => {
+    const current = {
+      '2026-06-15': outfit({
+        items: [suggestion('White sneakers')],
+        missingSlots: ['outerwear'],
+        clashWarning: undefined,
+      }),
+    };
+    const enriched = {
+      '2026-06-15': outfit({
+        items: [
+          suggestion('Brown loafers', {
+            image: 'https://img.example/loafers.jpg',
+          }),
+        ],
+        missingSlots: [],
+      }),
+    };
+
+    const result = mergeEnrichedOutfits(current, enriched);
+
+    expect(result['2026-06-15'].items).toEqual([suggestion('White sneakers')]);
+    expect(result['2026-06-15'].missingSlots).toEqual(['outerwear']);
+  });
+
+  it('leaves wardrobe-source items and already-imaged items untouched', () => {
+    const wardrobeItem: OutfitItem = {
+      id: 'w-1',
+      name: 'Navy Blazer',
+      source: 'wardrobe',
+      image: 'https://img.example/blazer.jpg',
+    };
+    const imagedSuggestion = suggestion('Black belt', { image: 'https://img.example/belt.jpg' });
+
+    const current = {
+      '2026-06-15': outfit({ items: [wardrobeItem, imagedSuggestion] }),
+    };
+    const enriched = {
+      '2026-06-15': outfit({
+        items: [
+          { ...wardrobeItem, image: 'https://img.example/different.jpg' },
+          { ...imagedSuggestion, image: 'https://img.example/different-belt.jpg' },
+        ],
+      }),
+    };
+
+    const result = mergeEnrichedOutfits(current, enriched);
+
+    expect(result['2026-06-15'].items).toEqual([wardrobeItem, imagedSuggestion]);
   });
 });
 

@@ -74,7 +74,7 @@ import {
 import { buildIntentSummary } from './intentSummary';
 import { stripItemTags, hasItemChips, extractAllChips } from './itemChipParser';
 import { isWeeklyPlanResponse, parseWeeklyPlan } from './weeklyPlanParser';
-import { enrichOutfitItems, buildOutfitFromChips, enrichSuggestionItemsFromWeb, enrichWeeklyPlanSuggestions } from './enrichPlanItems';
+import { enrichOutfitItems, buildOutfitFromChips, enrichSuggestionItemsFromWeb, enrichWeeklyPlanSuggestions, mergeEnrichedOutfits } from './enrichPlanItems';
 import { validateOutfit } from './outfitValidator';
 import RichMessageText from './RichMessageText';
 import SkeletonResultCard from './components/SkeletonResultCard';
@@ -2088,7 +2088,7 @@ const GeminiChatScreen: React.FC = () => {
         enrichWeeklyPlanSuggestions(planRef.outfits).then(enrichedOutfits => {
           setMessages(prev => prev.map(msg => {
             if (msg.id !== assistantMessageId || !msg.weeklyPlanData) return msg;
-            return { ...msg, weeklyPlanData: { ...msg.weeklyPlanData, outfits: enrichedOutfits } };
+            return { ...msg, weeklyPlanData: { ...msg.weeklyPlanData, outfits: mergeEnrichedOutfits(msg.weeklyPlanData.outfits, enrichedOutfits) } };
           }));
         }).catch(() => { /* non-critical */ });
       }
@@ -2697,7 +2697,7 @@ const GeminiChatScreen: React.FC = () => {
             enrichWeeklyPlanSuggestions(planRef.outfits).then(enrichedOutfits => {
               setMessages(prev => prev.map(msg => {
                 if (msg.id !== assistantMessageId || !msg.weeklyPlanData) return msg;
-                return { ...msg, weeklyPlanData: { ...msg.weeklyPlanData, outfits: enrichedOutfits } };
+                return { ...msg, weeklyPlanData: { ...msg.weeklyPlanData, outfits: mergeEnrichedOutfits(msg.weeklyPlanData.outfits, enrichedOutfits) } };
               }));
             }).catch(() => { /* non-critical */ });
           }

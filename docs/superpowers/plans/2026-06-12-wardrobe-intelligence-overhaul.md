@@ -2064,3 +2064,115 @@ git commit -m "feat(chat): instruct Gem to emit structured advice so cards rende
 **Observability note:** like the weekly-plan prompt, the real proof is on-device — advice questions ("what goes with navy?", "how do I style a blazer?") should now reliably render as cards, not prose. The parser's null-fallback still protects against malformed output (shows plain text rather than broken cards), so the worst case is no worse than today.
 
 **Deferred:** richer advice card types (e.g. do/don't lists, single-item deep-dives); expanding the color-swatch palette in adviceAnswerParser.ts as new color names appear.
+
+---
+
+## Addendum — Task 18: Let users ADD missing slots (fix the dead-end nudge)
+
+Added 2026-06-13. The "Still needs: bottoms, shoes — tap the card to complete it" nudge sends the user into OutfitEditModal, but the modal has NO add-item affordance — only Swap (on existing items) and Find (web search for suggestions). So the instruction is a dead end: a 1-item "Tuesday Look" (just a tee) can't be completed.
+
+**Root cause:** `validateOutfit` reports `missingSlots`, the OutfitCollage card renders the nudge, but OutfitEditModal neither shows the nudge nor offers a way to add an item for a missing slot. Swap replaces an existing item; nothing appends a new one.
+
+**Design:** In OutfitEditModal, render one "Add {slot}" row per `outfit.missingSlots` entry. Tapping it opens the SAME wardrobe-picker + web-search UI used for swap/find, filtered to that slot's category, and the chosen item is APPENDED (not replacing). Reuse the existing swap handlers by appending: calling onSwapItem with `itemIndex === outfit.items.length` makes `items[itemIndex] = newItem` extend the array (the handlers already guard `if (originalItem)` so no stale recordSwap fires). Validation recomputes automatically in those handlers, so the nudge updates live as slots are filled.
+
+**Separately note (NOT this task):** why a weekly day arrives with only 1 item is an upstream generation issue (Step-2 under-production / fallback — W15 territory) and/or wardrobe-match dropping items. Task 18 fixes the dead-end; the under-production is tracked separately.
+
+**Files:**
+- Modify: `src/features/chat/components/OutfitEditModal.tsx` (add-slot UI, category-filtered picker reusing existing pieces)
+- Modify: `src/features/chat/GeminiChatScreen.tsx` ONLY IF the swap handlers need an append-safe tweak (verify they already are)
+- Test: none feasible at unit level for the modal UI; rely on the append-handler being exercised by existing swap tests + manual device check. (If a small pure helper is extracted, test that.)
+
+- [ ] **Step 1: Confirm append-safety of the swap handlers**
+
+Read `handleSwapOutfitItem` (GeminiChatScreen.tsx ~1709) and `handleSwapSingleOutfitItem` (~1735). Both do `const items = [...outfit.items]; ... items[itemIndex] = newItem;` and guard `recordSwap` with `if (originalItem)`. So calling with `itemIndex === items.length` appends cleanly and skips recordSwap (originalItem is undefined). CONFIRM this is true by reading; no change needed if so. If either handler would break on an out-of-range index (e.g. reads items[itemIndex] before assignment without a guard), add a minimal guard. Report findings.
+
+- [ ] **Step 2: Add the "Add {slot}" UI in OutfitEditModal**
+
+In `src/features/chat/components/OutfitEditModal.tsx`:
+- The modal already maps `outfit.items` to rows with swap/find pickers, and has `getFilteredWardrobe(category)` + `handleSelectReplacement` + the web-search `handleFindItem`/`handleSelectSearchResult`. Reuse them.
+- After the items list (after the `outfit.items.map(...)` block, before the Save button), add a section that renders one row per missing slot:
+
+```tsx
+{outfit.missingSlots?.length ? (
+  <View style={styles.addSection}>
+    <Text style={styles.sectionTitle}>Complete the look</Text>
+    {outfit.missingSlots.map((slot) => {
+      const slotCategory = SLOT_TO_CATEGORY[slot]; // map nudge word → WardrobeCategory
+      const addIndex = outfit.items.length; // appending
+      const expanded = expandedAddSlot === slot;
+      const candidates = getFilteredWardrobe(slotCategory);
+      return (
+        <View key={slot} style={styles.addRow}>
+          <TouchableOpacity
+            style={styles.addButton}
+            onPress={() => setExpandedAddSlot(expanded ? null : slot)}
+          >
+            <Plus size={15} color={colors.primary} />
+            <Text style={styles.addButtonText}>Add {slot}</Text>
+          </TouchableOpacity>
+          {expanded ? (
+            candidates.length ? (
+              <FlatList
+                data={candidates}
+                horizontal
+                keyExtractor={(wi) => wi.id}
+                renderItem={({ item: wi }) => (
+                  <TouchableOpacity
+                    style={styles.pickerItem}
+                    onPress={() => { onSwapItem(addIndex, {
+                      id: `wardrobe-${wi.id}-${Date.now()}`,
+                      name: wi.name,
+                      image: wi.flat_lay_url || wi.image_url || undefined,
+                      brand: wi.brand,
+                      price: wi.price,
+                      wardrobeItemId: wi.id,
+                      source: 'wardrobe',
+                    }); setExpandedAddSlot(null); }}
+                  >
+                    <Image source={{ uri: wi.flat_lay_url || wi.image_url }} style={styles.pickerImage} />
+                    <Text style={styles.pickerName} numberOfLines={1}>{wi.name}</Text>
+                  </TouchableOpacity>
+                )}
+              />
+            ) : (
+              <TouchableOpacity style={styles.findFallback} onPress={() => onSearchForItem(`${slot}`)}>
+                <Search size={14} color={colors.primary} />
+                <Text style={styles.findFallbackText}>No {slot} in your wardrobe — search the web</Text>
+              </TouchableOpacity>
+            )
+          ) : null}
+        </View>
+      );
+    })}
+  </View>
+) : null}
+```
+
+- Add state near the other modal state: `const [expandedAddSlot, setExpandedAddSlot] = useState<string | null>(null);`
+- Add a `SLOT_TO_CATEGORY` map near the top of the file (the nudge words come from validateOutfit's missingSlots: 'top', 'bottoms', 'shoes'):
+```ts
+const SLOT_TO_CATEGORY: Record<string, string> = {
+  top: 'tops',
+  bottoms: 'bottoms',
+  shoes: 'footwear',
+};
+```
+(Confirm the exact missingSlots strings by reading outfitValidator.ts — they are 'top', 'bottoms', 'shoes'. Map accordingly. If a slot has no mapping, skip rendering that row or fall back to web search with the raw word.)
+- Add the styles (addSection/addRow/addButton/addButtonText/findFallback/findFallbackText) following the file's existing style conventions (reuse pickerItem/pickerImage/pickerName which already exist).
+- IMPORTANT: the web-search fallback uses the existing `onSearchForItem` prop — but that triggers the suggestion "Find" flow which appends a [s:] suggestion via the message flow, NOT directly into this outfit. Verify what onSearchForItem actually does (read its wiring in GeminiChatScreen); if it doesn't add to THIS outfit, the cleaner fallback is to reuse handleFindItem/handleSelectSearchResult (the in-modal web search that DOES call onSwapItem) with the append index. Prefer that: wire the empty-wardrobe case to the in-modal search (handleFindItem) targeting addIndex, so a web pick appends to the outfit just like a wardrobe pick. Adapt to the real handlers; report what you used.
+
+- [ ] **Step 3: Verify**
+
+- `npx tsc --noEmit` — zero errors mentioning OutfitEditModal/GeminiChatScreen (ignore pre-existing).
+- `CI=true npx jest src/features/chat --runInBand --forceExit` — all pass (existing swap tests still green; the append path shares their handler).
+- Manual reasoning check: after adding a bottom, validateOutfit reruns in the swap handler → missingSlots drops 'bottoms' → that Add row disappears and the card nudge updates. Confirm by tracing the handler.
+
+- [ ] **Step 4: Commit**
+
+```bash
+git add src/features/chat/components/OutfitEditModal.tsx
+# (+ GeminiChatScreen.tsx only if a handler guard was added)
+git commit -m "feat(chat): add missing-slot items from the outfit editor (fix dead-end nudge)"
+```
+
+**Deferred:** the upstream "weekly day generated with only 1 item" under-production (separate from this UI fix); a dedicated 'add accessory/outerwear' beyond the required slots.

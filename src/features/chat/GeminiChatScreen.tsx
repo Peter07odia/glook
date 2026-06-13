@@ -47,7 +47,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import { colors } from '../../constants/colors';
 import { useChatIntent } from '../../hooks/useChatIntent';
 import { aiStylistService } from '../../services/aiStylistService';
-import { searchItemToWardrobeService } from '../../services/searchItemToWardrobeService';
+import { searchItemToWardrobeService, type SavedWardrobeItem } from '../../services/searchItemToWardrobeService';
 import { trendingItemsService } from '../../services/trendingItemsService';
 import { googleCustomSearchService, SearchResult, SearchResponse } from '../../services/search';
 import ProductPreviewModal from '../../components/ui/ProductPreviewModal';
@@ -698,6 +698,14 @@ const GeminiChatScreen: React.FC = () => {
     () => buildPersonalizationProfile(onboardingProfile),
     [onboardingProfile]
   );
+  // Gender-aware styling: outfits use only items matching the user's profile
+  // gender (plus unisex/unknown). Decided with the user 2026-06-12.
+  const allowedGenders = personalizationProfile.allowedExternalTargets;
+  const genderLine = onboardingProfile?.gender === 'male'
+    ? "The user is a man — select menswear only (unisex is fine)."
+    : onboardingProfile?.gender === 'female'
+    ? "The user is a woman — select womenswear only (unisex is fine)."
+    : null;
   const aiUserPreferences = useMemo(
     () => buildAiUserPreferences(personalizationProfile),
     [personalizationProfile]
@@ -755,6 +763,16 @@ const GeminiChatScreen: React.FC = () => {
   // Weekly plan editing state
   const wardrobeItemsRef = useRef<any[]>([]);
   const weeklyPlanLaunchRef = useRef(false);
+
+  // Filters the matching pool to items matching the user's profile gender
+  // (plus unisex/unknown), so outfit-matching never pulls cross-gender items.
+  const filterWardrobeByGender = useCallback((items: SavedWardrobeItem[]) => {
+    if (!allowedGenders) return items;
+    return items.filter(item => {
+      const g = item.gender_target || 'unknown';
+      return g === 'unknown' || allowedGenders.includes(g);
+    });
+  }, [allowedGenders]);
   const [editingDay, setEditingDay] = useState<{ messageId: string; dateKey: string } | null>(null);
   const [editingSingleOutfit, setEditingSingleOutfit] = useState<{ messageId: string } | null>(null);
   const [savingOutfitMessageId, setSavingOutfitMessageId] = useState<string | null>(null);
@@ -931,10 +949,10 @@ const GeminiChatScreen: React.FC = () => {
   useEffect(() => {
     if (user?.id) {
       searchItemToWardrobeService.getWardrobeItems(user.id)
-        .then(items => { wardrobeItemsRef.current = items; })
+        .then(items => { wardrobeItemsRef.current = filterWardrobeByGender(items); })
         .catch(() => {});
     }
-  }, [user?.id]);
+  }, [user?.id, filterWardrobeByGender]);
 
   const scrollToBottom = useCallback((animated = true) => {
     flatListRef.current?.scrollToEnd({ animated });
@@ -2007,7 +2025,7 @@ const GeminiChatScreen: React.FC = () => {
           // Ensure wardrobe cache is populated
           if (wardrobeItemsRef.current.length === 0 && user?.id) {
             try {
-              wardrobeItemsRef.current = await searchItemToWardrobeService.getWardrobeItems(user.id);
+              wardrobeItemsRef.current = filterWardrobeByGender(await searchItemToWardrobeService.getWardrobeItems(user.id));
             } catch { /* non-critical */ }
           }
           // Enrich wardrobe items with real images
@@ -2043,7 +2061,7 @@ const GeminiChatScreen: React.FC = () => {
           // Enrich wardrobe items
           if (wardrobeItemsRef.current.length === 0 && user?.id) {
             try {
-              wardrobeItemsRef.current = await searchItemToWardrobeService.getWardrobeItems(user.id);
+              wardrobeItemsRef.current = filterWardrobeByGender(await searchItemToWardrobeService.getWardrobeItems(user.id));
             } catch { /* non-critical */ }
           }
           if (wardrobeItemsRef.current.length > 0) {
@@ -2178,7 +2196,7 @@ const GeminiChatScreen: React.FC = () => {
       setIsTyping(false);
       setMessages(prev => prev.map(msg => msg.id === messageId ? { ...msg, isSearching: false } : msg));
     }
-  }, [aiUserPreferences, appendMessage, applyClarificationStep, buildSessionUserContext, conversationId, handleShowCommand, ingestAssistantMessage, ingestUserMessage, isTyping, personalizationProfile.summary, persistSessionMessage, refreshSearchResults, runSearch, scrollToBottom, selectedStyleContext, shoppingClarification, updateOutfitItem, user?.id]);
+  }, [aiUserPreferences, appendMessage, applyClarificationStep, buildSessionUserContext, conversationId, filterWardrobeByGender, handleShowCommand, ingestAssistantMessage, ingestUserMessage, isTyping, personalizationProfile.summary, persistSessionMessage, refreshSearchResults, runSearch, scrollToBottom, selectedStyleContext, shoppingClarification, updateOutfitItem, user?.id]);
 
   useEffect(() => {
     const productContext = route.params?.productContext;
@@ -2626,7 +2644,7 @@ const GeminiChatScreen: React.FC = () => {
       // Fetch weather, rich wardrobe context, and rich items in parallel
       const [weatherSummary, wardrobeSummary, richItems] = await Promise.all([
         weatherService.getWeatherSummary().catch(() => null),
-        user?.id ? wardrobeContextService.getRichSummary(user.id).catch(() => null) : null,
+        user?.id ? wardrobeContextService.getRichSummary(user.id, { allowedGenders }).catch(() => null) : null,
         user?.id ? wardrobeContextService.getRichItems(user.id).catch(() => []) : [],
       ]);
 
@@ -2645,6 +2663,12 @@ const GeminiChatScreen: React.FC = () => {
             constraintsText = constraintsText + '\n\n' + gapText;
           }
         } catch { /* non-critical */ }
+      }
+
+      // Prepend the gender line so both the pipeline (stylingConstraints) and
+      // the fallback contextParts path receive it.
+      if (genderLine) {
+        constraintsText = `[User]\n${genderLine}\n\n${constraintsText ?? ''}`.trim();
       }
 
       // Get taste profile from behavior feedback
@@ -2692,7 +2716,7 @@ const GeminiChatScreen: React.FC = () => {
             if (parsed) {
               if (wardrobeItemsRef.current.length === 0 && user?.id) {
                 try {
-                  wardrobeItemsRef.current = await searchItemToWardrobeService.getWardrobeItems(user.id);
+                  wardrobeItemsRef.current = filterWardrobeByGender(await searchItemToWardrobeService.getWardrobeItems(user.id));
                 } catch { /* non-critical */ }
               }
               if (wardrobeItemsRef.current.length > 0) {
@@ -2780,7 +2804,7 @@ const GeminiChatScreen: React.FC = () => {
     } finally {
       weeklyPlanLaunchRef.current = false;
     }
-  }, [sendChatMessage, user?.id, appendMessage, persistSessionMessage, isTyping]);
+  }, [sendChatMessage, user?.id, appendMessage, persistSessionMessage, isTyping, allowedGenders, genderLine, filterWardrobeByGender]);
 
   const OCCASIONS = useMemo(() => CHAT_OCCASIONS.map(occasion => ({
     ...occasion,
@@ -2813,7 +2837,7 @@ const GeminiChatScreen: React.FC = () => {
       // Same context package the weekly planner gets.
       const [weatherSummary, wardrobeSummary] = await Promise.all([
         weatherService.getWeatherSummary().catch(() => null),
-        user?.id ? wardrobeContextService.getRichSummary(user.id).catch(() => null) : null,
+        user?.id ? wardrobeContextService.getRichSummary(user.id, { allowedGenders }).catch(() => null) : null,
       ]);
       const tasteProfile = useFeedbackStore.getState().getTasteProfile();
       const todayLabel = new Date().toLocaleDateString(undefined, {
@@ -2821,6 +2845,7 @@ const GeminiChatScreen: React.FC = () => {
       });
 
       const contextParts: string[] = [`[Date]\nToday is ${todayLabel}.`];
+      if (genderLine) contextParts.push(`[User]\n${genderLine}`);
       if (weatherSummary) contextParts.push(`[Weather]\n${weatherSummary}`);
       if (wardrobeSummary) contextParts.push(`[Wardrobe]\n${wardrobeSummary}`);
       if (tasteProfile) contextParts.push(`[User Preferences]\n${tasteProfile}`);
@@ -2845,7 +2870,7 @@ const GeminiChatScreen: React.FC = () => {
       });
     }
     setTimeout(() => textInputRef.current?.focus(), 120);
-  }, [sendChatMessage, user?.id, isTyping, appendMessage, persistSessionMessage]);
+  }, [sendChatMessage, user?.id, isTyping, appendMessage, persistSessionMessage, allowedGenders, genderLine]);
 
   const handleOccasionSelect = useCallback((occasion: typeof OCCASIONS[number]) => {
     setOccasionStep(occasion);

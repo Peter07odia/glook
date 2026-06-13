@@ -2,6 +2,7 @@ import { FashionSuggestion } from '../../services/fashionSuggestionsService';
 import { SearchResult } from '../../services/search';
 import { VisionAnalysisResult } from '../../types/vision';
 import { PlannedOutfit } from '../planner/types';
+import type { AdviceAnswer } from './adviceAnswerParser';
 
 /** Shopping detail slots Gem can clarify, in priority order. */
 export type ShoppingSlotId = 'fit' | 'occasion' | 'color' | 'budget';
@@ -87,6 +88,7 @@ export interface ChatMessage {
     results: SearchResult[];
   }>;
   fashionSuggestions?: FashionSuggestion[];
+  adviceAnswer?: AdviceAnswer;
   stylingTips?: string[];
   recommendations?: any[];
   searchTerms?: string[];

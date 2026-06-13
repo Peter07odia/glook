@@ -78,7 +78,9 @@ import { isWeeklyPlanResponse, parseWeeklyPlan, computePlanStartDate } from './w
 import { enrichOutfitItems, buildOutfitFromChips, enrichSuggestionItemsFromWeb, enrichWeeklyPlanSuggestions, mergeEnrichedOutfits } from './enrichPlanItems';
 import { validateOutfit } from './outfitValidator';
 import RichMessageText from './RichMessageText';
+import { parseAdviceAnswer } from './adviceAnswerParser';
 import SkeletonResultCard from './components/SkeletonResultCard';
+import AdviceAnswerCards from './components/AdviceAnswerCards';
 import WeeklyPlanCollages from './components/WeeklyPlanCollages';
 import { OutfitCollage } from '../planner/components/OutfitCollage';
 import type { OutfitItem, PlannedOutfit } from '../planner/types';
@@ -807,6 +809,11 @@ const GeminiChatScreen: React.FC = () => {
         isWeeklyPlan: sessionMessage.metadata?.isWeeklyPlan,
         weeklyPlanData: sessionMessage.metadata?.weeklyPlanData,
         outfitData: sessionMessage.metadata?.outfitData,
+        adviceAnswer: sessionMessage.metadata?.adviceAnswer ?? (
+          sessionMessage.role === 'assistant'
+            ? parseAdviceAnswer(sessionMessage.content) ?? undefined
+            : undefined
+        ),
       };
     });
   }, []);
@@ -856,6 +863,7 @@ const GeminiChatScreen: React.FC = () => {
         isWeeklyPlan: chatMessage.isWeeklyPlan || undefined,
         weeklyPlanData: chatMessage.weeklyPlanData || undefined,
         outfitData: chatMessage.outfitData || undefined,
+        adviceAnswer: chatMessage.adviceAnswer || undefined,
       }
     };
 
@@ -1993,6 +2001,9 @@ const GeminiChatScreen: React.FC = () => {
 
       const fashionSuggestions = response.fashionSuggestions || [];
       const structuredRecommendations = response.recommendations || [];
+      const adviceAnswerCandidate = !searchResults.length && !attachedStylePlanner && !styleSuggestions.length && expectedResponseKind === 'regular'
+        ? parseAdviceAnswer(cleanedText || responseText)
+        : null;
 
       let followUpSearchTerm: string | undefined;
       if (!attachedStylePlanner && !autoSearch && !searchResults.length) {
@@ -2082,6 +2093,7 @@ const GeminiChatScreen: React.FC = () => {
 
       // Determine text to show: hide raw text if we have outfit cards
       const hasOutfitCards = (isWeeklyPlan && weeklyPlanData) || outfitData;
+      const shouldUseAdviceCards = !!adviceAnswerCandidate && !hasOutfitCards && !followUpSearchTerm;
 
       // Finalize the streaming message with all metadata
       setMessages(prev =>
@@ -2095,6 +2107,7 @@ const GeminiChatScreen: React.FC = () => {
               : introText,
             originalText: responseText,
             fashionSuggestions,
+            adviceAnswer: shouldUseAdviceCards ? adviceAnswerCandidate ?? undefined : undefined,
             stylingTips: response.stylingTips,
             recommendations: structuredRecommendations,
             currentSearchTerm: autoSearch ? searchTerm : followUpSearchTerm,
@@ -2154,6 +2167,7 @@ const GeminiChatScreen: React.FC = () => {
         isWeeklyPlan,
         weeklyPlanData,
         outfitData,
+        adviceAnswer: shouldUseAdviceCards ? adviceAnswerCandidate ?? undefined : undefined,
       });
 
       if (response.conversationId && isUuid(response.conversationId)) {
@@ -2954,6 +2968,7 @@ const GeminiChatScreen: React.FC = () => {
       || item.productReference
       || item.quickPrompts?.length
       || item.clarificationChips?.length
+      || item.adviceAnswer
       || item.styleSuggestions?.length
       || groupedResults.length > 0
       || visibleResults.length > 0;
@@ -3162,6 +3177,10 @@ const GeminiChatScreen: React.FC = () => {
           </View>
         </View>
       );
+    }
+
+    if (item.adviceAnswer && !item.isUser) {
+      return <AdviceAnswerCards advice={item.adviceAnswer} />;
     }
 
     // Skeleton grid while a product search placeholder is still loading

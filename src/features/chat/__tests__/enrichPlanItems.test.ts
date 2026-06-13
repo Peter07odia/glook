@@ -1,6 +1,14 @@
-import { enrichOutfitItems, pickBestSearchResult, mergeEnrichedOutfits } from '../enrichPlanItems';
+import { enrichOutfitItems, pickBestSearchResult, mergeEnrichedOutfits, enrichWeeklyPlanSuggestions } from '../enrichPlanItems';
 import { OutfitItem, PlannedOutfit } from '../../planner/types';
 import { SavedWardrobeItem } from '../../../services/searchItemToWardrobeService';
+import { googleSearchService } from '../../../services/search/GoogleSearchService';
+
+jest.mock('../../../services/search/GoogleSearchService', () => ({
+  googleSearchService: { searchFashionItems: jest.fn() },
+}));
+jest.mock('../../../services/search/BraveSearchService', () => ({
+  braveSearchService: { searchFashionItems: jest.fn() },
+}));
 
 const wardrobeItem = (overrides: Partial<SavedWardrobeItem>): SavedWardrobeItem =>
   ({
@@ -213,5 +221,47 @@ describe('pickBestSearchResult', () => {
       result('r2', 'Linen skirt green'),
     ];
     expect(pickBestSearchResult('Linen midi skirt in sage green', results)?.id).toBe('r2');
+  });
+});
+
+describe('enrichWeeklyPlanSuggestions budget', () => {
+  const mockSearch = googleSearchService.searchFashionItems as jest.Mock;
+
+  beforeEach(() => {
+    mockSearch.mockReset();
+    // Every search returns one usable result with an image.
+    mockSearch.mockResolvedValue([
+      { id: 'r1', title: 'match', image: 'https://img/r1.jpg', brand: 'B', price: '$10', url: 'u' },
+    ]);
+  });
+
+  const sugg = (name: string) => ({ id: name, name, source: 'suggestion' as const });
+  const dayOutfit = (names: string[]) => ({ name: 'Look', items: names.map(sugg), createdAt: 0 });
+
+  it('enriches items on every day, not just the earliest (per-day budget)', async () => {
+    // 7 days x 4 suggestions = 28; old global cap of 10 starved later days.
+    const outfits: Record<string, any> = {};
+    for (let d = 0; d < 7; d++) {
+      outfits[`2026-06-1${d}`] = dayOutfit([`a${d}`, `b${d}`, `c${d}`, `d${d}`]);
+    }
+    const result = await enrichWeeklyPlanSuggestions(outfits);
+    // Every day should have at least its items enriched (all 4 have images).
+    for (const dk of Object.keys(outfits)) {
+      const imaged = result[dk].items.filter((i: any) => i.image).length;
+      expect(imaged).toBeGreaterThan(0);
+    }
+  });
+
+  it('caps searches per day at the perDay limit', async () => {
+    const outfits = { '2026-06-10': dayOutfit(['a', 'b', 'c', 'd', 'e', 'f', 'g']) }; // 7 suggestions
+    await enrichWeeklyPlanSuggestions(outfits, 5, 3); // perDay = 3
+    expect(mockSearch).toHaveBeenCalledTimes(3);
+  });
+
+  it('respects the global ceiling across days', async () => {
+    const outfits: Record<string, any> = {};
+    for (let d = 0; d < 7; d++) outfits[`2026-06-1${d}`] = dayOutfit(['a', 'b', 'c', 'd', 'e']);
+    await enrichWeeklyPlanSuggestions(outfits, 12, 5); // global 12, perDay 5
+    expect(mockSearch).toHaveBeenCalledTimes(12);
   });
 });

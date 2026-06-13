@@ -263,7 +263,8 @@ export function mergeEnrichedOutfits(
  */
 export async function enrichWeeklyPlanSuggestions(
   outfits: Record<string, PlannedOutfit>,
-  maxSearches = 10
+  maxSearches = 35,   // global ceiling — covers ~7 days of full outfits
+  perDay = 5          // each day gets a full outfit's worth of image lookups
 ): Promise<Record<string, PlannedOutfit>> {
   const result: Record<string, PlannedOutfit> = { ...outfits };
   let budget = maxSearches;
@@ -274,12 +275,10 @@ export async function enrichWeeklyPlanSuggestions(
     const pending = outfit.items.filter(i => i.source === 'suggestion' && !i.image).length;
     if (pending === 0) continue;
 
-    const slice = Math.min(pending, budget);
+    // Per-day cap keeps every day pictured; global budget still bounds the
+    // total so a long plan can't exhaust the search quota.
+    const slice = Math.min(pending, perDay, budget);
     budget -= slice;
-    // Pass the slice bound through so enrichSuggestionItemsFromWeb only
-    // searches for the first `slice` imageless suggestions in this outfit —
-    // this strictly caps total searches at maxSearches (days late in the
-    // week may be skipped entirely once the budget is exhausted).
     const enrichedItems = await enrichSuggestionItemsFromWeb(outfit.items, slice);
     result[dateKey] = { ...outfit, items: enrichedItems };
   }

@@ -10,7 +10,6 @@
  */
 
 import { GeminiService } from './ai/base/GeminiService';
-import { AIServiceConfig } from './ai/base/ServiceConfig';
 import { isWeeklyPlanResponse, getOrderedPlanDayNames } from '../features/chat/weeklyPlanParser';
 
 export type PipelineStage = 'strategy' | 'selection' | 'critique' | 'complete' | 'fallback';
@@ -40,7 +39,15 @@ For each day, write 2-3 sentences covering:
 
 Be concise. This strategy will guide the item selection step.`;
 
-const SELECTION_SYSTEM = AIServiceConfig.PROMPTS.EMMA_PERSONALITY;
+const SELECTION_SYSTEM = `You are Gem, an expert fashion stylist building a COMPLETE multi-day outfit plan for the Glook app. This is a structured planning task, NOT a chat reply — a long, thorough, day-by-day response is REQUIRED and expected. Do not be brief.
+
+OUTPUT FORMAT (strict — the app parses this):
+- One block per day. Start each day with the day name followed by a colon, e.g. "Friday: ...". Cover EVERY day requested, in the exact order requested.
+- Under each day, list the outfit items, each tagged: [w:Item Name] for the user's wardrobe items, [s:Item Description] for new suggestions. Plain untagged item names are NOT allowed.
+- After each day's items, add one "Why it works:" line.
+- Each day: exactly ONE top (or ONE dress instead of top+bottom), exactly ONE bottom, exactly ONE pair of footwear, at most ONE outerwear piece, at most ONE bag. Never two bottoms, never two bags, never mix menswear and womenswear in one outfit.
+
+Produce the full plan for ALL requested days. Do not stop early, do not summarize, do not ask questions.`;
 
 const CRITIQUE_SYSTEM = `You are a fashion quality reviewer. Review the weekly outfit plan below for these issues:
 
@@ -137,7 +144,7 @@ export class WeeklyPlanPipeline {
   private async stepSelection(fullContext: string, strategy: string, userMessage: string): Promise<string> {
     const dayNames = getOrderedPlanDayNames();
     const prompt = `${fullContext}\n\n[Styling Strategy]\n${strategy}\n\nNow select specific items for ALL 7 DAYS following this strategy. ${userMessage}\n\nToday is ${dayNames[0]}. You MUST provide outfits for all 7 days in this exact order: ${dayNames.join(', ')}. Each day MUST follow this structure: exactly ONE top (or ONE dress instead of top+bottom), exactly ONE bottom, exactly ONE pair of footwear, at most ONE outerwear piece, and at most ONE bag. Never two bags, never two bottoms, never mix menswear and womenswear in the same outfit. Use [w:Item Name] for wardrobe items and [s:Item Description] for new suggestions. Include "Why it works:" after each day.`;
-    return this.gemini.generateSingleTurn(prompt, SELECTION_SYSTEM, 4000);
+    return this.gemini.generateSingleTurn(prompt, SELECTION_SYSTEM, 6000);
   }
 
   /**

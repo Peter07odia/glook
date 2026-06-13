@@ -49,6 +49,8 @@ const CRITIQUE_SYSTEM = `You are a fashion quality reviewer. Review the weekly o
 3. WEATHER MISMATCHES: Items inappropriate for the day's weather
 4. MISSING VARIETY: Too many similar silhouettes across consecutive days
 5. ACCESSORY GAPS: Days missing accessories when the formality calls for them
+6. BROKEN COMPOSITION: A day with two or more bottoms, two or more bags, two or more pairs of shoes, or no top/dress is broken and MUST be corrected.
+7. GENDER MIXING: Menswear and womenswear items combined in one outfit MUST be corrected to a single consistent gender.
 
 If you find issues, output the CORRECTED plan in the exact same format (with [w:...] and [s:...] tags). Include "Why it works:" lines.
 If the plan looks good, respond with "APPROVED" followed by any minor suggestions on a new line.`;
@@ -134,7 +136,7 @@ export class WeeklyPlanPipeline {
    */
   private async stepSelection(fullContext: string, strategy: string, userMessage: string): Promise<string> {
     const dayNames = getOrderedPlanDayNames();
-    const prompt = `${fullContext}\n\n[Styling Strategy]\n${strategy}\n\nNow select specific items for ALL 7 DAYS following this strategy. ${userMessage}\n\nToday is ${dayNames[0]}. You MUST provide outfits for all 7 days in this exact order: ${dayNames.join(', ')}. Each day needs 3-5 items. Use [w:Item Name] for wardrobe items and [s:Item Description] for new suggestions. Include "Why it works:" after each day.`;
+    const prompt = `${fullContext}\n\n[Styling Strategy]\n${strategy}\n\nNow select specific items for ALL 7 DAYS following this strategy. ${userMessage}\n\nToday is ${dayNames[0]}. You MUST provide outfits for all 7 days in this exact order: ${dayNames.join(', ')}. Each day MUST follow this structure: exactly ONE top (or ONE dress instead of top+bottom), exactly ONE bottom, exactly ONE pair of footwear, at most ONE outerwear piece, and at most ONE bag. Never two bags, never two bottoms, never mix menswear and womenswear in the same outfit. Use [w:Item Name] for wardrobe items and [s:Item Description] for new suggestions. Include "Why it works:" after each day.`;
     return this.gemini.generateSingleTurn(prompt, SELECTION_SYSTEM, 4000);
   }
 

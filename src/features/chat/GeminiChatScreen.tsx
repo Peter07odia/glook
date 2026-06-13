@@ -2850,7 +2850,7 @@ const GeminiChatScreen: React.FC = () => {
       if (wardrobeSummary) contextParts.push(`[Wardrobe]\n${wardrobeSummary}`);
       if (tasteProfile) contextParts.push(`[User Preferences]\n${tasteProfile}`);
       contextParts.push(
-        'Instructions: Build ONE complete head-to-toe outfit for this occasion: top + bottom (or a dress/one-piece) + footwear, plus outerwear or one accessory when it elevates the look. Use the user\'s wardrobe items first and fill gaps with suggestions. Use [w:Item Name] for wardrobe items and [s:Item Description] for new suggestions.'
+        'Instructions: Build ONE complete head-to-toe outfit for this occasion: top + bottom (or a dress/one-piece) + footwear, plus outerwear or one accessory when it elevates the look. Use at most one bag and exactly one pair of footwear; never two bottoms. Use the user\'s wardrobe items first and fill gaps with suggestions. Use [w:Item Name] for wardrobe items and [s:Item Description] for new suggestions.'
       );
 
       void sendChatMessage(promptText, {

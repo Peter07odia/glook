@@ -74,7 +74,7 @@ import {
 } from './utils';
 import { buildIntentSummary } from './intentSummary';
 import { stripItemTags, hasItemChips, extractAllChips } from './itemChipParser';
-import { isWeeklyPlanResponse, parseWeeklyPlan } from './weeklyPlanParser';
+import { isWeeklyPlanResponse, parseWeeklyPlan, computePlanStartDate } from './weeklyPlanParser';
 import { enrichOutfitItems, buildOutfitFromChips, enrichSuggestionItemsFromWeb, enrichWeeklyPlanSuggestions, mergeEnrichedOutfits } from './enrichPlanItems';
 import { validateOutfit } from './outfitValidator';
 import RichMessageText from './RichMessageText';
@@ -2022,7 +2022,8 @@ const GeminiChatScreen: React.FC = () => {
       let weeklyPlanData: ChatMessage['weeklyPlanData'] = undefined;
 
       if (isWeeklyPlan) {
-        const parsed = parseWeeklyPlan(responseText);
+        const planStartDate = computePlanStartDate(new Set(Object.keys(usePlannerStore.getState().days)));
+        const parsed = parseWeeklyPlan(responseText, planStartDate);
         if (parsed) {
           // Ensure wardrobe cache is populated
           if (wardrobeItemsRef.current.length === 0 && user?.id) {
@@ -2644,6 +2645,10 @@ const GeminiChatScreen: React.FC = () => {
     appendMessage(assistantMessage);
     setIsTyping(true);
 
+    // Plan from the first unplanned date so re-planning never overwrites
+    // already-saved days.
+    const planStartDate = computePlanStartDate(new Set(Object.keys(usePlannerStore.getState().days)));
+
     try {
       // Fetch weather, rich wardrobe context, and rich items in parallel
       const [weatherSummary, wardrobeSummary, richItems] = await Promise.all([
@@ -2696,6 +2701,7 @@ const GeminiChatScreen: React.FC = () => {
               stylingConstraints: constraintsText,
               tasteProfile,
               userMessage: userMsg,
+              startDate: planStartDate,
             },
             {
               onStageChange: (stage) => {
@@ -2716,7 +2722,7 @@ const GeminiChatScreen: React.FC = () => {
           let weeklyPlanData: ChatMessage['weeklyPlanData'] = undefined;
 
           if (isWeeklyPlan) {
-            const parsed = parseWeeklyPlan(finalText);
+            const parsed = parseWeeklyPlan(finalText, planStartDate);
             if (parsed) {
               if (wardrobeItemsRef.current.length === 0 && user?.id) {
                 try {

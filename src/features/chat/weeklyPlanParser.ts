@@ -178,12 +178,11 @@ function generateOutfitName(dayName: string, items: OutfitItem[]): string {
  * of that weekday's next occurrence within the upcoming 7 days, today inclusive.
  * Exported for testing.
  */
-export function getUpcomingWeekDates(): Record<number, string> {
+export function getUpcomingWeekDates(startDate: Date = new Date()): Record<number, string> {
   const dates: Record<number, string> = {};
-  const today = new Date();
 
   for (let i = 0; i < 7; i++) {
-    const date = new Date(today.getFullYear(), today.getMonth(), today.getDate() + i);
+    const date = new Date(startDate.getFullYear(), startDate.getMonth(), startDate.getDate() + i);
     const dayIndex = (date.getDay() + 6) % 7; // JS 0=Sunday → 0=Monday
     const year = date.getFullYear();
     const month = String(date.getMonth() + 1).padStart(2, '0');
@@ -192,6 +191,25 @@ export function getUpcomingWeekDates(): Record<number, string> {
   }
 
   return dates;
+}
+
+/**
+ * The date the weekly plan should begin: today, or the first day at/after
+ * today that has no saved outfit. Skips a leading run of already-planned
+ * days so re-planning never overwrites saved days. Gives up after 14 days
+ * (everything planned) and returns today. Pure — exported for testing.
+ *
+ * @param plannedDateKeys set of YYYY-MM-DD keys that already have outfits
+ */
+export function computePlanStartDate(plannedDateKeys: Set<string>, today: Date = new Date()): Date {
+  for (let i = 0; i < 14; i++) {
+    const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() + i);
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    if (!plannedDateKeys.has(`${y}-${m}-${day}`)) return d;
+  }
+  return new Date(today.getFullYear(), today.getMonth(), today.getDate());
 }
 
 export interface ParsedWeeklyPlan {
@@ -204,12 +222,12 @@ export interface ParsedWeeklyPlan {
  * Parse Emma's weekly planning response into structured outfit data
  * mapped to calendar dates.
  */
-export function parseWeeklyPlan(responseText: string): ParsedWeeklyPlan | null {
+export function parseWeeklyPlan(responseText: string, startDate: Date = new Date()): ParsedWeeklyPlan | null {
   const dayBlocks = splitIntoDayBlocks(responseText);
 
   if (dayBlocks.length === 0) return null;
 
-  const weekDates = getUpcomingWeekDates();
+  const weekDates = getUpcomingWeekDates(startDate);
   const outfits: Record<string, PlannedOutfit> = {};
   let totalItems = 0;
 
@@ -259,8 +277,8 @@ export function isWeeklyPlanResponse(text: string): boolean {
  * The 7 day names for the upcoming week in calendar order, starting today.
  * Used to instruct the planning prompts so day 1 = today.
  */
-export function getOrderedPlanDayNames(): string[] {
+export function getOrderedPlanDayNames(startDate: Date = new Date()): string[] {
   const names = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-  const todayJsDay = new Date().getDay();
-  return Array.from({ length: 7 }, (_, i) => names[(todayJsDay + i) % 7]);
+  const startJsDay = startDate.getDay();
+  return Array.from({ length: 7 }, (_, i) => names[(startJsDay + i) % 7]);
 }

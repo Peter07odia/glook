@@ -1416,3 +1416,188 @@ git commit -m "fix(chat): swap shows correct-category wardrobe items; suggestion
 - A server-side (Edge Function) batch cleanup — client-side batches of 30 suffice for current wardrobe sizes.
 - Re-persisting weekly plans after background image enrichment (known limitation from the previous overhaul).
 - Gender handling for 'non-binary'/'prefer-not-to-say' beyond "no filtering" (current personalization behavior is reused as-is).
+
+---
+
+## Addendum — Task 13: Brand extraction from item name/description
+
+Added 2026-06-13 after the user observed "UNKNOWN BRAND" on a "Zara Women's Belted Midi Dress" — the brand sits in the name and description but no extraction path reads it.
+
+**Root cause:** brand is resolved at `searchItemToWardrobeService.getWardrobeItems` (~line 982-984) from only two sources: a `tags` entry that isn't 'search'/'web'/'database', or `style_attributes.brand`. Search saves set `tags: ['search', item.source, item.brand].filter(Boolean)` — when the search result has no `brand` field (common for Google/SerpAPI), tags become `['search','web']` and both are filtered out → null. `style_attributes.brand` is only set on uploads (from `analysis.brandHints[0]`). So search items whose brand is only in the title/description get no brand.
+
+**Fix:** a deterministic `extractBrandFromText(name, description?)` util (curated known-brand list + conservative leading-token heuristic) wired as the next fallback after tags/style_attributes in `getWardrobeItems`, and also persisted into `tags` at search-save time so it's durable.
+
+**Files:**
+- Create: `src/services/brandExtraction.ts`
+- Create: `src/services/__tests__/brandExtraction.test.ts`
+- Modify: `src/services/searchItemToWardrobeService.ts` (brand resolution ~984; search-save tags ~518)
+
+- [ ] **Step 1: Write the failing tests**
+
+Create `src/services/__tests__/brandExtraction.test.ts`:
+
+```ts
+import { extractBrandFromText } from '../brandExtraction';
+
+describe('extractBrandFromText', () => {
+  it('finds a known brand at the start of the name', () => {
+    expect(extractBrandFromText("Zara Women's Belted Midi Dress")).toBe('Zara');
+  });
+
+  it('finds a known multi-word brand anywhere in the name', () => {
+    expect(extractBrandFromText('Belted Midi Dress by Saint Laurent')).toBe('Saint Laurent');
+  });
+
+  it('is case-insensitive but returns canonical casing', () => {
+    expect(extractBrandFromText('NIKE Air Max 90')).toBe('Nike');
+    expect(extractBrandFromText('skims cotton rib tank')).toBe('SKIMS');
+  });
+
+  it('falls back to the name when not found there, then the description', () => {
+    expect(extractBrandFromText('Belted Midi Dress', 'A taupe knit dress from Zara, midi length.')).toBe('Zara');
+  });
+
+  it('does not treat gender/garment words as brands', () => {
+    expect(extractBrandFromText("Women's High-Rise Ponte Pants")).toBeNull();
+    expect(extractBrandFromText('Black Crew Neck Tee')).toBeNull();
+  });
+
+  it('returns null when no brand is detectable', () => {
+    expect(extractBrandFromText('Taupe Midi Dress')).toBeNull();
+    expect(extractBrandFromText('')).toBeNull();
+  });
+
+  it('matches whole words only (no substring false positives)', () => {
+    // "cosy" must not match the brand "COS"
+    expect(extractBrandFromText('Cosy oversized knit')).toBeNull();
+  });
+});
+```
+
+- [ ] **Step 2: Run tests to verify they fail**
+
+Run: `CI=true npx jest brandExtraction --runInBand --forceExit`
+Expected: FAIL — module not found.
+
+- [ ] **Step 3: Implement**
+
+Create `src/services/brandExtraction.ts`:
+
+```ts
+/**
+ * Deterministic brand extraction from item name/description.
+ * Search-saved items frequently carry the brand only in the title
+ * ("Zara Women's Belted Midi Dress"); nothing else parses it out, so the UI
+ * shows "Unknown Brand". This reads it deterministically, no API call.
+ */
+
+// Canonical casing on the right. Longest/multi-word brands first so
+// "Saint Laurent" wins before any single-token heuristic. Extend as needed.
+const KNOWN_BRANDS: string[] = [
+  'Saint Laurent', 'Dolce & Gabbana', 'Dolce&Gabbana', 'Ralph Lauren',
+  'Calvin Klein', 'Tommy Hilfiger', 'Marc Jacobs', 'Stella McCartney',
+  'Bottega Veneta', 'Max Mara', 'Acne Studios',
+  'Zara', 'Mango', 'Uniqlo', 'COS', 'H&M', 'SKIMS', 'Nike', 'Adidas',
+  'Gucci', 'Prada', 'Dior', 'Chanel', 'Hermes', 'Hermès', 'Versace',
+  'Balenciaga', 'Burberry', 'Fendi', 'Celine', 'Céline', 'Loewe',
+  'Levi', "Levi's", 'Gap', 'Everlane', 'Reformation', 'Aritzia',
+  'Lululemon', 'Patagonia', 'Carhartt', 'New Balance', 'Puma', 'Converse',
+  'Vans', 'Timberland', 'Dr. Martens', 'Birkenstock', 'Ray-Ban',
+  'Abercrombie', 'Hollister', 'Forever 21', 'Shein', 'ASOS', 'Boohoo',
+  'Massimo Dutti', 'Bershka', 'Pull & Bear', 'Anthropologie', 'Madewell',
+];
+
+/** Canonical display name keyed by a normalized lookup token. */
+const BRAND_LOOKUP: Array<{ pattern: RegExp; canonical: string }> = KNOWN_BRANDS.map(b => ({
+  // Whole-token match, case-insensitive. Escape regex-special chars (& . ').
+  pattern: new RegExp(`\\b${b.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i'),
+  canonical: b,
+}));
+
+function findKnownBrand(text: string): string | null {
+  for (const { pattern, canonical } of BRAND_LOOKUP) {
+    if (pattern.test(text)) return canonical;
+  }
+  return null;
+}
+
+/**
+ * Extract a brand from an item name, then (optionally) its description.
+ * Returns canonical casing, or null when nothing confident is found.
+ * Only matches against the curated KNOWN_BRANDS list — no speculative
+ * proper-noun guessing, to avoid turning "Women" or "Taupe" into a brand.
+ */
+export function extractBrandFromText(name: string, description?: string): string | null {
+  const fromName = findKnownBrand(name || '');
+  if (fromName) return fromName;
+  if (description) {
+    const fromDesc = findKnownBrand(description);
+    if (fromDesc) return fromDesc;
+  }
+  return null;
+}
+```
+
+NOTE for implementer: the test `'NIKE Air Max 90' → 'Nike'` and `'skims… → SKIMS'` require canonical casing from the list (they do — list has 'Nike' and 'SKIMS'). The `'Cosy oversized knit'` test requires `\bCOS\b` NOT to match "Cosy" — `\b` after "COS" in "Cosy" fails because 'y' is a word char, so no boundary; verify this holds (it does). `'Levi'` and `"Levi's"` both in list — order: put `"Levi's"` BEFORE `'Levi'` so the apostrophe form wins; adjust the array order if a test needs it (no test currently distinguishes, but keep longest-first discipline).
+
+- [ ] **Step 4: Run tests to verify they pass**
+
+Run: `CI=true npx jest brandExtraction --runInBand --forceExit`
+Expected: PASS (7 tests). If a brand-casing test fails, fix the KNOWN_BRANDS entry's casing (the list is the source of truth for display casing).
+
+- [ ] **Step 5: Wire into brand resolution (read path)**
+
+In `src/services/searchItemToWardrobeService.ts`, `getWardrobeItems` (~line 982-984), the current resolution is:
+
+```ts
+          const brand = fashionItem.tags?.find((tag: string) =>
+            tag && !['search', 'web', 'database'].includes(tag)
+          ) || fashionItem.style_attributes?.brand || null;
+```
+
+Change to add the text fallback:
+
+```ts
+          const brand = fashionItem.tags?.find((tag: string) =>
+            tag && !['search', 'web', 'database'].includes(tag)
+          ) || fashionItem.style_attributes?.brand
+            || extractBrandFromText(fashionItem.name || '', fashionItem.description || undefined)
+            || null;
+```
+
+Add the import at the top: `import { extractBrandFromText } from './brandExtraction';`. Confirm `fashionItem.description` is selected in the `getWardrobeItems` query (read the select string ~line 935 — if `description` is NOT selected, add `description,` to the `fashion_items (...)` field list so the fallback can read it; report whether you needed to).
+
+- [ ] **Step 6: Persist brand at search-save time (write path)**
+
+In the search save path (~line 518), tags are built as:
+
+```ts
+        tags: ['search', item.source, item.brand].filter(Boolean),
+```
+
+So when `item.brand` is absent, derive it from the title before saving. Just above `fashionItemData`, add:
+
+```ts
+      const resolvedBrand = item.brand || extractBrandFromText(item.title) || undefined;
+```
+
+and change the tags line to use it:
+
+```ts
+        tags: ['search', item.source, resolvedBrand].filter(Boolean),
+```
+
+(Now a brand parsed from the title is stored in tags, so the read path finds it directly without re-parsing — and existing items still benefit via the Step 5 read fallback.)
+
+- [ ] **Step 7: Verify and commit**
+
+Run: `npx tsc --noEmit` — zero NEW errors mentioning brandExtraction or searchItemToWardrobeService (the latter has ~31 pre-existing Supabase-typing errors; add none).
+Run: `CI=true npx jest src/services src/features/chat --runInBand --forceExit` — all pass.
+Stage ONLY the three files (NEVER `git add -A` — the worktree has unrelated user changes):
+
+```bash
+git add src/services/brandExtraction.ts src/services/__tests__/brandExtraction.test.ts src/services/searchItemToWardrobeService.ts
+git commit -m "feat(wardrobe): extract brand from item name/description when search omits it"
+```
+
+**Out of scope for this task:** backfilling brand onto already-saved rows in the DB (the read-path fallback covers display; persistence happens naturally as items re-save / get cleaned up). A vision-based brand backfill could be added to wardrobeCleanupService later if the curated list proves insufficient.

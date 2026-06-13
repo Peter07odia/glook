@@ -19,7 +19,7 @@ import { getDayNameForDate } from '../weeklyPlanParser';
 import { googleSearchService, SearchResult } from '../../../services/search/GoogleSearchService';
 import { braveSearchService } from '../../../services/search/BraveSearchService';
 import { searchItemToWardrobeService } from '../../../services/searchItemToWardrobeService';
-import { inferCategory } from '../categoryInference';
+import { inferCategory, wardrobeItemCategory } from '../categoryInference';
 import { AppSpinner } from '../../../components/ui/FashionLoader';
 
 interface OutfitEditModalProps {
@@ -100,7 +100,8 @@ const OutfitEditModal: React.FC<OutfitEditModalProps> = ({
       image: result.image || undefined,
       brand: result.brand,
       price: result.price ? parseFloat(result.price.replace(/[^0-9.]/g, '')) || undefined : undefined,
-      source: 'wardrobe'
+      url: result.url,
+      source: 'suggestion'
     });
     setExpandedIndex(null);
 
@@ -121,11 +122,14 @@ const OutfitEditModal: React.FC<OutfitEditModalProps> = ({
     }
   };
 
-  // Filter wardrobe items by category when swapping
+  // Filter wardrobe items by category when swapping. Uses the same category
+  // logic as outfit matching (stored category, else name inference) and never
+  // falls back to the full wardrobe — wrong-category swaps are worse than an
+  // empty list with a clear message.
   const getFilteredWardrobe = useMemo(() => {
     return (categoryType?: string) => {
       if (!categoryType) return wardrobeItems;
-      return wardrobeItems.filter(wi => wi.category_type === categoryType);
+      return wardrobeItems.filter(wi => wardrobeItemCategory(wi) === categoryType);
     };
   }, [wardrobeItems]);
 
@@ -136,6 +140,7 @@ const OutfitEditModal: React.FC<OutfitEditModalProps> = ({
       image: wardrobeItem.flat_lay_url || wardrobeItem.image_url || undefined,
       brand: wardrobeItem.brand,
       price: wardrobeItem.price,
+      wardrobeItemId: wardrobeItem.id,
       source: 'wardrobe'
     });
     setExpandedIndex(null);
@@ -171,9 +176,7 @@ const OutfitEditModal: React.FC<OutfitEditModalProps> = ({
             const isSuggestion = item.source === 'suggestion';
             const isExpanded = expandedIndex === index;
             const category = inferCategory(item.name);
-            const filtered = getFilteredWardrobe(category);
-            // Fall back to full list if filtered is too small
-            const candidates = filtered.length >= 2 ? filtered : wardrobeItems;
+            const candidates = getFilteredWardrobe(category);
 
             return (
               <View key={item.id} style={styles.itemRow}>
@@ -258,6 +261,30 @@ const OutfitEditModal: React.FC<OutfitEditModalProps> = ({
 
                 {isExpanded && isSuggestion && (
                   <View style={styles.wardrobePicker}>
+                    {candidates.length ? (
+                      <>
+                        <Text style={styles.pickerLabel}>From your wardrobe</Text>
+                        <FlatList
+                          data={candidates}
+                          horizontal
+                          showsHorizontalScrollIndicator={false}
+                          keyExtractor={wi => wi.id}
+                          contentContainerStyle={styles.pickerList}
+                          renderItem={({ item: wi }) => (
+                            <TouchableOpacity
+                              style={styles.pickerItem}
+                              onPress={() => handleSelectReplacement(index, wi)}
+                            >
+                              <Image
+                                source={{ uri: wi.flat_lay_url || wi.image_url }}
+                                style={styles.pickerImage}
+                              />
+                              <Text style={styles.pickerName} numberOfLines={1}>{wi.name}</Text>
+                            </TouchableOpacity>
+                          )}
+                        />
+                      </>
+                    ) : null}
                     <Text style={styles.pickerLabel}>
                       Search results for "{item.name}"
                     </Text>
@@ -306,25 +333,31 @@ const OutfitEditModal: React.FC<OutfitEditModalProps> = ({
                     <Text style={styles.pickerLabel}>
                       Choose replacement{category ? ` (${category})` : ''}
                     </Text>
-                    <FlatList
-                      data={candidates}
-                      horizontal
-                      showsHorizontalScrollIndicator={false}
-                      keyExtractor={wi => wi.id}
-                      contentContainerStyle={styles.pickerList}
-                      renderItem={({ item: wi }) => (
-                        <TouchableOpacity
-                          style={styles.pickerItem}
-                          onPress={() => handleSelectReplacement(index, wi)}
-                        >
-                          <Image
-                            source={{ uri: wi.flat_lay_url || wi.image_url }}
-                            style={styles.pickerImage}
-                          />
-                          <Text style={styles.pickerName} numberOfLines={1}>{wi.name}</Text>
-                        </TouchableOpacity>
-                      )}
-                    />
+                    {candidates.length ? (
+                      <FlatList
+                        data={candidates}
+                        horizontal
+                        showsHorizontalScrollIndicator={false}
+                        keyExtractor={wi => wi.id}
+                        contentContainerStyle={styles.pickerList}
+                        renderItem={({ item: wi }) => (
+                          <TouchableOpacity
+                            style={styles.pickerItem}
+                            onPress={() => handleSelectReplacement(index, wi)}
+                          >
+                            <Image
+                              source={{ uri: wi.flat_lay_url || wi.image_url }}
+                              style={styles.pickerImage}
+                            />
+                            <Text style={styles.pickerName} numberOfLines={1}>{wi.name}</Text>
+                          </TouchableOpacity>
+                        )}
+                      />
+                    ) : (
+                      <Text style={styles.noResults}>
+                        No {category ?? 'matching'} items in your wardrobe yet
+                      </Text>
+                    )}
                   </View>
                 )}
               </View>

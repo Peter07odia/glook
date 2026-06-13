@@ -1601,3 +1601,176 @@ git commit -m "feat(wardrobe): extract brand from item name/description when sea
 ```
 
 **Out of scope for this task:** backfilling brand onto already-saved rows in the DB (the read-path fallback covers display; persistence happens naturally as items re-save / get cleaned up). A vision-based brand backfill could be added to wardrobeCleanupService later if the curated list proves insufficient.
+
+---
+
+## Addendum — Tasks 14 & 15: Weekly plan reliability (enrichment budget + Step 2 prompt)
+
+Added 2026-06-13 after the user observed (a) weekly-plan suggestions rendering as the "+" placeholder / search affordance instead of product images on later days, and (b) frequent "Pipeline Step 2 ... insufficient output, falling back" warnings.
+
+### Task 14: Per-day enrichment budget (fixes starved suggestion images)
+
+**Root cause:** `enrichWeeklyPlanSuggestions` (src/features/chat/enrichPlanItems.ts) caps total web searches at `maxSearches = 10` for the WHOLE week and spends them in date-sorted order. A 7-day plan has ~28 suggestions, so the budget is exhausted on the first 2-3 days and every later day gets zero image lookups → those `[s:]` items show the `+` placeholder (OutfitCollage.tsx:76). The 10-cap was sized for a single outfit and never re-evaluated when reused for full weeks.
+
+**Fix:** switch from a tiny global cap to a per-day cap (so every day gets its core items pictured) with a generous global ceiling (so a runaway plan still can't hammer the search API). Default `perDay = 5` (a full outfit), global `maxSearches = 35` (covers 7 days × 5).
+
+**Files:**
+- Modify: `src/features/chat/enrichPlanItems.ts` (`enrichWeeklyPlanSuggestions` signature + loop)
+- Test: `src/features/chat/__tests__/enrichPlanItems.test.ts`
+
+- [ ] **Step 1: Write the failing tests**
+
+Append to `src/features/chat/__tests__/enrichPlanItems.test.ts`. First check the existing imports/factories in that file and reuse them; these tests mock the search services so no network happens. Add at the top of the new describe block the mocks if not already present (the file already mocks GoogleSearchService/BraveSearchService for pickBestSearchResult tests — reuse that setup; if not, add):
+
+```ts
+import { enrichWeeklyPlanSuggestions } from '../enrichPlanItems';
+import { googleSearchService } from '../../services/search/GoogleSearchService';
+
+jest.mock('../../services/search/GoogleSearchService', () => ({
+  googleSearchService: { searchFashionItems: jest.fn() },
+}));
+jest.mock('../../services/search/BraveSearchService', () => ({
+  braveSearchService: { searchFashionItems: jest.fn() },
+}));
+
+describe('enrichWeeklyPlanSuggestions budget', () => {
+  const mockSearch = googleSearchService.searchFashionItems as jest.Mock;
+
+  beforeEach(() => {
+    mockSearch.mockReset();
+    // Every search returns one usable result with an image.
+    mockSearch.mockResolvedValue([
+      { id: 'r1', title: 'match', image: 'https://img/r1.jpg', brand: 'B', price: '$10', url: 'u' },
+    ]);
+  });
+
+  const sugg = (name: string) => ({ id: name, name, source: 'suggestion' as const });
+  const dayOutfit = (names: string[]) => ({ name: 'Look', items: names.map(sugg), createdAt: 0 });
+
+  it('enriches items on every day, not just the earliest (per-day budget)', async () => {
+    // 7 days x 4 suggestions = 28; old global cap of 10 starved later days.
+    const outfits: Record<string, any> = {};
+    for (let d = 0; d < 7; d++) {
+      outfits[`2026-06-1${d}`] = dayOutfit([`a${d}`, `b${d}`, `c${d}`, `d${d}`]);
+    }
+    const result = await enrichWeeklyPlanSuggestions(outfits);
+    // Every day should have at least its items enriched (all 4 have images).
+    for (const dk of Object.keys(outfits)) {
+      const imaged = result[dk].items.filter((i: any) => i.image).length;
+      expect(imaged).toBeGreaterThan(0);
+    }
+  });
+
+  it('caps searches per day at the perDay limit', async () => {
+    const outfits = { '2026-06-10': dayOutfit(['a', 'b', 'c', 'd', 'e', 'f', 'g']) }; // 7 suggestions
+    await enrichWeeklyPlanSuggestions(outfits, 5, 3); // perDay = 3
+    expect(mockSearch).toHaveBeenCalledTimes(3);
+  });
+
+  it('respects the global ceiling across days', async () => {
+    const outfits: Record<string, any> = {};
+    for (let d = 0; d < 7; d++) outfits[`2026-06-1${d}`] = dayOutfit(['a', 'b', 'c', 'd', 'e']);
+    await enrichWeeklyPlanSuggestions(outfits, 12, 5); // global 12, perDay 5
+    expect(mockSearch).toHaveBeenCalledTimes(12);
+  });
+});
+```
+
+- [ ] **Step 2: Run tests to verify they fail**
+
+Run: `CI=true npx jest enrichPlanItems --runInBand --forceExit`
+Expected: the per-day signature `enrichWeeklyPlanSuggestions(outfits, maxSearches, perDay)` doesn't exist yet → the `perDay` tests fail (3rd arg ignored, counts wrong).
+
+- [ ] **Step 3: Implement the per-day budget**
+
+Replace `enrichWeeklyPlanSuggestions` (currently `(outfits, maxSearches = 10)`) with:
+
+```ts
+export async function enrichWeeklyPlanSuggestions(
+  outfits: Record<string, PlannedOutfit>,
+  maxSearches = 35,   // global ceiling — covers ~7 days of full outfits
+  perDay = 5          // each day gets a full outfit's worth of image lookups
+): Promise<Record<string, PlannedOutfit>> {
+  const result: Record<string, PlannedOutfit> = { ...outfits };
+  let budget = maxSearches;
+
+  for (const dateKey of Object.keys(result).sort()) {
+    if (budget <= 0) break;
+    const outfit = result[dateKey];
+    const pending = outfit.items.filter(i => i.source === 'suggestion' && !i.image).length;
+    if (pending === 0) continue;
+
+    // Per-day cap keeps every day pictured; global budget still bounds the
+    // total so a long plan can't exhaust the search quota.
+    const slice = Math.min(pending, perDay, budget);
+    budget -= slice;
+    const enrichedItems = await enrichSuggestionItemsFromWeb(outfit.items, slice);
+    result[dateKey] = { ...outfit, items: enrichedItems };
+  }
+
+  return result;
+}
+```
+
+- [ ] **Step 4: Run tests to verify they pass**
+
+Run: `CI=true npx jest enrichPlanItems --runInBand --forceExit`
+Expected: all pass (existing tests + 3 new). The 2 call sites in GeminiChatScreen (`enrichWeeklyPlanSuggestions(planRef.outfits)`) pass no extra args → use the new defaults (35/5) — no call-site change needed; confirm by grep that both calls use the single-arg form.
+
+- [ ] **Step 5: Type check and commit**
+
+```bash
+npx tsc --noEmit   # zero errors mentioning enrichPlanItems
+git add src/features/chat/enrichPlanItems.ts src/features/chat/__tests__/enrichPlanItems.test.ts
+git commit -m "fix(chat): per-day weekly enrichment budget so every day gets product images"
+```
+
+### Task 15: Give Step 2 a format-enforcing system prompt + room to finish
+
+**Root cause:** the Selection step (the one that must emit the full 7-day `[w:]`/`[s:]` plan) uses `EMMA_PERSONALITY` as its system prompt, which instructs "2–4 concise sentences, no walls of text, 2–6 items" — directly contradicting the 7-day × ~5-item structured output the task needs. Combined with a possibly-tight 4000-token ceiling, the model sometimes returns too short → fails `isWeeklyPlanResponse` → fallback to the inferior single-pass path.
+
+**Fix:** add a dedicated `SELECTION_SYSTEM` that expects a long, rigidly-formatted multi-day plan, and raise the selection token ceiling. This is prompt engineering (model-variable), so keep it surgical; no behavior is unit-testable beyond "the constant exists and the call uses it", which we assert lightly.
+
+**Files:**
+- Modify: `src/services/weeklyPlanPipeline.ts`
+
+- [ ] **Step 1: Add a dedicated selection system prompt**
+
+In `src/services/weeklyPlanPipeline.ts`, replace `const SELECTION_SYSTEM = AIServiceConfig.PROMPTS.EMMA_PERSONALITY;` with a purpose-built prompt that still inherits the tagging rules but overrides the brevity persona:
+
+```ts
+const SELECTION_SYSTEM = `You are Gem, an expert fashion stylist building a COMPLETE multi-day outfit plan for the Glook app. This is a structured planning task, NOT a chat reply — a long, thorough, day-by-day response is REQUIRED and expected. Do not be brief.
+
+OUTPUT FORMAT (strict — the app parses this):
+- One block per day. Start each day with the day name followed by a colon, e.g. "Friday: ...". Cover EVERY day requested, in the exact order requested.
+- Under each day, list the outfit items, each tagged: [w:Item Name] for the user's wardrobe items, [s:Item Description] for new suggestions. Plain untagged item names are NOT allowed.
+- After each day's items, add one "Why it works:" line.
+- Each day: exactly ONE top (or ONE dress instead of top+bottom), exactly ONE bottom, exactly ONE pair of footwear, at most ONE outerwear piece, at most ONE bag. Never two bottoms, never two bags, never mix menswear and womenswear in one outfit.
+
+Produce the full plan for ALL requested days. Do not stop early, do not summarize, do not ask questions.`;
+```
+
+(Keep `STRATEGY_SYSTEM` and `CRITIQUE_SYSTEM` unchanged. `AIServiceConfig` may now be an unused import if it was only used here — check and remove the import if so, else leave it.)
+
+- [ ] **Step 2: Raise the selection token ceiling**
+
+In `stepSelection` (the `generateSingleTurn(prompt, SELECTION_SYSTEM, 4000)` call), raise the limit to give a 7-day plan room to finish:
+
+```ts
+    return this.gemini.generateSingleTurn(prompt, SELECTION_SYSTEM, 6000);
+```
+
+(Critique already uses 4000 and reviews an existing plan, leave it. Strategy is 800, leave it.)
+
+- [ ] **Step 3: Type check, run chat tests, commit**
+
+```bash
+npx tsc --noEmit   # zero errors mentioning weeklyPlanPipeline (remove AIServiceConfig import only if now unused)
+CI=true npx jest src/features/chat --runInBand --forceExit   # all pass (no behavior change to parsers)
+git add src/services/weeklyPlanPipeline.ts
+git commit -m "fix(chat): dedicated selection prompt and larger token budget to cut pipeline fallbacks"
+```
+
+**Note:** the real validation of Task 15 is observational — fewer "Step 2 ... falling back" warnings in practice. It cannot be unit-tested (model variability). The change is low-risk: it only alters a system-prompt string and a token number; parsers/validators are untouched, so existing tests still pass.
+
+**Deferred (not in these tasks):** per-suggestion-tile loading spinner during enrichment (would require a stateful `enriching` flag threaded through mergeEnrichedOutfits + session persistence — higher risk than the marginal polish warrants; the generous per-day budget makes the placeholder window short).

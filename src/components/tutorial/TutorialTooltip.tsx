@@ -9,6 +9,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   Sparkles,
+  Compass,
   Shirt,
   MessageCircle,
   Package,
@@ -18,6 +19,7 @@ import type { TutorialStep } from './tutorialSteps';
 
 const ICON_MAP: Record<TutorialStep['iconName'], React.ComponentType<any>> = {
   sparkles: Sparkles,
+  compass: Compass,
   shirt: Shirt,
   'message-circle': MessageCircle,
   package: Package,

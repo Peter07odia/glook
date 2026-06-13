@@ -4,6 +4,10 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
 const SPOTLIGHT_SIZE = 72;
+// Number of tabs in TabNavigator (Discover · Chat · TryOn · Wardrobe · Profile).
+// Keep in sync with src/navigation/TabNavigator.tsx — the spotlight is positioned
+// by even tab-width division, so a wrong count drifts every spotlight.
+const TAB_COUNT = 5;
 
 interface TutorialOverlayProps {
   tabIndex: number | null; // null = no spotlight (welcome step)
@@ -27,7 +31,7 @@ export default function TutorialOverlay({ tabIndex }: TutorialOverlayProps) {
   const spotlightXAnim = useRef(new Animated.Value(SCREEN_WIDTH / 2)).current;
 
   const tabBarHeight = 60 + Math.max(insets.bottom, 2);
-  const tabWidth = SCREEN_WIDTH / 4;
+  const tabWidth = SCREEN_WIDTH / TAB_COUNT;
   // Center on the icon+label area (top 56px of the tab bar, above safe area inset)
   const spotlightCenterY = SCREEN_HEIGHT - tabBarHeight + 30;
 

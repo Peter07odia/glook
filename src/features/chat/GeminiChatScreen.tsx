@@ -1950,6 +1950,9 @@ const GeminiChatScreen: React.FC = () => {
         visionRef ? formatAttachedItemContext(visionRef) : null,
         formatSelectedStyleContext(selectedStyleContext),
         visionRef ? 'Attached-item styling response format: return 2-4 outfit ideas. Each idea must have a short heading ending with ":" followed by one item per line. Do not write paragraphs between the heading and item lines.' : null,
+        expectedResponseKind === 'regular'
+          ? 'When giving styling advice with two or more distinct options/looks/palettes, format each as a short heading line ending with ":" (e.g. "Smart Casual Look:") followed by "Label: value" lines (e.g. "Top: white oxford shirt", "Bottom: navy chinos", "Shoes: brown loafers"). Use real color names where relevant. Keep a one-sentence intro before the options and an optional one-sentence closer. For a single quick answer, reply normally in 1-3 sentences.'
+          : null,
         wardrobeSummary,
         options.extraContext
       ].filter(Boolean).join('\n\n');

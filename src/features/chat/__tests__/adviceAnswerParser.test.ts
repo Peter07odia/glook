@@ -125,3 +125,50 @@ Tie: Forest Green, Brown`);
     expect(result?.cards.map(card => card.title)).toEqual(['Navy Suit', 'Tan Suit']);
   });
 });
+
+describe('parseAdviceAnswer — instructed format', () => {
+  it('parses heading + Label: value options into cards', () => {
+    const text = [
+      'Here are two ways to wear it:',
+      'Smart Casual Look:',
+      'Top: white oxford shirt',
+      'Bottom: navy chinos',
+      'Shoes: brown loafers',
+      'Weekend Look:',
+      'Top: grey tee',
+      'Bottom: dark jeans',
+      'Shoes: white sneakers',
+      'Both keep it polished but relaxed.',
+    ].join('\n');
+    const result = parseAdviceAnswer(text);
+    expect(result).not.toBeNull();
+    expect(result!.cards.map(c => c.title)).toEqual(['Smart Casual Look', 'Weekend Look']);
+    expect(result!.cards[0].rows.map(r => r.label)).toEqual(['Top', 'Bottom', 'Shoes']);
+    expect(result!.intro).toMatch(/two ways/i);
+    expect(result!.outro).toMatch(/polished/i);
+  });
+
+  it('attaches color swatches to known color values', () => {
+    const text = [
+      'Two palettes:',
+      'Cool Palette:',
+      'Base: navy, grey',
+      'Accent: white, light blue',
+      'Warm Palette:',
+      'Base: tan, cream',
+      'Accent: burgundy, olive',
+    ].join('\n');
+    const result = parseAdviceAnswer(text)!;
+    const navy = result.cards[0].rows[0].values.find(v => v.name.toLowerCase() === 'navy');
+    expect(navy?.swatch).toBeTruthy();
+  });
+
+  it('returns null for a single conversational answer (no forced cards)', () => {
+    expect(parseAdviceAnswer('Navy pairs really well with white and tan. Add brown shoes to finish.')).toBeNull();
+  });
+
+  it('returns null for one option only (needs 2+ to be card-worthy)', () => {
+    const text = ['One idea:', 'Office Look:', 'Top: blazer', 'Bottom: trousers'].join('\n');
+    expect(parseAdviceAnswer(text)).toBeNull();
+  });
+});

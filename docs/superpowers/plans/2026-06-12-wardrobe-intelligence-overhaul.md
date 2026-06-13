@@ -1774,3 +1774,9 @@ git commit -m "fix(chat): dedicated selection prompt and larger token budget to 
 **Note:** the real validation of Task 15 is observational — fewer "Step 2 ... falling back" warnings in practice. It cannot be unit-tested (model variability). The change is low-risk: it only alters a system-prompt string and a token number; parsers/validators are untouched, so existing tests still pass.
 
 **Deferred (not in these tasks):** per-suggestion-tile loading spinner during enrichment (would require a stateful `enriching` flag threaded through mergeEnrichedOutfits + session persistence — higher risk than the marginal polish warrants; the generous per-day budget makes the placeholder window short).
+
+---
+
+## Known bug (deferred, diagnosed 2026-06-13)
+
+**False "Still needs: bottoms" when jeans are present.** `inferCategory` (src/features/chat/categoryInference.ts:20) bottoms regex matches `jeans` (plural) but not `jean` (singular). Item "Levi's Men's 578® Baggy Fit Jean" → not classified as bottoms → validateOutfit reports a missing bottom slot even though jeans are shown. One-word fix: `jeans?` (and audit other entries for singular/plural: `trousers` is always plural, `chinos` plural, `joggers?`, `shorts` invariant). Not yet fixed — user deferred. Affects missingSlots/duplicateSlots accuracy (W10) and category-gated matching (W7/W11).

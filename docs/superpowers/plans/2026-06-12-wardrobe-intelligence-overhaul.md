@@ -1950,3 +1950,117 @@ git commit -m "feat(chat): weekly plan starts from the next unplanned date, neve
 ```
 
 **Deferred:** gap-filling scattered free days (interpretation B); a user-facing note like "Starting Jun 15 — your earlier days are already planned" (nice UX touch, add later if desired).
+
+---
+
+## Addendum — Task 17: Make Gem emit structured styling advice (reliable advice cards)
+
+Added 2026-06-13. The user has an in-progress "advice cards" feature (adviceAnswerParser.ts + AdviceAnswerCards.tsx, currently uncommitted) that renders styling-advice replies as tidy cards (heading → "Label: value" rows, color swatches). PROBLEM: the parser only succeeds on rigidly-structured text, but Gem's system prompt (GEMINI_STYLIST/EMMA_PERSONALITY) tells it to be conversational — so most advice replies fall through to plain text, producing inconsistent cards-or-prose UX. Verified by probing the parser: conversational and bullet-sentence replies → plain text; only heading+Label:value layouts → cards.
+
+**Decision (user-approved):** make Gem emit the structure on purpose (the pattern the app already uses for item tags and the attached-item format at GeminiChatScreen.tsx:1952), then make the parser deterministic for that format. NOT heuristic prose-parsing.
+
+**Scope note:** This task assumes the user's advice files (adviceAnswerParser.ts, AdviceAnswerCards.tsx, the types.ts `adviceAnswer` field, and the GeminiChatScreen wiring) are present in the working tree (uncommitted). Step 0 verifies/commits them as the baseline first, so this task's changes are reviewable on top.
+
+**Files:**
+- Modify: `src/features/chat/GeminiChatScreen.tsx` (inject advice-format instruction for regular turns)
+- Modify: `src/features/chat/adviceAnswerParser.ts` (make parsing robust for the instructed format)
+- Test: `src/features/chat/__tests__/adviceAnswerParser.test.ts` (exists, uncommitted — extend)
+
+- [ ] **Step 0: Baseline-commit the user's existing advice work**
+
+The advice feature is uncommitted. First commit it AS-IS so Task 17's improvements are a clean reviewable diff. Verify it typechecks and the existing advice test passes first:
+```bash
+CI=true npx jest adviceAnswerParser --runInBand --forceExit   # existing test should pass
+npx tsc --noEmit   # confirm no NEW errors from the advice files (types.ts adviceAnswer field, imports)
+git add src/features/chat/adviceAnswerParser.ts src/features/chat/components/AdviceAnswerCards.tsx src/features/chat/__tests__/adviceAnswerParser.test.ts src/features/chat/types.ts src/features/chat/GeminiChatScreen.tsx
+git commit -m "feat(chat): advice-answer cards for styling Q&A (baseline)"
+```
+NOTE: GeminiChatScreen.tsx still has OTHER uncommitted user changes? Re-check `git status` — if GeminiChatScreen has only the advice wiring uncommitted, the above is fine. If it has unrelated edits too, stage advice-only hunks (see how Task 16 was de-entangled). REPORT what you committed.
+
+- [ ] **Step 1: Inject a structured-advice instruction for regular turns**
+
+In `src/features/chat/GeminiChatScreen.tsx`, the `fullContext` array (~line 1947-1955) already conditionally injects a response-format instruction for attached items (line 1952). Add an analogous one for advice turns. The variable `expectedResponseKind` is in scope (computed ~line 1892). Add to the array (before `wardrobeSummary`):
+
+```ts
+        expectedResponseKind === 'regular'
+          ? 'When giving styling advice with two or more distinct options/looks/palettes, format each as a short heading line ending with ":" (e.g. "Smart Casual Look:") followed by "Label: value" lines (e.g. "Top: white oxford shirt", "Bottom: navy chinos", "Shoes: brown loafers"). Use real color names where relevant. Keep a one-sentence intro before the options and an optional one-sentence closer. For a single quick answer, reply normally in 1-3 sentences.'
+          : null,
+```
+
+(Only triggers for `regular` turns — outfit/weekly/search paths are untouched. The "two or more options" condition matches the parser's ≥2-cards requirement, and the single-answer escape hatch avoids forcing structure onto simple replies.)
+
+- [ ] **Step 2: Write tests for the instructed format + robustness**
+
+Read the existing `src/features/chat/__tests__/adviceAnswerParser.test.ts` first (it's the user's, uncommitted). Append tests asserting the parser reliably handles the instructed format and is resilient to common Gem variations:
+
+```ts
+import { parseAdviceAnswer } from '../adviceAnswerParser';
+
+describe('parseAdviceAnswer — instructed format', () => {
+  it('parses heading + Label: value options into cards', () => {
+    const text = [
+      'Here are two ways to wear it:',
+      'Smart Casual Look:',
+      'Top: white oxford shirt',
+      'Bottom: navy chinos',
+      'Shoes: brown loafers',
+      'Weekend Look:',
+      'Top: grey tee',
+      'Bottom: dark jeans',
+      'Shoes: white sneakers',
+      'Both keep it polished but relaxed.',
+    ].join('\n');
+    const result = parseAdviceAnswer(text);
+    expect(result).not.toBeNull();
+    expect(result!.cards.map(c => c.title)).toEqual(['Smart Casual Look', 'Weekend Look']);
+    expect(result!.cards[0].rows.map(r => r.label)).toEqual(['Top', 'Bottom', 'Shoes']);
+    expect(result!.intro).toMatch(/two ways/i);
+    expect(result!.outro).toMatch(/polished/i);
+  });
+
+  it('attaches color swatches to known color values', () => {
+    const text = [
+      'Two palettes:',
+      'Cool Palette:',
+      'Base: navy, grey',
+      'Accent: white, light blue',
+      'Warm Palette:',
+      'Base: tan, cream',
+      'Accent: burgundy, olive',
+    ].join('\n');
+    const result = parseAdviceAnswer(text)!;
+    const navy = result.cards[0].rows[0].values.find(v => v.name.toLowerCase() === 'navy');
+    expect(navy?.swatch).toBeTruthy();
+  });
+
+  it('returns null for a single conversational answer (no forced cards)', () => {
+    expect(parseAdviceAnswer('Navy pairs really well with white and tan. Add brown shoes to finish.')).toBeNull();
+  });
+
+  it('returns null for one option only (needs 2+ to be card-worthy)', () => {
+    const text = ['One idea:', 'Office Look:', 'Top: blazer', 'Bottom: trousers'].join('\n');
+    expect(parseAdviceAnswer(text)).toBeNull();
+  });
+});
+```
+
+- [ ] **Step 3: Run tests; harden the parser only if needed**
+
+Run: `CI=true npx jest adviceAnswerParser --runInBand --forceExit`
+The instructed-format tests SHOULD largely pass already (the parser was built for this shape). If any fail, harden `adviceAnswerParser.ts` minimally to satisfy them — likely candidates:
+- heading detection: ensure a heading line ending in ":" with a card-like word OR title-case is recognized (it is, via isLikelyHeading).
+- Do NOT loosen the parser to accept prose (that reintroduces the unreliability). The single-answer and one-option tests MUST return null.
+Keep changes surgical; the goal is reliability for the instructed format, not catching everything.
+
+- [ ] **Step 4: Type check, full chat tests, commit**
+
+```bash
+npx tsc --noEmit   # zero errors in adviceAnswerParser, GeminiChatScreen
+CI=true npx jest src/features/chat --runInBand --forceExit   # all pass
+git add src/features/chat/GeminiChatScreen.tsx src/features/chat/adviceAnswerParser.ts src/features/chat/__tests__/adviceAnswerParser.test.ts
+git commit -m "feat(chat): instruct Gem to emit structured advice so cards render reliably"
+```
+
+**Observability note:** like the weekly-plan prompt, the real proof is on-device — advice questions ("what goes with navy?", "how do I style a blazer?") should now reliably render as cards, not prose. The parser's null-fallback still protects against malformed output (shows plain text rather than broken cards), so the worst case is no worse than today.
+
+**Deferred:** richer advice card types (e.g. do/don't lists, single-item deep-dives); expanding the color-swatch palette in adviceAnswerParser.ts as new color names appear.

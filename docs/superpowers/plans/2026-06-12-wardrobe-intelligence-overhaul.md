@@ -1777,6 +1777,6 @@ git commit -m "fix(chat): dedicated selection prompt and larger token budget to 
 
 ---
 
-## Known bug (deferred, diagnosed 2026-06-13)
+## Fixed 2026-06-13 (commit 100b247)
 
-**False "Still needs: bottoms" when jeans are present.** `inferCategory` (src/features/chat/categoryInference.ts:20) bottoms regex matches `jeans` (plural) but not `jean` (singular). Item "Levi's Men's 578® Baggy Fit Jean" → not classified as bottoms → validateOutfit reports a missing bottom slot even though jeans are shown. One-word fix: `jeans?` (and audit other entries for singular/plural: `trousers` is always plural, `chinos` plural, `joggers?`, `shorts` invariant). Not yet fixed — user deferred. Affects missingSlots/duplicateSlots accuracy (W10) and category-gated matching (W7/W11).
+**False "Still needs: bottoms" when jeans are present.** `inferCategory` bottoms regex matched `jeans` (plural) but not `jean` (singular); "Levi's Men's 578® Baggy Fit Jean" → no category → validateOutfit reported a missing bottom even though jeans were shown. Fixed: garment nouns made optionally plural (`jeans?`, `boots?`, `loafers?`, `trousers?`, `chinos?`, `skirts?`, `joggers?`, `sneakers?`, `sandals?`, `heels?`, `trainers?`). `flats`/`oxfords` deliberately kept plural-only to avoid the "Oxford Shirt"/"flat-front" adjective collision (footwear is checked before tops/bottoms, so a singular ambiguous word would steal the match). New singular-form tests in categoryInference.test.ts.

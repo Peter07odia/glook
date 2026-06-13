@@ -9,6 +9,7 @@ import { garmentPreparationService } from './garmentPreparationService';
 import type { GarmentPreparationRequest, PreparedGarmentAsset } from './garmentPreparationModel';
 import { detectOutfitSetFromText } from './itemSetDetection';
 import { cleanSearchTitle, looksLikeJunkName } from './wardrobeNameUtils';
+import { extractBrandFromText } from './brandExtraction';
 
 const pipelineLogsEnabled = process.env.EXPO_PUBLIC_ENABLE_PIPELINE_LOGS === 'true'
   || process.env.EXPO_PUBLIC_ENABLE_VERBOSE_LOGS === 'true';
@@ -507,6 +508,8 @@ class SearchItemToWardrobeService {
 
       const cleanedTitle = cleanSearchTitle(item.title);
 
+      const resolvedBrand = item.brand || extractBrandFromText(item.title) || undefined;
+
       const fashionItemData = {
         name: cleanedTitle,
         description: `${item.title} from ${item.brand || 'search'}`,
@@ -515,7 +518,7 @@ class SearchItemToWardrobeService {
         currency: 'USD',
         images: [imageUrl], // Store as JSONB array with single image
         gender_target: 'unknown' as const,
-        tags: ['search', item.source, item.brand].filter(Boolean),
+        tags: ['search', item.source, resolvedBrand].filter(Boolean),
         flat_lay_processing_status: 'pending' as const,
         style_attributes: searchStyleAttributes,
         is_active: true
@@ -948,6 +951,7 @@ class SearchItemToWardrobeService {
           fashion_items (
             id,
             name,
+            description,
             gender_target,
             price,
             images,
@@ -979,9 +983,11 @@ class SearchItemToWardrobeService {
         .map(item => {
           const fashionItem = item.fashion_items as any;
           // Extract brand from tags or style_attributes
-          const brand = fashionItem.tags?.find((tag: string) => 
+          const brand = fashionItem.tags?.find((tag: string) =>
             tag && !['search', 'web', 'database'].includes(tag)
-          ) || fashionItem.style_attributes?.brand || null;
+          ) || fashionItem.style_attributes?.brand
+            || extractBrandFromText(fashionItem.name || '', fashionItem.description || undefined)
+            || null;
 
           // PRIORITY: Use category from database (category_id relationship) over JSONB field
           // This ensures manual category updates are properly reflected

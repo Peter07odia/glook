@@ -18,6 +18,19 @@ describe('inferCategory', () => {
   it('returns undefined for unknown items', () => {
     expect(inferCategory('Mystery thing')).toBeUndefined();
   });
+
+  it('classifies singular garment names (product titles often use singular)', () => {
+    // The real bug: "Levi's Men's 578 Baggy Fit Jean" showed "Still needs: bottoms"
+    expect(inferCategory("Levi's Men's 578 Baggy Fit Jean")).toBe('bottoms');
+    expect(inferCategory('Tailored Trouser')).toBe('bottoms');
+    expect(inferCategory('Pleated Chino')).toBe('bottoms');
+    expect(inferCategory('Ankle Boot')).toBe('footwear');
+    expect(inferCategory('Leather Loafer')).toBe('footwear');
+    expect(inferCategory('Strappy Sandal')).toBe('footwear');
+    expect(inferCategory('Block Heel')).toBe('footwear');
+    expect(inferCategory('Running Sneaker')).toBe('footwear');
+    expect(inferCategory('Crossbody Bag')).toBe('accessories');
+  });
 });
 
 describe('wardrobeItemCategory', () => {

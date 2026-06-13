@@ -22,6 +22,14 @@ import { searchItemToWardrobeService } from '../../../services/searchItemToWardr
 import { inferCategory, wardrobeItemCategory } from '../categoryInference';
 import { AppSpinner } from '../../../components/ui/FashionLoader';
 
+// Maps validateOutfit's missingSlots words ('top' | 'bottoms' | 'shoes') to
+// WardrobeCategory values used by wardrobeItemCategory/getFilteredWardrobe.
+const SLOT_TO_CATEGORY: Record<string, string> = {
+  top: 'tops',
+  bottoms: 'bottoms',
+  shoes: 'footwear',
+};
+
 interface OutfitEditModalProps {
   visible: boolean;
   dateKey: string;
@@ -60,6 +68,7 @@ const OutfitEditModal: React.FC<OutfitEditModalProps> = ({
   const [expandedIndex, setExpandedIndex] = useState<number | null>(null);
   const [searchResults, setSearchResults] = useState<Record<number, SearchResult[]>>({});
   const [searchingIndex, setSearchingIndex] = useState<number | null>(null);
+  const [expandedAddSlot, setExpandedAddSlot] = useState<string | null>(null);
   const dayName = getDayNameForDate(dateKey);
   const headerTitle = title || dayName;
 
@@ -363,6 +372,130 @@ const OutfitEditModal: React.FC<OutfitEditModalProps> = ({
               </View>
             );
           })}
+
+          {outfit.missingSlots?.length ? (
+            <View style={styles.addSection}>
+              <Text style={styles.sectionTitle}>Complete the look</Text>
+              {outfit.missingSlots.map((slot) => {
+                const slotCategory = SLOT_TO_CATEGORY[slot];
+                const addIndex = outfit.items.length;
+                const expanded = expandedAddSlot === slot;
+                const candidates = getFilteredWardrobe(slotCategory);
+                const isSearching = expandedIndex === addIndex && searchingIndex === addIndex;
+                const addSearchResults = searchResults[addIndex];
+
+                return (
+                  <View key={slot} style={styles.addRow}>
+                    <TouchableOpacity
+                      style={styles.addButton}
+                      onPress={() => {
+                        const next = expanded ? null : slot;
+                        setExpandedAddSlot(next);
+                        if (!next && expandedIndex === addIndex) {
+                          setExpandedIndex(null);
+                        }
+                      }}
+                    >
+                      <Plus size={15} color={colors.primary} />
+                      <Text style={styles.addButtonText}>Add {slot}</Text>
+                    </TouchableOpacity>
+                    {expanded ? (
+                      <View style={styles.wardrobePicker}>
+                        {candidates.length ? (
+                          <>
+                            <Text style={styles.pickerLabel}>From your wardrobe</Text>
+                            <FlatList
+                              data={candidates}
+                              horizontal
+                              showsHorizontalScrollIndicator={false}
+                              keyExtractor={(wi) => wi.id}
+                              contentContainerStyle={styles.pickerList}
+                              renderItem={({ item: wi }) => (
+                                <TouchableOpacity
+                                  style={styles.pickerItem}
+                                  onPress={() => {
+                                    onSwapItem(addIndex, {
+                                      id: `wardrobe-${wi.id}-${Date.now()}`,
+                                      name: wi.name,
+                                      image: wi.flat_lay_url || wi.image_url || undefined,
+                                      brand: wi.brand,
+                                      price: wi.price,
+                                      wardrobeItemId: wi.id,
+                                      source: 'wardrobe',
+                                    });
+                                    setExpandedAddSlot(null);
+                                  }}
+                                >
+                                  <Image
+                                    source={{ uri: wi.flat_lay_url || wi.image_url }}
+                                    style={styles.pickerImage}
+                                  />
+                                  <Text style={styles.pickerName} numberOfLines={1}>{wi.name}</Text>
+                                </TouchableOpacity>
+                              )}
+                            />
+                          </>
+                        ) : (
+                          <TouchableOpacity
+                            style={styles.findFallback}
+                            onPress={() => handleFindItem(addIndex, slot)}
+                          >
+                            <Search size={14} color={colors.primary} />
+                            <Text style={styles.findFallbackText}>
+                              No {slot} in your wardrobe — search the web
+                            </Text>
+                          </TouchableOpacity>
+                        )}
+
+                        {expandedIndex === addIndex ? (
+                          <>
+                            <Text style={styles.pickerLabel}>Search results for "{slot}"</Text>
+                            {isSearching ? (
+                              <View style={styles.searchLoading}>
+                                <AppSpinner size={16} color={colors.primary} />
+                                <Text style={styles.searchLoadingText}>Searching...</Text>
+                              </View>
+                            ) : addSearchResults?.length ? (
+                              <FlatList
+                                data={addSearchResults}
+                                horizontal
+                                showsHorizontalScrollIndicator={false}
+                                keyExtractor={(sr) => sr.id}
+                                contentContainerStyle={styles.pickerList}
+                                renderItem={({ item: sr }) => (
+                                  <TouchableOpacity
+                                    style={styles.pickerItem}
+                                    onPress={async () => {
+                                      await handleSelectSearchResult(addIndex, sr);
+                                      setExpandedAddSlot(null);
+                                    }}
+                                  >
+                                    {sr.image ? (
+                                      <Image source={{ uri: sr.image }} style={styles.pickerImage} />
+                                    ) : (
+                                      <View style={[styles.pickerImage, styles.pickerImagePlaceholder]}>
+                                        <Search size={16} color={colors.text.secondary} />
+                                      </View>
+                                    )}
+                                    <Text style={styles.pickerName} numberOfLines={1}>{sr.title}</Text>
+                                    {sr.price ? (
+                                      <Text style={styles.pickerPrice}>{sr.price}</Text>
+                                    ) : null}
+                                  </TouchableOpacity>
+                                )}
+                              />
+                            ) : addSearchResults ? (
+                              <Text style={styles.noResults}>No results found</Text>
+                            ) : null}
+                          </>
+                        ) : null}
+                      </View>
+                    ) : null}
+                  </View>
+                );
+              })}
+            </View>
+          ) : null}
         </ScrollView>
 
         <View style={styles.footer}>
@@ -574,6 +707,40 @@ const styles = StyleSheet.create({
     color: colors.text.secondary,
     paddingVertical: 12,
     fontStyle: 'italic'
+  },
+  addSection: {
+    gap: 12
+  },
+  addRow: {
+    paddingHorizontal: 20
+  },
+  addButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: colors.primary,
+    borderStyle: 'dashed',
+    alignSelf: 'flex-start'
+  },
+  addButtonText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: colors.primary
+  },
+  findFallback: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingVertical: 8
+  },
+  findFallbackText: {
+    fontSize: 12,
+    color: colors.primary,
+    fontWeight: '600'
   },
   footer: {
     paddingHorizontal: 20,

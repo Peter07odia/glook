@@ -13,12 +13,15 @@ export interface OutfitValidation {
   missingSlots: string[];
   /** e.g. "red + mustard" when two warm tones compete, else null */
   clashWarning: string | null;
+  /** Over-filled slots, e.g. ['2 bottoms', '2 bags'] */
+  duplicateSlots: string[];
 }
 
+const BAG_WORDS = /\b(bag|handbag|purse|tote|clutch)\b/i;
+
 export function validateOutfit(items: OutfitItem[]): OutfitValidation {
-  const categories = new Set(
-    items.map(item => inferCategory(item.name)).filter(Boolean)
-  );
+  const inferred = items.map(item => inferCategory(item.name));
+  const categories = new Set(inferred.filter(Boolean));
 
   const missingSlots: string[] = [];
   if (!categories.has('dresses')) {
@@ -27,8 +30,20 @@ export function validateOutfit(items: OutfitItem[]): OutfitValidation {
   }
   if (!categories.has('footwear')) missingSlots.push('shoes');
 
+  // Duplicates: an outfit needs one of each slot, not a pile. A second top is
+  // allowed (layering); a second bottom/shoe/dress/bag never is.
+  const count = (cat: string) => inferred.filter(c => c === cat).length;
+  const bagCount = items.filter(i => BAG_WORDS.test(i.name)).length;
+  const duplicateSlots: string[] = [];
+  if (count('bottoms') > 1) duplicateSlots.push(`${count('bottoms')} bottoms`);
+  if (count('dresses') > 1) duplicateSlots.push(`${count('dresses')} dresses`);
+  if (count('footwear') > 1) duplicateSlots.push(`${count('footwear')} pairs of shoes`);
+  if (count('tops') > 2) duplicateSlots.push(`${count('tops')} tops`);
+  if (bagCount > 1) duplicateSlots.push(`${bagCount} bags`);
+
   return {
     missingSlots,
     clashWarning: findOutfitColorClash(items.map(i => i.name)),
+    duplicateSlots,
   };
 }

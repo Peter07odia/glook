@@ -43,3 +43,47 @@ describe('validateOutfit', () => {
     expect(result.clashWarning).toBeNull();
   });
 });
+
+describe('duplicate slots', () => {
+  it('flags two bottoms', () => {
+    const result = validateOutfit([
+      item('White tee'),
+      item('Blue baggy jeans'),
+      item('Black skinny jeans'),
+      item('White sneakers'),
+    ]);
+    expect(result.duplicateSlots).toEqual(['2 bottoms']);
+  });
+
+  it('flags two bags', () => {
+    const result = validateOutfit([
+      item('White tee'),
+      item('Blue jeans'),
+      item('White sneakers'),
+      item('Pink mini bag'),
+      item('Chain handbag'),
+    ]);
+    expect(result.duplicateSlots).toEqual(['2 bags']);
+  });
+
+  it('does not flag a clean outfit', () => {
+    const result = validateOutfit([
+      item('White tee'),
+      item('Blue jeans'),
+      item('White sneakers'),
+      item('Pink mini bag'),
+    ]);
+    expect(result.duplicateSlots).toEqual([]);
+  });
+
+  it('allows a layering second top but flags a third', () => {
+    const result = validateOutfit([
+      item('White tank top'),
+      item('Flannel shirt'),
+      item('Striped tee'),
+      item('Blue jeans'),
+      item('White sneakers'),
+    ]);
+    expect(result.duplicateSlots).toEqual(['3 tops']);
+  });
+});

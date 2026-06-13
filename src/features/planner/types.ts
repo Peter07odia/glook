@@ -34,6 +34,8 @@ export interface PlannedOutfit {
   missingSlots?: string[];
   /** Competing-color warning (e.g. "red + mustard") — set by outfitValidator */
   clashWarning?: string;
+  /** Over-filled slots (e.g. ['2 bags']) — set by outfitValidator */
+  duplicateSlots?: string[];
 }
 
 /** A day in the planner calendar */

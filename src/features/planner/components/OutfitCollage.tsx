@@ -191,6 +191,13 @@ export const OutfitCollage: React.FC<OutfitCollageProps> = ({
           </Text>
         </View>
       ) : null}
+      {outfit.duplicateSlots?.length ? (
+        <View style={styles.validationRow}>
+          <Text style={styles.validationText}>
+            Too many: {outfit.duplicateSlots.join(', ')} — tap the card to swap one out
+          </Text>
+        </View>
+      ) : null}
 
       {/* Occasion tags */}
       {outfit.occasions?.length ? (

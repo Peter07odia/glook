@@ -22,3 +22,18 @@ export function inferCategory(name: string): WardrobeCategory | undefined {
   if (/\b(bag|hat|cap|belt|scarf|watch|sunglasses|jewelry|necklace|bracelet|earrings?|purse|handbag|tote|clutch|gloves|tie)\b/.test(lower)) return 'accessories';
   return undefined;
 }
+
+/**
+ * Effective category of a stored wardrobe item: trust category_type when it is
+ * a real garment category; 'outfit_set' rows and missing values fall back to
+ * name inference. Single source of truth for matching AND swap filtering.
+ */
+export function wardrobeItemCategory(item: {
+  category_type?: string | null;
+  name: string;
+}): WardrobeCategory | undefined {
+  if (item.category_type && item.category_type !== 'outfit_set') {
+    return item.category_type as WardrobeCategory;
+  }
+  return inferCategory(item.name);
+}

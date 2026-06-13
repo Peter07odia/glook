@@ -10,7 +10,7 @@ import { SavedWardrobeItem } from '../../services/searchItemToWardrobeService';
 import { ItemChip } from './itemChipParser';
 import { googleSearchService } from '../../services/search/GoogleSearchService';
 import { braveSearchService } from '../../services/search/BraveSearchService';
-import { inferCategory, WardrobeCategory } from './categoryInference';
+import { inferCategory, wardrobeItemCategory } from './categoryInference';
 
 /**
  * Normalize a string for comparison: lowercase, collapse whitespace, trim.
@@ -68,11 +68,7 @@ function findBestMatch(
       // Category gate: a jacket tag must never match boots, however many
       // color/material words they share. 'outfit_set' rows are whole looks,
       // not a single garment category — infer from the name instead.
-      const storedCategory =
-        wi.category_type && wi.category_type !== 'outfit_set'
-          ? (wi.category_type as WardrobeCategory)
-          : undefined;
-      const wiCategory = storedCategory || inferCategory(wi.name);
+      const wiCategory = wardrobeItemCategory(wi);
       if (tagCategory && wiCategory && tagCategory !== wiCategory) {
         return { item: wi, score: 0 };
       }

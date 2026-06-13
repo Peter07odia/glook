@@ -1,4 +1,4 @@
-import { inferCategory } from '../categoryInference';
+import { inferCategory, wardrobeItemCategory } from '../categoryInference';
 
 describe('inferCategory', () => {
   it('classifies common garments', () => {
@@ -17,5 +17,19 @@ describe('inferCategory', () => {
 
   it('returns undefined for unknown items', () => {
     expect(inferCategory('Mystery thing')).toBeUndefined();
+  });
+});
+
+describe('wardrobeItemCategory', () => {
+  it('trusts a stored category_type', () => {
+    expect(wardrobeItemCategory({ category_type: 'bottoms', name: 'Weird jacket name' })).toBe('bottoms');
+  });
+
+  it('ignores outfit_set and infers from name', () => {
+    expect(wardrobeItemCategory({ category_type: 'outfit_set', name: 'Blue baggy jeans' })).toBe('bottoms');
+  });
+
+  it('infers from name when category_type missing', () => {
+    expect(wardrobeItemCategory({ name: 'Chain handbag' })).toBe('accessories');
   });
 });

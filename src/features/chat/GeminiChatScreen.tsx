@@ -2645,7 +2645,7 @@ const GeminiChatScreen: React.FC = () => {
       const [weatherSummary, wardrobeSummary, richItems] = await Promise.all([
         weatherService.getWeatherSummary().catch(() => null),
         user?.id ? wardrobeContextService.getRichSummary(user.id, { allowedGenders }).catch(() => null) : null,
-        user?.id ? wardrobeContextService.getRichItems(user.id).catch(() => []) : [],
+        user?.id ? wardrobeContextService.getRichItems(user.id, { allowedGenders }).catch(() => []) : [],
       ]);
 
       // Build styling constraints from rules engine + wardrobe graph

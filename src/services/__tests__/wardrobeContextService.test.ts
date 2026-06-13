@@ -1,4 +1,4 @@
-import { formatRichSummary } from '../wardrobeContextService';
+import { formatRichSummary, isGenderAllowed } from '../wardrobeContextService';
 
 const item = (overrides: Record<string, any>) => ({
   id: 'x',
@@ -41,5 +41,25 @@ describe('formatRichSummary', () => {
 
   it('returns the empty-wardrobe message for no items', () => {
     expect(formatRichSummary([], {})).toBe('User has no wardrobe items saved yet.');
+  });
+});
+
+describe('isGenderAllowed', () => {
+  it('returns true when allowed is undefined', () => {
+    expect(isGenderAllowed('male', undefined)).toBe(true);
+    expect(isGenderAllowed(undefined, undefined)).toBe(true);
+  });
+
+  it('keeps unknown or missing gender regardless of allowed list', () => {
+    expect(isGenderAllowed('unknown', ['female'])).toBe(true);
+    expect(isGenderAllowed(undefined, ['female'])).toBe(true);
+    expect(isGenderAllowed(null, ['female'])).toBe(true);
+  });
+
+  it('respects the allowed list', () => {
+    const allowed = ['female', 'unisex', 'unknown'] as const;
+    expect(isGenderAllowed('male', allowed as any)).toBe(false);
+    expect(isGenderAllowed('female', allowed as any)).toBe(true);
+    expect(isGenderAllowed('unisex', allowed as any)).toBe(true);
   });
 });

@@ -77,6 +77,16 @@ function extractMetadataForItem(item: any): string {
   return parts.length > 0 ? ` [${parts.join(', ')}]` : '';
 }
 
+/** True when an item is allowed under the gender filter (unknown/missing always allowed). */
+export function isGenderAllowed(
+  gender: string | undefined | null,
+  allowed: ItemTarget[] | undefined
+): boolean {
+  if (!allowed) return true;
+  const g = (gender || 'unknown') as ItemTarget;
+  return g === 'unknown' || allowed.includes(g);
+}
+
 /** Pure prompt-text builder. Exported for testing and reuse. */
 export function formatRichSummary(
   items: SavedWardrobeItem[],
@@ -85,12 +95,7 @@ export function formatRichSummary(
   if (!items.length) return 'User has no wardrobe items saved yet.';
 
   const allowed = options.allowedGenders;
-  const visible = allowed
-    ? items.filter(item => {
-        const g = item.gender_target || 'unknown';
-        return g === 'unknown' || allowed.includes(g);
-      })
-    : items;
+  const visible = items.filter(item => isGenderAllowed(item.gender_target, allowed));
 
   if (!visible.length) return 'User has no wardrobe items saved yet.';
 
@@ -177,28 +182,30 @@ class WardrobeContextService {
   /**
    * Get structured rich item data for use by the style rules engine.
    */
-  async getRichItems(userId: string): Promise<RichWardrobeItem[]> {
+  async getRichItems(userId: string, options: RichSummaryOptions = {}): Promise<RichWardrobeItem[]> {
     if (!userId) return [];
 
     try {
       const items = await searchItemToWardrobeService.getWardrobeItems(userId);
-      return items.map(item => {
-        const cat = item.style_attributes?.categorization;
-        return {
-          name: item.name,
-          brand: item.brand || undefined,
-          category: item.category_type || 'uncategorized',
-          metadata: cat ? {
-            colors: cat.colors ? { primary: cat.colors.primary, secondary: cat.colors.secondary } : undefined,
-            materials: cat.materials,
-            patterns: cat.patterns,
-            occasions: cat.occasions,
-            seasons: cat.seasons,
-            styles: cat.styles,
-            fitType: cat.fitType,
-          } : undefined,
-        };
-      });
+      return items
+        .filter(item => isGenderAllowed(item.gender_target, options.allowedGenders))
+        .map(item => {
+          const cat = item.style_attributes?.categorization;
+          return {
+            name: item.name,
+            brand: item.brand || undefined,
+            category: item.category_type || 'uncategorized',
+            metadata: cat ? {
+              colors: cat.colors ? { primary: cat.colors.primary, secondary: cat.colors.secondary } : undefined,
+              materials: cat.materials,
+              patterns: cat.patterns,
+              occasions: cat.occasions,
+              seasons: cat.seasons,
+              styles: cat.styles,
+              fitType: cat.fitType,
+            } : undefined,
+          };
+        });
     } catch {
       return [];
     }

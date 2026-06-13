@@ -1707,20 +1707,21 @@ const GeminiChatScreen: React.FC = () => {
 
   // Swap an item in a day's outfit (used from OutfitEditModal)
   const handleSwapOutfitItem = useCallback((messageId: string, dateKey: string, itemIndex: number, newItem: import('../planner/types').OutfitItem) => {
+    // Record swap for taste profile (side effect runs in event scope, not in setState updater)
+    const sourceOutfit = messagesRef.current.find(m => m.id === messageId)?.weeklyPlanData?.outfits[dateKey];
+    const originalItem = sourceOutfit?.items[itemIndex];
+    if (originalItem) {
+      useFeedbackStore.getState().recordSwap({
+        originalName: originalItem.name,
+        replacementName: newItem.name,
+        timestamp: Date.now(),
+      });
+    }
     setMessages(prev => prev.map(msg => {
       if (msg.id !== messageId || !msg.weeklyPlanData) return msg;
       const outfits = { ...msg.weeklyPlanData.outfits };
       const outfit = { ...outfits[dateKey] };
       const items = [...outfit.items];
-      const originalItem = items[itemIndex];
-      // Record swap for taste profile
-      if (originalItem) {
-        useFeedbackStore.getState().recordSwap({
-          originalName: originalItem.name,
-          replacementName: newItem.name,
-          timestamp: Date.now(),
-        });
-      }
       items[itemIndex] = newItem;
       outfit.items = items;
       const validation = validateOutfit(items);
@@ -1733,17 +1734,19 @@ const GeminiChatScreen: React.FC = () => {
   }, []);
 
   const handleSwapSingleOutfitItem = useCallback((messageId: string, itemIndex: number, newItem: OutfitItem) => {
+    // Record swap for taste profile (side effect runs in event scope, not in setState updater)
+    const sourceItems = messagesRef.current.find(m => m.id === messageId)?.outfitData?.items;
+    const originalItem = sourceItems?.[itemIndex];
+    if (originalItem) {
+      useFeedbackStore.getState().recordSwap({
+        originalName: originalItem.name,
+        replacementName: newItem.name,
+        timestamp: Date.now(),
+      });
+    }
     setMessages(prev => prev.map(msg => {
       if (msg.id !== messageId || !msg.outfitData) return msg;
       const items = [...msg.outfitData.items];
-      const originalItem = items[itemIndex];
-      if (originalItem) {
-        useFeedbackStore.getState().recordSwap({
-          originalName: originalItem.name,
-          replacementName: newItem.name,
-          timestamp: Date.now(),
-        });
-      }
       items[itemIndex] = newItem;
       const validation = validateOutfit(items);
       return {
@@ -1761,32 +1764,33 @@ const GeminiChatScreen: React.FC = () => {
 
   // Save a single day to planner
   const handleSaveDayToPlanner = useCallback((messageId: string, dateKey: string) => {
+    // Side effects run in event scope, not in setState updater (keeps updater pure)
+    const outfit = messagesRef.current.find(m => m.id === messageId)?.weeklyPlanData?.outfits[dateKey];
+    if (outfit) {
+      setOutfitForDate(dateKey, outfit);
+      // Record save feedback for taste profile
+      useFeedbackStore.getState().recordSave({
+        itemNames: outfit.items.map(i => i.name),
+        timestamp: Date.now(),
+        colors: outfit.items.flatMap(i => {
+          const wi = wardrobeItemsRef.current.find(
+            w => (i.wardrobeItemId && w.id === i.wardrobeItemId) || w.name.toLowerCase() === i.name.toLowerCase()
+          );
+          const c = wi?.style_attributes?.categorization?.colors;
+          return c?.primary ? [c.primary] : [];
+        }),
+        // Real style descriptors from item metadata, not rationale fragments
+        styles: outfit.items.flatMap(i => {
+          const wi = wardrobeItemsRef.current.find(
+            w => (i.wardrobeItemId && w.id === i.wardrobeItemId) || w.name.toLowerCase() === i.name.toLowerCase()
+          );
+          return wi?.style_attributes?.categorization?.styles?.slice(0, 2) ?? [];
+        }),
+        occasions: outfit.occasions,
+      });
+    }
     setMessages(prev => prev.map(msg => {
       if (msg.id !== messageId || !msg.weeklyPlanData) return msg;
-      const outfit = msg.weeklyPlanData.outfits[dateKey];
-      if (outfit) {
-        setOutfitForDate(dateKey, outfit);
-        // Record save feedback for taste profile
-        useFeedbackStore.getState().recordSave({
-          itemNames: outfit.items.map(i => i.name),
-          timestamp: Date.now(),
-          colors: outfit.items.flatMap(i => {
-            const wi = wardrobeItemsRef.current.find(
-              w => (i.wardrobeItemId && w.id === i.wardrobeItemId) || w.name.toLowerCase() === i.name.toLowerCase()
-            );
-            const c = wi?.style_attributes?.categorization?.colors;
-            return c?.primary ? [c.primary] : [];
-          }),
-          // Real style descriptors from item metadata, not rationale fragments
-          styles: outfit.items.flatMap(i => {
-            const wi = wardrobeItemsRef.current.find(
-              w => (i.wardrobeItemId && w.id === i.wardrobeItemId) || w.name.toLowerCase() === i.name.toLowerCase()
-            );
-            return wi?.style_attributes?.categorization?.styles?.slice(0, 2) ?? [];
-          }),
-          occasions: outfit.occasions,
-        });
-      }
       return {
         ...msg,
         weeklyPlanData: {
@@ -1807,9 +1811,12 @@ const GeminiChatScreen: React.FC = () => {
     const messageId = savingOutfitMessageId;
     setSavingOutfitMessageId(null);
     if (!messageId) return;
+    const outfitData = messagesRef.current.find(m => m.id === messageId)?.outfitData;
+    if (outfitData) {
+      setOutfitForDate(dateKey, outfitData);
+    }
     setMessages(prev => prev.map(msg => {
       if (msg.id !== messageId || !msg.outfitData) return msg;
-      setOutfitForDate(dateKey, msg.outfitData);
       return { ...msg, outfitSaved: true };
     }));
   }, [savingOutfitMessageId, setOutfitForDate]);

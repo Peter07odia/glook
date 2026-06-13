@@ -1780,3 +1780,173 @@ git commit -m "fix(chat): dedicated selection prompt and larger token budget to 
 ## Fixed 2026-06-13 (commit 100b247)
 
 **False "Still needs: bottoms" when jeans are present.** `inferCategory` bottoms regex matched `jeans` (plural) but not `jean` (singular); "Levi's Men's 578® Baggy Fit Jean" → no category → validateOutfit reported a missing bottom even though jeans were shown. Fixed: garment nouns made optionally plural (`jeans?`, `boots?`, `loafers?`, `trousers?`, `chinos?`, `skirts?`, `joggers?`, `sneakers?`, `sandals?`, `heels?`, `trainers?`). `flats`/`oxfords` deliberately kept plural-only to avoid the "Oxford Shirt"/"flat-front" adjective collision (footwear is checked before tops/bottoms, so a singular ambiguous word would steal the match). New singular-form tests in categoryInference.test.ts.
+
+---
+
+## Addendum — Task 16: Weekly plan starts from the next UNPLANNED date
+
+Added 2026-06-13. User has outfits saved Jun 11–14; re-running "Plan my week" regenerates Jun 13–19 (today + 6) and OVERWRITES the already-saved Jun 13 & 14. It should skip the leading run of already-planned days and start at the first free date (Jun 15 here), planning a contiguous 7 days from there.
+
+**Root cause:** both `getUpcomingWeekDates()` (weekParser.ts:181) and `getOrderedPlanDayNames()` (:262) hardcode `new Date()` as day 1, with no awareness of `usePlannerStore.getState().days` (saved outfits, keyed YYYY-MM-DD). `parseWeeklyPlan` maps day-index→date via `getUpcomingWeekDates`, and the pipeline prompt lists day names via `getOrderedPlanDayNames` — so the start date must thread through all three consistently.
+
+**Design decision (A, chosen):** skip the leading contiguous run of already-planned dates starting today, then plan 7 days from the first unplanned date. NOT gap-filling scattered holes (interpretation B) — predictable, matches the user's stated intent, avoids a confusing scattered AI plan. If ALL of the next ~14 days are planned, fall back to starting today (don't loop forever / don't refuse).
+
+**Files:**
+- Modify: `src/features/chat/weeklyPlanParser.ts` (`getUpcomingWeekDates`, `getOrderedPlanDayNames` accept an optional start `Date`; add a pure `computePlanStartDate(plannedDateKeys, today?)`)
+- Modify: `src/services/weeklyPlanPipeline.ts` (thread start date into prompts) — only if the day-name helper is called there
+- Modify: `src/features/chat/GeminiChatScreen.tsx` (`startWeeklyPlanChat` computes start from planner store, passes it down)
+- Test: `src/features/chat/__tests__/weeklyPlanParser.test.ts`
+
+- [ ] **Step 1: Write failing tests for the start-date helper**
+
+Append to `src/features/chat/__tests__/weeklyPlanParser.test.ts` (the file already uses fake timers — reuse that setup; set system time to a fixed date in each test). Add:
+
+```ts
+import { computePlanStartDate, getUpcomingWeekDates, getOrderedPlanDayNames } from '../weeklyPlanParser';
+
+describe('computePlanStartDate', () => {
+  // Helper: produce a YYYY-MM-DD key in local time
+  const key = (y: number, m: number, d: number) =>
+    `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+
+  it('returns today when nothing is planned', () => {
+    const today = new Date(2026, 5, 13); // Jun 13 2026
+    const start = computePlanStartDate(new Set<string>(), today);
+    expect(start.getFullYear()).toBe(2026);
+    expect(start.getMonth()).toBe(5);
+    expect(start.getDate()).toBe(13);
+  });
+
+  it('skips a leading run of planned days', () => {
+    const today = new Date(2026, 5, 13);
+    const planned = new Set([key(2026, 6, 13), key(2026, 6, 14)]); // Jun 13, 14 planned
+    const start = computePlanStartDate(planned, today);
+    expect(start.getDate()).toBe(15); // first free date
+  });
+
+  it('does not skip a gap after an unplanned day', () => {
+    const today = new Date(2026, 5, 13);
+    // Jun 13 planned, 14 free, 15 planned → start at 14 (first free), not 16
+    const planned = new Set([key(2026, 6, 13), key(2026, 6, 15)]);
+    const start = computePlanStartDate(planned, today);
+    expect(start.getDate()).toBe(14);
+  });
+
+  it('falls back to today when the next two weeks are all planned', () => {
+    const today = new Date(2026, 5, 13);
+    const planned = new Set<string>();
+    for (let i = 0; i < 20; i++) {
+      const d = new Date(2026, 5, 13 + i);
+      planned.add(key(d.getFullYear(), d.getMonth() + 1, d.getDate()));
+    }
+    const start = computePlanStartDate(planned, today);
+    expect(start.getDate()).toBe(13); // gave up, defaults to today
+  });
+});
+
+describe('getUpcomingWeekDates with a start date', () => {
+  it('maps from the provided start date, not today', () => {
+    const start = new Date(2026, 5, 15); // Jun 15 (Monday)
+    const dates = getUpcomingWeekDates(start);
+    // Jun 15 2026 is a Monday → dayIndex 0
+    expect(dates[0]).toBe('2026-06-15');
+  });
+});
+
+describe('getOrderedPlanDayNames with a start date', () => {
+  it('starts the day-name list at the provided start date', () => {
+    const start = new Date(2026, 5, 15); // Monday
+    expect(getOrderedPlanDayNames(start)[0]).toBe('Monday');
+  });
+});
+```
+
+- [ ] **Step 2: Run tests to verify they fail**
+
+Run: `CI=true npx jest weeklyPlanParser --runInBand --forceExit`
+Expected: FAIL — `computePlanStartDate` not exported; the optional-arg overloads ignored.
+
+- [ ] **Step 3: Implement**
+
+In `src/features/chat/weeklyPlanParser.ts`:
+
+Add the start-date helper (near `getUpcomingWeekDates`):
+
+```ts
+/**
+ * The date the weekly plan should begin: today, or the first day at/after
+ * today that has no saved outfit. Skips a leading run of already-planned
+ * days so re-planning never overwrites saved days. Gives up after 14 days
+ * (everything planned) and returns today. Pure — exported for testing.
+ *
+ * @param plannedDateKeys set of YYYY-MM-DD keys that already have outfits
+ */
+export function computePlanStartDate(plannedDateKeys: Set<string>, today: Date = new Date()): Date {
+  for (let i = 0; i < 14; i++) {
+    const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() + i);
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    if (!plannedDateKeys.has(`${y}-${m}-${day}`)) return d;
+  }
+  return new Date(today.getFullYear(), today.getMonth(), today.getDate());
+}
+```
+
+Change `getUpcomingWeekDates` to accept an optional start date (default today — preserves existing callers):
+
+```ts
+export function getUpcomingWeekDates(startDate: Date = new Date()): Record<number, string> {
+  const dates: Record<number, string> = {};
+  for (let i = 0; i < 7; i++) {
+    const date = new Date(startDate.getFullYear(), startDate.getMonth(), startDate.getDate() + i);
+    const dayIndex = (date.getDay() + 6) % 7; // JS 0=Sunday → 0=Monday
+    const year = date.getFullYear();
+    const month = String(date.getMonth() + 1).padStart(2, '0');
+    const day = String(date.getDate()).padStart(2, '0');
+    dates[dayIndex] = `${year}-${month}-${day}`;
+  }
+  return dates;
+}
+```
+
+Change `getOrderedPlanDayNames` similarly:
+
+```ts
+export function getOrderedPlanDayNames(startDate: Date = new Date()): string[] {
+  const names = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  const startJsDay = startDate.getDay();
+  return Array.from({ length: 7 }, (_, i) => names[(startJsDay + i) % 7]);
+}
+```
+
+CRITICAL: `parseWeeklyPlan` calls `getUpcomingWeekDates()` internally (~line 212) to map parsed day-blocks to dates. It must use the SAME start date, or the cards will be dated differently from what the prompt asked for. Change `parseWeeklyPlan(responseText)` to `parseWeeklyPlan(responseText, startDate: Date = new Date())` and pass `startDate` into its internal `getUpcomingWeekDates(startDate)` call. Update all `parseWeeklyPlan(` callers to pass the start date (grep — GeminiChatScreen has 2: the pipeline path ~2733 and the sendChatMessage path ~2036). Read each call site and thread the computed start date through.
+
+- [ ] **Step 4: Run tests to verify they pass**
+
+Run: `CI=true npx jest weeklyPlanParser --runInBand --forceExit`
+Expected: PASS (existing + new). Existing tests that call the no-arg forms still work (defaults = today).
+
+- [ ] **Step 5: Wire the start date in GeminiChatScreen + pipeline**
+
+In `src/features/chat/GeminiChatScreen.tsx` `startWeeklyPlanChat`:
+- Compute the start date once, before building the pipeline context:
+```ts
+  const plannedKeys = new Set(Object.keys(usePlannerStore.getState().days));
+  const planStartDate = computePlanStartDate(plannedKeys);
+```
+(import `computePlanStartDate` from `'./weeklyPlanParser'` and `usePlannerStore` from `'../../lib/store/plannerStore'` — check if already imported.)
+- The pipeline prompts derive day names via `getOrderedPlanDayNames()` inside `weeklyPlanPipeline.ts` (stepStrategy/stepSelection). Thread the start date through: add a `startDate` field to `PipelineContext`, set it from `planStartDate` in the context object built in `startWeeklyPlanChat`, and in `weeklyPlanPipeline.ts` pass `context.startDate` into both `getOrderedPlanDayNames(context.startDate)` calls. (Read the PipelineContext construction in startWeeklyPlanChat and the two getOrderedPlanDayNames call sites in the pipeline.)
+- After the pipeline returns, the parse call must use the same start: `parseWeeklyPlan(finalText, planStartDate)`.
+- ALSO update the `sendChatMessage` weekly path (~line 2036): it calls `parseWeeklyPlan(responseText)` for the fallback flow. Compute the same start date there (or pass it in) so the fallback path is consistent. Since `sendChatMessage` is generic, the simplest correct approach: compute `computePlanStartDate` at the top of the weekly branch (where `isWeeklyPlanResponse` is true) and pass it to `parseWeeklyPlan`.
+
+- [ ] **Step 6: Type check, full chat tests, commit**
+
+```bash
+npx tsc --noEmit   # zero errors in weeklyPlanParser, weeklyPlanPipeline, GeminiChatScreen
+CI=true npx jest src/features/chat --runInBand --forceExit   # all pass
+git add src/features/chat/weeklyPlanParser.ts src/features/chat/__tests__/weeklyPlanParser.test.ts src/services/weeklyPlanPipeline.ts src/features/chat/GeminiChatScreen.tsx
+git commit -m "feat(chat): weekly plan starts from the next unplanned date, never overwrites saved days"
+```
+
+**Deferred:** gap-filling scattered free days (interpretation B); a user-facing note like "Starting Jun 15 — your earlier days are already planned" (nice UX touch, add later if desired).

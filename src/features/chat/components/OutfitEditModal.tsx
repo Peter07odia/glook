@@ -69,6 +69,8 @@ const OutfitEditModal: React.FC<OutfitEditModalProps> = ({
   const [searchResults, setSearchResults] = useState<Record<number, SearchResult[]>>({});
   const [searchingIndex, setSearchingIndex] = useState<number | null>(null);
   const [expandedAddSlot, setExpandedAddSlot] = useState<string | null>(null);
+  const [addSearchResults, setAddSearchResults] = useState<Record<string, SearchResult[]>>({});
+  const [searchingSlot, setSearchingSlot] = useState<string | null>(null);
   const dayName = getDayNameForDate(dateKey);
   const headerTitle = title || dayName;
 
@@ -115,6 +117,57 @@ const OutfitEditModal: React.FC<OutfitEditModalProps> = ({
     setExpandedIndex(null);
 
     // Save to wardrobe in the background
+    try {
+      await searchItemToWardrobeService.saveToWardrobe({
+        id: result.id,
+        title: result.title,
+        brand: result.brand,
+        price: result.price,
+        image: result.image,
+        url: result.url,
+        source: 'web',
+      });
+      console.log('✅ Search item saved to wardrobe:', result.title);
+    } catch (err) {
+      console.warn('⚠️ Failed to save search item to wardrobe:', err);
+    }
+  };
+
+  // Search the web for an item to fill a missing outfit slot. Keyed by slot
+  // name (not index) so two missing slots never share search state.
+  const handleSearchForSlot = useCallback(async (slot: string) => {
+    setSearchingSlot(slot);
+    try {
+      let results = await googleSearchService.searchFashionItems(slot, { limit: 10 });
+      if (!results.length) {
+        console.log('⚠️ SerpAPI returned no results, falling back to Brave Search');
+        results = await braveSearchService.searchFashionItems(slot, { limit: 10 });
+      }
+      setAddSearchResults(prev => ({ ...prev, [slot]: results }));
+    } catch (err) {
+      console.error('Slot search failed:', err);
+      setAddSearchResults(prev => ({ ...prev, [slot]: [] }));
+    } finally {
+      setSearchingSlot(null);
+    }
+  }, []);
+
+  // Select a web search result to fill a missing slot — appends as a new
+  // outfit item (current outfit.items.length, read at click time) and saves
+  // to wardrobe in the background, mirroring handleSelectSearchResult.
+  const handleSelectAddSlotResult = async (result: SearchResult) => {
+    const addIndex = outfit.items.length;
+    onSwapItem(addIndex, {
+      id: `search-${result.id}-${Date.now()}`,
+      name: result.title,
+      image: result.image || undefined,
+      brand: result.brand,
+      price: result.price ? parseFloat(result.price.replace(/[^0-9.]/g, '')) || undefined : undefined,
+      url: result.url,
+      source: 'suggestion'
+    });
+    setExpandedAddSlot(null);
+
     try {
       await searchItemToWardrobeService.saveToWardrobe({
         id: result.id,
@@ -378,11 +431,10 @@ const OutfitEditModal: React.FC<OutfitEditModalProps> = ({
               <Text style={styles.sectionTitle}>Complete the look</Text>
               {outfit.missingSlots.map((slot) => {
                 const slotCategory = SLOT_TO_CATEGORY[slot];
-                const addIndex = outfit.items.length;
                 const expanded = expandedAddSlot === slot;
                 const candidates = getFilteredWardrobe(slotCategory);
-                const isSearching = expandedIndex === addIndex && searchingIndex === addIndex;
-                const addSearchResults = searchResults[addIndex];
+                const isSearching = searchingSlot === slot;
+                const slotSearchResults = addSearchResults[slot];
 
                 return (
                   <View key={slot} style={styles.addRow}>
@@ -391,7 +443,7 @@ const OutfitEditModal: React.FC<OutfitEditModalProps> = ({
                       onPress={() => {
                         const next = expanded ? null : slot;
                         setExpandedAddSlot(next);
-                        if (!next && expandedIndex === addIndex) {
+                        if (next) {
                           setExpandedIndex(null);
                         }
                       }}
@@ -414,6 +466,7 @@ const OutfitEditModal: React.FC<OutfitEditModalProps> = ({
                                 <TouchableOpacity
                                   style={styles.pickerItem}
                                   onPress={() => {
+                                    const addIndex = outfit.items.length;
                                     onSwapItem(addIndex, {
                                       id: `wardrobe-${wi.id}-${Date.now()}`,
                                       name: wi.name,
@@ -438,7 +491,7 @@ const OutfitEditModal: React.FC<OutfitEditModalProps> = ({
                         ) : (
                           <TouchableOpacity
                             style={styles.findFallback}
-                            onPress={() => handleFindItem(addIndex, slot)}
+                            onPress={() => handleSearchForSlot(slot)}
                           >
                             <Search size={14} color={colors.primary} />
                             <Text style={styles.findFallbackText}>
@@ -447,47 +500,42 @@ const OutfitEditModal: React.FC<OutfitEditModalProps> = ({
                           </TouchableOpacity>
                         )}
 
-                        {expandedIndex === addIndex ? (
-                          <>
-                            <Text style={styles.pickerLabel}>Search results for "{slot}"</Text>
-                            {isSearching ? (
-                              <View style={styles.searchLoading}>
-                                <AppSpinner size={16} color={colors.primary} />
-                                <Text style={styles.searchLoadingText}>Searching...</Text>
-                              </View>
-                            ) : addSearchResults?.length ? (
-                              <FlatList
-                                data={addSearchResults}
-                                horizontal
-                                showsHorizontalScrollIndicator={false}
-                                keyExtractor={(sr) => sr.id}
-                                contentContainerStyle={styles.pickerList}
-                                renderItem={({ item: sr }) => (
-                                  <TouchableOpacity
-                                    style={styles.pickerItem}
-                                    onPress={async () => {
-                                      await handleSelectSearchResult(addIndex, sr);
-                                      setExpandedAddSlot(null);
-                                    }}
-                                  >
-                                    {sr.image ? (
-                                      <Image source={{ uri: sr.image }} style={styles.pickerImage} />
-                                    ) : (
-                                      <View style={[styles.pickerImage, styles.pickerImagePlaceholder]}>
-                                        <Search size={16} color={colors.text.secondary} />
-                                      </View>
-                                    )}
-                                    <Text style={styles.pickerName} numberOfLines={1}>{sr.title}</Text>
-                                    {sr.price ? (
-                                      <Text style={styles.pickerPrice}>{sr.price}</Text>
-                                    ) : null}
-                                  </TouchableOpacity>
+                        {isSearching || slotSearchResults ? (
+                          <Text style={styles.pickerLabel}>Search results for "{slot}"</Text>
+                        ) : null}
+                        {isSearching ? (
+                          <View style={styles.searchLoading}>
+                            <AppSpinner size={16} color={colors.primary} />
+                            <Text style={styles.searchLoadingText}>Searching...</Text>
+                          </View>
+                        ) : slotSearchResults?.length ? (
+                          <FlatList
+                            data={slotSearchResults}
+                            horizontal
+                            showsHorizontalScrollIndicator={false}
+                            keyExtractor={(sr) => sr.id}
+                            contentContainerStyle={styles.pickerList}
+                            renderItem={({ item: sr }) => (
+                              <TouchableOpacity
+                                style={styles.pickerItem}
+                                onPress={() => handleSelectAddSlotResult(sr)}
+                              >
+                                {sr.image ? (
+                                  <Image source={{ uri: sr.image }} style={styles.pickerImage} />
+                                ) : (
+                                  <View style={[styles.pickerImage, styles.pickerImagePlaceholder]}>
+                                    <Search size={16} color={colors.text.secondary} />
+                                  </View>
                                 )}
-                              />
-                            ) : addSearchResults ? (
-                              <Text style={styles.noResults}>No results found</Text>
-                            ) : null}
-                          </>
+                                <Text style={styles.pickerName} numberOfLines={1}>{sr.title}</Text>
+                                {sr.price ? (
+                                  <Text style={styles.pickerPrice}>{sr.price}</Text>
+                                ) : null}
+                              </TouchableOpacity>
+                            )}
+                          />
+                        ) : slotSearchResults ? (
+                          <Text style={styles.noResults}>No results found</Text>
                         ) : null}
                       </View>
                     ) : null}

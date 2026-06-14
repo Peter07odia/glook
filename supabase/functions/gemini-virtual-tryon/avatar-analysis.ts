@@ -3,6 +3,26 @@ export type AvatarDetectedPresentation = 'masculine' | 'feminine' | 'androgynous
 export type AvatarPromptGender = 'male' | 'female' | 'neutral';
 export type AvatarImageSize = '1K' | '2K' | '4K';
 
+export const AVATAR_PROMPT_VERSION = 'avatar-v2-2026-06-14';
+
+export const AVATAR_FIDELITY_CLAUSE =
+  'Preserve the subject\'s natural body proportions — bust, waist, hip width, shoulder ' +
+  'width, torso length, and leg proportions. Do not slim, smooth, beautify, age, de-age, ' +
+  'or alter body type, ethnicity, or skin tone. No compression or shapewear effect.';
+
+export const AVATAR_WHITE_BACKGROUND_INSTRUCTION =
+  'Pure white #FFFFFF background — no studio wall, no floor seam, no props, no gray ' +
+  'backdrop. Full-body subject centered for a clean floating try-on-canvas look. Add only ' +
+  'a very subtle soft contact shadow directly under the feet for grounding.';
+
+export function buildAvatarMultiReferenceInstruction(hasAdditionalViews: boolean): string {
+  if (!hasAdditionalViews) return '';
+  return (
+    'The first image is the definitive face and identity reference. Use the additional ' +
+    'view(s) to accurately reconstruct body shape, proportions, and posture.'
+  );
+}
+
 export interface AvatarSourceAnalysis {
   image_quality: AvatarImageQuality;
   detected_presentation: AvatarDetectedPresentation;

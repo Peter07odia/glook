@@ -1,4 +1,8 @@
 import {
+  AVATAR_PROMPT_VERSION,
+  AVATAR_FIDELITY_CLAUSE,
+  AVATAR_WHITE_BACKGROUND_INSTRUCTION,
+  buildAvatarMultiReferenceInstruction,
   getAvatarBaseClothingInstruction,
   normalizeAvatarImageSize,
   normalizeAvatarSourceAnalysis,
@@ -91,6 +95,16 @@ describe('avatar analysis helpers', () => {
     expect(male).toMatch(/t-shirt/i);
     expect(neutral).toMatch(/dove-gray|dove gray/i);
     expect(female).toMatch(/natural lines|follow the body/i);
+  });
+
+  it('exposes a prompt version and fidelity/background/multi-ref fragments', () => {
+    expect(AVATAR_PROMPT_VERSION).toMatch(/^avatar-v\d/);
+    expect(AVATAR_FIDELITY_CLAUSE).toMatch(/waist/i);
+    expect(AVATAR_FIDELITY_CLAUSE).toMatch(/do not slim/i);
+    expect(AVATAR_WHITE_BACKGROUND_INSTRUCTION).toMatch(/#FFFFFF/i);
+    expect(AVATAR_WHITE_BACKGROUND_INSTRUCTION).toMatch(/contact shadow/i);
+    expect(buildAvatarMultiReferenceInstruction(true)).toMatch(/first image/i);
+    expect(buildAvatarMultiReferenceInstruction(false)).toBe('');
   });
 
   it('defaults avatar image generation to 4K and rejects unsupported sizes', () => {

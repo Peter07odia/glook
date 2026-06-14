@@ -1182,36 +1182,47 @@ serve(async (req)=>{
       let bestScore = -1;
       let bestScoringMeta = null;
       let attemptCount = 0;
+      let lastAttemptError = null;
       for (let attempt = 0; attempt <= AVATAR_MAX_RETRIES; attempt++) {
         attemptCount = attempt + 1;
-        const geminiResp = await callGeminiAPI([
-          userImagePart,
-          ...additionalParts,
-          { text: prompt }
-        ], geminiApiKey, DEFAULT_AVATAR_MODEL, {
-          responseModalities: ['IMAGE'],
-          candidateCount: 1,
-          temperature: 0.1,
-          aspectRatio: '2:3',
-          imageSize: AVATAR_IMAGE_SIZE
-        });
-        const candidateImageData = extractFinalImageFromResponse(geminiResp);
-        const score = await scoreAvatarAgainstSource({
-          apiKey: geminiApiKey,
-          validatorModel,
-          sourceBase64: photoBase64,
-          generatedDataUrl: candidateImageData
-        });
-        console.log(`🧮 Avatar attempt ${attemptCount} score:`, score.confidence, 'failed:', score.scoringFailed);
-        if (score.confidence > bestScore) {
-          bestScore = score.confidence;
-          bestImageData = candidateImageData;
-          bestScoringMeta = score;
+        try {
+          const geminiResp = await callGeminiAPI([
+            userImagePart,
+            ...additionalParts,
+            { text: prompt }
+          ], geminiApiKey, DEFAULT_AVATAR_MODEL, {
+            responseModalities: ['IMAGE'],
+            candidateCount: 1,
+            temperature: 0.1,
+            aspectRatio: '2:3',
+            imageSize: AVATAR_IMAGE_SIZE
+          });
+          const candidateImageData = extractFinalImageFromResponse(geminiResp);
+          const score = await scoreAvatarAgainstSource({
+            apiKey: geminiApiKey,
+            validatorModel,
+            sourceBase64: photoBase64,
+            generatedDataUrl: candidateImageData
+          });
+          console.log(`🧮 Avatar attempt ${attemptCount} score:`, score.confidence, 'failed:', score.scoringFailed);
+          if (score.confidence > bestScore) {
+            bestScore = score.confidence;
+            bestImageData = candidateImageData;
+            bestScoringMeta = score;
+          }
+          if (score.confidence >= AVATAR_IDENTITY_THRESHOLD) break;
+        } catch (attemptError) {
+          // A thrown attempt (e.g. transient GEMINI_HIGH_DEMAND) must not discard an
+          // earlier usable image. End the loop; the best-so-far (if any) is used below.
+          lastAttemptError = attemptError;
+          console.warn(`⚠️ Avatar attempt ${attemptCount} failed:`, attemptError?.message);
+          break;
         }
-        if (score.confidence >= AVATAR_IDENTITY_THRESHOLD) break;
       }
       const avatarImageData = bestImageData;
       if (!avatarImageData) {
+        // No attempt produced a usable image — surface the underlying cause if we have it.
+        if (lastAttemptError) throw lastAttemptError;
         throw new Error('Avatar generation produced no usable image');
       }
       // Upload avatar to Supabase Storage

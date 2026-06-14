@@ -2728,7 +2728,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
     );
   };
 
-  const handlePhotosUploaded = async (photos: { front?: string; side?: string; back?: string }) => {
+  const handlePhotosUploaded = async (photos: { front?: string; side?: string; back?: string; face?: string }) => {
     // Close photo upload screen
     setShowPhotoUpload(false);
 
@@ -2761,6 +2761,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
         imageUri: frontImage, // Service will upload to Storage and send URL to edge function
         sideImageUri: photos.side,
         backImageUri: photos.back,
+        faceImageUri: photos.face,
         avatarType: 'custom'
       });
 

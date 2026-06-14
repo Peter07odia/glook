@@ -394,10 +394,13 @@ function parseJsonFromGeminiText(text) {
 }
 /**
  * Build presentation-aware avatar prompt with strict framing requirements.
- */ function buildAvatarPrompt(gender, override, sourceAnalysis = null, hasAdditionalViews = false) {
+ */ function buildAvatarPrompt(gender, override, sourceAnalysis = null, hasAdditionalViews = false, hasFaceReference = false) {
   const normalizedGender = gender === 'male' || gender === 'female' ? gender : 'neutral';
   const clothingInstruction = getAvatarBaseClothingInstruction(normalizedGender);
   const multiRef = buildAvatarMultiReferenceInstruction(hasAdditionalViews);
+  const faceRefInstruction = hasFaceReference
+    ? 'A dedicated close-up face selfie is provided as the SECOND image. Treat that selfie as the definitive, highest-priority reference for the face — reproduce its facial features, structure, and smile exactly. The full-body image governs body, figure, and proportions.'
+    : '';
   const analysisGuidance = sourceAnalysis ? `SOURCE PHOTO ANALYSIS:
 - detected presentation: ${sourceAnalysis.detected_presentation}
 - confidence: ${sourceAnalysis.confidence}
@@ -411,7 +414,7 @@ function parseJsonFromGeminiText(text) {
 3. BACKGROUND - ${AVATAR_WHITE_BACKGROUND_INSTRUCTION}
 4. OUTFIT - ${clothingInstruction}
 5. IDENTITY - Preserve the person's exact face, hair, body shape, skin tone, and visual gender presentation from the source photo. Do not feminize or masculinize the person.
-6. FACE FIDELITY - ${AVATAR_FACE_FIDELITY_CLAUSE}
+6. FACE FIDELITY - ${AVATAR_FACE_FIDELITY_CLAUSE}${faceRefInstruction ? ` ${faceRefInstruction}` : ''}
 7. BODY FIDELITY - ${AVATAR_FIDELITY_CLAUSE}
 8. POSE - Maintain a standard relaxed standing pose with natural arms positioning and straight posture.
 9. QUALITY - Produce photorealistic, professional e-commerce quality imagery.
@@ -1138,8 +1141,17 @@ serve(async (req)=>{
         photoBase64 = userPhotoBase64;
       }
       const userImagePart = createImagePart(photoBase64);
-      const { sidePhotoUrl, backPhotoUrl } = body;
+      const { sidePhotoUrl, backPhotoUrl, facePhotoUrl } = body;
       const additionalParts = [];
+      let hasFaceReference = false;
+      if (facePhotoUrl) {
+        try {
+          additionalParts.push(createImagePart(await urlToBase64(facePhotoUrl)));
+          hasFaceReference = true;
+        } catch (e) {
+          console.warn('⚠️ Optional face reference fetch failed, skipping:', e?.message);
+        }
+      }
       for (const [label, url] of [['side', sidePhotoUrl], ['back', backPhotoUrl]]) {
         if (!url) continue;
         try {
@@ -1176,7 +1188,7 @@ serve(async (req)=>{
       if (body.modelPrompt) {
         console.log('📝 Custom model prompt provided, merging with gender-specific requirements');
       }
-      const prompt = buildAvatarPrompt(gender, body.modelPrompt, avatarSourceAnalysis, hasAdditionalViews);
+      const prompt = buildAvatarPrompt(gender, body.modelPrompt, avatarSourceAnalysis, hasAdditionalViews, hasFaceReference);
       console.log('🧾 Final avatar prompt preview:', prompt.substring(0, 120) + '...');
 
       const validatorModel = (Deno.env.get('GEMINI_IDENTITY_VALIDATOR_MODEL') || 'gemini-2.5-flash').trim();

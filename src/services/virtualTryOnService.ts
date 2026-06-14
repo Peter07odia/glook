@@ -23,6 +23,7 @@ export interface AvatarCreationRequest {
   imageUri?: string; // React Native file URI (front view; uploaded to Storage)
   sideImageUri?: string; // optional side view
   backImageUri?: string; // optional back view
+  faceImageUri?: string; // optional close-up face selfie (primary face reference)
   userPhotoBase64?: string;
   userPhotoUrl?: string;
   avatarType?: 'custom' | 'generic';
@@ -275,6 +276,7 @@ class VirtualTryOnService {
       };
       const sidePhotoUrl = await uploadOptionalView(request.sideImageUri, 'side');
       const backPhotoUrl = await uploadOptionalView(request.backImageUri, 'back');
+      const facePhotoUrl = await uploadOptionalView(request.faceImageUri, 'face');
 
       // Get auth session
       const { data: { session }, error: sessionError } = await supabase.auth.getSession();
@@ -302,6 +304,7 @@ class VirtualTryOnService {
             userPhotoUrl: photoUrl,
             sidePhotoUrl,
             backPhotoUrl,
+            facePhotoUrl,
           })
         }
       );

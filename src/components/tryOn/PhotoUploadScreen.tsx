@@ -28,11 +28,11 @@ import ModalSwipeBackHandler from '../shared/ModalSwipeBackHandler';
 interface PhotoUploadScreenProps {
   visible: boolean;
   onClose: () => void;
-  onPhotosUploaded: (photos: { front?: string; side?: string; back?: string }) => void;
+  onPhotosUploaded: (photos: { front?: string; side?: string; back?: string; face?: string }) => void;
 }
 
 interface PhotoSlot {
-  id: 'front' | 'side' | 'back';
+  id: 'front' | 'side' | 'back' | 'face';
   title: string;
   image: string | null;
 }
@@ -40,6 +40,7 @@ interface PhotoSlot {
 export function PhotoUploadScreen({ visible, onClose, onPhotosUploaded }: PhotoUploadScreenProps) {
   const [photos, setPhotos] = useState<PhotoSlot[]>([
     { id: 'front', title: 'Front View', image: null },
+    { id: 'face', title: 'Face Selfie (Optional)', image: null },
     { id: 'side', title: 'Side View (Optional)', image: null },
     { id: 'back', title: 'Back View (Optional)', image: null },
   ]);
@@ -122,7 +123,7 @@ export function PhotoUploadScreen({ visible, onClose, onPhotosUploaded }: PhotoU
         acc[photo.id] = photo.image;
       }
       return acc;
-    }, {} as { front?: string; side?: string; back?: string });
+    }, {} as { front?: string; side?: string; back?: string; face?: string });
 
     onPhotosUploaded(photoData);
   };

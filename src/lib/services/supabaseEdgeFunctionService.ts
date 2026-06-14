@@ -12,6 +12,7 @@ interface AvatarCreationParams {
   imageUri: string;
   sidePhotoUrl?: string;
   backPhotoUrl?: string;
+  facePhotoUrl?: string;
   userId: string;
   gender?: 'male' | 'female';
   uploadedImageUrl?: string;
@@ -305,6 +306,7 @@ class SupabaseEdgeFunctionService {
         userPhotoUrl: publicUrl, // Send Storage URL (NOT base64)
         sidePhotoUrl: params.sidePhotoUrl,
         backPhotoUrl: params.backPhotoUrl,
+        facePhotoUrl: params.facePhotoUrl,
         avatarSourceAnalysis: params.avatarSourceAnalysis,
       };
 

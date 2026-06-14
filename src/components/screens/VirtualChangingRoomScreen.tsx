@@ -48,6 +48,7 @@ import {
 } from 'lucide-react-native';
 import * as ImagePicker from 'expo-image-picker';
 import * as FileSystem from 'expo-file-system';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Camera as ExpoCamera, useCameraPermissions } from 'expo-camera';
 import * as MediaLibrary from 'expo-media-library';
 import { Video } from 'expo-av';
@@ -74,6 +75,7 @@ import { AppSpinner } from '../ui/FashionLoader';
 import { colors } from '../../constants/colors';
 import { useTryOnContext } from '../../contexts/TryOnContext';
 import { supabaseEdgeFunctionService } from '../../lib/services/supabaseEdgeFunctionService';
+import { getAvatarSourceQualityGate } from '../tryOn/avatarAnalysisState';
 import { supabase } from '../../lib/supabase';
 import { TryOnResult, TryOnServiceError, TryOnVariation, virtualTryOnService } from '../../services/virtualTryOnService';
 import { getTryOnErrorUX, type TryOnErrorAction, type TryOnErrorUX } from '../../lib/tryOnErrors';
@@ -91,6 +93,8 @@ import ColorPicker, { COLOR_SWATCHES, type LayerInfo } from '../tryOn/ColorPicke
 // Removed DEFAULT_MODELS import to fix errors
 
 const { width, height } = Dimensions.get('window');
+const TRY_ON_AVATAR_PROMPT_SEEN_KEY = 'hasSeenTryOnAvatarPrompt';
+const DEFAULT_AVATAR_SELECTION_KEY = 'tryOnDefaultAvatarSelection';
 
 // Use fashionItemService to load real database items
 // Note: wardrobeItems state moved inside component
@@ -243,6 +247,68 @@ const modelOptions = [
   }
 ];
 
+const isDefaultModelAvatar = (avatar: any) =>
+  avatar?.avatar_type === 'generic' ||
+  avatar?.metadata?.isDefaultModel ||
+  avatar?.enhancement_metadata?.isDefaultModel ||
+  avatar?.is_default_model;
+
+const getDefaultModelConstantId = (avatar: any): string | null =>
+  avatar?.defaultModelId ||
+  avatar?.metadata?.defaultModelId ||
+  avatar?.enhancement_metadata?.defaultModelId ||
+  (typeof avatar?.id === 'string' && avatar.id.startsWith('default-') ? avatar.id : null);
+
+type AvatarSelectionType = 'default' | 'user';
+
+const getAvatarDisplayName = (avatar: any, avatarType?: AvatarSelectionType): string => {
+  const metadataName = avatar?.metadata?.name || avatar?.enhancement_metadata?.name;
+  if (typeof metadataName === 'string' && metadataName.trim()) {
+    return metadataName.trim();
+  }
+
+  const defaultModelId = getDefaultModelConstantId(avatar);
+  const defaultModelName = defaultModelId
+    ? modelOptions.find(model => model.id === defaultModelId)?.name
+    : null;
+  if (defaultModelName) {
+    return defaultModelName;
+  }
+
+  if (typeof avatar?.name === 'string' && avatar.name.trim()) {
+    return avatar.name.trim();
+  }
+
+  return avatarType === 'default' || isDefaultModelAvatar(avatar) ? 'Default Model' : 'Custom Avatar';
+};
+
+type CachedDefaultAvatarSelection = {
+  selectedId: string;
+  selectedType: AvatarSelectionType;
+  avatarUrl?: string | null;
+  originalImageUrl?: string | null;
+};
+
+const parseCachedDefaultAvatarSelection = (raw: string | null): CachedDefaultAvatarSelection | null => {
+  if (!raw) {
+    return null;
+  }
+
+  try {
+    const parsed = JSON.parse(raw) as CachedDefaultAvatarSelection;
+    if (
+      typeof parsed?.selectedId === 'string' &&
+      (parsed.selectedType === 'default' || parsed.selectedType === 'user')
+    ) {
+      return parsed;
+    }
+  } catch (error) {
+    console.warn('Failed to parse cached default avatar selection:', error);
+  }
+
+  return null;
+};
+
 
 interface VirtualChangingRoomScreenProps {
   userHasAvatar?: boolean;
@@ -304,12 +370,17 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
   } | null>(null); // Single item in floating wardrobe (staging area)
   const [selectedColorForExpansion, setSelectedColorForExpansion] = useState<string | null>(null); // Color picker cascade state
 
-  const [avatarSettings, setAvatarSettings] = useState({
-    selectedId: 'default-george', // ID of selected model or avatar - default to balanced menswear model
-    selectedType: 'default' // 'default' for model options, 'user' for user avatars
+  const [avatarSettings, setAvatarSettings] = useState<{
+    selectedId: string | null;
+    selectedType: AvatarSelectionType;
+  }>({
+    selectedId: null, // Resolved from saved primary/default avatar to avoid flashing George first
+    selectedType: 'default'
   });
-  const [defaultModelId, setDefaultModelId] = useState('default-george'); // Store user's preferred default model
+  const [defaultModelId, setDefaultModelId] = useState<string | null>(null); // Store user's preferred default model
   const [userAvatars, setUserAvatars] = useState<any[]>([]); // Store user's created avatars - moved up to fix undefined error
+  const [userAvatarsLoaded, setUserAvatarsLoaded] = useState(false);
+  const [cachedDefaultAvatar, setCachedDefaultAvatar] = useState<CachedDefaultAvatarSelection | null>(null);
 
   // Operation timeout refs to prevent race conditions
   const initialTimeoutRef = useRef<NodeJS.Timeout | null>(null);
@@ -354,7 +425,13 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
     avatarSettings.selectedType === 'user'
       ? userAvatars.find(avatar => avatar.id === avatarSettings.selectedId)
       : undefined;
-  const selectedUserAvatarUri = selectedUserAvatar?.avatar_url || selectedUserAvatar?.original_image_url || null;
+  const cachedAvatarSource = cachedDefaultAvatar?.avatarUrl || cachedDefaultAvatar?.originalImageUrl || null;
+  const selectedUserAvatarUri =
+    selectedUserAvatar?.avatar_url ||
+    selectedUserAvatar?.original_image_url ||
+    (avatarSettings.selectedType === 'user' && cachedDefaultAvatar?.selectedId === avatarSettings.selectedId
+      ? cachedAvatarSource
+      : null);
 
   // For default avatars: first check DB, then fall back to hardcoded models
   const selectedDefaultAvatarUri = selectedDefaultFromDB?.avatar_url || selectedDefaultFromDB?.original_image_url || null;
@@ -568,8 +645,8 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
 
   // Reload when screen comes into focus (in case items were added from search)
   useFocusEffect(
-    React.useCallback(() => {
-      loadWardrobeItems();
+    useCallback(() => {
+      void loadWardrobeItems();
       // Note: No longer need to check pending results since we display immediately
     }, [loadWardrobeItems])
   );
@@ -1054,35 +1131,109 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
 
   const loadUserAvatars = async () => {
     try {
+      setUserAvatarsLoaded(false);
+      const cachedSelection = parseCachedDefaultAvatarSelection(
+        await AsyncStorage.getItem(DEFAULT_AVATAR_SELECTION_KEY)
+      );
+
+      if (cachedSelection) {
+        setCachedDefaultAvatar(cachedSelection);
+        setAvatarSettings({
+          selectedId: cachedSelection.selectedId,
+          selectedType: cachedSelection.selectedType,
+        });
+        setDefaultAvatarType(cachedSelection.selectedType);
+        setDefaultModelId(cachedSelection.selectedId);
+      }
+
       const { data: { session } } = await supabase.auth.getSession();
       const userId = session?.user?.id;
 
       if (userId) {
         const avatars = await supabaseEdgeFunctionService.getUserAvatars(userId);
+        const allAvatars = await supabaseEdgeFunctionService.getAllUserAvatars(userId);
+        setAllUserAvatars(allAvatars);
 
         // Filter out default models (exclude avatars with avatar_type 'generic' and metadata.isDefaultModel)
         const customAvatars = avatars.filter(avatar =>
-          avatar.avatar_type !== 'generic' || !avatar.metadata?.isDefaultModel
+          !isDefaultModelAvatar(avatar)
         );
 
         setUserAvatars(customAvatars);
 
-        const preferredUserAvatar = customAvatars[0];
-        if (
-          preferredUserAvatar &&
-          avatarSettings.selectedType === 'default' &&
-          avatarSettings.selectedId === 'default-george'
-        ) {
-          setAvatarSettings({ selectedId: preferredUserAvatar.id, selectedType: 'user' });
-          setDefaultAvatarType('user');
-          setDefaultModelId(preferredUserAvatar.id);
-          console.log('✅ Auto-selected latest user avatar for try-on:', preferredUserAvatar.id);
+        const primaryAvatar = allAvatars.find(avatar => avatar.is_primary);
+        const preferredUserAvatar = customAvatars.find(avatar => avatar.is_primary) || customAvatars[0];
+        const defaultModelConstantId = primaryAvatar && isDefaultModelAvatar(primaryAvatar)
+          ? getDefaultModelConstantId(primaryAvatar)
+          : null;
+
+        const shouldApplyLoadedDefault =
+          !avatarSettings.selectedId ||
+          avatarSettings.selectedId === 'default-george' ||
+          avatarSettings.selectedId === cachedSelection?.selectedId;
+
+        if (shouldApplyLoadedDefault) {
+          if (defaultModelConstantId) {
+            setAvatarSettings({ selectedId: defaultModelConstantId, selectedType: 'default' });
+            setDefaultAvatarType('default');
+            setDefaultModelId(defaultModelConstantId);
+            console.log('✅ Auto-selected primary default model for try-on:', defaultModelConstantId);
+          } else if (preferredUserAvatar) {
+            setAvatarSettings({ selectedId: preferredUserAvatar.id, selectedType: 'user' });
+            setDefaultAvatarType('user');
+            setDefaultModelId(preferredUserAvatar.id);
+            console.log('✅ Auto-selected primary user avatar for try-on:', preferredUserAvatar.id);
+          } else if (!cachedSelection?.selectedId) {
+            setAvatarSettings({ selectedId: 'default-george', selectedType: 'default' });
+            setDefaultAvatarType('default');
+            setDefaultModelId('default-george');
+          }
         }
+      } else {
+        setUserAvatars([]);
+        setAllUserAvatars([]);
+        setAvatarSettings({ selectedId: 'default-george', selectedType: 'default' });
+        setDefaultAvatarType('default');
+        setDefaultModelId('default-george');
       }
     } catch (error) {
       console.error('Failed to load user avatars:', error);
+    } finally {
+      setUserAvatarsLoaded(true);
     }
   };
+
+  const dismissAvatarPrompt = useCallback(async () => {
+    try {
+      await AsyncStorage.setItem(TRY_ON_AVATAR_PROMPT_SEEN_KEY, 'true');
+    } catch (error) {
+      console.warn('Failed to persist avatar prompt dismissal:', error);
+    } finally {
+      setShowAvatarPrompt(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!isAuthenticated || !userAvatarsLoaded || userAvatars.length > 0 || showAvatarPrompt) {
+      return;
+    }
+
+    let cancelled = false;
+    (async () => {
+      try {
+        const seen = await AsyncStorage.getItem(TRY_ON_AVATAR_PROMPT_SEEN_KEY);
+        if (!cancelled && seen !== 'true') {
+          setShowAvatarPrompt(true);
+        }
+      } catch (error) {
+        console.warn('Failed to read avatar prompt state:', error);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isAuthenticated, showAvatarPrompt, userAvatars.length, userAvatarsLoaded]);
 
   // Load all user avatars for the "View All" modal
   const loadAllUserAvatars = async () => {
@@ -1102,6 +1253,68 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
       Alert.alert('Error', 'Failed to load avatars. Please try again.');
     } finally {
       setIsLoadingAllAvatars(false);
+    }
+  };
+
+  const handleSetDefaultAvatar = async (avatarId: string, avatarType: 'default' | 'user') => {
+    try {
+      let persistedDefaultAvatarId = avatarId;
+      let cachedAvatarUrl: string | null = null;
+      let cachedOriginalImageUrl: string | null = null;
+
+      if (avatarType === 'default') {
+        const { data: { session } } = await supabase.auth.getSession();
+        const userId = session?.user?.id;
+
+        if (!userId) {
+          throw new Error('User not authenticated');
+        }
+
+        const defaultModelAvatar = await defaultModelService.getDefaultModelById(userId, avatarId);
+        if (!defaultModelAvatar) {
+          throw new Error(`Failed to resolve default model avatar: ${avatarId}`);
+        }
+
+        await defaultModelService.setDefaultModelAsPrimary(userId, defaultModelAvatar.id);
+        persistedDefaultAvatarId = defaultModelAvatar.id;
+        cachedAvatarUrl = defaultModelAvatar.avatar_url || null;
+        cachedOriginalImageUrl = defaultModelAvatar.original_image_url || null;
+      } else {
+        const persisted = await virtualTryOnService.setPrimaryAvatar(avatarId);
+        if (!persisted) {
+          throw new Error(`Failed to persist primary avatar: ${avatarId}`);
+        }
+
+        const selectedAvatar = userAvatars.find(avatar => avatar.id === avatarId)
+          || allUserAvatars.find(avatar => avatar.id === avatarId);
+        cachedAvatarUrl = selectedAvatar?.avatar_url || null;
+        cachedOriginalImageUrl = selectedAvatar?.original_image_url || null;
+      }
+
+      const cachedSelection: CachedDefaultAvatarSelection = {
+        selectedId: avatarId,
+        selectedType: avatarType,
+        avatarUrl: cachedAvatarUrl,
+        originalImageUrl: cachedOriginalImageUrl,
+      };
+      await AsyncStorage.setItem(DEFAULT_AVATAR_SELECTION_KEY, JSON.stringify(cachedSelection));
+      setCachedDefaultAvatar(cachedSelection);
+      setDefaultModelId(avatarId);
+      setDefaultAvatarType(avatarType);
+      setUserAvatars(prev => prev.map(avatar => ({
+        ...avatar,
+        is_primary: avatarType === 'user' && avatar.id === avatarId,
+      })));
+      setAllUserAvatars(prev => prev.map(avatar => ({
+        ...avatar,
+        is_primary: avatarType === 'user'
+          ? avatar.id === avatarId
+          : avatar.id === persistedDefaultAvatarId || getDefaultModelConstantId(avatar) === avatarId,
+      })));
+      console.log('✅ Set default avatar:', avatarId, avatarType);
+    } catch (error) {
+      console.error('Failed to set default avatar:', error);
+      Alert.alert('Error', 'Failed to set default avatar. Please try again.');
     }
   };
 
@@ -1127,7 +1340,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
                   // If the deleted avatar was the currently selected one, switch to another
                   if (avatarSettings.selectedId === avatarId && avatarSettings.selectedType === 'user') {
                     // Switch to default model
-                    attemptAvatarSwitch(defaultModelId, 'default');
+                    attemptAvatarSwitch(defaultModelId || 'default-george', 'default');
                   }
 
                   // Reload both lists
@@ -1816,14 +2029,15 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
 
       let avatarId: string;
       let avatarUrl: string = '';
+      const selectedAvatarId = avatarSettings.selectedId || 'default-george';
 
-      if (avatarSettings.selectedType === 'user') {
+      if (avatarSettings.selectedType === 'user' && avatarSettings.selectedId) {
         avatarId = avatarSettings.selectedId;
         const selectedAvatar = userAvatars.find(avatar => avatar.id === avatarSettings.selectedId);
         avatarUrl = selectedAvatar?.avatar_url || selectedAvatar?.original_image_url || '';
       } else {
-        console.log('🎯 Looking for default model:', avatarSettings.selectedId);
-        const defaultFromDB = allUserAvatars.find(avatar => avatar.id === avatarSettings.selectedId);
+        console.log('🎯 Looking for default model:', selectedAvatarId);
+        const defaultFromDB = allUserAvatars.find(avatar => avatar.id === selectedAvatarId);
 
         if (defaultFromDB) {
           avatarId = defaultFromDB.id;
@@ -1831,10 +2045,10 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
           console.log('✅ Found default model in database:', avatarId);
         } else {
           console.log('🔄 Fetching default model from service...');
-          const defaultModelAvatar = await defaultModelService.getDefaultModelById(userId, avatarSettings.selectedId);
+          const defaultModelAvatar = await defaultModelService.getDefaultModelById(userId, selectedAvatarId);
 
           if (!defaultModelAvatar) {
-            throw new Error(`Failed to create or get default model: ${avatarSettings.selectedId}`);
+            throw new Error(`Failed to create or get default model: ${selectedAvatarId}`);
           }
 
           avatarId = defaultModelAvatar.id;
@@ -2288,6 +2502,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
   const AvatarCreationFlow = () => {
     const handleCameraCapture = async () => {
       try {
+        await AsyncStorage.setItem(TRY_ON_AVATAR_PROMPT_SEEN_KEY, 'true');
         if (!cameraPermission?.granted) {
           const permission = await requestCameraPermission();
           if (!permission.granted) {
@@ -2298,9 +2513,8 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
 
         const result = await ImagePicker.launchCameraAsync({
           mediaTypes: 'images',
-          allowsEditing: true,
-          aspect: [3, 4],
-          quality: 0.8,
+          allowsEditing: false,
+          quality: 0.9,
         });
 
         if (!result.canceled && result.assets[0]) {
@@ -2316,6 +2530,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
 
     const handlePhotoLibrary = async () => {
       try {
+        await AsyncStorage.setItem(TRY_ON_AVATAR_PROMPT_SEEN_KEY, 'true');
         if (!mediaPermission?.granted) {
           const permission = await requestMediaPermission();
           if (!permission.granted) {
@@ -2326,9 +2541,8 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
 
         const result = await ImagePicker.launchImageLibraryAsync({
           mediaTypes: 'images',
-          allowsEditing: true,
-          aspect: [3, 4],
-          quality: 0.8,
+          allowsEditing: false,
+          quality: 0.9,
         });
 
         if (!result.canceled && result.assets[0]) {
@@ -2354,6 +2568,17 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
          const userId = session?.user?.id || 'anonymous-user-' + Date.now();
          
          console.log('Processing avatar for user:', userId);
+
+         // Warn-only quality gate: never blocks generation, just surfaces a tip.
+         try {
+           const analysisResult = await supabaseEdgeFunctionService.analyzeAvatarSource({ imageUri, userId });
+           const gate = getAvatarSourceQualityGate(analysisResult.avatarSourceAnalysis, 0);
+           if (gate.severity !== 'pass' && gate.message) {
+             Alert.alert('Photo tip', gate.message, [{ text: 'Continue anyway' }]);
+           }
+         } catch (e) {
+           console.warn('Avatar source analysis (warn-only) failed, proceeding:', e);
+         }
 
          // Let the service handle everything (like try-on does)
          const result = await virtualTryOnService.createAvatar({
@@ -2404,7 +2629,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
               <>
                 <TouchableOpacity 
                   style={styles.floatingCloseButton}
-                  onPress={() => setShowAvatarPrompt(false)}
+                  onPress={() => void dismissAvatarPrompt()}
                 >
                   <X size={18} color="#fff" />
                 </TouchableOpacity>
@@ -2437,6 +2662,13 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
                     <Text style={[styles.photoOptionSubtitle, styles.gallerySubtitle]}>Select existing photo</Text>
                   </TouchableOpacity>
                 </View>
+                <TouchableOpacity
+                  style={[styles.avatarPromptButton, styles.avatarPromptButtonSecondary, styles.avatarPromptLaterButton]}
+                  onPress={() => void dismissAvatarPrompt()}
+                  activeOpacity={0.82}
+                >
+                  <Text style={styles.avatarPromptButtonTextSecondary}>Later</Text>
+                </TouchableOpacity>
               </>
             )}
 
@@ -2527,6 +2759,8 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
       // Start Gemini-based avatar creation; the edge function analyzes presentation from the source image.
       const result = await virtualTryOnService.createAvatar({
         imageUri: frontImage, // Service will upload to Storage and send URL to edge function
+        sideImageUri: photos.side,
+        backImageUri: photos.back,
         avatarType: 'custom'
       });
 
@@ -3074,11 +3308,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
                               {!isDefault && (
                                 <TouchableOpacity
                                   style={styles.setDefaultButton}
-                                  onPress={() => {
-                                    setDefaultModelId(item.id);
-                                    setDefaultAvatarType(item.type);
-                                    console.log('Set as default:', item.id);
-                                  }}
+                                  onPress={() => handleSetDefaultAvatar(item.id, item.type)}
                                 >
                                   <Star size={12} color="#ccc" />
                                 </TouchableOpacity>
@@ -3285,12 +3515,8 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
 
                         {/* Avatar Info */}
                         <View style={styles.allAvatarInfo}>
-                          <Text style={styles.allAvatarDate} numberOfLines={1}>
-                            {new Date(avatar.created_at).toLocaleDateString('en-US', {
-                              month: 'short',
-                              day: 'numeric',
-                              year: 'numeric',
-                            })}
+                          <Text style={styles.allAvatarName} numberOfLines={1}>
+                            {getAvatarDisplayName(avatar, avatarType)}
                           </Text>
                         </View>
                       </TouchableOpacity>
@@ -3535,7 +3761,7 @@ const styles = StyleSheet.create({
   // Main Canvas
   mainCanvas: {
     flex: 1,
-    backgroundColor: '#f5f5f5', // Light neutral background like your image
+    backgroundColor: '#FFFFFF', // floating canvas behind avatar/try-on image
   },
   
   avatarCanvas: {
@@ -4072,6 +4298,12 @@ const styles = StyleSheet.create({
   avatarPromptButtonSecondary: {
     borderWidth: 1,
     borderColor: colors.border.light,
+  },
+
+  avatarPromptLaterButton: {
+    marginTop: 14,
+    alignSelf: 'center',
+    minWidth: 120,
   },
   
   avatarPromptButtonTextPrimary: {
@@ -4863,7 +5095,7 @@ const styles = StyleSheet.create({
     padding: 4,
   },
 
-  allAvatarDate: {
+  allAvatarName: {
     fontSize: 9,
     color: '#fff',
     textAlign: 'center',

@@ -130,7 +130,26 @@ export function resolveAvatarPromptGender(params: {
 }
 
 export function getAvatarBaseClothingInstruction(gender: AvatarPromptGender): string {
-  return 'Replace the clothing with a plain fitted white crew-neck t-shirt and slim black full-length athletic pants with two separate pant legs from waist to ankles. Keep the outfit unbranded, non-stylized, and practical for digital outfit overlays.';
+  const common =
+    ' Keep the outfit unbranded, non-stylized, and practical for digital outfit overlays.' +
+    ' The garments must follow the body\'s natural lines without compression or shapewear effect.';
+  if (gender === 'female') {
+    return (
+      'Dress the person in a fitted dove-gray crew-neck or tank top and matte medium-gray ' +
+      'full-length leggings or straight slim pants that follow the body\'s natural lines, ' +
+      'with neutral low-profile shoes or barefoot.' + common
+    );
+  }
+  if (gender === 'male') {
+    return (
+      'Dress the person in a fitted dove-gray crew-neck t-shirt and matte medium-gray ' +
+      'straight slim full-length pants, with neutral low-profile shoes or barefoot.' + common
+    );
+  }
+  return (
+    'Dress the person in a fitted dove-gray crew-neck top and matte medium-gray ' +
+    'straight slim full-length pants, with neutral low-profile shoes or barefoot.' + common
+  );
 }
 
 export function normalizeAvatarImageSize(value: unknown): AvatarImageSize {

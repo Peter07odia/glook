@@ -66,19 +66,31 @@ describe('avatar analysis helpers', () => {
     })).toBe('male');
   });
 
-  it('uses the same pants-based base clothing for every avatar route', () => {
+  it('uses pants-based, non-skirt base clothing for every avatar route', () => {
     const male = getAvatarBaseClothingInstruction('male').toLowerCase();
     const female = getAvatarBaseClothingInstruction('female').toLowerCase();
     const neutral = getAvatarBaseClothingInstruction('neutral').toLowerCase();
 
-    expect(male).toBe(female);
-    expect(female).toBe(neutral);
-    expect(neutral).toContain('full-length');
-    expect(neutral).toContain('pants');
-    expect(neutral).toContain('two separate pant legs');
-    expect(neutral).not.toContain('skirt');
-    expect(neutral).not.toContain('shorts');
-    expect(neutral).not.toContain('leggings');
+    for (const instruction of [male, female, neutral]) {
+      expect(instruction).toContain('full-length');
+      expect(instruction).toContain('pants');
+      expect(instruction).not.toContain('skirt');
+      expect(instruction).not.toContain('shorts');
+    }
+  });
+
+  it('returns gender-specific body-preserving outfit instructions', () => {
+    const female = getAvatarBaseClothingInstruction('female');
+    const male = getAvatarBaseClothingInstruction('male');
+    const neutral = getAvatarBaseClothingInstruction('neutral');
+
+    expect(female).toMatch(/dove-gray|dove gray/i);
+    expect(female).toMatch(/legging|slim pants/i);
+    expect(female).not.toMatch(/white crew-neck t-shirt/i);
+    expect(male).toMatch(/dove-gray|dove gray/i);
+    expect(male).toMatch(/t-shirt/i);
+    expect(neutral).toMatch(/dove-gray|dove gray/i);
+    expect(female).toMatch(/natural lines|follow the body/i);
   });
 
   it('defaults avatar image generation to 4K and rejects unsupported sizes', () => {

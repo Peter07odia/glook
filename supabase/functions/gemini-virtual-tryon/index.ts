@@ -29,6 +29,10 @@ import {
   validateFrameLock,
 } from './tryon-helpers.ts';
 import {
+  AVATAR_FIDELITY_CLAUSE,
+  AVATAR_PROMPT_VERSION,
+  AVATAR_WHITE_BACKGROUND_INSTRUCTION,
+  buildAvatarMultiReferenceInstruction,
   buildAvatarSourceAnalysisPrompt,
   getAvatarBaseClothingInstruction,
   normalizeAvatarImageSize,
@@ -389,9 +393,10 @@ function parseJsonFromGeminiText(text) {
 }
 /**
  * Build presentation-aware avatar prompt with strict framing requirements.
- */ function buildAvatarPrompt(gender, override, sourceAnalysis = null) {
+ */ function buildAvatarPrompt(gender, override, sourceAnalysis = null, hasAdditionalViews = false) {
   const normalizedGender = gender === 'male' || gender === 'female' ? gender : 'neutral';
   const clothingInstruction = getAvatarBaseClothingInstruction(normalizedGender);
+  const multiRef = buildAvatarMultiReferenceInstruction(hasAdditionalViews);
   const analysisGuidance = sourceAnalysis ? `SOURCE PHOTO ANALYSIS:
 - detected presentation: ${sourceAnalysis.detected_presentation}
 - confidence: ${sourceAnalysis.confidence}
@@ -402,14 +407,15 @@ function parseJsonFromGeminiText(text) {
   const requirements = `MANDATORY REQUIREMENTS:
 1. FULL BODY - The output image must show the complete full body from head to feet within the 2:3 aspect ratio.
 2. CAMERA DISTANCE - Use a realistic fashion-photo full-body composition with the camera positioned 10-15 feet away. The person should occupy roughly 55-65% of the image height with visible space above the head, below the feet, and around both sides.
-3. BACKGROUND - Use a clean, neutral studio backdrop (light gray, #f0f0f0) with even lighting.
+3. BACKGROUND - ${AVATAR_WHITE_BACKGROUND_INSTRUCTION}
 4. OUTFIT - ${clothingInstruction}
 5. IDENTITY - Preserve the person's exact face, hair, body shape, skin tone, and visual gender presentation from the source photo. Do not feminize or masculinize the person.
-6. POSE - Maintain a standard relaxed standing pose with natural arms positioning and straight posture.
-7. QUALITY - Produce photorealistic, professional e-commerce quality imagery.
-8. LOWER BODY BASE CLOTHING - The lower garment must visibly remain full-length pants with two separate pant legs and a clear inseam.
-9. HANDLE CROPPED IMAGES - If the input image is cropped (e.g., only shows the upper body), you MUST realistically generate the missing parts of the body (legs, feet, etc.) to create a complete full-body image.
-10. OUTPUT - Return only the final image with no text or extra elements.`;
+6. BODY FIDELITY - ${AVATAR_FIDELITY_CLAUSE}
+7. POSE - Maintain a standard relaxed standing pose with natural arms positioning and straight posture.
+8. QUALITY - Produce photorealistic, professional e-commerce quality imagery.
+9. LOWER BODY BASE CLOTHING - The lower garment must visibly remain full-length with two separate legs and a clear inseam.
+10. HANDLE CROPPED IMAGES - If the input image is cropped (e.g., only shows the upper body), you MUST realistically generate the missing parts of the body (legs, feet, etc.) to create a complete full-body image.
+${multiRef ? `11. MULTI-REFERENCE - ${multiRef}\n` : ''}OUTPUT - Return only the final image with no text or extra elements.`;
   if (override && override.trim().length > 0) {
     return `${override.trim()}
 

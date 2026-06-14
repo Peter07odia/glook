@@ -56,13 +56,20 @@ Expected: one or both return image bytes. The decisive signal is **pixel dimensi
 
 - [ ] **Step 3: Record the verdict**
 
-Decide `CONFIG_SHAPE = responseFormat.image | imageConfig` based on which produced the correct 4K 2:3 dimensions. Note it here:
-
 ```
-CONFIG_SHAPE VERDICT: __________ (filled in during execution)
-```
+CONFIG_SHAPE VERDICT (resolved 2026-06-14 via live probe against gemini-3-pro-image):
+  imageConfig  ← KEEP CURRENT CODE UNCHANGED.
 
-Tasks 5 use this verdict. If BOTH work and produce 4K, prefer `responseFormat.image` (current docs). If only `imageConfig` works, keep current shape and note the docs are ahead of the API.
+  Evidence:
+  - Shape B `generationConfig.imageConfig{aspectRatio:"2:3",imageSize:"4K"}` → 200,
+    returned a real 3392x5056 image (ratio 0.671 ≈ 2:3). 4K/2:3 IS honored today.
+  - Shape A `generationConfig.responseFormat.image{aspectRatio:"2:3",...}` → 400
+    INVALID_ARGUMENT: the responseFormat path uses a RESTRICTED AspectRatio enum that
+    rejects "2:3". Migrating to it would BREAK avatar generation.
+
+  => Task 5 Step 1 is a NO-OP. Do NOT change callGeminiAPI's config block.
+     The earlier "imageConfig may be ignored / 4K→1.4K" concern is DISPROVEN for this model.
+```
 
 ---
 
@@ -430,19 +437,9 @@ Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>"
 
 This is the core task. Uses `CONFIG_SHAPE` verdict from Task 0.
 
-- [ ] **Step 1: Update callGeminiAPI to emit the verified config shape**
+- [ ] **Step 1: NO-OP — config shape already correct (Task 0 verdict: `imageConfig`)**
 
-Replace the config block in `callGeminiAPI` (index.ts:318-326). If `CONFIG_SHAPE = responseFormat.image`:
-
-```ts
-  if (options.aspectRatio || options.imageSize) {
-    generationConfig.responseFormat = { image: {} };
-    if (options.aspectRatio) generationConfig.responseFormat.image.aspectRatio = options.aspectRatio;
-    if (options.imageSize) generationConfig.responseFormat.image.imageSize = options.imageSize;
-  }
-```
-
-If Task 0 verdict was `imageConfig`, leave this block unchanged and note it in the commit message.
+Task 0's live probe proved `generationConfig.imageConfig` (the current code at index.ts:318-326) correctly produces 4K/2:3, and the `responseFormat.image` alternative rejects `"2:3"` with a 400. **Do NOT change `callGeminiAPI`.** Leave index.ts:318-326 exactly as-is. This step exists only to document that the migration was investigated and deliberately not made.
 
 - [ ] **Step 2: Add a scoring helper that compares a generated avatar to the source photo**
 

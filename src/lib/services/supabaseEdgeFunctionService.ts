@@ -10,6 +10,8 @@ interface EdgeFunctionError {
 
 interface AvatarCreationParams {
   imageUri: string;
+  sidePhotoUrl?: string;
+  backPhotoUrl?: string;
   userId: string;
   gender?: 'male' | 'female';
   uploadedImageUrl?: string;
@@ -301,6 +303,8 @@ class SupabaseEdgeFunctionService {
         operation: 'create_avatar',
         userId: params.userId,
         userPhotoUrl: publicUrl, // Send Storage URL (NOT base64)
+        sidePhotoUrl: params.sidePhotoUrl,
+        backPhotoUrl: params.backPhotoUrl,
         avatarSourceAnalysis: params.avatarSourceAnalysis,
       };
 
@@ -701,6 +705,7 @@ class SupabaseEdgeFunctionService {
         // Some legacy avatars were created before is_default_model defaulted to false
         // so include rows where the flag is either false or null.
         .or('is_default_model.eq.false,is_default_model.is.null')  // Exclude only actual default models
+        .order('is_primary', { ascending: false })
         .order('created_at', { ascending: false })
         .limit(4);  // Limit to last 4 created
 

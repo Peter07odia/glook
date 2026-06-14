@@ -20,7 +20,9 @@ export class TryOnServiceError extends Error {
 
 // Types for virtual try-on service
 export interface AvatarCreationRequest {
-  imageUri?: string; // React Native file URI (will be uploaded to Storage)
+  imageUri?: string; // React Native file URI (front view; uploaded to Storage)
+  sideImageUri?: string; // optional side view
+  backImageUri?: string; // optional back view
   userPhotoBase64?: string;
   userPhotoUrl?: string;
   avatarType?: 'custom' | 'generic';
@@ -253,6 +255,27 @@ class VirtualTryOnService {
         throw new Error('No image data provided - imageUri upload failed and no base64 data available');
       }
 
+      const uploadOptionalView = async (uri?: string, label?: string): Promise<string | undefined> => {
+        if (!uri) return undefined;
+        try {
+          const resp = await fetch(uri);
+          if (!resp.ok) throw new Error(`read ${resp.status}`);
+          const buf = await resp.arrayBuffer();
+          const path = `${user.id}/avatars/avatar-${label}-${user.id}-${Date.now()}.jpg`;
+          const { error } = await supabase.storage.from('avatars').upload(path, buf, {
+            contentType: 'image/jpeg',
+            upsert: true,
+          });
+          if (error) throw new Error(error.message);
+          return supabase.storage.from('avatars').getPublicUrl(path).data?.publicUrl;
+        } catch (e) {
+          console.warn(`⚠️ Optional ${label} view upload failed, proceeding without it:`, e);
+          return undefined;
+        }
+      };
+      const sidePhotoUrl = await uploadOptionalView(request.sideImageUri, 'side');
+      const backPhotoUrl = await uploadOptionalView(request.backImageUri, 'back');
+
       // Get auth session
       const { data: { session }, error: sessionError } = await supabase.auth.getSession();
 
@@ -276,7 +299,9 @@ class VirtualTryOnService {
             operation: 'create_avatar',
             userId: user.id,
             userPhotoBase64: request.userPhotoBase64,
-            userPhotoUrl: photoUrl
+            userPhotoUrl: photoUrl,
+            sidePhotoUrl,
+            backPhotoUrl,
           })
         }
       );

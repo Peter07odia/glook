@@ -503,6 +503,22 @@ Rules:
   };
 }
 
+async function scoreAvatarAgainstSource({ apiKey, validatorModel, sourceBase64, generatedDataUrl }) {
+  try {
+    const verdict = await performIdentityValidation({
+      apiKey,
+      validatorModel,
+      baseAvatarBase64: sourceBase64,
+      generatedImageDataUrl: generatedDataUrl,
+      threshold: 1,
+    });
+    return { confidence: verdict.confidence, samePerson: verdict.samePerson, reason: verdict.reason, scoringFailed: false };
+  } catch (e) {
+    console.warn('⚠️ Avatar identity scoring failed, treating as 0:', e?.message);
+    return { confidence: 0, samePerson: false, reason: 'scoring_failed', scoringFailed: true };
+  }
+}
+
 function createTryOnError(message, code, status, details = null) {
   const error: any = new Error(message);
   error.code = code;
@@ -988,6 +1004,14 @@ serve(async (req)=>{
   const DEFAULT_AVATAR_MODEL = (Deno.env.get('GEMINI_AVATAR_MODEL') || 'gemini-3.1-flash-image-preview').trim();
   const AVATAR_IMAGE_SIZE = normalizeAvatarImageSize(Deno.env.get('GEMINI_AVATAR_IMAGE_SIZE'));
   const AVATAR_ANALYSIS_MODEL = (Deno.env.get('GEMINI_AVATAR_ANALYSIS_MODEL') || Deno.env.get('GEMINI_IDENTITY_VALIDATOR_MODEL') || 'gemini-2.5-flash').trim();
+  const AVATAR_IDENTITY_THRESHOLD = (() => {
+    const raw = Number(Deno.env.get('GEMINI_AVATAR_IDENTITY_THRESHOLD'));
+    return Number.isFinite(raw) ? Math.max(0, Math.min(1, raw)) : 0.85;
+  })();
+  const AVATAR_MAX_RETRIES = (() => {
+    const raw = Number(Deno.env.get('GEMINI_AVATAR_MAX_RETRIES'));
+    return Number.isFinite(raw) ? Math.max(0, Math.min(3, Math.round(raw))) : 1;
+  })();
   const DEFAULT_VARIATION_MODEL = (Deno.env.get('GEMINI_VARIATION_MODEL') || 'gemini-2.5-flash-image').trim();
   // CORS headers
   if (req.method === 'OPTIONS') {
@@ -1112,6 +1136,17 @@ serve(async (req)=>{
         photoBase64 = userPhotoBase64;
       }
       const userImagePart = createImagePart(photoBase64);
+      const { sidePhotoUrl, backPhotoUrl } = body;
+      const additionalParts = [];
+      for (const [label, url] of [['side', sidePhotoUrl], ['back', backPhotoUrl]]) {
+        if (!url) continue;
+        try {
+          additionalParts.push(createImagePart(await urlToBase64(url)));
+        } catch (e) {
+          console.warn(`⚠️ Optional ${label} reference fetch failed, skipping:`, e?.message);
+        }
+      }
+      const hasAdditionalViews = additionalParts.length > 0;
       const { data: profile } = await supabase
         .from('profiles')
         .select('gender')
@@ -1139,23 +1174,46 @@ serve(async (req)=>{
       if (body.modelPrompt) {
         console.log('📝 Custom model prompt provided, merging with gender-specific requirements');
       }
-      const prompt = buildAvatarPrompt(gender, body.modelPrompt, avatarSourceAnalysis);
+      const prompt = buildAvatarPrompt(gender, body.modelPrompt, avatarSourceAnalysis, hasAdditionalViews);
       console.log('🧾 Final avatar prompt preview:', prompt.substring(0, 120) + '...');
-      const geminiResp = await callGeminiAPI([
-        userImagePart,
-        {
-          text: prompt
+
+      const validatorModel = (Deno.env.get('GEMINI_IDENTITY_VALIDATOR_MODEL') || 'gemini-2.5-flash').trim();
+      let bestImageData = null;
+      let bestScore = -1;
+      let bestScoringMeta = null;
+      let attemptCount = 0;
+      for (let attempt = 0; attempt <= AVATAR_MAX_RETRIES; attempt++) {
+        attemptCount = attempt + 1;
+        const geminiResp = await callGeminiAPI([
+          userImagePart,
+          ...additionalParts,
+          { text: prompt }
+        ], geminiApiKey, DEFAULT_AVATAR_MODEL, {
+          responseModalities: ['IMAGE'],
+          candidateCount: 1,
+          temperature: 0.1,
+          aspectRatio: '2:3',
+          imageSize: AVATAR_IMAGE_SIZE
+        });
+        const candidateImageData = extractFinalImageFromResponse(geminiResp);
+        const score = await scoreAvatarAgainstSource({
+          apiKey: geminiApiKey,
+          validatorModel,
+          sourceBase64: photoBase64,
+          generatedDataUrl: candidateImageData
+        });
+        console.log(`🧮 Avatar attempt ${attemptCount} score:`, score.confidence, 'failed:', score.scoringFailed);
+        if (score.confidence > bestScore) {
+          bestScore = score.confidence;
+          bestImageData = candidateImageData;
+          bestScoringMeta = score;
         }
-      ], geminiApiKey, DEFAULT_AVATAR_MODEL, {
-        responseModalities: [
-          'IMAGE'
-        ],
-        candidateCount: 1,
-        temperature: 0.1,
-        aspectRatio: '2:3',
-        imageSize: AVATAR_IMAGE_SIZE
-      });
-      const avatarImageData = extractFinalImageFromResponse(geminiResp);
+        if (score.confidence >= AVATAR_IDENTITY_THRESHOLD) break;
+      }
+      const avatarImageData = bestImageData;
+      if (!avatarImageData) {
+        throw new Error('Avatar generation produced no usable image');
+      }
       // Upload avatar to Supabase Storage
       const timestamp = Date.now();
       const filename = `${userId}/avatar_${timestamp}.png`;
@@ -1175,6 +1233,7 @@ serve(async (req)=>{
       const { data: avatarData, error: dbError } = await supabase.from('user_avatars').insert({
         user_id: userId,
         avatar_url: publicUrl,
+        original_image_url: userPhotoUrl || null,
         avatar_type: 'ai_generated',
         is_primary: false,
         processing_status: 'completed',
@@ -1184,7 +1243,14 @@ serve(async (req)=>{
           profile_gender: profile?.gender ?? null,
           resolved_prompt_gender: gender,
           avatar_analysis_model: AVATAR_ANALYSIS_MODEL,
-          avatar_image_size: AVATAR_IMAGE_SIZE
+          avatar_image_size: AVATAR_IMAGE_SIZE,
+          prompt_version: AVATAR_PROMPT_VERSION,
+          identity_score: bestScore >= 0 ? bestScore : null,
+          identity_threshold: AVATAR_IDENTITY_THRESHOLD,
+          identity_scoring_failed: bestScoringMeta?.scoringFailed ?? false,
+          attempt_count: attemptCount,
+          side_photo_url: body.sidePhotoUrl || null,
+          back_photo_url: body.backPhotoUrl || null,
         }
       }).select().single();
       let finalAvatarId;

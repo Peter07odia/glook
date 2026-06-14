@@ -3,12 +3,20 @@ export type AvatarDetectedPresentation = 'masculine' | 'feminine' | 'androgynous
 export type AvatarPromptGender = 'male' | 'female' | 'neutral';
 export type AvatarImageSize = '1K' | '2K' | '4K';
 
-export const AVATAR_PROMPT_VERSION = 'avatar-v2-2026-06-14';
+export const AVATAR_PROMPT_VERSION = 'avatar-v3-2026-06-14';
 
 export const AVATAR_FIDELITY_CLAUSE =
   'Preserve the subject\'s natural body proportions — bust, waist, hip width, shoulder ' +
   'width, torso length, and leg proportions. Do not slim, smooth, beautify, age, de-age, ' +
   'or alter body type, ethnicity, or skin tone. No compression or shapewear effect.';
+
+export const AVATAR_FACE_FIDELITY_CLAUSE =
+  'Reproduce the face as a near-identical match to the source photo. Keep the EXACT same ' +
+  'smile and expression — the same smile width, mouth openness, and amount of teeth shown — ' +
+  'do not neutralize, narrow, or restyle it into a generic model smile. Preserve cheek ' +
+  'fullness, eye shape and spacing, eyebrow shape, lip shape and fullness, nose shape, and ' +
+  'jawline exactly as they appear in the source. Do not slim or sculpt the face, and do not ' +
+  'make the person look more conventionally attractive than the source photo.';
 
 export const AVATAR_WHITE_BACKGROUND_INSTRUCTION =
   'Pure white #FFFFFF background — no studio wall, no floor seam, no props, no gray ' +

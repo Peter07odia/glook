@@ -29,6 +29,7 @@ import {
   validateFrameLock,
 } from './tryon-helpers.ts';
 import {
+  AVATAR_FACE_FIDELITY_CLAUSE,
   AVATAR_FIDELITY_CLAUSE,
   AVATAR_PROMPT_VERSION,
   AVATAR_WHITE_BACKGROUND_INSTRUCTION,
@@ -410,12 +411,13 @@ function parseJsonFromGeminiText(text) {
 3. BACKGROUND - ${AVATAR_WHITE_BACKGROUND_INSTRUCTION}
 4. OUTFIT - ${clothingInstruction}
 5. IDENTITY - Preserve the person's exact face, hair, body shape, skin tone, and visual gender presentation from the source photo. Do not feminize or masculinize the person.
-6. BODY FIDELITY - ${AVATAR_FIDELITY_CLAUSE}
-7. POSE - Maintain a standard relaxed standing pose with natural arms positioning and straight posture.
-8. QUALITY - Produce photorealistic, professional e-commerce quality imagery.
-9. LOWER BODY BASE CLOTHING - The lower garment must visibly remain full-length with two separate legs and a clear inseam.
-10. HANDLE CROPPED IMAGES - If the input image is cropped (e.g., only shows the upper body), you MUST realistically generate the missing parts of the body (legs, feet, etc.) to create a complete full-body image.
-${multiRef ? `11. MULTI-REFERENCE - ${multiRef}\n` : ''}OUTPUT - Return only the final image with no text or extra elements.`;
+6. FACE FIDELITY - ${AVATAR_FACE_FIDELITY_CLAUSE}
+7. BODY FIDELITY - ${AVATAR_FIDELITY_CLAUSE}
+8. POSE - Maintain a standard relaxed standing pose with natural arms positioning and straight posture.
+9. QUALITY - Produce photorealistic, professional e-commerce quality imagery.
+10. LOWER BODY BASE CLOTHING - The lower garment must visibly remain full-length with two separate legs and a clear inseam.
+11. HANDLE CROPPED IMAGES - If the input image is cropped (e.g., only shows the upper body), you MUST realistically generate the missing parts of the body (legs, feet, etc.) to create a complete full-body image.
+${multiRef ? `12. MULTI-REFERENCE - ${multiRef}\n` : ''}OUTPUT - Return only the final image with no text or extra elements.`;
   if (override && override.trim().length > 0) {
     return `${override.trim()}
 

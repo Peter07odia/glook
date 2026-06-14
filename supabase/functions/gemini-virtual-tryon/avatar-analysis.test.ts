@@ -1,6 +1,7 @@
 import {
   AVATAR_PROMPT_VERSION,
   AVATAR_FIDELITY_CLAUSE,
+  AVATAR_FACE_FIDELITY_CLAUSE,
   AVATAR_WHITE_BACKGROUND_INSTRUCTION,
   buildAvatarMultiReferenceInstruction,
   getAvatarBaseClothingInstruction,
@@ -101,6 +102,10 @@ describe('avatar analysis helpers', () => {
     expect(AVATAR_PROMPT_VERSION).toMatch(/^avatar-v\d/);
     expect(AVATAR_FIDELITY_CLAUSE).toMatch(/waist/i);
     expect(AVATAR_FIDELITY_CLAUSE).toMatch(/do not slim/i);
+    expect(AVATAR_FACE_FIDELITY_CLAUSE).toMatch(/smile/i);
+    expect(AVATAR_FACE_FIDELITY_CLAUSE).toMatch(/teeth/i);
+    expect(AVATAR_FACE_FIDELITY_CLAUSE).toMatch(/jawline/i);
+    expect(AVATAR_FACE_FIDELITY_CLAUSE).toMatch(/do not (slim|sculpt)/i);
     expect(AVATAR_WHITE_BACKGROUND_INSTRUCTION).toMatch(/#FFFFFF/i);
     expect(AVATAR_WHITE_BACKGROUND_INSTRUCTION).toMatch(/contact shadow/i);
     expect(buildAvatarMultiReferenceInstruction(true)).toMatch(/first image/i);

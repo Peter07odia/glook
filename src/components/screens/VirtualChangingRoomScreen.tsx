@@ -387,6 +387,9 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
   const [allUserAvatars, setAllUserAvatars] = useState<any[]>([]);
   const [isLoadingAllAvatars, setIsLoadingAllAvatars] = useState(false);
 
+  // Avatar detail modal — tap a tile to view it large with Change/Delete/Favorite actions
+  const [detailAvatar, setDetailAvatar] = useState<{ item: any; type: 'user' | 'default' } | null>(null);
+
   // When selectedType is 'default', check both database (allUserAvatars) and hardcoded (modelOptions)
   const selectedDefaultFromDB =
     avatarSettings.selectedType === 'default'
@@ -3306,10 +3309,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
                                 styles.avatarOptionContainer,
                                 isSelected && styles.selectedAvatarContainer
                               ]}
-                              onPress={() => {
-                                attemptAvatarSwitch(item.id, item.type);
-                                console.log(`Selected ${item.type} avatar:`, item.id);
-                              }}
+                              onPress={() => setDetailAvatar({ item, type: item.type })}
                             >
                               <Image
                                 source={
@@ -3325,53 +3325,17 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
                                   <Text style={styles.primaryAvatarBadgeText}>Selected</Text>
                                 </View>
                               )}
-                              {isUserAvatar && (
-                                <TouchableOpacity
-                                  style={styles.changeAvatarButton}
-                                  disabled={isProcessingAvatar}
-                                  onPress={() => setShowPhotoUpload(true)}
-                                  accessibilityLabel="Change avatar"
-                                >
-                                  <RefreshCw size={14} color="#fff" />
-                                </TouchableOpacity>
-                              )}
                               {isDefault && (
-                                <TouchableOpacity
-                                  style={styles.defaultStarBadge}
-                                  onPress={() => {
-                                    console.log('Default avatar:', item.id);
-                                  }}
-                                >
+                                <View style={styles.defaultStarBadge}>
                                   <Star size={12} color="#FFD700" fill="#FFD700" />
-                                </TouchableOpacity>
-                              )}
-                              {!isDefault && (
-                                <TouchableOpacity
-                                  style={styles.setDefaultButton}
-                                  onPress={() => handleSetDefaultAvatar(item.id, item.type)}
-                                >
-                                  <Star size={12} color="#ccc" />
-                                </TouchableOpacity>
+                                </View>
                               )}
                             </TouchableOpacity>
                           );
                         })}
 
-                        {/* View All Button - Show if more than 4 total avatars */}
-                        {hasMore && (
-                          <TouchableOpacity
-                            style={styles.avatarOptionContainer}
-                            onPress={() => {
-                              loadAllUserAvatars();
-                              setShowAllAvatarsModal(true);
-                            }}
-                          >
-                            <View style={styles.viewAllAvatarBox}>
-                              <User size={24} color={colors.primary} />
-                              <Text style={styles.viewAllAvatarText}>View All</Text>
-                            </View>
-                          </TouchableOpacity>
-                        )}
+                        {/* View All removed — tap a tile to open the detail modal
+                            (large image + Change/Delete/Favorite). */}
                       </>
                     );
                   })()}
@@ -3566,6 +3530,90 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
                 </ScrollView>
               )}
             </View>
+          </BlurView>
+        </View>
+      </Modal>
+
+      {/* Avatar Detail Modal — large image + Change/Delete/Favorite actions */}
+      <Modal
+        visible={detailAvatar !== null}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setDetailAvatar(null)}
+      >
+        <View style={styles.modalOverlayFullScreen}>
+          <BlurView intensity={95} style={styles.modalBlurView}>
+            {detailAvatar && (() => {
+              const { item, type } = detailAvatar;
+              const isUser = type === 'user';
+              const imageSource = isUser
+                ? { uri: (item as any).avatar_url || (item as any).original_image_url }
+                : (item as any).image;
+              const isFavorited = defaultAvatarType === type && defaultModelId === item.id;
+              return (
+                <View style={styles.avatarDetailContainer}>
+                  <TouchableOpacity
+                    style={styles.allAvatarsCloseButton}
+                    onPress={() => setDetailAvatar(null)}
+                  >
+                    <X size={24} color={colors.text.secondary} />
+                  </TouchableOpacity>
+
+                  <Image
+                    source={imageSource}
+                    style={styles.avatarDetailImage as ImageStyle}
+                    resizeMode="contain"
+                  />
+
+                  <View style={styles.avatarDetailActions}>
+                    <TouchableOpacity
+                      style={styles.avatarDetailActionButton}
+                      onPress={() => {
+                        handleSetDefaultAvatar(item.id, type);
+                        setDetailAvatar(null);
+                      }}
+                    >
+                      <Star
+                        size={22}
+                        color={isFavorited ? '#FFD700' : colors.text.primary}
+                        fill={isFavorited ? '#FFD700' : 'transparent'}
+                      />
+                      <Text style={styles.avatarDetailActionText}>
+                        {isFavorited ? 'Favorited' : 'Favorite'}
+                      </Text>
+                    </TouchableOpacity>
+
+                    {isUser && (
+                      <TouchableOpacity
+                        style={styles.avatarDetailActionButton}
+                        disabled={isProcessingAvatar}
+                        onPress={() => {
+                          setDetailAvatar(null);
+                          setShowPhotoUpload(true);
+                        }}
+                      >
+                        <RefreshCw size={22} color={colors.text.primary} />
+                        <Text style={styles.avatarDetailActionText}>Change</Text>
+                      </TouchableOpacity>
+                    )}
+
+                    {isUser && (
+                      <TouchableOpacity
+                        style={styles.avatarDetailActionButton}
+                        onPress={() => {
+                          const idToDelete = item.id;
+                          setDetailAvatar(null);
+                          handleDeleteAvatar(idToDelete);
+                        }}
+                      >
+                        <Trash2 size={22} color="#E53935" />
+                        <Text style={[styles.avatarDetailActionText, { color: '#E53935' }]}>Delete</Text>
+                      </TouchableOpacity>
+                    )}
+                  </View>
+                </View>
+              );
+            })()}
           </BlurView>
         </View>
       </Modal>
@@ -5169,6 +5217,39 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(0, 0, 0, 0.6)',
     justifyContent: 'center',
     alignItems: 'center',
+  },
+
+  avatarDetailContainer: {
+    width: '88%',
+    maxWidth: 420,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 20,
+    padding: 16,
+    alignItems: 'center',
+  },
+  avatarDetailImage: {
+    width: '100%',
+    aspectRatio: 3 / 4,
+    borderRadius: 14,
+    backgroundColor: colors.background.off,
+    marginTop: 8,
+    marginBottom: 16,
+  },
+  avatarDetailActions: {
+    flexDirection: 'row',
+    justifyContent: 'space-around',
+    width: '100%',
+  },
+  avatarDetailActionButton: {
+    flex: 1,
+    alignItems: 'center',
+    paddingVertical: 10,
+    gap: 6,
+  },
+  avatarDetailActionText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: colors.text.primary,
   },
 
   // Pose Option Styles

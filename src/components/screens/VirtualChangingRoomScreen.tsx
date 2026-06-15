@@ -3288,7 +3288,9 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
 
                     // Show first 4 items
                     const displayedAvatars = combinedAvatars.slice(0, 4);
-                    const hasMore = combinedAvatars.length > 4;
+                    // Always offer "View All" when the user has at least one personal avatar,
+                    // since deletion lives in that modal (and defaults can't be deleted).
+                    const hasMore = combinedAvatars.length > 4 || userAvatars.length > 0;
 
                     return (
                       <>

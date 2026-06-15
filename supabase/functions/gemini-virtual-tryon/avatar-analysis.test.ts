@@ -107,7 +107,7 @@ describe('avatar analysis helpers', () => {
     expect(AVATAR_FACE_FIDELITY_CLAUSE).toMatch(/jawline/i);
     expect(AVATAR_FACE_FIDELITY_CLAUSE).toMatch(/do not (slim|sculpt)/i);
     expect(AVATAR_WHITE_BACKGROUND_INSTRUCTION).toMatch(/#FFFFFF/i);
-    expect(AVATAR_WHITE_BACKGROUND_INSTRUCTION).toMatch(/contact shadow/i);
+    expect(AVATAR_WHITE_BACKGROUND_INSTRUCTION).toMatch(/no (gray|cast shadow)/i);
     expect(buildAvatarMultiReferenceInstruction(true)).toMatch(/first image/i);
     expect(buildAvatarMultiReferenceInstruction(false)).toBe('');
   });

@@ -114,6 +114,20 @@ const LONG_TRY_ON_PROCESSING_MESSAGES = [
   'Keeping the full outfit sharp and aligned...',
 ];
 
+// Avatar creation runs ~35-70s (Gemini 3 Pro 4K gen ~32s each, up to 2 attempts,
+// plus analysis/validation/upload). Messages advance on a timer to track the real
+// stages and reassure the user during the longer waits. Sequential, not random.
+const AVATAR_PROCESSING_MESSAGES = [
+  'Analyzing your photo...',
+  'Building your avatar in high resolution...',
+  'Preserving your face and body shape...',
+  'This usually takes about a minute...',
+  'Refining the details...',
+  'Checking the resemblance...',
+  'Almost there — finishing up...',
+];
+const AVATAR_PROCESSING_MESSAGE_INTERVAL_MS = 9000; // ~9s per message across the window
+
 const TRY_ON_RESULT_POLL_ATTEMPTS = 60; // 60 * 1s = 1 minute foreground wait
 
 const getRandomTryOnProcessingMessageIndex = (currentIndex?: number, messageCount = TRY_ON_PROCESSING_MESSAGES.length) => {
@@ -761,7 +775,24 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
   const [isProcessingAvatar, setIsProcessingAvatar] = useState(false);
   const [capturedImage, setCapturedImage] = useState<string | null>(null);
   const [avatarProcessingProgress, setAvatarProcessingProgress] = useState(0);
+  const [avatarProcessingMessageIndex, setAvatarProcessingMessageIndex] = useState(0);
   const [imageLoadingStates, setImageLoadingStates] = useState<{[key: string]: boolean}>({}); // Track image loading states
+
+  // Rotate avatar processing messages on a timer while generating (~35-70s window).
+  // Sequential, capped at the last message so it doesn't loop back to "Analyzing..."
+  // during a long retry.
+  useEffect(() => {
+    if (avatarCreationStep !== 'processing') {
+      setAvatarProcessingMessageIndex(0);
+      return;
+    }
+    const timer = setInterval(() => {
+      setAvatarProcessingMessageIndex((current) =>
+        Math.min(current + 1, AVATAR_PROCESSING_MESSAGES.length - 1)
+      );
+    }, AVATAR_PROCESSING_MESSAGE_INTERVAL_MS);
+    return () => clearInterval(timer);
+  }, [avatarCreationStep]);
 
   // Virtual try-on processing state (moved up to prevent hoisting issues)
   const [isProcessingTryOn, setIsProcessingTryOn] = useState(false);
@@ -2680,7 +2711,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
                   showProgress={false}
                 />
                 <Text style={styles.processingText}>
-                  Processing your photo with AI magic...
+                  {AVATAR_PROCESSING_MESSAGES[avatarProcessingMessageIndex]}
                 </Text>
                 {capturedImage ? (
                   <Image

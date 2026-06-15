@@ -3,7 +3,7 @@ export type AvatarDetectedPresentation = 'masculine' | 'feminine' | 'androgynous
 export type AvatarPromptGender = 'male' | 'female' | 'neutral';
 export type AvatarImageSize = '1K' | '2K' | '4K';
 
-export const AVATAR_PROMPT_VERSION = 'avatar-v3-2026-06-14';
+export const AVATAR_PROMPT_VERSION = 'avatar-v4-2026-06-14';
 
 export const AVATAR_FIDELITY_CLAUSE =
   'Preserve the subject\'s natural body proportions — bust, waist, hip width, shoulder ' +
@@ -19,9 +19,10 @@ export const AVATAR_FACE_FIDELITY_CLAUSE =
   'make the person look more conventionally attractive than the source photo.';
 
 export const AVATAR_WHITE_BACKGROUND_INSTRUCTION =
-  'Pure white #FFFFFF background — no studio wall, no floor seam, no props, no gray ' +
-  'backdrop. Full-body subject centered for a clean floating try-on-canvas look. Add only ' +
-  'a very subtle soft contact shadow directly under the feet for grounding.';
+  'The background MUST be solid pure white (#FFFFFF, RGB 255,255,255) filling the entire ' +
+  'frame edge to edge. Absolutely NO gray, NO beige, NO studio-lighting gradient or ' +
+  'vignette, NO wall, NO floor seam, NO cast shadow on the background, NO props. The person ' +
+  'is cleanly isolated on flat pure white for a floating try-on-canvas look.';
 
 export function buildAvatarMultiReferenceInstruction(hasAdditionalViews: boolean): string {
   if (!hasAdditionalViews) return '';

@@ -13,37 +13,10 @@ export interface DefaultModel {
 
 const buildModelDescription = (name: string, focus: string) => `${name} is tailored for ${focus}`;
 
+// Only two default models are surfaced: Sabrina (female) and Carl (male).
+// The other models' images still exist in assets/ but are intentionally not
+// listed here so the app offers a minimal default set alongside the user's own avatar.
 export const DEFAULT_MODELS: DefaultModel[] = [
-  {
-    id: 'default-briana',
-    name: 'Briana',
-    bodyType: 'petite',
-    gender: 'female',
-    localPath: require('../../assets/new default models/Briana.png'),
-    description: buildModelDescription('Briana', 'petite frames and smaller sizes'),
-    avatar_type: 'generic',
-    quality_score: 95
-  },
-  {
-    id: 'default-gabriella',
-    name: 'Gabriella',
-    bodyType: 'average-female',
-    gender: 'female',
-    localPath: require('../../assets/new default models/Gabriella.png'),
-    description: buildModelDescription('Gabriella', 'everyday proportions and classic sizing'),
-    avatar_type: 'generic',
-    quality_score: 95
-  },
-  {
-    id: 'default-ocean',
-    name: 'Ocean',
-    bodyType: 'athletic-female',
-    gender: 'female',
-    localPath: require('../../assets/new default models/Ocean.png'),
-    description: buildModelDescription('Ocean', 'athletic silhouettes and activewear looks'),
-    avatar_type: 'generic',
-    quality_score: 95
-  },
   {
     id: 'default-sabrina',
     name: 'Sabrina',
@@ -61,36 +34,6 @@ export const DEFAULT_MODELS: DefaultModel[] = [
     gender: 'male',
     localPath: require('../../assets/new default models/Carl.png'),
     description: buildModelDescription('Carl', 'slim menswear fits and tailored looks'),
-    avatar_type: 'generic',
-    quality_score: 95
-  },
-  {
-    id: 'default-george',
-    name: 'George',
-    bodyType: 'male-average',
-    gender: 'male',
-    localPath: require('../../assets/new default models/George.png'),
-    description: buildModelDescription('George', 'classic menswear sizing and balanced proportions'),
-    avatar_type: 'generic',
-    quality_score: 95
-  },
-  {
-    id: 'default-jamie',
-    name: 'Jamie',
-    bodyType: 'male-athletic',
-    gender: 'male',
-    localPath: require('../../assets/new default models/Jamie.png'),
-    description: buildModelDescription('Jamie', 'athletic builds and performance wear'),
-    avatar_type: 'generic',
-    quality_score: 95
-  },
-  {
-    id: 'default-mathew',
-    name: 'Mathew',
-    bodyType: 'male-broad',
-    gender: 'male',
-    localPath: require('../../assets/new default models/Mathew.png'),
-    description: buildModelDescription('Mathew', 'broad shoulders and extended menswear sizing'),
     avatar_type: 'generic',
     quality_score: 95
   }

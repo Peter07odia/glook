@@ -2795,6 +2795,10 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
 
       console.log('Processing avatar with photos for user:', userId);
 
+      // Capture existing personal avatars so we can replace (not accumulate) them once
+      // the new one is created. Users are limited to a single personal avatar.
+      const previousUserAvatarIds = userAvatars.map((avatar: any) => avatar.id).filter(Boolean);
+
       // Start Gemini-based avatar creation; the edge function analyzes presentation from the source image.
       const result = await virtualTryOnService.createAvatar({
         imageUri: frontImage, // Service will upload to Storage and send URL to edge function
@@ -2812,7 +2816,25 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
         setAvatarCreationStep('complete');
         setIsProcessingAvatar(false);
         console.log('🎉 Avatar created successfully with Gemini:', result.avatarId);
-        // Reload BOTH avatar lists so new avatar appears in modal AND canvas
+
+        // Replace, don't accumulate: delete the user's previous personal avatar(s)
+        // now that the new one exists. Failures are non-fatal — the new avatar still works.
+        if (previousUserAvatarIds.length > 0) {
+          await Promise.all(
+            previousUserAvatarIds
+              .filter((oldId: string) => oldId !== result.avatarId)
+              .map(async (oldId: string) => {
+                try {
+                  await supabaseEdgeFunctionService.deleteAvatar(userId, oldId);
+                  console.log('🗑️ Removed previous avatar:', oldId);
+                } catch (delErr) {
+                  console.warn('Could not remove previous avatar:', oldId, delErr);
+                }
+              })
+          );
+        }
+
+        // Reload BOTH avatar lists so the new avatar appears and old ones are gone
         await loadUserAvatars();
         await loadAllUserAvatars();
 
@@ -3265,17 +3287,20 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
                   style={styles.horizontalScrollContainer}
                   contentContainerStyle={styles.horizontalScrollContent}
                 >
-                  {/* Add/Create Avatar - Always first */}
-                  <TouchableOpacity
-                    style={styles.avatarOptionContainer}
-                    onPress={() => setShowPhotoUpload(true)}
-                    disabled={isProcessingAvatar}
-                  >
-                    <View style={styles.addAvatarBox}>
-                      <Camera size={24} color={colors.text.secondary} />
-                      <Text style={styles.addAvatarText}>Create your personal avatar</Text>
-                    </View>
-                  </TouchableOpacity>
+                  {/* Create Avatar tile - only when the user has NO personal avatar yet.
+                      Once they have one, the per-tile "Change" button replaces it instead. */}
+                  {userAvatars.length === 0 && (
+                    <TouchableOpacity
+                      style={styles.avatarOptionContainer}
+                      onPress={() => setShowPhotoUpload(true)}
+                      disabled={isProcessingAvatar}
+                    >
+                      <View style={styles.addAvatarBox}>
+                        <Camera size={24} color={colors.text.secondary} />
+                        <Text style={styles.addAvatarText}>Create your personal avatar</Text>
+                      </View>
+                    </TouchableOpacity>
+                  )}
 
                   {/* Processing Avatar - Show when creating new avatar */}
                   {isProcessingAvatar && (
@@ -3337,6 +3362,15 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
                                 <View style={styles.primaryAvatarBadge}>
                                   <Text style={styles.primaryAvatarBadgeText}>Selected</Text>
                                 </View>
+                              )}
+                              {isUserAvatar && (
+                                <TouchableOpacity
+                                  style={styles.changeAvatarButton}
+                                  disabled={isProcessingAvatar}
+                                  onPress={() => setShowPhotoUpload(true)}
+                                >
+                                  <Text style={styles.changeAvatarButtonText}>Change</Text>
+                                </TouchableOpacity>
                               )}
                               {isDefault && (
                                 <TouchableOpacity
@@ -5160,6 +5194,22 @@ const styles = StyleSheet.create({
     color: '#fff',
     fontWeight: '600',
     textAlign: 'center',
+  },
+
+  changeAvatarButton: {
+    position: 'absolute',
+    top: 4,
+    left: 4,
+    backgroundColor: 'rgba(0, 0, 0, 0.6)',
+    borderRadius: 10,
+    paddingVertical: 2,
+    paddingHorizontal: 8,
+  },
+
+  changeAvatarButtonText: {
+    fontSize: 9,
+    color: '#fff',
+    fontWeight: '600',
   },
 
   // Pose Option Styles

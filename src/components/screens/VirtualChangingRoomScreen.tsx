@@ -203,28 +203,9 @@ const poseOptions = [
 ];
 
 // Model options with all 8 default models from defaultModels.ts
+// Only Sabrina (female) and Carl (male) are surfaced as default models.
+// The other model images remain in assets/ but are intentionally not listed.
 const modelOptions = [
-  {
-    id: 'default-briana',
-    name: 'Briana',
-    type: 'default' as const,
-    description: 'Tailored for petite frames and smaller sizes',
-    image: require('../../../assets/new default models/Briana.png')
-  },
-  {
-    id: 'default-gabriella', 
-    name: 'Gabriella',
-    type: 'default' as const,
-    description: 'Balanced proportions for everyday styling',
-    image: require('../../../assets/new default models/Gabriella.png')
-  },
-  {
-    id: 'default-ocean',
-    name: 'Ocean',
-    type: 'default' as const,
-    description: 'Ideal for athletic silhouettes and activewear',
-    image: require('../../../assets/new default models/Ocean.png')
-  },
   {
     id: 'default-sabrina',
     name: 'Sabrina',
@@ -234,31 +215,10 @@ const modelOptions = [
   },
   {
     id: 'default-carl',
-    name: 'Carl', 
+    name: 'Carl',
     type: 'default' as const,
     description: 'Slim menswear fits and tailored looks',
     image: require('../../../assets/new default models/Carl.png')
-  },
-  {
-    id: 'default-george',
-    name: 'George',
-    type: 'default' as const,
-    description: 'Classic menswear proportions for everyday outfits',
-    image: require('../../../assets/new default models/George.png')
-  },
-  {
-    id: 'default-jamie',
-    name: 'Jamie',
-    type: 'default' as const,
-    description: 'Athletic menswear and performance wear styling',
-    image: require('../../../assets/new default models/Jamie.png')
-  },
-  {
-    id: 'default-mathew',
-    name: 'Mathew',
-    type: 'default' as const,
-    description: 'Extended sizing with broad shoulder fit',
-    image: require('../../../assets/new default models/Mathew.png')
   }
 ];
 

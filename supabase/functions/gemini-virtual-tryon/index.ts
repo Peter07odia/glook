@@ -320,6 +320,9 @@ function mapAspectRatioForGemini(width, height) {
     candidateCount: options.candidateCount ?? 1,
     temperature: options.temperature ?? 0.7
   };
+  // NOTE: gemini-3-pro-image requires the `imageConfig` shape for aspectRatio/imageSize.
+  // The `responseFormat.image` shape (shown in some docs) REJECTS "2:3"/"4K" with a 400
+  // INVALID_ARGUMENT — confirmed via live probe. Do NOT switch to responseFormat here.
   if (options.aspectRatio || options.imageSize) {
     generationConfig.imageConfig = {};
     if (options.aspectRatio) {
@@ -999,14 +1002,14 @@ async function executeTryOnPass({
 serve(async (req)=>{
   // 🧪 Test-mode override: set ALLOW_UNLIMITED_TRYONS=true in secrets to bypass credit limits
   const allowUnlimitedTryOns = (Deno.env.get('ALLOW_UNLIMITED_TRYONS') || '').toLowerCase() === 'true';
-  const DEFAULT_IMAGE_MODEL = (Deno.env.get('GEMINI_IMAGE_MODEL') || 'gemini-3.1-flash-image-preview').trim();
-  const DEFAULT_TRYON_MODEL = (Deno.env.get('GEMINI_TRYON_MODEL') || 'gemini-2.5-flash-image').trim();
-  const SINGLE_ITEM_TRYON_MODEL = (Deno.env.get('GEMINI_SINGLE_ITEM_TRYON_MODEL') || Deno.env.get('GEMINI_TRYON_MODEL') || 'gemini-2.5-flash-image').trim();
-  const HIGH_QUALITY_TRYON_MODEL = (Deno.env.get('GEMINI_HIGH_QUALITY_TRYON_MODEL') || 'gemini-3.1-flash-image-preview').trim();
+  const DEFAULT_IMAGE_MODEL = (Deno.env.get('GEMINI_IMAGE_MODEL') || 'gemini-3-pro-image').trim();
+  const DEFAULT_TRYON_MODEL = (Deno.env.get('GEMINI_TRYON_MODEL') || 'gemini-3-pro-image').trim();
+  const SINGLE_ITEM_TRYON_MODEL = (Deno.env.get('GEMINI_SINGLE_ITEM_TRYON_MODEL') || Deno.env.get('GEMINI_TRYON_MODEL') || 'gemini-3-pro-image').trim();
+  const HIGH_QUALITY_TRYON_MODEL = (Deno.env.get('GEMINI_HIGH_QUALITY_TRYON_MODEL') || 'gemini-3-pro-image').trim();
   const SET_TRYON_MODEL = (Deno.env.get('GEMINI_SET_TRYON_MODEL') || HIGH_QUALITY_TRYON_MODEL).trim();
-  const MULTI_ITEM_TRYON_MODEL = (Deno.env.get('GEMINI_MULTI_ITEM_TRYON_MODEL') || 'gemini-3.1-flash-image-preview').trim();
+  const MULTI_ITEM_TRYON_MODEL = (Deno.env.get('GEMINI_MULTI_ITEM_TRYON_MODEL') || 'gemini-3-pro-image').trim();
   const HIGH_QUALITY_IMAGE_SIZE = (Deno.env.get('GEMINI_HIGH_QUALITY_IMAGE_SIZE') || '2K').trim();
-  const DEFAULT_AVATAR_MODEL = (Deno.env.get('GEMINI_AVATAR_MODEL') || 'gemini-3.1-flash-image-preview').trim();
+  const DEFAULT_AVATAR_MODEL = (Deno.env.get('GEMINI_AVATAR_MODEL') || 'gemini-3-pro-image').trim();
   const AVATAR_IMAGE_SIZE = normalizeAvatarImageSize(Deno.env.get('GEMINI_AVATAR_IMAGE_SIZE'));
   const AVATAR_ANALYSIS_MODEL = (Deno.env.get('GEMINI_AVATAR_ANALYSIS_MODEL') || Deno.env.get('GEMINI_IDENTITY_VALIDATOR_MODEL') || 'gemini-2.5-flash').trim();
   const AVATAR_IDENTITY_THRESHOLD = (() => {
@@ -1017,7 +1020,7 @@ serve(async (req)=>{
     const raw = Number(Deno.env.get('GEMINI_AVATAR_MAX_RETRIES'));
     return Number.isFinite(raw) ? Math.max(0, Math.min(3, Math.round(raw))) : 1;
   })();
-  const DEFAULT_VARIATION_MODEL = (Deno.env.get('GEMINI_VARIATION_MODEL') || 'gemini-2.5-flash-image').trim();
+  const DEFAULT_VARIATION_MODEL = (Deno.env.get('GEMINI_VARIATION_MODEL') || 'gemini-3-pro-image').trim();
   // CORS headers
   if (req.method === 'OPTIONS') {
     return new Response(null, {

@@ -35,28 +35,25 @@ interface PhotoSlot {
   id: 'front' | 'side' | 'back' | 'face';
   title: string;
   image: string | null;
+  example: number; // require()'d asset module id for the example photo
+  required?: boolean;
 }
+
+// Example images shown as the faded empty-state of each upload tile
+const frontViewImage = require('../../../assets/front-view.png');
+const faceViewImage = require('../../../assets/face-view.png');
+const sideViewImage = require('../../../assets/side-view.png');
+const backViewImage = require('../../../assets/back-view.png');
 
 export function PhotoUploadScreen({ visible, onClose, onPhotosUploaded }: PhotoUploadScreenProps) {
   const [photos, setPhotos] = useState<PhotoSlot[]>([
-    { id: 'front', title: 'Front View', image: null },
-    { id: 'face', title: 'Face Selfie (Optional)', image: null },
-    { id: 'side', title: 'Side View (Optional)', image: null },
-    { id: 'back', title: 'Back View (Optional)', image: null },
+    { id: 'front', title: 'Front View', image: null, example: frontViewImage, required: true },
+    { id: 'face', title: 'Face Selfie', image: null, example: faceViewImage },
+    { id: 'side', title: 'Side View', image: null, example: sideViewImage },
+    { id: 'back', title: 'Back View', image: null, example: backViewImage },
   ]);
 
   const [showImagePicker, setShowImagePicker] = useState<string | null>(null);
-
-  // Example images for demonstration - showing different angles
-  const frontViewImage = require('../../../assets/front-view.png');
-  const sideViewImage = require('../../../assets/side-view.png');
-  const backViewImage = require('../../../assets/back-view.png');
-  
-  const exampleImages = [
-    frontViewImage, // Front view
-    sideViewImage,  // Side view  
-    backViewImage,  // Back view
-  ];
 
   const handlePhotoSelection = async (photoId: string, method: 'camera' | 'gallery') => {
     try {
@@ -131,12 +128,13 @@ export function PhotoUploadScreen({ visible, onClose, onPhotosUploaded }: PhotoU
   const renderPhotoSlot = (photo: PhotoSlot) => (
     <TouchableOpacity
       key={photo.id}
-      style={[styles.photoSlot, photo.image && styles.photoSlotFilled]}
+      style={[styles.gridTile, photo.image && styles.gridTileFilled]}
+      activeOpacity={0.85}
       onPress={() => setShowImagePicker(photo.id)}
     >
       {photo.image ? (
         <>
-          <Image source={{ uri: photo.image }} style={styles.uploadedImage} />
+          <Image source={{ uri: photo.image }} style={styles.tileImage} />
           <TouchableOpacity
             style={styles.removeButton}
             onPress={() => removePhoto(photo.id)}
@@ -149,10 +147,16 @@ export function PhotoUploadScreen({ visible, onClose, onPhotosUploaded }: PhotoU
         </>
       ) : (
         <>
-          <View style={styles.plusIcon}>
-            <Plus size={32} color={colors.textSecondary} />
+          <Image source={photo.example} style={styles.tileExampleImage} />
+          <View style={styles.tileOverlay}>
+            <View style={styles.plusIcon}>
+              <Plus size={28} color={colors.primary} />
+            </View>
+            <Text style={styles.tileTitle}>{photo.title}</Text>
+            <Text style={styles.tileSubtitle}>
+              {photo.required ? 'Required' : 'Optional'}
+            </Text>
           </View>
-          <Text style={styles.photoSlotTitle}>{photo.title}</Text>
         </>
       )}
     </TouchableOpacity>
@@ -224,38 +228,23 @@ export function PhotoUploadScreen({ visible, onClose, onPhotosUploaded }: PhotoU
         >
           {/* Instructions */}
           <View style={styles.instructionsSection}>
-            <Text style={styles.subtitle}>Upload your photo for avatar creation</Text>
-            
+            <Text style={styles.subtitle}>Upload your photos for avatar creation</Text>
+            <Text style={styles.gridHint}>
+              Tap a tile to add your own. Each shows an example of a good photo.
+            </Text>
             <View style={styles.bulletPoints}>
               <Text style={styles.bulletPoint}>• Full body front view in fitted clothing (Required)</Text>
-              <Text style={styles.bulletPoint}>• Side and back views for better accuracy (Optional)</Text>
+              <Text style={styles.bulletPoint}>• Face, side, and back views improve accuracy (Optional)</Text>
               <Text style={styles.bulletPoint}>• Plain background recommended</Text>
             </View>
-            
-            <Text style={styles.privacyNote}>Photos are deleted after processing</Text>
           </View>
 
-          {/* Photo Upload Slots */}
-          <View style={styles.photoSlotsContainer}>
+          {/* 2x2 example-as-slot grid */}
+          <View style={styles.photoGrid}>
             {photos.map(renderPhotoSlot)}
           </View>
 
-          {/* Example Photos */}
-          <View style={styles.examplesSection}>
-            <Text style={styles.examplesTitle}>See examples of good photos</Text>
-            <ScrollView 
-              horizontal 
-              showsHorizontalScrollIndicator={false}
-              style={styles.examplesScroll}
-              contentContainerStyle={styles.examplesContent}
-            >
-              {exampleImages.map((image, index) => (
-                <View key={index} style={styles.exampleImageContainer}>
-                  <Image source={image} style={styles.exampleImage} />
-                </View>
-              ))}
-            </ScrollView>
-          </View>
+          <Text style={styles.privacyNote}>Photos are deleted after processing</Text>
         </ScrollView>
 
         {/* Process Button */}
@@ -342,28 +331,46 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     fontStyle: 'italic',
   },
-  photoSlotsContainer: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginBottom: 32,
-    paddingHorizontal: 8,
+  gridHint: {
+    fontSize: 13,
+    color: colors.textSecondary,
+    textAlign: 'center',
+    marginBottom: 16,
   },
-  photoSlot: {
-    width: '30%',
-    aspectRatio: 3/4,
-    borderWidth: 2,
-    borderColor: colors.border.light,
-    borderStyle: 'dashed',
-    borderRadius: 12,
-    justifyContent: 'center',
-    alignItems: 'center',
+  photoGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    rowGap: 12,
+    marginBottom: 24,
+  },
+  gridTile: {
+    width: '48%',
+    aspectRatio: 3 / 4,
+    borderRadius: 14,
+    overflow: 'hidden',
     backgroundColor: colors.background.off,
     position: 'relative',
   },
-  photoSlotFilled: {
-    borderStyle: 'solid',
+  gridTileFilled: {
+    borderWidth: 2,
     borderColor: colors.primary,
-    backgroundColor: 'transparent',
+  },
+  tileImage: {
+    width: '100%',
+    height: '100%',
+  },
+  tileExampleImage: {
+    width: '100%',
+    height: '100%',
+    opacity: 0.4,
+    resizeMode: 'cover',
+  },
+  tileOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    justifyContent: 'center',
+    alignItems: 'center',
+    backgroundColor: 'rgba(255,255,255,0.35)',
   },
   plusIcon: {
     width: 48,
@@ -374,16 +381,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginBottom: 8,
   },
-  photoSlotTitle: {
-    fontSize: 14,
-    fontWeight: '500',
+  tileTitle: {
+    fontSize: 15,
+    fontWeight: '600',
     color: colors.text.primary,
-    textAlign: 'center',
+    marginTop: 8,
   },
-  uploadedImage: {
-    width: '100%',
-    height: '100%',
-    borderRadius: 10,
+  tileSubtitle: {
+    fontSize: 12,
+    color: colors.textSecondary,
+    marginTop: 2,
   },
   removeButton: {
     position: 'absolute',
@@ -406,35 +413,6 @@ const styles = StyleSheet.create({
     backgroundColor: colors.primary,
     justifyContent: 'center',
     alignItems: 'center',
-  },
-  examplesSection: {
-    marginBottom: 16,
-  },
-  examplesTitle: {
-    fontSize: 16,
-    fontWeight: '500',
-    color: colors.text.primary,
-    textAlign: 'center',
-    marginBottom: 16,
-  },
-  examplesScroll: {
-    marginHorizontal: -20,
-  },
-  examplesContent: {
-    paddingHorizontal: 20,
-    gap: 12,
-  },
-  exampleImageContainer: {
-    width: 120,
-    height: 160,
-    borderRadius: 12,
-    overflow: 'hidden',
-    backgroundColor: colors.background.off,
-  },
-  exampleImage: {
-    width: '100%',
-    height: '100%',
-    resizeMode: 'contain',
   },
   footer: {
     padding: 20,

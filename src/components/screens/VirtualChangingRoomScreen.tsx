@@ -3569,6 +3569,9 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
                     <TouchableOpacity
                       style={styles.avatarDetailActionButton}
                       onPress={() => {
+                        // Favorite doubles as "select": make this the active try-on avatar
+                        // AND persist it as the default/favorite.
+                        attemptAvatarSwitch(item.id, type);
                         handleSetDefaultAvatar(item.id, type);
                         setDetailAvatar(null);
                       }}
@@ -3579,7 +3582,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
                         fill={isFavorited ? '#FFD700' : 'transparent'}
                       />
                       <Text style={styles.avatarDetailActionText}>
-                        {isFavorited ? 'Favorited' : 'Favorite'}
+                        {isFavorited ? 'Selected' : 'Select'}
                       </Text>
                     </TouchableOpacity>
 

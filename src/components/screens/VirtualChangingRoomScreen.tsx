@@ -3542,7 +3542,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
         onRequestClose={() => setDetailAvatar(null)}
       >
         <View style={styles.modalOverlayFullScreen}>
-          <BlurView intensity={95} style={styles.modalBlurView}>
+          <BlurView intensity={95} style={[styles.modalBlurView, styles.avatarDetailCenter]}>
             {detailAvatar && (() => {
               const { item, type } = detailAvatar;
               const isUser = type === 'user';
@@ -5219,9 +5219,15 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
 
+  avatarDetailCenter: {
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 20,
+  },
   avatarDetailContainer: {
-    width: '88%',
+    width: '100%',
     maxWidth: 420,
+    maxHeight: '90%',
     backgroundColor: '#FFFFFF',
     borderRadius: 20,
     padding: 16,
@@ -5229,6 +5235,7 @@ const styles = StyleSheet.create({
   },
   avatarDetailImage: {
     width: '100%',
+    flexShrink: 1,
     aspectRatio: 3 / 4,
     borderRadius: 14,
     backgroundColor: colors.background.off,

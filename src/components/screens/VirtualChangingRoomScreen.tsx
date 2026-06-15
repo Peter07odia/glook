@@ -5227,7 +5227,7 @@ const styles = StyleSheet.create({
   avatarDetailContainer: {
     width: '100%',
     maxWidth: 420,
-    maxHeight: '90%',
+    height: '78%',
     backgroundColor: '#FFFFFF',
     borderRadius: 20,
     padding: 16,
@@ -5235,8 +5235,7 @@ const styles = StyleSheet.create({
   },
   avatarDetailImage: {
     width: '100%',
-    flexShrink: 1,
-    aspectRatio: 3 / 4,
+    flex: 1,
     borderRadius: 14,
     backgroundColor: colors.background.off,
     marginTop: 8,

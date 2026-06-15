@@ -5,7 +5,6 @@ import {
   StyleSheet,
   TouchableOpacity,
   Image,
-  ScrollView,
   Alert,
   Modal,
 } from 'react-native';
@@ -221,31 +220,14 @@ export function PhotoUploadScreen({ visible, onClose, onPhotosUploaded }: PhotoU
           <View style={styles.headerSpacer} />
         </View>
 
-        <ScrollView
-          style={styles.content}
-          contentContainerStyle={styles.contentContainer}
-          showsVerticalScrollIndicator={false}
-        >
-          {/* Instructions */}
-          <View style={styles.instructionsSection}>
-            <Text style={styles.subtitle}>Upload your photos for avatar creation</Text>
-            <Text style={styles.gridHint}>
-              Tap a tile to add your own. Each shows an example of a good photo.
-            </Text>
-            <View style={styles.bulletPoints}>
-              <Text style={styles.bulletPoint}>• Full body front view in fitted clothing (Required)</Text>
-              <Text style={styles.bulletPoint}>• Face, side, and back views improve accuracy (Optional)</Text>
-              <Text style={styles.bulletPoint}>• Plain background recommended</Text>
-            </View>
-          </View>
-
+        <View style={styles.content}>
           {/* 2x2 example-as-slot grid */}
           <View style={styles.photoGrid}>
             {photos.map(renderPhotoSlot)}
           </View>
 
           <Text style={styles.privacyNote}>Photos are deleted after processing</Text>
-        </ScrollView>
+        </View>
 
         {/* Process Button */}
         <View style={styles.footer}>
@@ -256,11 +238,6 @@ export function PhotoUploadScreen({ visible, onClose, onPhotosUploaded }: PhotoU
             variant={hasMinimumPhotos ? "primary" : "secondary"}
             style={styles.processButton}
           />
-          {!hasMinimumPhotos && (
-            <Text style={styles.minimumPhotosText}>
-              Upload front view photo to continue
-            </Text>
-          )}
         </View>
 
         {renderImagePickerModal()}
@@ -303,46 +280,20 @@ const styles = StyleSheet.create({
   content: {
     flex: 1,
     paddingHorizontal: 20,
-  },
-  contentContainer: {
-    paddingBottom: 24,
-  },
-  instructionsSection: {
-    paddingVertical: 24,
-  },
-  subtitle: {
-    fontSize: 16,
-    color: colors.textSecondary,
-    textAlign: 'center',
-    marginBottom: 20,
-  },
-  bulletPoints: {
-    marginBottom: 16,
-  },
-  bulletPoint: {
-    fontSize: 14,
-    color: colors.text.primary,
-    marginBottom: 8,
-    paddingLeft: 4,
+    justifyContent: 'center',
   },
   privacyNote: {
-    fontSize: 14,
-    color: colors.textSecondary,
-    textAlign: 'center',
-    fontStyle: 'italic',
-  },
-  gridHint: {
     fontSize: 13,
     color: colors.textSecondary,
     textAlign: 'center',
-    marginBottom: 16,
+    fontStyle: 'italic',
+    marginTop: 16,
   },
   photoGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     justifyContent: 'space-between',
-    rowGap: 12,
-    marginBottom: 24,
+    rowGap: 14,
   },
   gridTile: {
     width: '48%',
@@ -350,6 +301,8 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     overflow: 'hidden',
     backgroundColor: colors.background.off,
+    borderWidth: 1,
+    borderColor: colors.border.light,
     position: 'relative',
   },
   gridTileFilled: {
@@ -359,12 +312,13 @@ const styles = StyleSheet.create({
   tileImage: {
     width: '100%',
     height: '100%',
+    resizeMode: 'cover',
   },
   tileExampleImage: {
     width: '100%',
     height: '100%',
-    opacity: 0.4,
-    resizeMode: 'cover',
+    opacity: 0.45,
+    resizeMode: 'contain',
   },
   tileOverlay: {
     ...StyleSheet.absoluteFillObject,
@@ -373,19 +327,18 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(255,255,255,0.35)',
   },
   plusIcon: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
+    width: 38,
+    height: 38,
+    borderRadius: 19,
     backgroundColor: colors.background.main,
     justifyContent: 'center',
     alignItems: 'center',
-    marginBottom: 8,
   },
   tileTitle: {
-    fontSize: 15,
+    fontSize: 14,
     fontWeight: '600',
     color: colors.text.primary,
-    marginTop: 8,
+    marginTop: 6,
   },
   tileSubtitle: {
     fontSize: 12,
@@ -421,11 +374,6 @@ const styles = StyleSheet.create({
   },
   processButton: {
     marginBottom: 8,
-  },
-  minimumPhotosText: {
-    fontSize: 12,
-    color: colors.textSecondary,
-    textAlign: 'center',
   },
   // Image Picker Modal Styles
   pickerOverlay: {

@@ -810,14 +810,25 @@ class SupabaseEdgeFunctionService {
         return false;
       }
 
-      // Delete avatar record
-      const { error: deleteError } = await supabase
+      // Delete avatar record. Request the deleted rows back so we can confirm a row
+      // was ACTUALLY removed — an RLS policy that blocks DELETE returns no error but
+      // deletes zero rows, which would otherwise look like a false success.
+      const { data: deletedRows, error: deleteError } = await supabase
         .from('user_avatars')
         .delete()
         .eq('id', avatarId)
-        .eq('user_id', userId);
+        .eq('user_id', userId)
+        .select('id');
 
-      return !deleteError;
+      if (deleteError) {
+        console.error('Avatar delete failed:', deleteError.message);
+        return false;
+      }
+      if (!deletedRows || deletedRows.length === 0) {
+        console.error('Avatar delete affected 0 rows — likely an RLS DELETE policy blocking it:', avatarId);
+        return false;
+      }
+      return true;
     } catch (error) {
       console.error('Failed to delete avatar:', error);
       return false;

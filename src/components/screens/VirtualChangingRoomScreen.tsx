@@ -3368,8 +3368,9 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
                                   style={styles.changeAvatarButton}
                                   disabled={isProcessingAvatar}
                                   onPress={() => setShowPhotoUpload(true)}
+                                  accessibilityLabel="Change avatar"
                                 >
-                                  <Text style={styles.changeAvatarButtonText}>Change</Text>
+                                  <RefreshCw size={14} color="#fff" />
                                 </TouchableOpacity>
                               )}
                               {isDefault && (
@@ -5199,17 +5200,13 @@ const styles = StyleSheet.create({
   changeAvatarButton: {
     position: 'absolute',
     top: 4,
-    left: 4,
+    right: 4,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
     backgroundColor: 'rgba(0, 0, 0, 0.6)',
-    borderRadius: 10,
-    paddingVertical: 2,
-    paddingHorizontal: 8,
-  },
-
-  changeAvatarButtonText: {
-    fontSize: 9,
-    color: '#fff',
-    fontWeight: '600',
+    justifyContent: 'center',
+    alignItems: 'center',
   },
 
   // Pose Option Styles

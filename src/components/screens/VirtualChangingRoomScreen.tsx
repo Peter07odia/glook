@@ -153,6 +153,7 @@ const initialOutfitState = {
   shoes: null,
   accessories: []
 };
+const SET_SUPPLEMENTAL_CATEGORIES = ['shoes', 'accessories'];
 
 const ACCESSORY_CATEGORY_ALIASES = [
   'accessory',
@@ -904,10 +905,17 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
     const normalizedCategory = normalizeCategoryId(category);
 
     if (normalizedCategory === 'outfit_set') {
-      return { ...initialOutfitState, outfit_set: item };
+      return {
+        ...initialOutfitState,
+        outfit_set: item,
+        shoes: baseOutfit?.shoes ?? null,
+        accessories: Array.isArray(baseOutfit?.accessories) ? baseOutfit.accessories : [],
+      };
     }
 
-    next.outfit_set = null;
+    if (!SET_SUPPLEMENTAL_CATEGORIES.includes(normalizedCategory)) {
+      next.outfit_set = null;
+    }
     if (normalizedCategory === 'dress') {
       next.dress = item;
       next.tops = null;
@@ -3279,6 +3287,9 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
                           showProgress={false}
                         />
                       </View>
+                      <Text style={styles.processingAvatarMessage} numberOfLines={2}>
+                        {AVATAR_PROCESSING_MESSAGES[avatarProcessingMessageIndex]}
+                      </Text>
                     </View>
                   )}
 
@@ -5316,7 +5327,16 @@ const styles = StyleSheet.create({
     fontWeight: '500',
     color: colors.primary,
   },
-  
+
+  processingAvatarMessage: {
+    fontSize: 10,
+    fontWeight: '500',
+    color: colors.text.secondary,
+    textAlign: 'center',
+    marginTop: 6,
+    paddingHorizontal: 4,
+  },
+
   // Final unified progress styles
   progressBarFinal: {
     width: '80%',

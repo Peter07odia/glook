@@ -122,12 +122,38 @@ serve(async (req: Request) => {
 
     if (existingTx) {
       console.log('⚠️ Transaction already processed:', transactionId);
-      const tier = PRODUCT_TIER_MAP[productId] ?? 'free';
+      const tier = PRODUCT_TIER_MAP[productId];
+      if (tier) {
+        // Re-assert entitlement in case the first attempt recorded the
+        // transaction but failed to flip the profile. Only repair a profile
+        // still marked 'free' — never overwrite an active subscription.
+        const billingPeriod = PRODUCT_BILLING_PERIOD[productId] ?? 'monthly';
+        await supabase
+          .from('profiles')
+          .update({
+            subscription_tier: tier,
+            subscription_source: 'apple_iap',
+            subscription_billing_period: billingPeriod,
+          })
+          .eq('id', userId)
+          .eq('subscription_tier', 'free');
+        return new Response(
+          JSON.stringify({
+            success: true,
+            tier,
+            billingPeriod,
+            message: 'Subscription already active.',
+            alreadyProcessed: true,
+          }),
+          { status: 200, headers: CORS_HEADERS },
+        );
+      }
+      // Add-ons must NOT re-credit on replay (prevents duplicate credits).
       return new Response(
         JSON.stringify({
           success: true,
-          tier,
-          message: 'Transaction already processed',
+          tier: 'add_on',
+          message: 'Purchase already processed.',
           alreadyProcessed: true,
         }),
         { status: 200, headers: CORS_HEADERS },

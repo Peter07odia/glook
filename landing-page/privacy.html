@@ -14,7 +14,7 @@
     <div class="container">
       <div class="static-page-nav">
         <a href="./index.html" class="static-back-link">← Back to homepage</a>
-        <span class="static-page-subtitle">Last updated: October 1, 2025</span>
+        <span class="static-page-subtitle">Last updated: June 28, 2026</span>
       </div>
 
       <header class="static-page-header">
@@ -27,18 +27,15 @@
 
       <section class="static-section">
         <h2>1. Information We Collect</h2>
-        <h3>Personal information you provide</h3>
         <ul class="static-list">
-          <li><strong>Account details</strong>: email address, name, and profile information.</li>
-          <li><strong>Style preferences</strong>: gender, fashion style selections, wardrobe choices.</li>
-          <li><strong>Photos</strong>: imagery you upload for avatar creation or virtual try-on.</li>
-          <li><strong>Chat data</strong>: conversations with Gem, our AI stylist.</li>
-        </ul>
-        <h3>Information automatically collected</h3>
-        <ul class="static-list">
-          <li><strong>Device information</strong>: device type, OS version, unique identifiers.</li>
-          <li><strong>Usage data</strong>: feature engagement, session duration, interaction patterns.</li>
-          <li><strong>Performance logs</strong>: crash reports and diagnostics used to improve stability.</li>
+          <li><strong>Account details</strong>: email, name, profile and authentication identifiers.</li>
+          <li>Style preferences, wardrobe items and favourites.</li>
+          <li>Uploaded photos and generated images/videos.</li>
+          <li>Chat prompts, search queries and AI responses.</li>
+          <li>Location, only when permitted, for weather-aware features.</li>
+          <li>Device type, OS version, app version and technical error logs.</li>
+          <li>Subscription product, receipt and entitlement status. Apple processes payment-card information.</li>
+          <li>Push-notification token and notification preferences, when enabled.</li>
         </ul>
       </section>
 
@@ -72,68 +69,54 @@
       <section class="static-section">
         <h2>3. Camera & Photo Library Access</h2>
         <p>
-          We only access your camera or library when you initiate avatar creation, virtual try-ons, or save
-          looks. Photos are encrypted, tied to your account, never shared without consent, and deleted after
-          30 days of inactivity.
+          Glook accesses the camera or photo library only when you choose to capture, upload or save an image.
+          Selected images may be uploaded to our service providers to create avatars, virtual try-ons,
+          variations or videos. We retain uploaded and generated content for as long as needed to provide the
+          service, maintain the user's account, comply with legal obligations or resolve disputes. Users may
+          delete their account through Profile → Settings → Delete Account.
         </p>
       </section>
 
       <section class="static-section">
         <h2>4. Third-Party Services</h2>
-        <p>We rely on trusted providers that adhere to strict privacy standards:</p>
-        <div class="static-card-grid">
-          <div class="static-card">
-            <h3>Infrastructure & Authentication</h3>
-            <p>
-              <strong>Supabase</strong> powers user auth, data storage, and files with end-to-end encryption
-              (GDPR & CCPA compliant).
-            </p>
-          </div>
-          <div class="static-card">
-            <h3>AI & Processing</h3>
-            <p>
-              <strong>Google Gemini</strong> powers avatar rendering, virtual try-on, vision analysis, and Gem
-              stylist chat. <strong>Google Veo</strong> powers optional video generation. Images are processed securely and never used for
-              external model training.
-            </p>
-          </div>
-          <div class="static-card">
-            <h3>Fashion Search</h3>
-            <p>
-              <strong>Google Shopping</strong> and <strong>Brave Search</strong> surface fashion products.
-              Queries are anonymized and never linked to your identity.
-            </p>
-          </div>
-        </div>
+        <p>We rely on the following providers to operate Glook:</p>
+        <ul class="static-list">
+          <li><strong>Supabase</strong>: authentication, database, file storage and backend functions.</li>
+          <li><strong>Google Gemini</strong>: stylist chat, image analysis, avatar creation, virtual try-on and image generation.</li>
+          <li><strong>Google Veo</strong>: optional AI-video generation.</li>
+          <li><strong>Google and Apple</strong>: supported account sign-in.</li>
+          <li><strong>Apple App Store</strong>: subscription purchases, receipts, renewals and refunds.</li>
+          <li><strong>Google Custom Search, SerpAPI and Brave Search</strong>: fashion-product discovery.</li>
+          <li><strong>WeatherAPI</strong>: weather forecasts and location-based weather information.</li>
+          <li><strong>Apple Push Notification Service</strong>: optional notifications.</li>
+        </ul>
         <p class="static-note">
           Reference policies: <a href="https://supabase.com/privacy" target="_blank" rel="noopener">Supabase</a>,
           <a href="https://policies.google.com/privacy" target="_blank" rel="noopener">Google</a>,
+          <a href="https://www.apple.com/legal/privacy/" target="_blank" rel="noopener">Apple</a>,
           <a href="https://brave.com/privacy" target="_blank" rel="noopener">Brave</a>.
         </p>
       </section>
 
       <section class="static-section">
         <h2>5. Data Storage & Security</h2>
-        <ul class="static-list">
-          <li><strong>Encryption</strong>: TLS 1.2+ in transit and encryption-at-rest.</li>
-          <li><strong>Access control</strong>: Strict authentication and authorization on all services.</li>
-          <li><strong>Secure infrastructure</strong>: Enterprise-grade cloud hosting via Supabase.</li>
-          <li><strong>Retention</strong>: Inactive photos are automatically purged after 30 days.</li>
-        </ul>
+        <p>
+          We use reasonable administrative, technical and organizational safeguards designed to protect
+          personal information, including encrypted network connections and access controls. No system can
+          guarantee absolute security. Information may be retained for as long as necessary to provide Glook,
+          maintain accounts, prevent fraud, comply with legal obligations and resolve disputes. Deleted
+          information may remain temporarily in backups or records required by law.
+        </p>
       </section>
 
       <section class="static-section">
         <h2>6. Your Data Rights</h2>
-        <ul class="static-list">
-          <li><strong>Access</strong> the data we hold about you.</li>
-          <li><strong>Correction</strong> of inaccurate information.</li>
-          <li><strong>Deletion</strong> of your account and associated content.</li>
-          <li><strong>Export</strong> of your data in a portable format.</li>
-          <li><strong>Opt-out</strong> of optional data collection features.</li>
-        </ul>
         <p>
-          Exercise your rights in-app via <em>Profile → Settings → Privacy &amp; Data</em> or email
-          <a href="mailto:privacy@glook.store">privacy@glook.store</a>. We respond within 30 days.
+          Depending on your location, you may have rights to access, correct or delete your personal
+          information, object to or restrict certain processing, or request a portable copy where applicable.
+          Profile information and preferences can be updated in the app. Accounts can be deleted through
+          Profile → Settings → Delete Account. For other requests, contact
+          <a href="mailto:privacy@glook.store">privacy@glook.store</a>.
         </p>
       </section>
 
@@ -158,16 +141,18 @@
       <section class="static-section">
         <h2>9. International Transfers</h2>
         <p>
-          Your data may be processed outside your home country. We rely on standard contractual clauses,
-          robust encryption, and regional compliance to safeguard cross-border transfers.
+          Your information may be stored and processed in countries other than the one in which you live,
+          including by the service providers listed above. Where information is transferred across borders,
+          we take steps intended to protect it consistent with this policy.
         </p>
       </section>
 
       <section class="static-section">
         <h2>10. No Tracking or Ad Targeting</h2>
         <p>
-          We do not use cross-app tracking, third-party advertising networks, or behavioral profiling. No
-          advertising identifiers are collected or shared.
+          Glook does not use personal information for cross-app advertising tracking and does not sell personal
+          information. We may process technical, usage and transaction information when necessary to operate,
+          secure and improve the service.
         </p>
       </section>
 
@@ -184,18 +169,8 @@
         <h2>12. Contact Us</h2>
         <ul class="static-list">
           <li><strong>Email</strong>: <a href="mailto:privacy@glook.store">privacy@glook.store</a></li>
-          <li><strong>In-App</strong>: Profile → Help &amp; Support → Privacy Questions</li>
-          <li><strong>Mail</strong>: Glook Privacy Team, [Business Address]</li>
-        </ul>
-      </section>
-
-      <section class="static-section">
-        <h2>Compliance</h2>
-        <ul class="static-list">
-          <li>General Data Protection Regulation (GDPR)</li>
-          <li>California Consumer Privacy Act (CCPA)</li>
-          <li>Apple App Store Privacy Guidelines</li>
-          <li>Google Play Store Privacy Requirements</li>
+          <li><strong>Support</strong>: <a href="mailto:support@glook.store">support@glook.store</a></li>
+          <li><strong>Website</strong>: <a href="https://glook.store">https://glook.store</a></li>
         </ul>
       </section>
     </div>

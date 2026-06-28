@@ -9,13 +9,11 @@ import {
   addPurchaseListeners,
   IAP_UNAVAILABLE_MESSAGE,
   initializeIAP,
-  cleanupIAP,
   fetchSubscriptionProducts,
   purchaseSubscription,
   completeTransaction,
   restoreAndValidatePurchases,
   validateAndActivateSubscription,
-  getTierFromProductId,
   getProductIdForTier,
   isIAPAvailable,
 } from '@/services/payments/appleIAPService';
@@ -24,6 +22,7 @@ import {
   isConsumableStoreProductId,
   isStoreCatalogUnavailableError,
 } from '@/services/payments/storePurchaseModel';
+import { resolveSuccessAlert } from '@/services/payments/purchaseSuccessUi';
 
 interface UseAppleIAPReturn {
   products: ProductOrSubscription[];
@@ -33,7 +32,7 @@ interface UseAppleIAPReturn {
   restore: () => Promise<void>;
   available: boolean;
   error: string | null;
-  refreshProducts: () => Promise<void>;
+  refreshProducts: () => Promise<ProductOrSubscription[]>;
 }
 
 export function useAppleIAP(
@@ -72,8 +71,8 @@ export function useAppleIAP(
         const supported = await isIAPAvailable();
         if (!mounted) return;
 
-        setAvailable(supported);
         if (!supported) {
+          setAvailable(false);
           setProducts([]);
           setError(IAP_UNAVAILABLE_MESSAGE);
           return;
@@ -88,6 +87,8 @@ export function useAppleIAP(
           setError(IAP_UNAVAILABLE_MESSAGE);
           return;
         }
+
+        setAvailable(true);
 
         listeners = await addPurchaseListeners({
           onPurchaseUpdated: async (purchase: Purchase) => {
@@ -112,16 +113,14 @@ export function useAppleIAP(
 
               await useUserStore.getState().refreshProfile();
 
-              const tier = getTierFromProductId(purchase.productId);
-              if (tier) {
-                callbacksRef.current?.onSuccess?.(tier);
+              const decision = resolveSuccessAlert(result);
+              if (decision.activated && result.tier === 'pro') {
+                callbacksRef.current?.onSuccess?.('pro');
               }
 
               if (mounted) {
                 Alert.alert(
-                  getTierFromProductId(purchase.productId)
-                    ? 'Subscription Active'
-                    : 'Credits Added',
+                  decision.title,
                   result.message ||
                     'Your purchase has been processed successfully.',
                 );
@@ -210,7 +209,6 @@ export function useAppleIAP(
     return () => {
       mounted = false;
       listeners?.remove();
-      void cleanupIAP();
     };
   }, [storePurchasesSupported]);
 
@@ -219,7 +217,7 @@ export function useAppleIAP(
       setAvailable(false);
       setProducts([]);
       setError(null);
-      return;
+      return [];
     }
 
     setLoading(true);
@@ -230,7 +228,7 @@ export function useAppleIAP(
       if (!supported) {
         setProducts([]);
         setError(IAP_UNAVAILABLE_MESSAGE);
-        return;
+        return [];
       }
 
       const connected = await initializeIAP();
@@ -238,7 +236,7 @@ export function useAppleIAP(
         setProducts([]);
         setAvailable(false);
         setError(IAP_UNAVAILABLE_MESSAGE);
-        return;
+        return [];
       }
 
       const subs = await fetchSubscriptionProducts();
@@ -248,6 +246,7 @@ export function useAppleIAP(
           ? null
           : 'Store subscription products are not available right now. Please try again.',
       );
+      return subs;
     } catch (error) {
       console.error('Failed to refresh store products:', error);
       setProducts([]);
@@ -257,6 +256,7 @@ export function useAppleIAP(
           ? error.message
           : 'Failed to refresh store subscription products.',
       );
+      return [];
     } finally {
       setLoading(false);
     }

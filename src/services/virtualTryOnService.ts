@@ -161,6 +161,12 @@ export interface VideoGenerationStartResult extends VideoGenerationStartMetadata
   error?: string;
 }
 
+export interface VideoGenerationPollingOptions {
+  maxAttempts?: number;
+  recovery?: VideoGenerationRecovery;
+  signal?: AbortSignal;
+}
+
 export interface UserAvatar {
   id: string;
   user_id: string;
@@ -172,6 +178,26 @@ export interface UserAvatar {
 }
 
 const TRY_ON_RESULT_POLL_INTERVAL_MS = 1000;
+const VIDEO_POLL_INTERVAL_MS = 5000;
+
+const waitForVideoPollInterval = (signal?: AbortSignal): Promise<boolean> =>
+  new Promise((resolve) => {
+    if (signal?.aborted) {
+      resolve(false);
+      return;
+    }
+    let settled = false;
+    const finish = (completed: boolean) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      signal?.removeEventListener('abort', onAbort);
+      resolve(completed);
+    };
+    const onAbort = () => finish(false);
+    const timeout = setTimeout(() => finish(true), VIDEO_POLL_INTERVAL_MS);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
 
 class VirtualTryOnService {
   /**
@@ -2306,10 +2332,14 @@ class VirtualTryOnService {
       };
     } catch (error) {
       console.error('❌ Veo video generation failed:', error);
+      // Surface the underlying error text (e.g. the Pro/paywall message from the
+      // Edge Function) as `message` so callers can present it. Falling back to a
+      // generic string only when there is no usable message.
+      const detail = error instanceof Error ? error.message : 'Unknown error';
       return {
         success: false,
-        message: 'Failed to start Veo video generation',
-        error: error instanceof Error ? error.message : 'Unknown error'
+        message: detail || 'Failed to start Veo video generation',
+        error: detail
       };
     }
   }
@@ -2322,16 +2352,22 @@ class VirtualTryOnService {
    */
   async pollVideoGeneration(
     tryOnResultId: string,
-    maxAttempts: number = VIDEO_POLL_MAX_ATTEMPTS,
-    recovery?: VideoGenerationRecovery,
+    options: VideoGenerationPollingOptions = {},
   ): Promise<TryOnResult | null> {
+    const {
+      maxAttempts = VIDEO_POLL_MAX_ATTEMPTS,
+      recovery,
+      signal,
+    } = options;
     let attempts = 0;
     let lastResult: TryOnResult | null = null;
     
     console.log(`🔄 Starting video generation polling for ${tryOnResultId} (max ${maxAttempts} attempts)`);
     
     while (attempts < maxAttempts) {
+      if (signal?.aborted) return null;
       const result = await this.getTryOnResult(tryOnResultId);
+      if (signal?.aborted) return null;
       
       if (result) {
         lastResult = result;
@@ -2342,6 +2378,7 @@ class VirtualTryOnService {
 
         if (videoVariationId && originalImageUrl && result.result_image_url && result.result_image_url !== originalImageUrl) {
           await this.restoreResultImage(tryOnResultId, originalImageUrl);
+          if (signal?.aborted) return null;
           result.result_image_url = originalImageUrl;
         }
 
@@ -2366,14 +2403,18 @@ class VirtualTryOnService {
         // For Veo jobs, call the 'check' action to advance the pipeline server-side
         if (isVeoJob && (metadata?.veo_operation_name || recovery)) {
           try {
+            if (signal?.aborted) return null;
             const { data } = await supabase.functions.invoke('veo-video-generation', {
               body: buildVideoCheckRequest(tryOnResultId, metadata, recovery),
             });
+            if (signal?.aborted) return null;
             if (data?.data?.status === 'completed' || data?.data?.status === 'failed') {
               const freshResult = await this.getTryOnResult(tryOnResultId);
+              if (signal?.aborted) return null;
               if (freshResult) return freshResult;
             }
           } catch (checkErr) {
+            if (signal?.aborted) return null;
             console.warn('Veo check call failed (will retry):', checkErr);
           }
         }
@@ -2381,8 +2422,8 @@ class VirtualTryOnService {
         console.log(`📊 Polling attempt ${attempts + 1}/${maxAttempts}: no result yet`);
       }
 
-      await new Promise(resolve => setTimeout(resolve, 5000));
       attempts++;
+      if (attempts < maxAttempts && !await waitForVideoPollInterval(signal)) return null;
     }
     
     console.log('⏰ Video generation polling timed out after', maxAttempts, 'attempts');

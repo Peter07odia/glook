@@ -91,7 +91,11 @@ import {
 } from '../../constants/defaultModels';
 // NEW: Gemini variation components
 import PoseSelector, { FEMALE_DEFAULT_POSE, MALE_DEFAULT_POSE, POSE_PROMPT_DESCRIPTIONS } from '../tryOn/PoseSelector';
-import { useBringToLife } from '../tryOn/useBringToLife';
+import {
+  canApplyCanvasVideoRefresh,
+  shouldReleaseAutoResume,
+  useBringToLife,
+} from '../tryOn/useBringToLife';
 import { rebuildOutfitFromClothingData } from '../tryOn/rebuildOutfitFromResult';
 import { shouldResumePendingVeoResult } from '../../services/videoGenerationRequest';
 import SceneSelector from '../tryOn/SceneSelector';
@@ -844,6 +848,8 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
   // Virtual try-on processing state (moved up to prevent hoisting issues)
   const [isProcessingTryOn, setIsProcessingTryOn] = useState(false);
   const [tryOnResults, setTryOnResults] = useState<TryOnResult | null>(null);
+  const canvasTryOnResultIdRef = useRef<string | null>(null);
+  canvasTryOnResultIdRef.current = canvasTryOnResult?.id ?? null;
 
   // Categories for filtering
   const categories = [
@@ -2010,17 +2016,17 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
   // Guarded on the id still matching so we don't clobber a different result the
   // user may have navigated to in the meantime.
   const refreshCanvasResultVideo = useCallback(async () => {
-    const id = canvasTryOnResult?.id;
+    const id = canvasTryOnResultIdRef.current;
     if (!id) return;
     try {
       const refreshed = await virtualTryOnService.getTryOnResult(id);
-      if (refreshed && canvasTryOnResult?.id === refreshed.id) {
+      if (refreshed && canApplyCanvasVideoRefresh(id, canvasTryOnResultIdRef.current, refreshed.id)) {
         setCanvasTryOnResult(refreshed);
       }
     } catch (err) {
       console.warn('Bring-to-life refresh failed', err);
     }
-  }, [canvasTryOnResult?.id]);
+  }, []);
 
   const { bringToLife, isGeneratingVideo: isCanvasVideoLoading } = useBringToLife({
     onUpgrade: openUpgradePaywall,
@@ -2031,12 +2037,17 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
   useEffect(() => {
     const result = canvasTryOnResult;
     if (!result || !shouldResumePendingVeoResult(result, resumedVideoIdsRef.current)) return;
+    const controller = new AbortController();
     resumedVideoIdsRef.current.add(result.id);
     void bringToLife({
       resultId: result.id,
       imageUrl: result.result_image_url ?? null,
       resumeOnly: true,
+      signal: controller.signal,
+    }).then((outcome) => {
+      if (shouldReleaseAutoResume(outcome)) resumedVideoIdsRef.current.delete(result.id);
     });
+    return () => controller.abort();
   }, [
     canvasTryOnResult?.id,
     canvasTryOnResult?.processing_metadata?.video_generation_status,

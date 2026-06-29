@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { Alert } from 'react-native';
 import {
   TryOnVariation,
@@ -17,7 +17,19 @@ export interface BringToLifeInput {
   variationValue?: string | null;
   variationLabel?: string | null;
   resumeOnly?: boolean;
+  signal?: AbortSignal;
 }
+
+export type BringToLifeOutcome = 'completed' | 'processing' | 'failed' | 'cancelled';
+
+export const shouldReleaseAutoResume = (outcome: BringToLifeOutcome): boolean =>
+  outcome !== 'completed';
+
+export const canApplyCanvasVideoRefresh = (
+  requestedResultId: string,
+  currentResultId: string | null,
+  refreshedResultId: string,
+): boolean => requestedResultId === currentResultId && refreshedResultId === requestedResultId;
 
 export interface BringToLifeDeps {
   onUpgrade?: () => void;
@@ -30,12 +42,16 @@ export interface BringToLifeDeps {
  * Pure, renderer-free video-generation flow. Unit-tested directly.
  * generate -> (already-exists / Pro-gate handling) -> poll -> success.
  */
-export async function runBringToLife(input: BringToLifeInput, deps: BringToLifeDeps = {}): Promise<void> {
+export async function runBringToLife(
+  input: BringToLifeInput,
+  deps: BringToLifeDeps = {},
+): Promise<BringToLifeOutcome> {
   const { onUpgrade, onVideoGenerated, onAfterSuccess, setProgress } = deps;
-  if (!input.resultId) return;
+  if (input.signal?.aborted) return 'cancelled';
+  if (!input.resultId) return 'failed';
   if (!input.imageUrl && !input.resumeOnly) {
     Alert.alert('Image Unavailable', 'Select a look to bring to life.');
-    return;
+    return 'failed';
   }
 
   setProgress?.('Starting video generation...', 10);
@@ -50,11 +66,12 @@ export async function runBringToLife(input: BringToLifeInput, deps: BringToLifeD
         variationLabel: input.variationLabel ?? null,
         imageUrl: input.imageUrl,
       });
+      if (input.signal?.aborted) return 'cancelled';
 
       if (!result.success) {
         if (result.error === 'VIDEO_ALREADY_EXISTS') {
           Alert.alert('Video Already Exists', 'This try-on result already has a video!');
-          return;
+          return 'completed';
         }
         throw new Error(result.message);
       }
@@ -63,9 +80,11 @@ export async function runBringToLife(input: BringToLifeInput, deps: BringToLifeD
 
     setProgress?.('Bringing your try-on to life...', 50);
 
-    const completed = recovery
-      ? await virtualTryOnService.pollVideoGeneration(input.resultId, undefined, recovery)
-      : await virtualTryOnService.pollVideoGeneration(input.resultId);
+    const completed = await virtualTryOnService.pollVideoGeneration(input.resultId, {
+      ...(recovery ? { recovery } : {}),
+      ...(input.signal ? { signal: input.signal } : {}),
+    });
+    if (input.signal?.aborted) return 'cancelled';
 
     if (completed?.result_video_url) {
       setProgress?.('Video ready!', 100);
@@ -77,16 +96,19 @@ export async function runBringToLife(input: BringToLifeInput, deps: BringToLifeD
           : 'Your try-on has been brought to life! You can now view the video.',
         [{ text: 'Great!', onPress: () => onAfterSuccess?.() }],
       );
+      return 'completed';
     } else if (completed?.processing_status === 'processing') {
       Alert.alert(
         'Video Still Processing',
         'Your video is still being created. You can leave this screen and check back later.',
         [{ text: 'OK' }],
       );
+      return 'processing';
     } else {
       throw new Error('Video generation timed out or failed');
     }
   } catch (error) {
+    if (input.signal?.aborted) return 'cancelled';
     const message = error instanceof Error ? error.message : '';
     const isProGated = /pro feature|video pack|upgrade/i.test(message);
     if (isProGated) {
@@ -107,6 +129,7 @@ export async function runBringToLife(input: BringToLifeInput, deps: BringToLifeD
         [{ text: 'OK' }],
       );
     }
+    return 'failed';
   }
 }
 
@@ -122,22 +145,33 @@ export function useBringToLife(args: UseBringToLifeArgs = {}) {
   const [isGeneratingVideo, setIsGeneratingVideo] = useState(false);
   const [progressLabel, setProgressLabel] = useState<string | null>(null);
   const [progressPercentage, setProgressPercentage] = useState(0);
+  const activeRunIdRef = useRef(0);
 
   const bringToLife = useCallback(
     async (input: BringToLifeInput) => {
+      const runId = ++activeRunIdRef.current;
+      const isActiveRun = () => activeRunIdRef.current === runId && !input.signal?.aborted;
       setIsGeneratingVideo(true);
       try {
-        await runBringToLife(input, {
-          onUpgrade,
-          onVideoGenerated,
-          onAfterSuccess,
+        return await runBringToLife(input, {
+          onUpgrade: () => {
+            if (isActiveRun()) onUpgrade?.();
+          },
+          onVideoGenerated: () => {
+            if (isActiveRun()) onVideoGenerated?.();
+          },
+          onAfterSuccess: () => {
+            if (isActiveRun()) onAfterSuccess?.();
+          },
           setProgress: (label, pct) => {
-            setProgressLabel(label);
-            setProgressPercentage(pct);
+            if (isActiveRun()) {
+              setProgressLabel(label);
+              setProgressPercentage(pct);
+            }
           },
         });
       } finally {
-        setIsGeneratingVideo(false);
+        if (activeRunIdRef.current === runId) setIsGeneratingVideo(false);
       }
     },
     [onUpgrade, onVideoGenerated, onAfterSuccess],

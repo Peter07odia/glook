@@ -1,0 +1,190 @@
+type WidgetTryOnJobStatus = 'scheduled' | 'processing' | 'ready' | 'needs_action' | 'failed';
+
+type OutfitItem = {
+  id?: string;
+  name?: string;
+  image?: string;
+  imageUrl?: string;
+  category?: string;
+  categoryType?: string;
+  source?: string;
+  wardrobeItemId?: string;
+  ownershipSource?: string;
+  acceptedSuggestion?: boolean;
+};
+
+type OutfitSnapshot = {
+  name?: string;
+  items?: OutfitItem[];
+  createdAt?: number;
+};
+
+type AvatarRow = {
+  id: string;
+  avatar_url: string;
+};
+
+type WidgetAvatarCandidate = {
+  avatar_type?: string | null;
+  avatar_url?: string | null;
+  is_default_model?: boolean | null;
+  is_primary?: boolean | null;
+  processing_status?: string | null;
+};
+
+const ACTION_REQUIRED_CODES = new Set([
+  'TRYON_LIMIT_EXCEEDED',
+  'TRYON_DAILY_RATE_LIMIT',
+  'TRYON_HOURLY_RATE_LIMIT',
+  'NO_USAGE_BALANCE',
+  'MISSING_PRIMARY_CUSTOM_AVATAR',
+  'MISSING_ITEM_IMAGE',
+  'INVALID_OUTFIT_SNAPSHOT',
+  'INCOMPLETE_CORE_OUTFIT',
+]);
+
+export function hasValidInternalSecret(candidate: string | null | undefined, expected: string | null | undefined): boolean {
+  return Boolean(candidate && expected && candidate === expected);
+}
+
+export function isEligibleWidgetAvatar(avatar: WidgetAvatarCandidate | null | undefined): boolean {
+  return Boolean(
+    avatar?.avatar_url
+    && avatar.is_primary
+    && avatar.processing_status === 'completed'
+    && avatar.is_default_model === false
+    && (avatar.avatar_type === 'custom' || avatar.avatar_type === 'ai_generated')
+  );
+}
+
+export function validateWidgetOutfitItems(outfitSnapshot: OutfitSnapshot | null | undefined): {
+  valid: boolean;
+  errorCode?: string;
+  errorMessage?: string;
+} {
+  const items = selectWidgetTryOnSnapshotItems(outfitSnapshot);
+  if (items.length === 0) {
+    return {
+      valid: false,
+      errorCode: 'INVALID_OUTFIT_SNAPSHOT',
+      errorMessage: 'Approved outfit has no items.',
+    };
+  }
+
+  const categories = new Set(items.map(item => normalizeTryOnCategory(item.categoryType || item.category || item.name || '')).filter(Boolean));
+  const hasCore = categories.has('dress')
+    ? categories.has('shoes')
+    : categories.has('top') && categories.has('bottom') && categories.has('shoes');
+  if (!hasCore) {
+    return {
+      valid: false,
+      errorCode: 'INCOMPLETE_CORE_OUTFIT',
+      errorMessage: 'Approved outfit is missing a required top, bottom, dress, or footwear slot.',
+    };
+  }
+
+  const missingImageItem = items.find((item) => !getItemImageUrl(item));
+  if (missingImageItem) {
+    const name = missingImageItem.name || 'An outfit item';
+    return {
+      valid: false,
+      errorCode: 'MISSING_ITEM_IMAGE',
+      errorMessage: `${name} is missing an image for widget try-on.`,
+    };
+  }
+
+  return { valid: true };
+}
+
+export function classifyTryOnStartFailure(
+  failure: { status?: number | null; code?: string | null; error?: string | null },
+  retryCount: number,
+): { status: WidgetTryOnJobStatus; errorCode: string; retry: boolean } {
+  const errorCode = failure.code || inferCodeFromMessage(failure.error) || `HTTP_${failure.status || 500}`;
+  if (ACTION_REQUIRED_CODES.has(errorCode)) {
+    return { status: 'needs_action', errorCode, retry: false };
+  }
+
+  const shouldRetry = retryCount < 1;
+  return {
+    status: shouldRetry ? 'scheduled' : 'failed',
+    errorCode,
+    retry: shouldRetry,
+  };
+}
+
+export function buildWidgetTryOnRequest(input: {
+  userId: string;
+  jobId: string;
+  plannedOutfitId: string;
+  outfitVersion: number;
+  date: string;
+  avatar: AvatarRow;
+  outfitSnapshot: OutfitSnapshot;
+}) {
+  const clothingItems = selectWidgetTryOnSnapshotItems(input.outfitSnapshot).map((item) => ({
+    itemId: item.wardrobeItemId || item.id || null,
+    imageUrl: getItemImageUrl(item),
+    category: normalizeTryOnCategory(item.categoryType || item.category || item.name || '')!,
+    name: item.name || 'Outfit item',
+    inputSource: 'original',
+  }));
+
+  return {
+    operation: 'virtual_tryon',
+    userId: input.userId,
+    avatarId: input.avatar.id,
+    avatarUrl: input.avatar.avatar_url,
+    workflowMode: 'one_shot_outfit',
+    qualityMode: 'fast',
+    identityLock: {
+      enabled: true,
+      strict: true,
+      minConfidence: 0.85,
+    },
+    requestMetadata: {
+      source: 'daily_widget',
+      widgetJobId: input.jobId,
+      plannedOutfitId: input.plannedOutfitId,
+      outfitVersion: input.outfitVersion,
+      date: input.date,
+    },
+    clothingItems,
+  };
+}
+
+export function selectWidgetTryOnSnapshotItems(outfitSnapshot: OutfitSnapshot | null | undefined): OutfitItem[] {
+  const items = Array.isArray(outfitSnapshot?.items) ? outfitSnapshot!.items! : [];
+  return items.filter(item => {
+    const category = normalizeTryOnCategory(item.categoryType || item.category || item.name || '');
+    if (!category || category === 'bag' || category === 'outfit_set') return false;
+    if (item.source === 'suggestion') return item.acceptedSuggestion === true;
+    return item.source === 'wardrobe' || item.ownershipSource === 'owned' || Boolean(item.wardrobeItemId);
+  });
+}
+
+function getItemImageUrl(item: OutfitItem): string | null {
+  const image = item.image || item.imageUrl;
+  return typeof image === 'string' && image.trim().length > 0 ? image.trim() : null;
+}
+
+function inferCodeFromMessage(message?: string | null): string | null {
+  const normalized = String(message || '').toUpperCase();
+  if (normalized.includes('TRYON_LIMIT_EXCEEDED')) return 'TRYON_LIMIT_EXCEEDED';
+  if (normalized.includes('TRYON_DAILY_RATE_LIMIT')) return 'TRYON_DAILY_RATE_LIMIT';
+  if (normalized.includes('TRYON_HOURLY_RATE_LIMIT')) return 'TRYON_HOURLY_RATE_LIMIT';
+  if (normalized.includes('NO_USAGE_BALANCE')) return 'NO_USAGE_BALANCE';
+  return null;
+}
+
+function normalizeTryOnCategory(raw: string): 'outfit_set' | 'top' | 'bottom' | 'dress' | 'outerwear' | 'shoes' | 'bag' | null {
+  const value = raw.toLowerCase();
+  if (value.includes('outfit_set') || value.includes('set')) return 'outfit_set';
+  if (value.includes('dress')) return 'dress';
+  if (value.includes('bottom') || value.includes('pant') || value.includes('jean') || value.includes('skirt') || value.includes('short')) return 'bottom';
+  if (value.includes('outerwear') || value.includes('jacket') || value.includes('coat') || value.includes('blazer')) return 'outerwear';
+  if (value.includes('shoe') || value.includes('footwear') || value.includes('sneaker') || value.includes('boot') || value.includes('loafer')) return 'shoes';
+  if (value.includes('bag') || value.includes('accessor')) return 'bag';
+  if (value.includes('top') || value.includes('shirt') || value.includes('blouse') || value.includes('sweater') || value.includes('tank')) return 'top';
+  return null;
+}

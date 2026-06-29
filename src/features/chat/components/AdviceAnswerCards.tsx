@@ -1,17 +1,18 @@
 import React from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 
 import { colors } from '../../../constants/colors';
-import type { AdviceAnswer, AdviceValue } from '../adviceAnswerParser';
+import type { AdviceAnswer, AdviceCard, AdviceValue } from '../adviceAnswerParser';
 
 interface AdviceAnswerCardsProps {
   advice: AdviceAnswer;
+  onOptionPress?: (card: AdviceCard) => void;
 }
 
 const needsSwatchBorder = (value: AdviceValue) =>
   !value.swatch || ['#F8FAFC', '#FFFBEB', '#FEF3C7', '#DBEAFE', '#FBCFE8'].includes(value.swatch);
 
-const AdviceAnswerCards: React.FC<AdviceAnswerCardsProps> = ({ advice }) => (
+const AdviceAnswerCards: React.FC<AdviceAnswerCardsProps> = ({ advice, onOptionPress }) => (
   <View style={styles.container}>
     {advice.intro ? (
       <Text style={styles.intro}>{advice.intro}</Text>
@@ -22,30 +23,39 @@ const AdviceAnswerCards: React.FC<AdviceAnswerCardsProps> = ({ advice }) => (
         <View key={`${card.title}-${cardIndex}`} style={styles.card}>
           <View style={styles.cardHeader}>
             <Text style={styles.cardTitle}>{card.title}</Text>
+            {card.description ? (
+              <Text style={styles.cardDescription}>{card.description}</Text>
+            ) : null}
           </View>
 
           <View style={styles.rows}>
-            {card.rows.map((row, rowIndex) => (
-              <View key={`${card.title}-${row.label}-${rowIndex}`} style={styles.row}>
-                <Text style={styles.rowLabel}>{row.label}</Text>
-                <View style={styles.valueWrap}>
-                  {row.values.map((value, valueIndex) => (
-                    <View key={`${card.title}-${row.label}-${value.name}-${valueIndex}`} style={styles.valuePill}>
-                      {value.swatch ? (
-                        <View
-                          style={[
-                            styles.swatch,
-                            { backgroundColor: value.swatch },
-                            needsSwatchBorder(value) && styles.swatchBorder,
-                          ]}
-                        />
-                      ) : null}
-                      <Text style={styles.valueText}>{value.name}</Text>
-                    </View>
-                  ))}
+            {card.rows.map((row, rowIndex) => {
+              const swatchValues = row.values.filter(value => value.swatch).slice(0, 3);
+              return (
+                <View key={`${card.title}-${row.label}-${rowIndex}`} style={styles.row}>
+                  <Text style={styles.rowLabel}>{row.label}</Text>
+                  <View style={styles.valueLine}>
+                    {swatchValues.length ? (
+                      <View style={styles.swatchStack}>
+                        {swatchValues.map((value, valueIndex) => (
+                          <View
+                            key={`${card.title}-${row.label}-${value.name}-${valueIndex}`}
+                            style={[
+                              styles.swatch,
+                              { backgroundColor: value.swatch },
+                              needsSwatchBorder(value) && styles.swatchBorder,
+                            ]}
+                          />
+                        ))}
+                      </View>
+                    ) : null}
+                    <Text style={styles.valueText}>
+                      {row.values.map(value => value.name).join(', ')}
+                    </Text>
+                  </View>
                 </View>
-              </View>
-            ))}
+              );
+            })}
           </View>
         </View>
       ))}
@@ -54,27 +64,47 @@ const AdviceAnswerCards: React.FC<AdviceAnswerCardsProps> = ({ advice }) => (
     {advice.outro ? (
       <Text style={styles.outro}>{advice.outro}</Text>
     ) : null}
+
+    {onOptionPress ? (
+      <View style={styles.optionPrompt}>
+        <Text style={styles.optionPromptText}>Would you like to see these options?</Text>
+        <View style={styles.optionChipRow}>
+          {advice.cards.map((card, cardIndex) => (
+            <TouchableOpacity
+              key={`${card.title}-option-${cardIndex}`}
+              style={styles.optionChip}
+              onPress={() => onOptionPress(card)}
+              accessibilityRole="button"
+              accessibilityLabel={`Search ${card.title}`}
+              activeOpacity={0.82}
+            >
+              <Text style={styles.optionChipText}>{card.title}</Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+      </View>
+    ) : null}
   </View>
 );
 
 const styles = StyleSheet.create({
   container: {
     alignSelf: 'stretch',
-    gap: 12,
-    paddingRight: 22,
+    gap: 10,
+    paddingRight: 18,
   },
   intro: {
-    maxWidth: '92%',
-    fontSize: 16,
-    lineHeight: 23,
+    maxWidth: '90%',
+    fontSize: 15,
+    lineHeight: 21,
     color: colors.text.primary,
     backgroundColor: colors.background.off,
-    borderRadius: 18,
-    paddingHorizontal: 16,
-    paddingVertical: 14,
+    borderRadius: 16,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
   },
   cardGrid: {
-    gap: 10,
+    gap: 8,
   },
   card: {
     borderRadius: 8,
@@ -89,9 +119,9 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   cardHeader: {
-    paddingHorizontal: 14,
-    paddingTop: 13,
-    paddingBottom: 11,
+    paddingHorizontal: 13,
+    paddingTop: 12,
+    paddingBottom: 10,
     borderBottomWidth: 1,
     borderBottomColor: 'rgba(17, 24, 39, 0.08)',
     backgroundColor: '#FCFCFD',
@@ -101,10 +131,16 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     color: colors.text.primary,
   },
+  cardDescription: {
+    marginTop: 4,
+    fontSize: 12,
+    lineHeight: 17,
+    color: colors.text.secondary,
+  },
   rows: {
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    gap: 9,
+    paddingHorizontal: 13,
+    paddingVertical: 9,
+    gap: 8,
   },
   row: {
     flexDirection: 'row',
@@ -112,44 +148,39 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   rowLabel: {
-    width: 72,
-    paddingTop: 5,
+    width: 74,
+    paddingTop: 1,
     fontSize: 11,
     lineHeight: 15,
     fontWeight: '800',
     color: colors.text.secondary,
     textTransform: 'uppercase',
   },
-  valueWrap: {
+  valueLine: {
     flex: 1,
     flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 7,
+    alignItems: 'flex-start',
+    gap: 8,
   },
-  valuePill: {
-    minHeight: 28,
+  swatchStack: {
     flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 9,
-    paddingVertical: 5,
-    borderRadius: 8,
-    backgroundColor: 'rgba(17, 24, 39, 0.04)',
-    borderWidth: 1,
-    borderColor: 'rgba(17, 24, 39, 0.07)',
+    gap: 3,
+    minWidth: 42,
+    paddingTop: 3,
   },
   swatch: {
-    width: 12,
-    height: 12,
-    borderRadius: 6,
+    width: 10,
+    height: 10,
+    borderRadius: 5,
   },
   swatchBorder: {
     borderWidth: 1,
     borderColor: 'rgba(17, 24, 39, 0.16)',
   },
   valueText: {
+    flex: 1,
     fontSize: 13,
-    lineHeight: 16,
+    lineHeight: 18,
     fontWeight: '600',
     color: colors.text.primary,
   },
@@ -159,6 +190,37 @@ const styles = StyleSheet.create({
     lineHeight: 20,
     color: colors.text.secondary,
     paddingHorizontal: 4,
+  },
+  optionPrompt: {
+    maxWidth: '92%',
+    gap: 9,
+    paddingHorizontal: 4,
+    paddingTop: 2,
+  },
+  optionPromptText: {
+    fontSize: 13,
+    lineHeight: 18,
+    fontWeight: '700',
+    color: colors.text.secondary,
+  },
+  optionChipRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  optionChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 18,
+    backgroundColor: 'rgba(17, 24, 39, 0.08)',
+    borderWidth: 1,
+    borderColor: 'rgba(17, 24, 39, 0.1)',
+  },
+  optionChipText: {
+    fontSize: 13,
+    lineHeight: 16,
+    fontWeight: '700',
+    color: colors.text.primary,
   },
 });
 

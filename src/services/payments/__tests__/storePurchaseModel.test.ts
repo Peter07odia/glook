@@ -3,6 +3,7 @@ import {
   buildStorePurchaseRequest,
   describeStoreProductForDiagnostics,
   getBillingPeriodFromStoreProductId,
+  getStoreCatalogUnavailableMessageForPlatform,
   getStoreAddOnProductId,
   getStoreCatalogUnavailableMessage,
   getStoreProductIdForTier,
@@ -104,6 +105,14 @@ describe('storePurchaseModel', () => {
   it('returns a user-facing Google Play catalog unavailability message', () => {
     expect(getStoreCatalogUnavailableMessage()).toContain('Google Play');
     expect(getStoreCatalogUnavailableMessage()).toContain('tester account');
+  });
+
+  it('returns an App Store-specific catalog unavailability message for iOS', () => {
+    const message = getStoreCatalogUnavailableMessageForPlatform('ios');
+
+    expect(message).toContain('App Store');
+    expect(message).toContain('product ID');
+    expect(message).not.toContain('Google Play');
   });
 
   it('describes Android subscription products for diagnostics without exposing offer tokens', () => {

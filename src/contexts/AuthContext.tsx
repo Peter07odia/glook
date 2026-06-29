@@ -14,6 +14,7 @@ import * as Linking from 'expo-linking';
 import { OAuthService, OAuthProvider } from '../services/oauthService';
 import { validateEnvironment, logValidationResults } from '../lib/validateEnvironment';
 import { AccountDeletionService, AccountDeletionResult } from '../services/accountDeletionService';
+import { usePlannerStore } from '../lib/store/plannerStore';
 
 const AVATAR_MIME_TYPES: Record<string, string> = {
   jpg: 'image/jpeg',
@@ -133,9 +134,11 @@ export function AuthProvider({ children }: AuthProviderProps) {
         if (mounted) {
           if (error) {
             console.error('⚠️ AuthContext: Error getting initial session:', error);
+            await usePlannerStore.getState().setActiveUser(null);
             // Don't throw - continue with no session
           } else {
             console.log('✅ AuthContext: Got initial session:', !!initialSession);
+            await usePlannerStore.getState().setActiveUser(initialSession?.user?.id ?? null);
             setSession(initialSession);
             setUser(initialSession?.user ?? null);
           }
@@ -144,6 +147,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
       } catch (error) {
         console.error('❌ AuthContext: Auth initialization error:', error);
         if (mounted) {
+          await usePlannerStore.getState().setActiveUser(null);
           // Even on error, stop loading to prevent hanging
           console.log('🔄 AuthContext: Setting loading to false due to error');
           setLoading(false);
@@ -175,6 +179,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
         console.log('Auth state changed:', event, session?.user?.email);
         
         if (mounted) {
+          await usePlannerStore.getState().setActiveUser(session?.user?.id ?? null);
           setSession(session);
           setUser(session?.user ?? null);
           setLoading(false);
@@ -262,6 +267,8 @@ export function AuthProvider({ children }: AuthProviderProps) {
         return { error };
       }
 
+      await usePlannerStore.getState().setActiveUser(null);
+
       // Clear local storage
       await AsyncStorage.removeItem('isAuthenticated');
       
@@ -293,6 +300,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
 
         // Auth state is automatically updated by Supabase's onAuthStateChange
         // But we can manually update for immediate UI response
+        await usePlannerStore.getState().setActiveUser(result.user.id);
         setUser(result.user);
         setSession(result.session);
 
@@ -333,6 +341,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
 
         // Auth state is automatically updated by Supabase's onAuthStateChange
         // But we can manually update for immediate UI response
+        await usePlannerStore.getState().setActiveUser(result.user.id);
         setUser(result.user);
         setSession(result.session);
 

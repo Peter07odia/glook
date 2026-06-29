@@ -95,7 +95,7 @@ export class SerpAPISearchService {
     console.log(`🔍 SerpAPI search: "${query}" (limit=${limit}, surface=${surface})`);
 
     const { data, error } = await supabase.functions.invoke('fashion-search', {
-      body: { query, num: limit, surface },
+      body: { query, num: limit, surface, discoverPool: options?.discoverPool },
     });
 
     if (error) {

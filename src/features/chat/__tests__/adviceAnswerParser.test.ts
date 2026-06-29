@@ -1,4 +1,4 @@
-import { parseAdviceAnswer } from '../adviceAnswerParser';
+import { buildAdviceSearchPayload, parseAdviceAnswer } from '../adviceAnswerParser';
 
 describe('parseAdviceAnswer', () => {
   it('parses repeated fashion advice sections into cards', () => {
@@ -124,6 +124,40 @@ Tie: Forest Green, Brown`);
 
     expect(result?.cards.map(card => card.title)).toEqual(['Navy Suit', 'Tan Suit']);
   });
+
+  it('parses advice sections that include one short description before item rows', () => {
+    const result = parseAdviceAnswer(`Styling a brown tuxedo offers a sophisticated alternative to black. Here are two distinct approaches:
+Classic Evening Sophistication:
+This look emphasizes traditional elegance, perfect for formal events.
+Jacket: Brown single-breasted tuxedo jacket
+Shirt: Crisp white pleated tuxedo shirt
+Bow Tie: Dark brown silk bow tie
+Pants: Matching brown tuxedo trousers
+
+Modern Artistic Glamour:
+This option uses a warmer contemporary palette for creative professional environments.
+Jacket: Brown single-breasted tuxedo jacket
+Shirt: Copper satin shirt
+Pants: Matching brown tuxedo trousers
+Shoes: Brown leather loafers`);
+
+    expect(result?.intro).toBe(
+      'Styling a brown tuxedo offers a sophisticated alternative to black. Here are two distinct approaches:'
+    );
+    expect(result?.cards.map(card => card.title)).toEqual([
+      'Classic Evening Sophistication',
+      'Modern Artistic Glamour',
+    ]);
+    expect(result?.cards[0].description).toBe(
+      'This look emphasizes traditional elegance, perfect for formal events.'
+    );
+    expect(result?.cards[0].rows.map(row => row.label)).toEqual([
+      'Jacket',
+      'Shirt',
+      'Bow Tie',
+      'Pants',
+    ]);
+  });
 });
 
 describe('parseAdviceAnswer — instructed format', () => {
@@ -170,5 +204,29 @@ describe('parseAdviceAnswer — instructed format', () => {
   it('returns null for one option only (needs 2+ to be card-worthy)', () => {
     const text = ['One idea:', 'Office Look:', 'Top: blazer', 'Bottom: trousers'].join('\n');
     expect(parseAdviceAnswer(text)).toBeNull();
+  });
+});
+
+describe('buildAdviceSearchPayload', () => {
+  it('uses the selected advice card title and rows to build searchable terms', () => {
+    const result = parseAdviceAnswer(`Three ways:
+Glamorous Professional Look:
+Jacket: Brown tuxedo jacket
+Pants: Matching brown tuxedo trousers
+Shoes: Brown leather loafers
+
+Streetwear Edge Look:
+Jacket: Brown tuxedo jacket
+Top: Oversized graphic t-shirt
+Shoes: White sneakers`);
+
+    const payload = buildAdviceSearchPayload(result!.cards[0]);
+
+    expect(payload.query).toBe('Glamorous Professional Look brown tuxedo jacket matching brown tuxedo trousers brown leather loafers');
+    expect(payload.itemQueries).toEqual([
+      'brown tuxedo jacket',
+      'matching brown tuxedo trousers',
+      'brown leather loafers',
+    ]);
   });
 });

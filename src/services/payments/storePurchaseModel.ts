@@ -1,7 +1,7 @@
 import type { ProductOrSubscription } from 'react-native-iap';
 
 import type { BillingPeriod, SubscriptionTierKey } from '@/constants/subscriptions';
-import { IOS_PRODUCT_IDS } from '@/constants/stripeProducts';
+import { IOS_PRODUCT_IDS } from '@/constants/storeProducts';
 
 export type StorePlatform = 'ios' | 'android';
 export type StoreProductType = 'subs' | 'in-app';
@@ -48,6 +48,9 @@ type AndroidProductWithOffers = Omit<Partial<ProductOrSubscription>, 'subscripti
 
 const STORE_CATALOG_UNAVAILABLE_MESSAGE =
   'This Google Play product is not available for purchase from this app build or tester account. Check that the product ID, package name, base plan, country availability, and Play Console tester access are active.';
+
+const IOS_STORE_CATALOG_UNAVAILABLE_MESSAGE =
+  'This App Store product is not available for purchase from this app build or tester account. Check that the product ID, bundle ID, subscription group, country availability, and App Store Connect tester access are active.';
 
 export function getSubscriptionSkus(platform: StorePlatform): string[] {
   return platform === 'android'
@@ -130,6 +133,12 @@ export function isConsumableStoreProductId(productId: string): boolean {
 
 export function getStoreCatalogUnavailableMessage(): string {
   return STORE_CATALOG_UNAVAILABLE_MESSAGE;
+}
+
+export function getStoreCatalogUnavailableMessageForPlatform(platform: StorePlatform): string {
+  return platform === 'ios'
+    ? IOS_STORE_CATALOG_UNAVAILABLE_MESSAGE
+    : STORE_CATALOG_UNAVAILABLE_MESSAGE;
 }
 
 export function isStoreCatalogUnavailableError(error: unknown): boolean {

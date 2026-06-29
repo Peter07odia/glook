@@ -7,7 +7,7 @@ import {
   View,
   ViewStyle,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { entryPalette } from '../../lib/entryBrand';
 import { useEntryTheme } from '../../contexts/EntryThemeContext';
 
@@ -45,11 +45,16 @@ export default function OnboardingLayout({
   contentStyle,
 }: OnboardingLayoutProps) {
   const { brand, fonts, palette } = useEntryTheme();
+  const insets = useSafeAreaInsets();
   const progress = Math.min(Math.max(step / totalSteps, 0), 1);
+  const topControlsPadding = Math.max(insets.top + 52, 72);
 
   return (
-    <SafeAreaView style={[styles.container, { backgroundColor: onboardingTheme.background }]}>
-      <View style={styles.inner}>
+    <SafeAreaView
+      edges={['bottom']}
+      style={[styles.container, { backgroundColor: onboardingTheme.background }]}
+    >
+      <View style={[styles.inner, { paddingTop: topControlsPadding }]}>
         <View style={styles.topRow}>
           {onBack ? (
             <TouchableOpacity style={styles.textButton} onPress={onBack} activeOpacity={0.8}>
@@ -124,7 +129,6 @@ const styles = StyleSheet.create({
   inner: {
     flex: 1,
     paddingHorizontal: 24,
-    paddingTop: 8,
   },
   topRow: {
     flexDirection: 'row',

@@ -3,6 +3,7 @@ import { SearchResult } from '../../services/search';
 import { VisionAnalysisResult } from '../../types/vision';
 import { PlannedOutfit } from '../planner/types';
 import type { AdviceAnswer } from './adviceAnswerParser';
+import type { WeeklyContextSession } from './weeklyPlanningContext';
 
 /** Shopping detail slots Gem can clarify, in priority order. */
 export type ShoppingSlotId = 'fit' | 'occasion' | 'color' | 'budget';
@@ -49,6 +50,8 @@ export interface ChatMessage {
   awaitingSearchClarification?: boolean;
   /** Structured chips for the chip-driven shopping clarification flow. */
   clarificationChips?: ClarificationChip[];
+  /** Session-only, app-controlled weekly planning questions. */
+  weeklyContextSession?: WeeklyContextSession;
   /** Marks a search placeholder that should render skeleton cards while loading. */
   showsSearchSkeleton?: boolean;
   resultPresentation?: 'inline_list' | 'visual_grid';

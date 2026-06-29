@@ -8,6 +8,16 @@ export interface TryOnGarmentInput {
   height?: number | null;
   ratio?: number | null;
   imageUrl?: string | null;
+  /**
+   * Optional on-model fit reference. When present, an additional image showing
+   * this same garment worn on a model is sent alongside the primary garment
+   * image. It is used ONLY as a drape/length/silhouette hint — never as a
+   * garment to apply and never as an identity/pose source.
+   */
+  referenceImageUrl?: string | null;
+  referenceRole?: 'fit_reference' | null;
+  /** True once the reference image was successfully fetched + attached. */
+  hasReferenceImage?: boolean;
 }
 
 export interface TryOnPassPlan {
@@ -39,6 +49,7 @@ export interface TryOnModelRoutingResult {
     | 'single_item_fast'
     | 'single_item_high_quality'
     | 'single_item_precise_top'
+    | 'dress_replacement'
     | 'two_item_fast'
     | 'outfit_set'
     | 'outfit_set_fast'
@@ -77,7 +88,8 @@ const REALISTIC_FULL_BODY_COMPOSITION = `Composition requirements:
 - Subject should occupy roughly 55-65% of the image height, with visible space above the head, below the feet, and around both sides.
 - Use an eye-level or slight waist-level camera positioned 10-15 feet away with a natural lens perspective.
 - Keep the complete body visible from head to feet without enlarged head, torso, legs, or shoes.
-- Make the location feel physically real around the person with plausible ground contact, shadows, scale, and depth.`;
+- Make the location feel physically real around the person with plausible ground contact, shadows, scale, and depth.
+- Match camera height, focal length, perspective lines, depth of field, and subject scale to the environment.`;
 
 function categoryOrder(category: TryOnCategory): number {
   const index = LAYER_ORDER.indexOf(category);
@@ -92,9 +104,9 @@ function ordinalLabel(position: number): string {
 function categoryInstruction(category: TryOnCategory): string {
   switch (category) {
     case 'outfit_set':
-      return 'This garment reference is a complete coordinated outfit set (for example a suit: jacket plus dress shirt plus tie plus matching trousers, or any multi-piece ensemble shown together). Dress the person in EVERY piece of this set at once, mapped to the correct body region: upper pieces (shirt, jacket, blazer, tie, vest) onto the torso and arms, and lower pieces (trousers, pants, skirt, shorts) onto the legs, with realistic layering, fit, drape, and length. You MUST fully remove and replace the original clothing the person is currently wearing on both the upper and lower body — eliminate the existing t-shirt/top and the existing shorts/pants completely so none of them remain visible underneath or beside the new set. The set is the only outfit on the body afterward. Do not return the person wearing their original clothes, and do not apply only part of the set: applying just the top or leaving the original bottoms is a failure. Preserve the styling relationship between the pieces exactly as shown in the reference.';
+      return 'This garment reference is a complete coordinated outfit set (for example a suit: jacket plus dress shirt plus tie plus matching trousers, or any multi-piece ensemble shown together). Dress the person in EVERY piece of this set at once, mapped to the correct body region: upper pieces (shirt, jacket, blazer, tie, vest) onto the torso and arms, and lower pieces (trousers, pants, skirt, shorts) onto the legs, with realistic layering, fit, drape, and length. You MUST fully remove and replace the original clothing the person is currently wearing on both the upper and lower body — eliminate the existing t-shirt/top and the existing shorts/pants completely so none of them remain visible underneath or beside the new set. The set is the only torso/lower-body outfit on the body afterward. Supplemental shoe or accessory references in this request may still replace shoes or accessories without removing or weakening the set. Do not return the person wearing their original clothes, and do not apply only part of the set: applying just the top or leaving the original bottoms is a failure. Preserve the styling relationship between the pieces exactly as shown in the reference.';
     case 'dress':
-      return 'Replace the existing top and bottom garments completely. Remove or fully cover the original shirt and pants/skirt/shorts. The dress must be the main garment unless the dress reference intentionally includes visible separate layers.';
+      return 'Replace the existing top and bottom garments completely. Remove or fully cover the original shirt and pants/skirt/shorts. The dress must be the main garment unless the dress reference intentionally includes visible separate layers. Do not leave leggings, tights, pants, or base-layer fabric visible below the dress hem; if the dress exposes calves, ankles, or feet, render visible skin/bare legs between the hem and shoes unless the dress reference itself includes leggings, tights, or pants.';
     case 'bottom':
       return 'Replace the existing lower-body garment completely. Remove or fully cover the original pants, skirt, or shorts, with natural waist alignment, drape, folds, and leg coverage.';
     case 'top':
@@ -382,7 +394,7 @@ export function selectTryOnModelRouting<T extends { category: TryOnCategory }>({
     if (config.setModel === config.singleItemModel) {
       return {
         model: config.setModel,
-        imageSize: null,
+        imageSize: config.highQualityImageSize,
         reason: 'outfit_set_fast',
         qualityMode: 'fast',
       };
@@ -406,15 +418,33 @@ export function selectTryOnModelRouting<T extends { category: TryOnCategory }>({
   }
 
   if (garments.length === 2) {
+    if (garments.some((garment) => garment.category === 'dress')) {
+      return {
+        model: config.highQualityModel,
+        imageSize: config.highQualityImageSize,
+        reason: 'dress_replacement',
+        qualityMode: 'high_quality',
+      };
+    }
+
     return {
       model: config.singleItemModel,
-      imageSize: null,
+      imageSize: config.highQualityImageSize,
       reason: 'two_item_fast',
       qualityMode: 'fast',
     };
   }
 
   const singleGarment = garments[0];
+  if (singleGarment?.category === 'dress') {
+    return {
+      model: config.highQualityModel,
+      imageSize: config.highQualityImageSize,
+      reason: 'dress_replacement',
+      qualityMode: 'high_quality',
+    };
+  }
+
   if (singleGarment && isPrecisionSensitiveSingleTop(singleGarment)) {
     return {
       model: config.highQualityModel,
@@ -435,7 +465,7 @@ export function selectTryOnModelRouting<T extends { category: TryOnCategory }>({
 
   return {
     model: config.singleItemModel,
-    imageSize: null,
+    imageSize: config.highQualityImageSize,
     reason: 'single_item_fast',
     qualityMode: 'fast',
   };
@@ -447,12 +477,14 @@ export function buildTryOnPrompt({
   passIndex,
   passCount,
   baseImageRole,
+  poseDirective,
 }: {
   garments: TryOnGarmentInput[];
   baseFrame: { width: number; height: number };
   passIndex: number;
   passCount: number;
   baseImageRole: 'avatar_reference' | 'tryon_canvas';
+  poseDirective?: string | null;
 }): string {
   const orderedGarments = sortGarmentsForLayering(garments);
   const layerSequence = orderedGarments.map((garment) => garment.category).join(' -> ');
@@ -466,18 +498,60 @@ export function buildTryOnPrompt({
       ? 'The first image is the avatar identity, pose, background, lighting, and frame reference.'
       : 'The first image is the current try-on canvas. Preserve the same avatar identity, pose, background, lighting, and frame while adding only the new garments for this pass.';
 
+  // Image position 1 is the avatar/base image. Garment images follow, and each
+  // garment may contribute TWO images: the primary garment image (source of
+  // truth) and an optional on-model fit reference. We track a running position
+  // so ordinals stay correct regardless of how many references are present, and
+  // so this ordering exactly matches the image parts array built in index.ts
+  // (avatar, then per garment: primary, then optional reference).
+  let imageCursor = 1; // avatar consumes position 1
   const garmentRoleLines = orderedGarments
     .map((garment, index) => {
-      const imagePosition = ordinalLabel(index + 2);
+      imageCursor += 1;
+      const primaryPosition = ordinalLabel(imageCursor);
       const constructionCues = buildGarmentConstructionCues(garment);
       const constructionCueText = constructionCues
         ? ` Target garment construction cues to preserve from the reference: ${constructionCues}.`
         : '';
-      return `- The ${imagePosition} image is garment reference ${index + 1}: ${buildGarmentDescriptor(garment)}. The garment image is the source of truth; ignore any product title or item label if it conflicts with the visible garment. Use only the garment itself from that image. Remove its background, mannequin, model, props, shadow, and source framing.${constructionCueText} ${categoryInstruction(garment.category)}`;
+      const hasFitReference = garment.hasReferenceImage && garment.referenceRole === 'fit_reference';
+
+      // When an on-model fit reference is present, scope the flat-lay's authority
+      // to pattern/color/fabric only. The flat-lay does NOT show how the garment
+      // falls on a body (length, cling, silhouette), so letting it dictate fit is
+      // exactly what produces a wrong, loose/short drape. Fit authority moves to
+      // the reference image below.
+      const primaryLine = hasFitReference
+        ? `- The ${primaryPosition} image is garment reference ${index + 1}: ${buildGarmentDescriptor(garment)}, shown flat. This image is the source of truth for the garment's PATTERN, PRINT, COLORS, and FABRIC TEXTURE only — reproduce those exactly. It is NOT a reliable guide to how the garment fits, falls, or how long it is, because it is laid flat. Ignore any product title or item label. Remove its background, mannequin, props, shadow, and framing.${constructionCueText} ${categoryInstruction(garment.category)}`
+        : `- The ${primaryPosition} image is garment reference ${index + 1}: ${buildGarmentDescriptor(garment)}. The garment image is the source of truth; ignore any product title or item label if it conflicts with the visible garment. Use only the garment itself from that image. Remove its background, mannequin, model, props, shadow, and source framing.${constructionCueText} ${categoryInstruction(garment.category)}`;
+
+      if (hasFitReference) {
+        imageCursor += 1;
+        const referencePosition = ordinalLabel(imageCursor);
+        // Lead with POSITIVE, specific instructions about what to take from the
+        // reference (fit is its job). Identity protection is a short secondary
+        // clause, not the headline, so the model does not treat the whole image
+        // as "mostly ignore".
+        const referenceLine = `- The ${referencePosition} image shows the SAME ${buildGarmentDescriptor(garment)} worn on a real body. THIS IMAGE IS THE AUTHORITY FOR FIT. Reproduce the garment exactly as it fits here: its true length and exactly where the hem falls on the body, how closely it hugs or skims the figure, the silhouette from shoulders to hem, neckline and strap placement, and the way the fabric follows the body's curves. If this image and the flat image disagree about length, tightness, or shape, THIS image wins. Only the pattern, colors, and fabric come from the flat image; the fit, length, and silhouette come from THIS image. Do not change the garment into a looser or shorter version than shown here. (Take ONLY garment fit from this image — keep the person's own face, body shape, skin tone, hair, pose, and background from the first image.)`;
+        return `${primaryLine}\n${referenceLine}`;
+      }
+
+      return primaryLine;
     })
     .join('\n');
 
   const passItemList = orderedGarments.map(buildGarmentDescriptor).join(', ');
+
+  const normalizedPose = typeof poseDirective === 'string' && poseDirective.trim() ? poseDirective.trim() : null;
+
+  // When a pose directive is supplied we must NOT also tell the model to preserve
+  // the original pose, or the two instructions fight and the pose is ignored.
+  const identityPreservationLine = normalizedPose
+    ? '- Preserve the same face, hair, skin tone, body shape, and background from the first image. The body POSE is the one exception — re-pose the person as specified below.'
+    : '- Preserve the same face, hair, skin tone, body shape, pose, and background from the first image.';
+
+  const poseBlock = normalizedPose
+    ? `\n- Re-pose the person into this exact pose while keeping their identity, body shape, outfit, and the background unchanged: ${normalizedPose}. Keep the full body visible head-to-feet, naturally balanced and photorealistic, with correct contact shadows. Do not change the garments, their fit, length, color, or pattern when changing the pose.`
+    : '';
 
   return `You are an expert virtual try-on image editor.
 
@@ -489,7 +563,7 @@ ${garmentRoleLines}
 
 Editing requirements:
 - Put the garments from the garment reference images onto the person in the first image.
-- Preserve the same face, hair, skin tone, body shape, pose, and background from the first image.
+${identityPreservationLine}
 - Preserve any garment already visible in the first image unless it is explicitly replaced by a garment reference in this pass.
 - Same-category garment references are replacements, not overlays: tops replace tops, bottoms replace bottoms, dresses replace both top and bottom, shoes replace shoes, and outfit sets replace every covered base garment.
 - Output must match the first image dimensions exactly: ${baseFrame.width}x${baseFrame.height}. Do not rotate or change aspect ratio.
@@ -497,7 +571,7 @@ Editing requirements:
 - Layer garments in this exact order when relevant: outfit_set -> dress -> bottom -> top -> outerwear -> shoes -> bag/accessory.
 - For this pass, the garments to apply are: ${passItemList}.
 - Stable layer order for the garments in this pass: ${layerSequence}.
-- Do not invent extra accessories, extra garments, or alternate body parts.
+- Do not invent extra accessories, extra garments, or alternate body parts.${poseBlock}
 
 ${REALISTIC_FULL_BODY_COMPOSITION}
 
@@ -541,9 +615,12 @@ export function buildTryOnVariationPrompt({
 
   if (targetScene) {
     prompt += `\n**Scene Change:** Generate the image in this new scene: "${targetScene}"
-- Change only the background environment
-- Adjust lighting to match the new scene naturally
+- Regenerate the whole image as one coherent photograph in the new environment while preserving the person's identity, pose, outfit, and garment details
 - Keep the person and clothing identical
+- Do not paste the person onto a backdrop or make them look composited
+- Align both feet to the scene ground plane
+- Cast natural contact shadows from the shoes onto the floor or street
+- Relight the person and garments with the scene light direction, color temperature, and ambient bounce
 - Make the location feel physically real around the person instead of like a pasted backdrop`;
   }
 

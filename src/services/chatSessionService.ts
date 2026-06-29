@@ -19,6 +19,7 @@ export interface ChatSessionMessage {
     recommendations?: any[];
     stylingTips?: string[];
     fashionSuggestions?: any[];
+    adviceAnswer?: any;
     isWeeklyPlan?: boolean;
     weeklyPlanData?: any;
     outfitData?: any;

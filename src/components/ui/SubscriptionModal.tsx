@@ -33,6 +33,7 @@ import {
 } from '../../services/payments/appleIAPService';
 import { ADD_ON_PRODUCTS } from '../../constants/subscriptions';
 import {
+  getStoreCatalogUnavailableMessageForPlatform,
   getStoreAddOnProductId,
   isStoreCatalogUnavailableError,
   type StoreAddOnProductKey,
@@ -255,6 +256,13 @@ const SubscriptionPlansContent: React.FC<SubscriptionContentProps> = ({
     Alert.alert('Limits apply', proConfig.fairUseCopy);
   }, [proConfig.fairUseCopy]);
 
+  const isPurchaseReady = useMemo(() => {
+    if (!storePurchasesSupported) return true;
+    if (isCurrent) return true;
+    const productId = getProductIdForTier('pro', selectedPeriod);
+    return Boolean(iapAvailable && iapProducts.find((entry) => entry.id === productId));
+  }, [iapAvailable, iapProducts, isCurrent, selectedPeriod, storePurchasesSupported]);
+
   const handlePrimaryAction = useCallback(async () => {
     if (isCurrent) {
       if (storePurchasesSupported) {
@@ -266,29 +274,40 @@ const SubscriptionPlansContent: React.FC<SubscriptionContentProps> = ({
     }
 
     if (storePurchasesSupported) {
+      if (!isPurchaseReady) {
+        const refreshedProducts = await refreshIapProducts();
+        const productId = getProductIdForTier('pro', selectedPeriod);
+        const loadedProduct = productId
+          ? refreshedProducts.find((entry) => entry.id === productId)
+          : null;
+
+        if (!loadedProduct) {
+          const platform = storePlatform ?? (Platform.OS === 'android' ? 'android' : 'ios');
+          Alert.alert(
+            'Subscription Unavailable',
+            getStoreCatalogUnavailableMessageForPlatform(platform),
+          );
+          return;
+        }
+      }
       await iapBuy(selectedPeriod);
       return;
     }
 
     setShowPurchaseFlow(true);
-  }, [iapBuy, isCurrent, onSelectPlan, selectedPeriod, storePurchasesSupported]);
+  }, [iapBuy, isCurrent, isPurchaseReady, onSelectPlan, refreshIapProducts, selectedPeriod, storePlatform, storePurchasesSupported]);
 
   const handleRestorePurchases = useCallback(async () => {
     await iapRestore();
     await onSubscriptionUpdated?.();
   }, [iapRestore, onSubscriptionUpdated]);
 
-  const isPurchaseReady = useMemo(() => {
-    if (!storePurchasesSupported) return true;
-    if (isCurrent) return true;
-    const productId = getProductIdForTier('pro', selectedPeriod);
-    return Boolean(iapAvailable && iapProducts.find((entry) => entry.id === productId));
-  }, [iapAvailable, iapProducts, isCurrent, selectedPeriod, storePurchasesSupported]);
-
   const buttonLabel = isCurrent
     ? 'Manage current plan'
     : storePurchasesSupported
-      ? `Get ${proConfig.name}`
+      ? isPurchaseReady
+        ? `Get ${proConfig.name}`
+        : `Retry ${Platform.OS === 'android' ? 'Google Play' : 'App Store'} products`
       : 'Continue to purchase';
 
   const [showDetails, setShowDetails] = useState(false);
@@ -558,12 +577,12 @@ const SubscriptionPlansContent: React.FC<SubscriptionContentProps> = ({
             onPress={() => {
               void handlePrimaryAction();
             }}
-            disabled={iapPurchasing || iapLoading || !isPurchaseReady}
+            disabled={iapPurchasing || iapLoading}
             style={[
               styles.primaryButton,
               {
                 backgroundColor:
-                  iapPurchasing || iapLoading || !isPurchaseReady
+                  iapPurchasing || iapLoading
                     ? theme.buttonDisabled
                     : theme.button,
               },

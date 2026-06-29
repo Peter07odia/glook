@@ -147,6 +147,7 @@ interface BrandSelectionProps {
   onBrandsSelect: (brands: string[]) => void;
   onBack?: () => void;
   onSkip?: () => void;
+  submitLabel?: string;
 }
 
 export default function BrandSelection({
@@ -154,6 +155,7 @@ export default function BrandSelection({
   onBrandsSelect,
   onBack,
   onSkip,
+  submitLabel = 'Continue',
 }: BrandSelectionProps) {
   const [selectedBrands, setSelectedBrands] = useState<string[]>(
     initialSelectedBrands ?? []
@@ -288,7 +290,7 @@ export default function BrandSelection({
             !canContinue && styles.primaryButtonTextDisabled,
           ]}
         >
-          Continue
+          {submitLabel}
         </Text>
       </Animated.View>
     </View>

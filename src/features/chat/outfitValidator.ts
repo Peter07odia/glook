@@ -20,7 +20,7 @@ export interface OutfitValidation {
 const BAG_WORDS = /\b(bag|handbag|purse|tote|clutch)\b/i;
 
 export function validateOutfit(items: OutfitItem[]): OutfitValidation {
-  const inferred = items.map(item => inferCategory(item.name));
+  const inferred = items.map(item => item.category || inferCategory(item.name));
   const categories = new Set(inferred.filter(Boolean));
 
   const missingSlots: string[] = [];

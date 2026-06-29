@@ -1,7 +1,20 @@
 import { create } from 'zustand';
-import { persist, createJSONStorage } from 'zustand/middleware';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { PlannedDay, PlannedOutfit, PlannerDaySummary } from '../../features/planner/types';
+import { normalizePlannedOutfit } from '../../features/planner/plannerSnapshot';
+import { plannedOutfitService } from '../../services/plannedOutfitService';
+
+const PLANNER_STORAGE_VERSION = 3;
+const SUPPORTED_PLANNER_STORAGE_VERSIONS = new Set([2, PLANNER_STORAGE_VERSION]);
+const LEGACY_PLANNER_STORAGE_KEY = 'planner-storage';
+const plannerStorageKey = (userId: string) => `planner-storage:${userId}`;
+
+interface StoredPlannerState {
+  version: number;
+  ownerUserId: string;
+  days: Record<string, PlannedDay>;
+  summaries?: Record<string, PlannerDaySummary>;
+}
 
 const parseDateKey = (value: string) => {
   const [yearStr, monthStr, dayStr] = value.split('-');
@@ -33,12 +46,24 @@ const buildSummaries = (days: Record<string, PlannedDay>): Record<string, Planne
   }, {});
 };
 
+const normalizeDays = (days: Record<string, PlannedDay>): Record<string, PlannedDay> => {
+  return Object.fromEntries(Object.entries(days).map(([date, day]) => [
+    date,
+    day.outfit ? { ...day, outfit: normalizePlannedOutfit(day.outfit) } : day,
+  ]));
+};
+
 interface PlannerState {
+  activeUserId: string | null;
+  isHydrating: boolean;
   isOpen: boolean;
   selectedDate: string;
   visibleMonth: string;
   days: Record<string, PlannedDay>;
   summaries: Record<string, PlannerDaySummary>;
+  setActiveUser: (userId: string | null) => Promise<void>;
+  /** Re-pull cloud planned outfits and merge them (cloud wins) into the active user's calendar. */
+  refreshFromCloud: () => Promise<void>;
   openPlanner: (date?: Date) => void;
   closePlanner: () => void;
   setSelectedDate: (date: string) => void;
@@ -53,16 +78,145 @@ interface PlannerState {
   clearDay: (date: string) => void;
 }
 
-const todayKey = formatDateKey(new Date());
+const getDateDefaults = () => {
+  const today = new Date();
+  return {
+    selectedDate: formatDateKey(today),
+    visibleMonth: formatMonthKey(today)
+  };
+};
 
-export const usePlannerStore = create<PlannerState>()(
-  persist(
-  (set, get) => ({
+const emptyPlannerState = (activeUserId: string | null) => ({
+  activeUserId,
+  isHydrating: false,
   isOpen: false,
-  selectedDate: todayKey,
-  visibleMonth: formatMonthKey(new Date()),
+  ...getDateDefaults(),
+  days: {},
+  summaries: {}
+});
+
+const parseStoredPlannerState = (raw: string | null, userId: string): StoredPlannerState | null => {
+  if (!raw) return null;
+
+  try {
+    const parsed = JSON.parse(raw) as Partial<StoredPlannerState>;
+    if (!parsed.version || !SUPPORTED_PLANNER_STORAGE_VERSIONS.has(parsed.version) || parsed.ownerUserId !== userId) {
+      return null;
+    }
+
+    const rawDays = parsed.days && typeof parsed.days === 'object' ? parsed.days : {};
+    const days = normalizeDays(rawDays);
+    const summaries = parsed.summaries && typeof parsed.summaries === 'object'
+      ? parsed.summaries
+      : buildSummaries(days);
+
+    return {
+      version: PLANNER_STORAGE_VERSION,
+      ownerUserId: userId,
+      days,
+      summaries
+    };
+  } catch {
+    return null;
+  }
+};
+
+const persistPlannerState = async (
+  userId: string,
+  days: Record<string, PlannedDay>,
+  summaries: Record<string, PlannerDaySummary>
+) => {
+  const payload: StoredPlannerState = {
+    version: PLANNER_STORAGE_VERSION,
+    ownerUserId: userId,
+    days,
+    summaries
+  };
+
+  try {
+    await AsyncStorage.setItem(plannerStorageKey(userId), JSON.stringify(payload));
+  } catch {
+    // Local persistence should not block planner interactions.
+  }
+};
+
+/**
+ * Pulls cloud planned outfits and merges them over the supplied local days
+ * (cloud wins per date), persisting the merged result for the next cold start.
+ * A failed/empty cloud fetch leaves localDays untouched.
+ */
+const mergeCloudDays = async (
+  userId: string,
+  localDays: Record<string, PlannedDay>
+): Promise<Record<string, PlannedDay>> => {
+  const cloudDays = await plannedOutfitService.fetchPlannedOutfits(userId);
+  if (!cloudDays || Object.keys(cloudDays).length === 0) {
+    return localDays;
+  }
+  const merged = { ...localDays, ...normalizeDays(cloudDays) };
+  await persistPlannerState(userId, merged, buildSummaries(merged));
+  return merged;
+};
+
+export const usePlannerStore = create<PlannerState>()((set, get) => ({
+  activeUserId: null,
+  isHydrating: false,
+  isOpen: false,
+  ...getDateDefaults(),
   days: {},
   summaries: {},
+  setActiveUser: async (userId) => {
+    const current = get();
+
+    try {
+      await AsyncStorage.removeItem(LEGACY_PLANNER_STORAGE_KEY);
+    } catch {
+      // Best-effort cleanup of the old shared key.
+    }
+
+    if (current.activeUserId === userId && !current.isHydrating) {
+      return;
+    }
+
+    set({ isHydrating: true });
+
+    try {
+      if (!userId) {
+        set(emptyPlannerState(null));
+        return;
+      }
+
+      const stored = parseStoredPlannerState(
+        await AsyncStorage.getItem(plannerStorageKey(userId)),
+        userId
+      );
+
+      const localDays = stored?.days ?? {};
+      const days = await mergeCloudDays(userId, localDays);
+
+      set({
+        activeUserId: userId,
+        isHydrating: false,
+        isOpen: false,
+        ...getDateDefaults(),
+        days,
+        summaries: buildSummaries(days)
+      });
+    } catch {
+      set(emptyPlannerState(userId));
+    }
+  },
+  refreshFromCloud: async () => {
+    const { activeUserId, days } = get();
+    if (!activeUserId) return;
+
+    try {
+      const merged = await mergeCloudDays(activeUserId, days);
+      set({ days: merged, summaries: buildSummaries(merged) });
+    } catch {
+      // Refresh is best-effort; keep whatever is already loaded.
+    }
+  },
   openPlanner: (date = new Date()) => {
     const dateKey = formatDateKey(date);
     const monthKey = formatMonthKey(date);
@@ -98,47 +252,36 @@ export const usePlannerStore = create<PlannerState>()(
     set({ selectedDate: formatDateKey(today), visibleMonth: formatMonthKey(today) });
   },
   setOutfitForDate: (dateKey, outfit) => {
-    set(state => {
-      const nextDays = { ...state.days };
-      nextDays[dateKey] = { date: dateKey, outfit };
-      return {
-        days: nextDays,
-        summaries: buildSummaries(nextDays)
-      };
-    });
+    const state = get();
+    if (!state.activeUserId) return;
+
+    const nextDays = { ...state.days, [dateKey]: { date: dateKey, outfit: normalizePlannedOutfit(outfit) } };
+    const nextSummaries = buildSummaries(nextDays);
+    set({ days: nextDays, summaries: nextSummaries });
+    void persistPlannerState(state.activeUserId, nextDays, nextSummaries);
   },
   setOutfitsForWeek: (outfits) => {
-    set(state => {
-      const nextDays = { ...state.days };
-      for (const [dateKey, outfit] of Object.entries(outfits)) {
-        nextDays[dateKey] = { date: dateKey, outfit };
-      }
-      return {
-        days: nextDays,
-        summaries: buildSummaries(nextDays)
-      };
-    });
+    const state = get();
+    if (!state.activeUserId) return;
+
+    const nextDays = { ...state.days };
+    for (const [dateKey, outfit] of Object.entries(outfits)) {
+      nextDays[dateKey] = { date: dateKey, outfit: normalizePlannedOutfit(outfit) };
+    }
+    const nextSummaries = buildSummaries(nextDays);
+    set({ days: nextDays, summaries: nextSummaries });
+    void persistPlannerState(state.activeUserId, nextDays, nextSummaries);
   },
   clearDay: (dateKey: string) => {
-    set(state => {
-      const nextDays = { ...state.days };
-      nextDays[dateKey] = { date: dateKey };
-      return {
-        days: nextDays,
-        summaries: buildSummaries(nextDays)
-      };
-    });
+    const state = get();
+    if (!state.activeUserId) return;
+
+    const nextDays = { ...state.days, [dateKey]: { date: dateKey } };
+    const nextSummaries = buildSummaries(nextDays);
+    set({ days: nextDays, summaries: nextSummaries });
+    void persistPlannerState(state.activeUserId, nextDays, nextSummaries);
   }
-}),
-  {
-    name: 'planner-storage',
-    storage: createJSONStorage(() => AsyncStorage),
-    partialize: (state) => ({
-      days: state.days,
-      summaries: state.summaries
-    })
-  }
-));
+}));
 
 export const plannerDateUtils = {
   formatDateKey,

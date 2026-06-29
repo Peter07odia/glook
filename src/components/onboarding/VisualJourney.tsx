@@ -9,6 +9,7 @@ interface VisualJourneyProps {
   onStylesSelect: (styles: string[]) => void;
   onBack?: () => void;
   onSkip?: () => void;
+  submitLabel?: string;
 }
 
 const allStyleCategories = [
@@ -86,6 +87,7 @@ export default function VisualJourney({
   onStylesSelect,
   onBack,
   onSkip,
+  submitLabel = 'Continue',
 }: VisualJourneyProps) {
   const [selectedStyles, setSelectedStyles] = useState<string[]>(initialSelectedStyles ?? []);
 
@@ -128,7 +130,7 @@ export default function VisualJourney({
         <Text
           style={[styles.primaryButtonText, !canContinue && styles.primaryButtonTextDisabled]}
         >
-          Continue
+          {submitLabel}
         </Text>
       </TouchableOpacity>
     </View>

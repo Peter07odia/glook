@@ -12,7 +12,7 @@ import {
   RefreshControl,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useFocusEffect } from '@react-navigation/native';
+import { RouteProp, useFocusEffect, useRoute } from '@react-navigation/native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { BlurView } from 'expo-blur';
 import {
@@ -31,10 +31,11 @@ import ProductPreviewModal from '../ui/ProductPreviewModal';
 import { LoadingOverlay } from '../ui/FashionLoader';
 import { CategoryEditModal } from '../ui/CategoryEditModal';
 import { AddItemCard, AddItemCardHandle, PendingWardrobeItem } from '../ui/AddItemCard';
-import { CategoryType } from '../../types/fashion';
+import type { CategoryType } from '../../services/itemCategorizationService';
 import FeatureTip from '../tutorial/FeatureTip';
 import { wardrobeCleanupService } from '../../services/wardrobeCleanupService';
 import { looksLikeJunkName } from '../../services/wardrobeNameUtils';
+import { RootTabParamList } from '../../types/navigation';
 
 const { width } = Dimensions.get('window');
 
@@ -47,90 +48,6 @@ const defaultCategories = [
   { id: 'outerwear', label: 'Outerwear' },
   { id: 'shoes', label: 'Shoes' },
   { id: 'accessories', label: 'Accessories' }
-];
-
-// Sample wardrobe items - will connect to real data later
-const sampleWardrobeItems = [
-  {
-    id: 'item-1',
-    name: 'Classic White T-Shirt',
-    category: 'tops',
-    price: '$29.99',
-    brand: 'Nike',
-    image: 'https://images.unsplash.com/photo-1521572163474-6864f9cf17ab?w=300&h=400&fit=crop',
-    isFavorite: true,
-    dateAdded: '2024-01-15',
-  },
-  {
-    id: 'item-2',
-    name: 'Blue Denim Jeans',
-    category: 'bottoms',
-    price: '$79.99',
-    brand: "Levi's",
-    image: 'https://images.unsplash.com/photo-1542272604-787c3835535d?w=300&h=400&fit=crop',
-    isFavorite: false,
-    dateAdded: '2024-01-14',
-  },
-  {
-    id: 'item-3',
-    name: 'Black Leather Jacket',
-    category: 'outerwear',
-    price: '$199.99',
-    brand: 'Zara',
-    image: 'https://images.unsplash.com/photo-1551028719-00167b16eac5?w=300&h=400&fit=crop',
-    isFavorite: true,
-    dateAdded: '2024-01-13',
-  },
-  {
-    id: 'item-4',
-    name: 'White Sneakers',
-    category: 'footwear',
-    price: '$89.99',
-    brand: 'Adidas',
-    image: 'https://images.unsplash.com/photo-1549298916-b41d501d3772?w=300&h=400&fit=crop',
-    isFavorite: false,
-    dateAdded: '2024-01-12',
-  },
-  {
-    id: 'item-5',
-    name: 'Red Summer Dress',
-    category: 'dresses',
-    price: '$49.99',
-    brand: 'H&M',
-    image: 'https://images.unsplash.com/photo-1539008835657-9e8e9680c956?w=300&h=400&fit=crop',
-    isFavorite: true,
-    dateAdded: '2024-01-11',
-  },
-  {
-    id: 'item-6',
-    name: 'Gold Necklace',
-    category: 'accessory',
-    price: '$79.99',
-    brand: 'Zara',
-    image: 'https://images.unsplash.com/photo-1515562141207-7a88fb7ce338?w=300&h=400&fit=crop',
-    isFavorite: false,
-    dateAdded: '2024-01-10',
-  },
-  {
-    id: 'item-7',
-    name: 'Cotton Hoodie',
-    category: 'tops',
-    price: '$65.00',
-    brand: 'Nike',
-    image: 'https://images.unsplash.com/photo-1556821840-3a9fbc14c1bf?w=300&h=400&fit=crop',
-    isFavorite: true,
-    dateAdded: '2024-01-09',
-  },
-  {
-    id: 'item-8',
-    name: 'Running Shoes',
-    category: 'footwear',
-    price: '$120.00',
-    brand: 'Adidas',
-    image: 'https://images.unsplash.com/photo-1542291026-7eec264c27ff?w=300&h=400&fit=crop',
-    isFavorite: false,
-    dateAdded: '2024-01-08',
-  },
 ];
 
 const enableVerboseLogging = __DEV__ && process.env.EXPO_PUBLIC_ENABLE_VERBOSE_LOGS === 'true';
@@ -263,6 +180,7 @@ function PendingItemCard({
 
 export default function WardrobeScreen() {
   const insets = useSafeAreaInsets();
+  const route = useRoute<RouteProp<RootTabParamList, 'Wardrobe'>>();
   const { user: authUser } = useAuth();
   const [selectedCategory, setSelectedCategory] = useState('all');
   const [wardrobeItems, setWardrobeItems] = useState<any[]>([]);
@@ -421,6 +339,12 @@ export default function WardrobeScreen() {
     }
   };
 
+  useEffect(() => {
+    if (route.params?.refreshToken) {
+      void loadItems();
+    }
+  }, [route.params?.refreshToken]);
+
   const handleCleanupWardrobe = async () => {
     if (!authUser?.id || wardrobeCleanupService.isRunning()) return;
     setCleanupProgress({ done: 0, total: 0 });
@@ -447,8 +371,7 @@ export default function WardrobeScreen() {
   // Use simplified categories focused on try-on
   const categoryOptions = defaultCategories;
 
-  // Use wardrobe items if available, otherwise fallback to sample
-  const displayItems = wardrobeItems.length > 0 ? wardrobeItems : sampleWardrobeItems;
+  const displayItems = wardrobeItems;
   
   // Helper function to get item name
   const getItemName = (item: any): string => {

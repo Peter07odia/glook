@@ -1,3 +1,35 @@
+export type WardrobeCategory =
+  | 'tops'
+  | 'bottoms'
+  | 'outerwear'
+  | 'dresses'
+  | 'footwear'
+  | 'accessories';
+
+export interface FrozenStyleMetadata {
+  primaryColor?: string;
+  secondaryColor?: string;
+  materials?: string[];
+  patterns?: string[];
+  occasions?: string[];
+  seasons?: string[];
+  styles?: string[];
+  fitType?: string;
+}
+
+export interface DailyWeatherSnapshot {
+  date: string;
+  condition: string;
+  tempHighF: number;
+  tempLowF: number;
+  tempHighC: number;
+  tempLowC: number;
+  chanceOfRain: number;
+  iconUrl?: string;
+  symbolName: string;
+  fetchedAt: number;
+}
+
 /** Individual item within a planned outfit */
 export interface OutfitItem {
   id: string;
@@ -10,6 +42,14 @@ export interface OutfitItem {
   url?: string;
   /** id of the matched wardrobe item when source === 'wardrobe' — set by enrichOutfitItems */
   wardrobeItemId?: string;
+  /** Vision-backed category for current records; inferred only while normalizing legacy snapshots. */
+  category?: WardrobeCategory;
+  /** Suggestions become eligible for try-on only after the user explicitly accepts them. */
+  acceptedSuggestion?: boolean;
+  /** Distinguishes owned wardrobe records from outfit-only accepted suggestions. */
+  ownershipSource?: 'owned' | 'accepted_suggestion';
+  /** Minimal immutable metadata used for display, rules, and snapshot validation. */
+  styleMetadata?: FrozenStyleMetadata;
 }
 
 /** A complete planned outfit for a date */
@@ -22,6 +62,8 @@ export interface PlannedOutfit {
   totalPrice?: number;
   /** Weather note for this day e.g. "72°F Sunny" */
   weatherNote?: string;
+  /** Exact-date WeatherAPI forecast stored for widget rendering. */
+  weather?: DailyWeatherSnapshot;
   /** When this outfit was planned */
   createdAt: number;
   /** Styling rationale explaining why this outfit works */
@@ -36,6 +78,8 @@ export interface PlannedOutfit {
   clashWarning?: string;
   /** Over-filled slots (e.g. ['2 bags']) — set by outfitValidator */
   duplicateSlots?: string[];
+  /** Whether this approved outfit should generate the daily iOS widget try-on */
+  widgetTryOnEnabled?: boolean;
 }
 
 /** A day in the planner calendar */
@@ -52,6 +96,80 @@ export interface PlannerDaySummary {
   status: PlannerDayStatus;
   /** Number of items in the outfit */
   itemCount: number;
+}
+
+export type WeekdayKey = 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun';
+
+export type WeeklyDressCode =
+  | 'casual'
+  | 'smart-casual'
+  | 'business-casual'
+  | 'business-professional'
+  | 'formal'
+  | 'uniform'
+  | 'surprise-me';
+
+export type WeeklyEventType =
+  | 'meeting'
+  | 'presentation'
+  | 'interview'
+  | 'dinner'
+  | 'date-night'
+  | 'wedding-party'
+  | 'worship'
+  | 'errands';
+
+export type WeeklyTravelType =
+  | 'business-trip'
+  | 'flight-day'
+  | 'road-trip'
+  | 'beach'
+  | 'city-break'
+  | 'outdoors';
+
+export type WeeklySpecialPreference =
+  | 'comfort-first'
+  | 'modest'
+  | 'minimal'
+  | 'statement-looks'
+  | 'surprise-me';
+
+export interface WeeklyPlanningContext {
+  workdays?: WeekdayKey[];
+  noWork?: boolean;
+  dressCode?: WeeklyDressCode;
+  events: Array<{ type: WeeklyEventType; days: WeekdayKey[] }>;
+  travel: Array<{ type: WeeklyTravelType; days: WeekdayKey[] }>;
+  special: WeeklySpecialPreference[];
+  surpriseMe?: boolean;
+}
+
+export interface WardrobePlanningItem {
+  wardrobeItemId: string;
+  name: string;
+  category: WardrobeCategory;
+  image?: string;
+  flatLayImage?: string;
+  brand?: string;
+  ownershipSource: 'owned';
+  styleMetadata?: FrozenStyleMetadata;
+}
+
+export interface WeeklyPlanDraftDay {
+  date: string;
+  outfit: PlannedOutfit;
+}
+
+export interface WeeklyPlanDraft {
+  guideVersion: string;
+  days: WeeklyPlanDraftDay[];
+}
+
+export interface VisionReviewResult {
+  accepted: boolean;
+  score: number;
+  issues: string[];
+  rationale?: string;
 }
 
 // ─── Legacy slot types (kept for backwards compatibility during migration) ───

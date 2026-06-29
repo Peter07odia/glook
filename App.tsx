@@ -1,10 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import { StatusBar } from 'expo-status-bar';
-import { Image, StyleSheet as RNStyleSheet, View } from 'react-native';
-import { NavigationContainer } from '@react-navigation/native';
+import { AppState as NativeAppState, Image, Linking, StyleSheet as RNStyleSheet, View } from 'react-native';
+import { LinkingOptions, NavigationContainer } from '@react-navigation/native';
+import * as Notifications from 'expo-notifications';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { StripeProvider } from '@stripe/stripe-react-native';
-import Constants from 'expo-constants';
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import 'react-native-gesture-handler';
@@ -25,14 +24,22 @@ import { initializeEnvironmentValidation } from './src/lib/validateEnvironment';
 import type { IntroSignal } from './src/lib/entryBrand';
 import { LaunchAppState, resolveLaunchState, STORAGE_KEYS } from './src/lib/appLaunchState';
 import { useAppFlowStore } from './src/lib/store/appFlowStore';
+import { RootStackParamList } from './src/types/navigation';
+import { widgetAutomationService } from './src/services/widgetAutomationService';
 
-const extra = Constants.expoConfig?.extra ?? {};
-const stripePublishableKey =
-  extra.stripePublishableKey || process.env.EXPO_PUBLIC_STRIPE_PUBLISHABLE_KEY || '';
-const stripeMerchantIdentifier =
-  extra.stripeMerchantIdentifier || process.env.EXPO_PUBLIC_STRIPE_MERCHANT_ID || 'merchant.com.colorsoflife';
-const stripeUrlScheme =
-  extra.stripeUrlScheme || extra.appScheme || process.env.EXPO_PUBLIC_APP_SCHEME || 'colorsoflife';
+const navigationLinking: LinkingOptions<RootStackParamList> = {
+  prefixes: ['colorsoflife://'],
+  config: {
+    screens: {
+      Main: {
+        screens: {
+          Profile: 'tryon-result/:tryOnResultId',
+          TryOn: 'try-on',
+        },
+      },
+    },
+  },
+};
 
 const enableVerboseLogs = process.env.EXPO_PUBLIC_ENABLE_VERBOSE_LOGS === 'true';
 const enablePipelineLogs = process.env.EXPO_PUBLIC_ENABLE_PIPELINE_LOGS === 'true';
@@ -56,6 +63,17 @@ export default function App() {
   const clearPendingRoute = useAppFlowStore((state) => state.clearPendingRoute);
 
   useEffect(() => {
+    const refreshWidget = () => {
+      void widgetAutomationService.refreshWidget().catch(() => {});
+    };
+    refreshWidget();
+    const subscription = NativeAppState.addEventListener('change', state => {
+      if (state === 'active') refreshWidget();
+    });
+    return () => subscription.remove();
+  }, []);
+
+  useEffect(() => {
     if (pendingRoute !== 'onboarding') {
       return;
     }
@@ -64,6 +82,17 @@ export default function App() {
     setIntroSignal(undefined);
     setAppState('onboarding');
   }, [clearPendingRoute, pendingRoute]);
+
+  useEffect(() => {
+    const subscription = Notifications.addNotificationResponseReceivedListener((response) => {
+      const url = response.notification.request.content.data?.url;
+      if (typeof url === 'string' && url.startsWith('colorsoflife://')) {
+        void Linking.openURL(url);
+      }
+    });
+
+    return () => subscription.remove();
+  }, []);
 
   // Skip logo hold — go straight to the resolved next state
   useEffect(() => {
@@ -211,7 +240,7 @@ export default function App() {
       <AuthProvider>
         <ProtectedRoute>
           <TryOnProvider>
-            <NavigationContainer>
+            <NavigationContainer linking={navigationLinking}>
               <RootNavigator />
               <StatusBar style="auto" />
             </NavigationContainer>
@@ -222,26 +251,19 @@ export default function App() {
   };
 
   return (
-    <StripeProvider
-      publishableKey={stripePublishableKey}
-      merchantIdentifier={stripeMerchantIdentifier}
-      urlScheme={stripeUrlScheme}
-    >
-      <EntryThemeProvider>
-        <SafeAreaProvider>
-          <ErrorBoundary
-            onError={(error, errorInfo) => {
-              console.error('🚨 Global Error Boundary caught error:', error, errorInfo);
-            }}
-            onRetry={() => {
-              setAppState('splash');
-            }}
-          >
-            {renderAppContent()}
-          </ErrorBoundary>
-        </SafeAreaProvider>
-      </EntryThemeProvider>
-    </StripeProvider>
+    <EntryThemeProvider>
+      <SafeAreaProvider>
+        <ErrorBoundary
+          onError={(error, errorInfo) => {
+            console.error('🚨 Global Error Boundary caught error:', error, errorInfo);
+          }}
+          onRetry={() => {
+            setAppState('splash');
+          }}
+        >
+          {renderAppContent()}
+        </ErrorBoundary>
+      </SafeAreaProvider>
+    </EntryThemeProvider>
   );
 }
-

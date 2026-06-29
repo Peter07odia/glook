@@ -15,6 +15,7 @@ import {
   FashionCategory,
   FashionStyle,
 } from '../types/vision';
+import type { OutfitItem, VisionReviewResult } from '../features/planner/types';
 
 /**
  * Vision Analysis Service Configuration
@@ -258,7 +259,7 @@ class VisionAnalysisService {
 
   private async runPromptWithRetry(
     prompt: string,
-    imagePart: { inlineData: { data: string; mimeType: string } },
+    imagePart: { inlineData: { data: string; mimeType: string } } | Array<{ inlineData: { data: string; mimeType: string } }>,
     analysisType: string
   ): Promise<string> {
     const modelNames = [VISION_CONFIG.MODEL, ...VISION_CONFIG.FALLBACK_MODELS];
@@ -278,7 +279,7 @@ class VisionAnalysisService {
           }, 'vision');
 
           const result: any = await this.withTimeout(
-            model.generateContent([prompt, imagePart]),
+            model.generateContent([prompt, ...(Array.isArray(imagePart) ? imagePart : [imagePart])]),
             VISION_CONFIG.TIMEOUT_MS,
             {
               analysisType,
@@ -509,6 +510,55 @@ class VisionAnalysisService {
           message: error.message || 'Failed to analyze outfit',
           details: error,
         },
+      };
+    }
+  }
+
+  async reviewOutfitItems(items: OutfitItem[], contextText: string): Promise<VisionReviewResult> {
+    const imageItems = items.filter(item => Boolean(item.image)).slice(0, 5);
+    if (imageItems.length < 2) {
+      return {
+        accepted: true,
+        score: 0.5,
+        issues: ['metadata_only_review'],
+        rationale: 'Built from the available wardrobe pieces for this day.',
+      };
+    }
+
+    try {
+      this.initialize();
+      const imageParts = await Promise.all(imageItems.map(async item => {
+        const converted = await this.imageToBase64(item.image!);
+        return { inlineData: converted };
+      }));
+      const itemOrder = imageItems.map((item, index) => `${index + 1}: ${item.category || 'garment'}`).join(', ');
+      const prompt = `Review these garment images as one proposed outfit. Image order: ${itemOrder}.
+Daily context: ${contextText || 'No extra context'}.
+
+Evaluate visual compatibility, proportions, color harmony, dress-code suitability, and practical layering. Do not add, remove, or recategorize items. Return JSON only:
+{
+  "accepted": true,
+  "score": 0.0,
+  "issues": ["short issue codes"],
+  "rationale": "one concise explanation written for the user"
+}`;
+      const text = await this.runPromptWithRetry(prompt, imageParts, 'weekly outfit review');
+      const parsed = this.parseAIResponse<VisionReviewResult>(text, 'weekly outfit review');
+      return {
+        accepted: parsed.accepted !== false,
+        score: Math.max(0, Math.min(1, Number(parsed.score) || 0)),
+        issues: Array.isArray(parsed.issues) ? parsed.issues.map(String).slice(0, 6) : [],
+        rationale: typeof parsed.rationale === 'string' ? parsed.rationale : undefined,
+      };
+    } catch (error) {
+      logger.warn('Weekly outfit image review unavailable; using metadata fallback', {
+        itemCount: imageItems.length,
+      }, 'vision');
+      return {
+        accepted: true,
+        score: 0.5,
+        issues: ['vision_review_unavailable'],
+        rationale: 'Built from the available wardrobe pieces for this day.',
       };
     }
   }

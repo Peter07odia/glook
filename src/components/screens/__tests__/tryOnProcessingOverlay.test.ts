@@ -21,4 +21,17 @@ describe('VirtualChangingRoomScreen try-on processing overlay', () => {
     );
     expect(screenSource).not.toContain('pollTryOnResult(result.tryonResultId, 100)');
   });
+
+  it('keeps coordinated sets when staging supplemental shoes', () => {
+    const screenSource = getScreenSource();
+    const applyItemBody = screenSource.slice(
+      screenSource.indexOf('const applyItemToOutfit ='),
+      screenSource.indexOf('  const removeCategoryFromOutfit =')
+    );
+
+    expect(screenSource).toContain("const SET_SUPPLEMENTAL_CATEGORIES = ['shoes', 'accessories'];");
+    expect(applyItemBody).toContain('SET_SUPPLEMENTAL_CATEGORIES.includes(normalizedCategory)');
+    expect(applyItemBody).toContain('shoes: baseOutfit?.shoes ?? null');
+    expect(applyItemBody).not.toContain('\n    next.outfit_set = null;\n    if (normalizedCategory ===');
+  });
 });

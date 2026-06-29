@@ -1,0 +1,9 @@
+schemaVersion: 1
+sessionDefaults:
+  workspacePath: /Users/ifyodia/colorsoflife/ios/Glook.xcworkspace
+  scheme: Glook
+  configuration: Debug
+  simulatorName: Expo iPhone
+  simulatorId: 61986465-D349-4B8F-AFF7-B1AD5A4E980B
+  simulatorPlatform: iOS Simulator
+  bundleId: com.colorsoflife.mobile

@@ -1,4 +1,5 @@
 import {
+  buildDiscoverPoolKey,
   buildFashionSearchCacheKey,
   normalizeHasDataImages,
   normalizeHasDataImmersiveProduct,
@@ -118,6 +119,45 @@ describe('fashion search model helpers', () => {
       market: 'us',
       query: 'spring outfit',
       limit: 12,
+    }));
+  });
+
+  it('builds stable Discover pool keys separated by category and reusable segment', () => {
+    const item = {
+      title: 'Linen Blazer',
+      brand: 'LOFT',
+      merchant: 'LOFT',
+      price: '$148.00',
+      priceNumeric: 148,
+      image: 'https://images.example/blazer.jpg',
+      url: 'https://store.example/blazer',
+      rating: null,
+      reviewCount: null,
+      source: 'google_shopping',
+      delivery: '',
+    };
+
+    expect(buildDiscoverPoolKey({
+      category: 'Trending',
+      market: 'US',
+      segmentKey: 'gender:female',
+      item,
+    })).toBe(buildDiscoverPoolKey({
+      category: 'trending',
+      market: 'us',
+      segmentKey: 'gender:female',
+      item,
+    }));
+    expect(buildDiscoverPoolKey({
+      category: 'for you',
+      market: 'us',
+      segmentKey: 'profile:abc',
+      item,
+    })).not.toBe(buildDiscoverPoolKey({
+      category: 'trending',
+      market: 'us',
+      segmentKey: 'gender:female',
+      item,
     }));
   });
 

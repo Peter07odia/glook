@@ -12,6 +12,22 @@ const mockPurchaseUpdatedListener = jest.fn(() => ({ remove: jest.fn() }));
 const mockPurchaseErrorListener = jest.fn(() => ({ remove: jest.fn() }));
 const mockInvoke = jest.fn();
 
+function deferred<T>() {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((promiseResolve, promiseReject) => {
+    resolve = promiseResolve;
+    reject = promiseReject;
+  });
+
+  return { promise, resolve, reject };
+}
+
+async function flushMicrotasks(): Promise<void> {
+  await Promise.resolve();
+  await Promise.resolve();
+}
+
 jest.mock('react-native', () => ({
   Platform: { OS: 'android' },
   NativeModules: { NitroModules: {} },
@@ -42,8 +58,11 @@ jest.mock('@/lib/supabase', () => ({
 
 describe('appleIAPService Android Play Billing path', () => {
   beforeEach(() => {
+    jest.resetModules();
     jest.clearAllMocks();
     mockInitConnection.mockResolvedValue(true);
+    mockEndConnection.mockResolvedValue(true);
+    mockFetchProducts.mockResolvedValue([]);
     mockRequestPurchase.mockResolvedValue(null);
     mockInvoke.mockResolvedValue({
       data: {
@@ -53,6 +72,58 @@ describe('appleIAPService Android Play Billing path', () => {
       },
       error: null,
     });
+  });
+
+  it('shares a pending IAP initialization across simultaneous product fetches', async () => {
+    const init = deferred<boolean>();
+    mockInitConnection.mockReturnValueOnce(init.promise);
+
+    const {
+      fetchAddOnProducts,
+      fetchSubscriptionProducts,
+    } = require('../appleIAPService');
+
+    const subscriptionProducts = fetchSubscriptionProducts();
+    const addOnProducts = fetchAddOnProducts();
+
+    await flushMicrotasks();
+
+    expect(mockInitConnection).toHaveBeenCalledTimes(1);
+
+    init.resolve(true);
+    await Promise.all([subscriptionProducts, addOnProducts]);
+
+    expect(mockFetchProducts).toHaveBeenCalledTimes(2);
+  });
+
+  it('waits for cleanup to finish before fetching products again', async () => {
+    const cleanup = deferred<boolean>();
+    mockEndConnection.mockReturnValueOnce(cleanup.promise);
+
+    const {
+      cleanupIAP,
+      fetchAddOnProducts,
+      initializeIAP,
+    } = require('../appleIAPService');
+
+    await initializeIAP();
+    expect(mockInitConnection).toHaveBeenCalledTimes(1);
+
+    const cleanupPromise = cleanupIAP();
+    await flushMicrotasks();
+    expect(mockEndConnection).toHaveBeenCalledTimes(1);
+
+    const addOnProducts = fetchAddOnProducts();
+    await flushMicrotasks();
+
+    expect(mockFetchProducts).not.toHaveBeenCalled();
+
+    cleanup.resolve(true);
+    await cleanupPromise;
+    await addOnProducts;
+
+    expect(mockInitConnection).toHaveBeenCalledTimes(2);
+    expect(mockFetchProducts).toHaveBeenCalledTimes(1);
   });
 
   it('starts an Android subscription purchase with a Google Play offer token', async () => {

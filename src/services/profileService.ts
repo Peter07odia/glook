@@ -3,8 +3,6 @@ import { Profile } from '../types/database.types';
 
 type GenderOption = Profile['gender'] | string | null | undefined;
 
-type NullableRecord = Record<string, any> | null | undefined;
-
 export interface ProfilePartialUpdate {
   gender?: GenderOption;
   full_name?: string | null;
@@ -34,8 +32,24 @@ export interface ProfilePartialUpdate {
   onboardingCompleted?: boolean;
 }
 
-const isRecord = (value: NullableRecord): value is Record<string, any> =>
+const isRecord = (value: unknown): value is Record<string, any> =>
   Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+
+const asRecord = (value: unknown): Record<string, any> => (isRecord(value) ? value : {});
+
+const extractStringArray = (value: unknown): string[] => {
+  if (Array.isArray(value)) {
+    return value.filter((item): item is string => typeof item === 'string');
+  }
+
+  if (isRecord(value) && Array.isArray(value.items)) {
+    return value.items.filter((item): item is string => typeof item === 'string');
+  }
+
+  return [];
+};
+
+const profilesTable = () => supabase.from('profiles') as any;
 
 export const normalizeProfileGender = (gender: GenderOption): Profile['gender'] | null => {
   if (!gender) {
@@ -73,8 +87,8 @@ export const normalizeProfileGender = (gender: GenderOption): Profile['gender'] 
 };
 
 const mergeJsonField = (
-  existing: NullableRecord,
-  incoming?: NullableRecord | null
+  existing: unknown,
+  incoming?: unknown
 ): Record<string, any> | null => {
   const base = isRecord(existing) ? { ...existing } : {};
   if (!incoming || !isRecord(incoming)) {
@@ -89,8 +103,7 @@ export async function fetchProfile(userId: string): Promise<Profile | null> {
     return null;
   }
 
-  const { data, error } = await supabase
-    .from('profiles')
+  const { data, error } = await profilesTable()
     .select('*')
     .eq('id', userId)
     .maybeSingle();
@@ -118,9 +131,9 @@ export async function upsertProfile(
     ? normalizeProfileGender(updates.gender)
     : existing?.gender ?? null;
 
-  const existingStyle = isRecord(existing?.style_preferences) ? existing?.style_preferences : {};
-  const existingSizes = isRecord(existing?.clothing_sizes) ? existing?.clothing_sizes : {};
-  const existingMeasurements = isRecord(existing?.body_measurements) ? existing?.body_measurements : {};
+  const existingStyle = asRecord(existing?.style_preferences);
+  const existingSizes = asRecord(existing?.clothing_sizes);
+  const existingMeasurements = asRecord(existing?.body_measurements);
 
   let stylePreferences = mergeJsonField(existingStyle, updates.stylePreferences);
 
@@ -136,11 +149,7 @@ export async function upsertProfile(
 
   const nextBrands = updates.preferredBrands !== undefined
     ? updates.preferredBrands ?? []
-    : Array.isArray(existing?.preferred_brands)
-      ? existing?.preferred_brands
-      : isRecord(existing?.preferred_brands) && Array.isArray(existing?.preferred_brands?.items)
-        ? existing?.preferred_brands?.items
-        : [];
+    : extractStringArray(existing?.preferred_brands);
 
   const resolvedEmail = email ?? existing?.email ?? null;
 
@@ -177,9 +186,16 @@ export async function upsertProfile(
     payload.preferred_brands = payload.preferred_brands ?? [];
   }
 
-  const { data, error } = await supabase
-    .from('profiles')
-    .upsert(payload, { onConflict: 'id' })
+  const { id: _profileId, ...updatePayload } = payload;
+
+  const writeQuery = existing
+    ? profilesTable()
+        .update(updatePayload)
+        .eq('id', userId)
+    : profilesTable()
+        .insert(payload);
+
+  const { data, error } = await writeQuery
     .select('*')
     .single();
 
@@ -192,7 +208,7 @@ export async function upsertProfile(
 }
 
 export const extractStylePreferences = (profile?: Profile | null) => {
-  const stylePrefs = isRecord(profile?.style_preferences) ? profile?.style_preferences : {};
+  const stylePrefs = asRecord(profile?.style_preferences);
   return {
     styles: Array.isArray(stylePrefs?.styles) ? stylePrefs.styles : [],
     fitPreference: stylePrefs?.fitPreference ?? null,
@@ -201,16 +217,20 @@ export const extractStylePreferences = (profile?: Profile | null) => {
 };
 
 export const extractClothingSizes = (profile?: Profile | null) => {
-  const sizes = isRecord(profile?.clothing_sizes) ? profile?.clothing_sizes : {};
+  const sizes = asRecord(profile?.clothing_sizes);
   return {
     tops: sizes?.tops ?? null,
     bottoms: sizes?.bottoms ?? null,
     shoes: sizes?.shoes ?? null,
+    bottomSizeMode: sizes?.bottomSizeMode ?? null,
+    fitScale: sizes?.fitScale ?? null,
+    braBand: sizes?.braBand ?? null,
+    braCup: sizes?.braCup ?? null,
   };
 };
 
 export const extractBodyMeasurements = (profile?: Profile | null) => {
-  const measurements = isRecord(profile?.body_measurements) ? profile?.body_measurements : {};
+  const measurements = asRecord(profile?.body_measurements);
   return {
     bust: measurements?.bust ?? null,
     waist: measurements?.waist ?? null,
@@ -223,29 +243,13 @@ export const extractPreferredBrands = (profile?: Profile | null): string[] => {
     return [];
   }
 
-  if (Array.isArray(profile.preferred_brands)) {
-    return profile.preferred_brands;
-  }
-
-  if (isRecord(profile.preferred_brands) && Array.isArray(profile.preferred_brands.items)) {
-    return profile.preferred_brands.items;
-  }
-
-  return [];
+  return extractStringArray(profile.preferred_brands);
 };
 
 export const extractFavoriteColors = (profile?: Profile | null): string[] => {
   const value = profile?.favorite_colors;
 
-  if (Array.isArray(value)) {
-    return value.filter((item): item is string => typeof item === 'string');
-  }
-
-  if (isRecord(value) && Array.isArray(value.items)) {
-    return value.items.filter((item): item is string => typeof item === 'string');
-  }
-
-  return [];
+  return extractStringArray(value);
 };
 
 export const extractBudgetRange = (profile?: Profile | null) => {

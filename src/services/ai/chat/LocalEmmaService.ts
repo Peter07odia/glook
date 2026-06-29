@@ -388,7 +388,13 @@ export class LocalEmmaService {
 
     if (contextSummary && contextSummary.trim().length > 0) {
       const trimmedSummary = contextSummary.trim();
-      enhancedMessage = `Current styling brief (persist between turns): ${trimmedSummary}\nGuideline: Stay within this brief unless the user explicitly changes the request.\n\n${enhancedMessage}`;
+      enhancedMessage = [
+        `Current styling brief (persist between turns): ${trimmedSummary}`,
+        'Guideline: Use this context silently to personalize advice. Do not recite the profile, sizes, brands, or saved context back to the user unless they explicitly ask.',
+        'For greetings, thanks, acknowledgements, or short follow-ups, reply in one short sentence.',
+        '',
+        enhancedMessage,
+      ].join('\n');
     }
 
     return {

@@ -1,5 +1,6 @@
 import React, { useState, useMemo, useCallback } from 'react';
 import {
+  Alert,
   View,
   Text,
   Modal,
@@ -10,7 +11,8 @@ import {
   ScrollView,
   SafeAreaView
 } from 'react-native';
-import { X, ArrowRightLeft, Search, Plus, Calendar, Check, Eye, ShoppingBag, Shirt } from 'lucide-react-native';
+import { GestureHandlerRootView, Swipeable } from 'react-native-gesture-handler';
+import { X, ArrowRightLeft, Search, Plus, Calendar, Check, Eye, ShoppingBag, Shirt, Trash2 } from 'lucide-react-native';
 import { colors } from '../../../constants/colors';
 import { PlannedOutfit, OutfitItem } from '../../planner/types';
 import { OutfitCollage } from '../../planner/components/OutfitCollage';
@@ -37,6 +39,7 @@ interface OutfitEditModalProps {
   wardrobeItems: SavedWardrobeItem[];
   onClose: () => void;
   onSwapItem: (itemIndex: number, newItem: OutfitItem) => void;
+  onRemoveItem?: (itemIndex: number) => void;
   onSave: () => void;
   onSearchForItem: (itemName: string) => void;
   isSaved: boolean;
@@ -55,6 +58,7 @@ const OutfitEditModal: React.FC<OutfitEditModalProps> = ({
   wardrobeItems,
   onClose,
   onSwapItem,
+  onRemoveItem,
   onSave,
   onSearchForItem,
   isSaved,
@@ -74,6 +78,45 @@ const OutfitEditModal: React.FC<OutfitEditModalProps> = ({
   const dayName = getDayNameForDate(dateKey);
   const headerTitle = title || dayName;
 
+  const buildFindQuery = useCallback((target: string) => {
+    const context = [
+      outfit.occasions?.join(' '),
+      outfit.weatherNote,
+      outfit.items
+        .filter(item => item.name !== target)
+        .slice(0, 3)
+        .map(item => item.styleMetadata?.primaryColor || item.name)
+        .join(' '),
+    ].filter(Boolean).join(' ');
+    return `${target} ${context}`.trim();
+  }, [outfit.items, outfit.occasions, outfit.weatherNote]);
+
+  const offerSaveToWardrobe = useCallback((result: SearchResult) => {
+    Alert.alert(
+      'Save this item to your wardrobe?',
+      'It is already added to this outfit. Saving it will also run wardrobe image categorization.',
+      [
+        { text: 'Not now', style: 'cancel' },
+        {
+          text: 'Save to wardrobe',
+          onPress: () => {
+            void searchItemToWardrobeService.saveToWardrobe({
+              id: result.id,
+              title: result.title,
+              brand: result.brand,
+              price: result.price,
+              image: result.image,
+              url: result.url,
+              source: 'web',
+            }).then(saved => {
+              if (!saved.success) Alert.alert('Could not save item', saved.message);
+            });
+          },
+        },
+      ],
+    );
+  }, []);
+
   // Search for replacement items when "Find" is tapped on a suggestion
   const handleFindItem = useCallback(async (index: number, itemName: string) => {
     // Toggle off if already expanded
@@ -89,10 +132,11 @@ const OutfitEditModal: React.FC<OutfitEditModalProps> = ({
     setSearchingIndex(index);
     try {
       // Try SerpAPI first (Google Shopping + Amazon), fall back to Brave Image Search
-      let results = await googleSearchService.searchFashionItems(itemName, { limit: 10 });
+      const query = buildFindQuery(itemName);
+      let results = await googleSearchService.searchFashionItems(query, { limit: 10 });
       if (!results.length) {
         console.log('⚠️ SerpAPI returned no results, falling back to Brave Search');
-        results = await braveSearchService.searchFashionItems(itemName, { limit: 10 });
+        results = await braveSearchService.searchFashionItems(query, { limit: 10 });
       }
       setSearchResults(prev => ({ ...prev, [index]: results }));
     } catch (err) {
@@ -101,10 +145,10 @@ const OutfitEditModal: React.FC<OutfitEditModalProps> = ({
     } finally {
       setSearchingIndex(null);
     }
-  }, [expandedIndex, searchResults]);
+  }, [buildFindQuery, expandedIndex, searchResults]);
 
-  // Select a search result as replacement — also saves to wardrobe
-  const handleSelectSearchResult = async (itemIndex: number, result: SearchResult) => {
+  const handleSelectSearchResult = (itemIndex: number, result: SearchResult) => {
+    const category = outfit.items[itemIndex]?.category || inferCategory(outfit.items[itemIndex]?.name || result.title);
     onSwapItem(itemIndex, {
       id: `search-${result.id}-${Date.now()}`,
       name: result.title,
@@ -112,25 +156,13 @@ const OutfitEditModal: React.FC<OutfitEditModalProps> = ({
       brand: result.brand,
       price: result.price ? parseFloat(result.price.replace(/[^0-9.]/g, '')) || undefined : undefined,
       url: result.url,
-      source: 'suggestion'
+      source: 'suggestion',
+      category,
+      acceptedSuggestion: true,
+      ownershipSource: 'accepted_suggestion',
     });
     setExpandedIndex(null);
-
-    // Save to wardrobe in the background
-    try {
-      await searchItemToWardrobeService.saveToWardrobe({
-        id: result.id,
-        title: result.title,
-        brand: result.brand,
-        price: result.price,
-        image: result.image,
-        url: result.url,
-        source: 'web',
-      });
-      console.log('✅ Search item saved to wardrobe:', result.title);
-    } catch (err) {
-      console.warn('⚠️ Failed to save search item to wardrobe:', err);
-    }
+    offerSaveToWardrobe(result);
   };
 
   // Search the web for an item to fill a missing outfit slot. Keyed by slot
@@ -138,10 +170,11 @@ const OutfitEditModal: React.FC<OutfitEditModalProps> = ({
   const handleSearchForSlot = useCallback(async (slot: string) => {
     setSearchingSlot(slot);
     try {
-      let results = await googleSearchService.searchFashionItems(slot, { limit: 10 });
+      const query = buildFindQuery(slot);
+      let results = await googleSearchService.searchFashionItems(query, { limit: 10 });
       if (!results.length) {
         console.log('⚠️ SerpAPI returned no results, falling back to Brave Search');
-        results = await braveSearchService.searchFashionItems(slot, { limit: 10 });
+        results = await braveSearchService.searchFashionItems(query, { limit: 10 });
       }
       setAddSearchResults(prev => ({ ...prev, [slot]: results }));
     } catch (err) {
@@ -150,12 +183,12 @@ const OutfitEditModal: React.FC<OutfitEditModalProps> = ({
     } finally {
       setSearchingSlot(null);
     }
-  }, []);
+  }, [buildFindQuery]);
 
   // Select a web search result to fill a missing slot — appends as a new
   // outfit item (current outfit.items.length, read at click time) and saves
   // to wardrobe in the background, mirroring handleSelectSearchResult.
-  const handleSelectAddSlotResult = async (result: SearchResult) => {
+  const handleSelectAddSlotResult = (slot: string, result: SearchResult) => {
     const addIndex = outfit.items.length;
     onSwapItem(addIndex, {
       id: `search-${result.id}-${Date.now()}`,
@@ -164,24 +197,13 @@ const OutfitEditModal: React.FC<OutfitEditModalProps> = ({
       brand: result.brand,
       price: result.price ? parseFloat(result.price.replace(/[^0-9.]/g, '')) || undefined : undefined,
       url: result.url,
-      source: 'suggestion'
+      source: 'suggestion',
+      category: SLOT_TO_CATEGORY[slot] as OutfitItem['category'],
+      acceptedSuggestion: true,
+      ownershipSource: 'accepted_suggestion',
     });
     setExpandedAddSlot(null);
-
-    try {
-      await searchItemToWardrobeService.saveToWardrobe({
-        id: result.id,
-        title: result.title,
-        brand: result.brand,
-        price: result.price,
-        image: result.image,
-        url: result.url,
-        source: 'web',
-      });
-      console.log('✅ Search item saved to wardrobe:', result.title);
-    } catch (err) {
-      console.warn('⚠️ Failed to save search item to wardrobe:', err);
-    }
+    offerSaveToWardrobe(result);
   };
 
   // Filter wardrobe items by category when swapping. Uses the same category
@@ -203,14 +225,18 @@ const OutfitEditModal: React.FC<OutfitEditModalProps> = ({
       brand: wardrobeItem.brand,
       price: wardrobeItem.price,
       wardrobeItemId: wardrobeItem.id,
-      source: 'wardrobe'
+      source: 'wardrobe',
+      category: wardrobeItemCategory(wardrobeItem),
+      acceptedSuggestion: false,
+      ownershipSource: 'owned',
     });
     setExpandedIndex(null);
   };
 
   return (
     <Modal visible={visible} animationType="slide" presentationStyle="pageSheet">
-      <SafeAreaView style={styles.container}>
+      <GestureHandlerRootView style={styles.container}>
+        <SafeAreaView style={styles.container}>
         <View style={styles.header}>
           <Text style={styles.headerTitle}>{headerTitle}</Text>
           <TouchableOpacity onPress={onClose} style={styles.closeButton} hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}>
@@ -237,11 +263,26 @@ const OutfitEditModal: React.FC<OutfitEditModalProps> = ({
           {outfit.items.map((item, index) => {
             const isSuggestion = item.source === 'suggestion';
             const isExpanded = expandedIndex === index;
-            const category = inferCategory(item.name);
+            const category = item.category || inferCategory(item.name);
             const candidates = getFilteredWardrobe(category);
 
             return (
-              <View key={item.id} style={styles.itemRow}>
+              <Swipeable
+                key={item.id}
+                overshootRight={false}
+                renderRightActions={onRemoveItem ? () => (
+                  <TouchableOpacity
+                    style={styles.deleteAction}
+                    onPress={() => onRemoveItem(index)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Remove ${item.name} from this outfit`}
+                  >
+                    <Trash2 size={20} color={colors.white} />
+                    <Text style={styles.deleteActionText}>Remove</Text>
+                  </TouchableOpacity>
+                ) : undefined}
+              >
+                <View style={styles.itemRow}>
                 <View style={styles.itemInfo}>
                   {item.image ? (
                     <Image source={{ uri: item.image }} style={styles.itemThumb} />
@@ -260,7 +301,9 @@ const OutfitEditModal: React.FC<OutfitEditModalProps> = ({
                       <Text style={styles.itemBrand} numberOfLines={1}>{item.brand}</Text>
                     ) : null}
                     <Text style={styles.itemSource}>
-                      {isSuggestion ? 'Suggestion' : 'From wardrobe'}
+                      {isSuggestion
+                        ? item.acceptedSuggestion ? 'Accepted suggestion' : 'Suggestion'
+                        : 'From wardrobe'}
                     </Text>
                   </View>
 
@@ -422,7 +465,8 @@ const OutfitEditModal: React.FC<OutfitEditModalProps> = ({
                     )}
                   </View>
                 )}
-              </View>
+                </View>
+              </Swipeable>
             );
           })}
 
@@ -449,7 +493,7 @@ const OutfitEditModal: React.FC<OutfitEditModalProps> = ({
                       }}
                     >
                       <Plus size={15} color={colors.primary} />
-                      <Text style={styles.addButtonText}>Add {slot}</Text>
+                      <Text style={styles.addButtonText}>Find {slot}</Text>
                     </TouchableOpacity>
                     {expanded ? (
                       <View style={styles.wardrobePicker}>
@@ -475,6 +519,9 @@ const OutfitEditModal: React.FC<OutfitEditModalProps> = ({
                                       price: wi.price,
                                       wardrobeItemId: wi.id,
                                       source: 'wardrobe',
+                                      category: wardrobeItemCategory(wi),
+                                      acceptedSuggestion: false,
+                                      ownershipSource: 'owned',
                                     });
                                     setExpandedAddSlot(null);
                                   }}
@@ -518,7 +565,7 @@ const OutfitEditModal: React.FC<OutfitEditModalProps> = ({
                             renderItem={({ item: sr }) => (
                               <TouchableOpacity
                                 style={styles.pickerItem}
-                                onPress={() => handleSelectAddSlotResult(sr)}
+                                onPress={() => handleSelectAddSlotResult(slot, sr)}
                               >
                                 {sr.image ? (
                                   <Image source={{ uri: sr.image }} style={styles.pickerImage} />
@@ -562,7 +609,8 @@ const OutfitEditModal: React.FC<OutfitEditModalProps> = ({
             </Text>
           </TouchableOpacity>
         </View>
-      </SafeAreaView>
+        </SafeAreaView>
+      </GestureHandlerRootView>
     </Modal>
   );
 };
@@ -607,6 +655,18 @@ const styles = StyleSheet.create({
   },
   itemRow: {
     paddingHorizontal: 20
+  },
+  deleteAction: {
+    width: 92,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    backgroundColor: colors.error,
+  },
+  deleteActionText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: colors.white,
   },
   itemInfo: {
     flexDirection: 'row',

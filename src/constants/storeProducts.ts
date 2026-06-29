@@ -1,34 +1,11 @@
 /**
- * Product and Price Configuration
+ * Native store product configuration.
  *
- * iOS uses Apple IAP (com.glook.* product IDs).
- * Stripe IDs and Android IDs are retained for the existing Android purchase flow
- * but the iOS-only Pro plan migration (May 2026) does not touch them.
+ * iOS uses App Store in-app purchase product IDs.
+ * Android uses Google Play Billing product IDs.
  */
 
 import { BillingPeriod, SubscriptionTierKey } from './subscriptions';
-
-/**
- * Stripe Product IDs (Android purchase flow — unchanged)
- * Note: these still reference legacy Starter/Creator Pro products.
- * They will be replaced when the Android/Stripe pricing migration is done in a follow-up.
- */
-export const STRIPE_PRODUCTS = {
-  starterLegacy: 'prod_TJes4XwNE8Rkex',
-  creatorProLegacy: 'prod_TJesfW9zeQGzoh',
-  tryOnPowerPack: 'prod_TJesZBpBSk1m35',
-  videoPack: 'prod_TJesnQsZQQ58GJ',
-} as const;
-
-/**
- * Stripe Price IDs (Android purchase flow — unchanged)
- */
-export const STRIPE_PRICES = {
-  starterLegacy: 'price_1SN1ZMGzrVqCzfPa8OEsqSZe',
-  creatorProLegacy: 'price_1SN1ZTGzrVqCzfPaTTvdUJzx',
-  tryOnPowerPack: 'price_1SN1afGzrVqCzfPa1IeGYhSf',
-  videoPack: 'price_1SN1azGzrVqCzfPaytPp5Sp4',
-} as const;
 
 /**
  * iOS App Store In-App Purchase Product IDs (Glook brand)
@@ -47,11 +24,11 @@ export const IOS_PRODUCT_IDS = {
 } as const;
 
 /**
- * Google Play In-App Purchase Product IDs (Android flow — unchanged)
+ * Google Play product IDs.
  */
 export const ANDROID_PRODUCT_IDS = {
-  starterLegacy: 'starter_monthly',
-  creatorProLegacy: 'creator_pro_monthly',
+  proMonthly: 'glook_pro_monthly',
+  proYearly: 'glook_pro_yearly',
   tryOnPowerPack: 'tryon_power_pack',
   videoPack: 'video_pack',
 } as const;
@@ -62,7 +39,7 @@ export const ANDROID_PRODUCT_IDS = {
  */
 export function getIOSProductForTier(
   tier: SubscriptionTierKey,
-  period: BillingPeriod = 'monthly'
+  period: BillingPeriod = 'monthly',
 ): string | null {
   if (tier === 'free') return null;
   return period === 'yearly' ? IOS_PRODUCT_IDS.proYearly : IOS_PRODUCT_IDS.proMonthly;
@@ -73,7 +50,7 @@ export function getIOSProductForTier(
  * Used by server-side receipt validation and client-side restore flows.
  */
 export function getTierFromIOSProduct(
-  productId: string
+  productId: string,
 ): { tier: SubscriptionTierKey; period: BillingPeriod } | null {
   if (productId === IOS_PRODUCT_IDS.proMonthly) return { tier: 'pro', period: 'monthly' };
   if (productId === IOS_PRODUCT_IDS.proYearly) return { tier: 'pro', period: 'yearly' };

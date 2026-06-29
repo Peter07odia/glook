@@ -255,6 +255,11 @@ export default function ProductPreviewModal({
         result.success ? 'Added to Wardrobe' : 'Unable to Add Item',
         result.message,
       );
+      if (result.success) {
+        // Save in place — close the product modal but stay on the current
+        // screen so the user doesn't lose their trending/feed position.
+        onClose();
+      }
     } catch (error) {
       Alert.alert('Unable to Add Item', error instanceof Error ? error.message : 'Please try again.');
     } finally {
@@ -291,6 +296,8 @@ export default function ProductPreviewModal({
         url: match.url,
       });
       if (result.success) {
+        // Mark as saved in the "similar items" list but stay in place — no
+        // tab switch to Wardrobe, so the user keeps their current context.
         setSavedSimilarIds((previous) => new Set(previous).add(match.id));
       }
       Alert.alert(result.success ? 'Added to Wardrobe' : 'Unable to Add Item', result.message);

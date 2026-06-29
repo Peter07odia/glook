@@ -10,6 +10,7 @@ export interface AdviceRow {
 
 export interface AdviceCard {
   title: string;
+  description?: string;
   rows: AdviceRow[];
 }
 
@@ -17,6 +18,11 @@ export interface AdviceAnswer {
   intro?: string;
   cards: AdviceCard[];
   outro?: string;
+}
+
+export interface AdviceSearchPayload {
+  query: string;
+  itemQueries: string[];
 }
 
 const COLOR_SWATCHES: Record<string, string> = {
@@ -81,6 +87,13 @@ const toAdviceValue = (rawValue: string): AdviceValue | null => {
   return swatch ? { name, swatch } : { name };
 };
 
+const normalizeSearchTerm = (value: string) =>
+  value
+    .replace(/\s+/g, ' ')
+    .replace(/[,.;]+$/g, '')
+    .trim()
+    .toLowerCase();
+
 const parseRow = (line: string): AdviceRow | null => {
   const match = line.match(ROW_LABEL_PATTERN);
   if (!match) return null;
@@ -96,6 +109,9 @@ const parseRow = (line: string): AdviceRow | null => {
 };
 
 const isUsefulCard = (card: AdviceCard) => card.title.length > 0 && card.rows.length >= 2;
+
+const isShortDescriptionLine = (line: string) =>
+  line.length <= 140 && /[.!]$/.test(line) && !ROW_LABEL_PATTERN.test(line);
 
 export const parseAdviceAnswer = (text: string): AdviceAnswer | null => {
   const lines = text
@@ -124,6 +140,7 @@ export const parseAdviceAnswer = (text: string): AdviceAnswer | null => {
       continue;
     }
 
+    const descriptionLines: string[] = [];
     const rows: AdviceRow[] = [];
     let cursor = index + 1;
     while (cursor < lines.length) {
@@ -133,6 +150,12 @@ export const parseAdviceAnswer = (text: string): AdviceAnswer | null => {
       }
 
       const row = parseRow(candidate);
+      if (!row && !rows.length && descriptionLines.length < 2 && isShortDescriptionLine(candidate)) {
+        descriptionLines.push(candidate);
+        cursor += 1;
+        continue;
+      }
+
       if (!row) {
         break;
       }
@@ -141,7 +164,11 @@ export const parseAdviceAnswer = (text: string): AdviceAnswer | null => {
       cursor += 1;
     }
 
-    const card = { title: normalizeHeadingTitle(line), rows };
+    const card = {
+      title: normalizeHeadingTitle(line),
+      description: descriptionLines.join(' ').trim() || undefined,
+      rows,
+    };
     if (!isUsefulCard(card)) {
       if (sawCard) {
         outroLines.push(line);
@@ -163,5 +190,16 @@ export const parseAdviceAnswer = (text: string): AdviceAnswer | null => {
     intro: introLines.join(' ').trim() || undefined,
     cards,
     outro: outroLines.join(' ').trim() || undefined,
+  };
+};
+
+export const buildAdviceSearchPayload = (card: AdviceCard): AdviceSearchPayload => {
+  const itemQueries = card.rows
+    .flatMap(row => row.values.map(value => normalizeSearchTerm(value.name)))
+    .filter((value, index, values) => value.length > 1 && values.indexOf(value) === index);
+
+  return {
+    query: [card.title, ...itemQueries].join(' ').replace(/\s+/g, ' ').trim(),
+    itemQueries,
   };
 };

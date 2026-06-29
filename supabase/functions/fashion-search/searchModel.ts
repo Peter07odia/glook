@@ -34,6 +34,13 @@ interface CacheKeyInput {
   limit: number;
 }
 
+interface DiscoverPoolKeyInput {
+  category: string;
+  market: string;
+  segmentKey: string;
+  item: UnifiedSearchItem;
+}
+
 export function parseSerpApiKeys(...values: Array<string | null | undefined>): string[] {
   const seen = new Set<string>();
   const keys: string[] = [];
@@ -259,6 +266,16 @@ export function buildFashionSearchCacheKey(input: CacheKeyInput): string {
     normalizedQuery,
   ].join('|');
   return `fashion:${input.provider}:${input.surface}:${input.market.toLowerCase()}:${hashString(seed)}`;
+}
+
+export function buildDiscoverPoolKey(input: DiscoverPoolKeyInput): string {
+  const seed = [
+    input.category.trim().toLowerCase(),
+    input.market.trim().toLowerCase(),
+    input.segmentKey.trim().toLowerCase(),
+    input.item.url || input.item.image || input.item.title,
+  ].join('|');
+  return `discover:${hashString(seed)}`;
 }
 
 export function scoreSearchResults(results: UnifiedSearchItem[], expectedCount = results.length): number {

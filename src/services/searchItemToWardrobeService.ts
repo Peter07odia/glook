@@ -372,6 +372,40 @@ class SearchItemToWardrobeService {
       return null;
     }
   }
+
+  private isSupabaseStorageUrl(url: string): boolean {
+    try {
+      const parsed = new URL(url);
+      return parsed.hostname.endsWith('.supabase.co') &&
+        parsed.pathname.includes('/storage/v1/object/public/');
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Return an image URL that the try-on Edge Function can fetch reliably.
+   *
+   * Merchant/CDN product URLs can render in React Native but still return 400
+   * from the Supabase Edge runtime. Before try-on, mirror those external URLs
+   * into our public `search-images` bucket and send Gemini the Supabase URL.
+   */
+  async ensureTryOnImageUrl(imageUrl: string, itemId: string): Promise<string | null> {
+    if (!imageUrl) {
+      return null;
+    }
+
+    if (this.isSupabaseStorageUrl(imageUrl)) {
+      return imageUrl;
+    }
+
+    if (!/^https?:\/\//i.test(imageUrl)) {
+      return imageUrl;
+    }
+
+    const safeItemId = itemId.replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 80) || 'item';
+    return await this.uploadImageToStorage(imageUrl, `tryon-source-${safeItemId}`);
+  }
   
   /**
    * Extract file extension from URL

@@ -19,6 +19,7 @@ import {
   hasCompletedOnboarding,
   normalizeProfileGender,
 } from '../../services/profileService';
+import { discoverFeedService } from '../../services/discoverFeedService';
 
 export type OnboardingStep = 'gender' | 'sizes' | 'styles' | 'brands' | 'welcome';
 
@@ -35,6 +36,10 @@ interface UserPreferences {
     tops: string;
     bottoms: string;
     shoes: string;
+    bottomSizeMode?: 'us' | 'waist';
+    fitScale?: 'petite' | 'regular' | 'tall' | 'plus';
+    braBand?: string;
+    braCup?: string;
   };
   fitPreference?: 'tight' | 'regular' | 'relaxed' | 'oversized';
   budgetRange?: string;
@@ -46,10 +51,20 @@ type SizeSelectionPayload = {
   bottoms: string;
   shoes: string;
   fitPreference: 'tight' | 'regular' | 'relaxed' | 'oversized';
+  bottomSizeMode?: 'us' | 'waist';
+  fitScale?: 'petite' | 'regular' | 'tall' | 'plus';
+  braBand?: string;
+  braCup?: string;
   bust?: string;
   waist?: string;
   hips?: string;
 };
+
+const affectsDiscoveryPreferences = (partial: ProfilePartialUpdate): boolean =>
+  partial.gender !== undefined ||
+  partial.stylePreferences !== undefined ||
+  partial.clothingSizes !== undefined ||
+  partial.preferredBrands !== undefined;
 
 export default function OnboardingFlow({ onComplete, introSignal }: OnboardingFlowProps) {
   const updateOnboardingProgress = useUserStore((state) => state.updateOnboardingProgress);
@@ -102,6 +117,19 @@ export default function OnboardingFlow({ onComplete, introSignal }: OnboardingFl
                 tops: sizes.tops ?? '',
                 bottoms: sizes.bottoms ?? '',
                 shoes: sizes.shoes ?? '',
+                bottomSizeMode:
+                  sizes.bottomSizeMode === 'us' || sizes.bottomSizeMode === 'waist'
+                    ? sizes.bottomSizeMode
+                    : undefined,
+                fitScale:
+                  sizes.fitScale === 'petite' ||
+                  sizes.fitScale === 'regular' ||
+                  sizes.fitScale === 'tall' ||
+                  sizes.fitScale === 'plus'
+                    ? sizes.fitScale
+                    : undefined,
+                braBand: sizes.braBand ? String(sizes.braBand) : undefined,
+                braCup: sizes.braCup ? String(sizes.braCup) : undefined,
               }
             : undefined,
           fitPreference: stylePrefs.fitPreference ?? undefined,
@@ -151,7 +179,12 @@ export default function OnboardingFlow({ onComplete, introSignal }: OnboardingFl
         const result = await authUpdateProfile(partial);
         if (result?.error) {
           console.error('Failed to persist onboarding profile data:', result.error);
+          return;
         }
+        if (affectsDiscoveryPreferences(partial)) {
+          await discoverFeedService.invalidateCache();
+        }
+        await useUserStore.getState().refreshProfile();
       } catch (error) {
         console.error('Error persisting onboarding profile data:', error);
       }
@@ -175,6 +208,10 @@ export default function OnboardingFlow({ onComplete, introSignal }: OnboardingFl
         tops: values.tops,
         bottoms: values.bottoms,
         shoes: values.shoes,
+        bottomSizeMode: values.bottomSizeMode,
+        fitScale: values.fitScale,
+        braBand: values.braBand,
+        braCup: values.braCup,
       },
       fitPreference: values.fitPreference,
     }));
@@ -194,6 +231,10 @@ export default function OnboardingFlow({ onComplete, introSignal }: OnboardingFl
         tops: values.tops,
         bottoms: values.bottoms,
         shoes: values.shoes,
+        bottomSizeMode: values.bottomSizeMode ?? null,
+        fitScale: values.fitScale ?? null,
+        braBand: values.braBand ?? null,
+        braCup: values.braCup ?? null,
       },
       bodyMeasurements:
         values.bust || values.waist || values.hips
@@ -251,6 +292,10 @@ export default function OnboardingFlow({ onComplete, introSignal }: OnboardingFl
           tops: null,
           bottoms: null,
           shoes: null,
+          bottomSizeMode: null,
+          fitScale: null,
+          braBand: null,
+          braCup: null,
         },
         stylePreferences: {
           fitPreference: null,
@@ -357,6 +402,10 @@ export default function OnboardingFlow({ onComplete, introSignal }: OnboardingFl
               bottoms: userPreferences.sizes?.bottoms,
               shoes: userPreferences.sizes?.shoes,
               fitPreference: userPreferences.fitPreference,
+              bottomSizeMode: userPreferences.sizes?.bottomSizeMode,
+              fitScale: userPreferences.sizes?.fitScale,
+              braBand: userPreferences.sizes?.braBand,
+              braCup: userPreferences.sizes?.braCup,
             }}
             onSubmit={handleSizesSelect}
             onBack={() => setCurrentStep('gender')}

@@ -29,6 +29,7 @@ export interface WardrobeGraph {
 interface GraphCache {
   graph: WardrobeGraph;
   computedAt: number;
+  signature: string;
 }
 
 const NEUTRALS = new Set([
@@ -36,6 +37,41 @@ const NEUTRALS = new Set([
   'beige', 'tan', 'khaki', 'taupe', 'camel', 'brown', 'navy',
   'nude', 'oatmeal', 'sand', 'bone', 'stone', 'slate',
 ]);
+
+const hashString = (value: string): string => {
+  let hash = 2166136261;
+  for (let i = 0; i < value.length; i++) {
+    hash ^= value.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0).toString(16);
+};
+
+export function buildWardrobeGraphCacheSignature(
+  plannerDays: Record<string, PlannedDay>,
+  items: RichWardrobeItem[]
+): string {
+  const wardrobe = items
+    .map(item => [
+      item.name.toLowerCase(),
+      item.brand?.toLowerCase() ?? '',
+      item.category,
+      item.metadata?.colors?.primary?.toLowerCase() ?? '',
+      item.metadata?.colors?.secondary?.toLowerCase() ?? ''
+    ].join('|'))
+    .sort();
+
+  const planner = Object.entries(plannerDays)
+    .map(([dateKey, day]) => [
+      dateKey,
+      ...(day.outfit?.items ?? [])
+        .map(item => `${item.source}:${item.wardrobeItemId ?? ''}:${item.name.toLowerCase()}`)
+        .sort()
+    ].join('|'))
+    .sort();
+
+  return hashString(JSON.stringify({ wardrobe, planner }));
+}
 
 /**
  * Compute the wardrobe relationship graph from planner history and wardrobe items.
@@ -150,12 +186,14 @@ export async function getWardrobeGraph(
   plannerDays: Record<string, PlannedDay>,
   items: RichWardrobeItem[]
 ): Promise<WardrobeGraph> {
+  const signature = buildWardrobeGraphCacheSignature(plannerDays, items);
+
   // Try cache first
   try {
     const raw = await AsyncStorage.getItem(GRAPH_CACHE_KEY);
     if (raw) {
       const cache: GraphCache = JSON.parse(raw);
-      if (Date.now() - cache.computedAt < GRAPH_TTL) {
+      if (cache.signature === signature && Date.now() - cache.computedAt < GRAPH_TTL) {
         return cache.graph;
       }
     }
@@ -168,6 +206,7 @@ export async function getWardrobeGraph(
     await AsyncStorage.setItem(GRAPH_CACHE_KEY, JSON.stringify({
       graph,
       computedAt: Date.now(),
+      signature,
     }));
   } catch { /* non-critical */ }
 

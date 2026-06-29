@@ -40,7 +40,7 @@ interface PhotoSlot {
 
 // Example images shown as the faded empty-state of each upload tile
 const frontViewImage = require('../../../assets/front-view.png');
-const faceViewImage = require('../../../assets/face-view.png');
+const faceViewImage = require('../../../assets/face-view.jpg');
 const sideViewImage = require('../../../assets/side-view.png');
 const backViewImage = require('../../../assets/back-view.png');
 

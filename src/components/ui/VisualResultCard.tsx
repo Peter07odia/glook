@@ -26,6 +26,7 @@ interface VisualResultCardProps {
   compact?: boolean; // For chat 2x2 grid layout
   cardWidth?: number;
   cardHeight?: number;
+  imageResizeMode?: 'cover' | 'contain';
   onPress?: () => void;
   onTryOn?: () => void;
   onWardrobe?: () => void;
@@ -52,6 +53,7 @@ export default function VisualResultCard({
   compact = false,
   cardWidth,
   cardHeight,
+  imageResizeMode = 'cover',
   onPress,
   onTryOn,
   onWardrobe,
@@ -99,6 +101,7 @@ export default function VisualResultCard({
   // Fixed height for all contexts
   const resolvedCardWidth = cardWidth ?? CARD_WIDTH;
   const resolvedCardHeight = cardHeight ?? 320;
+  const shouldContainImage = imageResizeMode === 'contain';
 
   return (
     <TouchableOpacity
@@ -110,10 +113,10 @@ export default function VisualResultCard({
         {image && !hasError ? (
           <Image
             source={{ uri: image }}
-            style={styles.image}
+            style={[styles.image, shouldContainImage && styles.containedImage]}
             onLoad={handleImageLoad}
             onError={handleImageError}
-            resizeMode="cover"
+            resizeMode={imageResizeMode}
           />
         ) : (
           <View style={styles.imagePlaceholder}>
@@ -140,7 +143,7 @@ export default function VisualResultCard({
         )}
 
         {/* Text overlay - bottom left */}
-        <View style={styles.textOverlay}>
+        <View style={[styles.textOverlay, shouldContainImage && styles.containedTextOverlay]}>
           {brand && (
             <AppText variant="small" style={styles.overlayBrand}>
               {brand}
@@ -224,6 +227,9 @@ const styles = StyleSheet.create({
     height: '100%',
     backgroundColor: colors.background.off,
   },
+  containedImage: {
+    backgroundColor: '#F3F4F6',
+  },
   imagePlaceholder: {
     width: '100%',
     height: '100%',
@@ -300,6 +306,9 @@ const styles = StyleSheet.create({
     padding: 12,
     paddingBottom: 16,
     pointerEvents: 'none',
+  },
+  containedTextOverlay: {
+    backgroundColor: 'rgba(0, 0, 0, 0.1)',
   },
   overlayBrand: {
     color: '#FFFFFF',

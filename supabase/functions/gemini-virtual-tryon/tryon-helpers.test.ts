@@ -108,6 +108,97 @@ describe('try-on helpers', () => {
     expect(prompt).toContain('camera positioned 10-15 feet away');
   });
 
+  it('emits a fit-reference role line and advances the image ordinal when a reference is present', () => {
+    const prompt = buildTryOnPrompt({
+      garments: [
+        { category: 'dress', name: 'Swirl Maxi Dress', hasReferenceImage: true, referenceRole: 'fit_reference' },
+      ],
+      baseFrame: { width: 1200, height: 1800 },
+      passIndex: 1,
+      passCount: 1,
+      baseImageRole: 'avatar_reference',
+    });
+
+    // Image 1 = avatar, image 2 = primary (flat) garment, image 3 = the fit reference.
+    expect(prompt).toContain('The second image is garment reference 1: dress, shown flat.');
+    // Flat image is scoped to pattern/color/texture only when a fit reference exists.
+    expect(prompt).toContain('source of truth for the garment\'s PATTERN, PRINT, COLORS, and FABRIC TEXTURE only');
+    // Reference image is the FIT authority with positive, leading instructions.
+    expect(prompt).toContain('The third image shows the SAME dress worn on a real body. THIS IMAGE IS THE AUTHORITY FOR FIT.');
+    expect(prompt).toContain('If this image and the flat image disagree about length, tightness, or shape, THIS image wins.');
+    expect(prompt).toContain('Do not change the garment into a looser or shorter version than shown here.');
+    // Identity/pose must still be fenced off so the source model does not bleed in.
+    expect(prompt).toContain('keep the person\'s own face, body shape, skin tone, hair, pose, and background from the first image');
+  });
+
+  it('keeps ordinals correct for a later garment when an earlier garment carries a reference', () => {
+    const prompt = buildTryOnPrompt({
+      garments: [
+        { category: 'top', name: 'Ribbed Tank', hasReferenceImage: true, referenceRole: 'fit_reference' },
+        { category: 'bottom', name: 'Wide Trousers' },
+      ],
+      baseFrame: { width: 1200, height: 1800 },
+      passIndex: 1,
+      passCount: 1,
+      baseImageRole: 'avatar_reference',
+    });
+
+    // Layer order puts bottom first (image 2). Top is image 3, its reference
+    // image 4, so the second garment's primary must land on image 5? No — only
+    // the top carries a reference. Order: avatar(1), bottom(2), top(3), top-ref(4).
+    expect(prompt).toContain('The second image is garment reference 1: bottom.');
+    expect(prompt).toContain('The third image is garment reference 2: top, shown flat.');
+    expect(prompt).toContain('The fourth image shows the SAME top worn on a real body. THIS IMAGE IS THE AUTHORITY FOR FIT.');
+  });
+
+  it('omits the reference line when hasReferenceImage is false (single-image fallback)', () => {
+    const prompt = buildTryOnPrompt({
+      garments: [
+        { category: 'dress', name: 'Swirl Maxi Dress', referenceRole: 'fit_reference', hasReferenceImage: false },
+      ],
+      baseFrame: { width: 1200, height: 1800 },
+      passIndex: 1,
+      passCount: 1,
+      baseImageRole: 'avatar_reference',
+    });
+
+    expect(prompt).toContain('The second image is garment reference 1: dress.');
+    expect(prompt).not.toContain('worn on a model');
+  });
+
+  it('bakes a pose directive into the prompt and stops preserving the original pose', () => {
+    const prompt = buildTryOnPrompt({
+      garments: [{ category: 'dress', name: 'Swirl Maxi Dress' }],
+      baseFrame: { width: 1200, height: 1800 },
+      passIndex: 1,
+      passCount: 1,
+      baseImageRole: 'avatar_reference',
+      poseDirective: 'confident fashion pose, one hand on waist, other arm down naturally, legs crossed in front, elegant posture',
+    });
+
+    // The new pose is applied...
+    expect(prompt).toContain('Re-pose the person into this exact pose');
+    expect(prompt).toContain('legs crossed in front');
+    // ...and the conflicting "preserve pose" instruction is removed.
+    expect(prompt).toContain('The body POSE is the one exception');
+    expect(prompt).not.toContain('Preserve the same face, hair, skin tone, body shape, pose, and background from the first image.');
+    // Garment fidelity must be protected while re-posing.
+    expect(prompt).toContain('Do not change the garments, their fit, length, color, or pattern when changing the pose.');
+  });
+
+  it('preserves the original pose when no pose directive is given', () => {
+    const prompt = buildTryOnPrompt({
+      garments: [{ category: 'dress', name: 'Swirl Maxi Dress' }],
+      baseFrame: { width: 1200, height: 1800 },
+      passIndex: 1,
+      passCount: 1,
+      baseImageRole: 'avatar_reference',
+    });
+
+    expect(prompt).toContain('Preserve the same face, hair, skin tone, body shape, pose, and background from the first image.');
+    expect(prompt).not.toContain('Re-pose the person');
+  });
+
   it('treats a coordinated outfit set as one combined garment input', () => {
     const prompt = buildTryOnPrompt({
       garments: [{ category: 'outfit_set', name: 'Coordinated linen set' }],
@@ -123,6 +214,23 @@ describe('try-on helpers', () => {
     expect(prompt).toContain('complete coordinated outfit set');
     expect(prompt).toContain('Dress the person in EVERY piece of this set');
     expect(prompt).toContain('fully remove and replace the original clothing');
+  });
+
+  it('allows supplemental shoes to be applied with a coordinated outfit set', () => {
+    const prompt = buildTryOnPrompt({
+      garments: [
+        { category: 'outfit_set', name: 'Coordinated linen set' },
+        { category: 'shoes', name: 'Neutral heels' },
+      ],
+      baseFrame: { width: 1200, height: 1800 },
+      passIndex: 1,
+      passCount: 1,
+      baseImageRole: 'avatar_reference',
+    });
+
+    expect(prompt).toContain('garment reference 1: outfit_set.');
+    expect(prompt).toContain('garment reference 2: shoes.');
+    expect(prompt).toContain('Supplemental shoe or accessory references in this request may still replace shoes or accessories');
   });
 
   it('keeps product titles out of generation text so the garment image stays source of truth', () => {
@@ -168,6 +276,19 @@ describe('try-on helpers', () => {
     expect(prompt).toContain('Same-category garment references are replacements, not overlays');
   });
 
+  it('prevents base leggings or pants from showing below dress hems', () => {
+    const prompt = buildTryOnPrompt({
+      garments: [{ category: 'dress', name: 'Black Midi Dress' }],
+      baseFrame: { width: 1200, height: 1800 },
+      passIndex: 1,
+      passCount: 1,
+      baseImageRole: 'avatar_reference',
+    });
+
+    expect(prompt).toContain('Do not leave leggings, tights, pants, or base-layer fabric visible below the dress hem');
+    expect(prompt).toContain('visible skin/bare legs');
+  });
+
   it('builds scene variation prompts with realistic wider camera composition', () => {
     const prompt = buildTryOnVariationPrompt({ targetScene: 'Urban Street' });
 
@@ -175,6 +296,11 @@ describe('try-on helpers', () => {
     expect(prompt).toContain('Subject should occupy roughly 55-65% of the image height');
     expect(prompt).toContain('camera positioned 10-15 feet away');
     expect(prompt).toContain('Make the location feel physically real around the person');
+    expect(prompt).toContain('Do not paste the person onto a backdrop or make them look composited');
+    expect(prompt).toContain('Align both feet to the scene ground plane');
+    expect(prompt).toContain('Cast natural contact shadows from the shoes onto the floor or street');
+    expect(prompt).toContain('Match camera height, focal length, perspective lines, depth of field, and subject scale to the environment');
+    expect(prompt).toContain('Relight the person and garments with the scene light direction, color temperature, and ambient bounce');
   });
 
   it('locks pose variations to the existing background and scene', () => {
@@ -187,21 +313,21 @@ describe('try-on helpers', () => {
     expect(prompt).not.toContain('Use an eye-level or slight waist-level camera positioned 10-15 feet away');
   });
 
-  it('routes a single regular item to the fast 1K model', () => {
+  it('routes a single regular item to 4K try-on output', () => {
     const routing = selectTryOnModelRouting({
       garments: [{ category: 'top', name: 'Cotton Graphic T-Shirt' }],
       config: {
-        singleItemModel: 'gemini-2.5-flash-image',
-        highQualityModel: 'gemini-3.1-flash-image-preview',
-        setModel: 'gemini-3.1-flash-image-preview',
-        multiItemModel: 'gemini-3.1-flash-image-preview',
-        highQualityImageSize: '2K',
+        singleItemModel: 'gemini-3-pro-image',
+        highQualityModel: 'gemini-3-pro-image',
+        setModel: 'gemini-3-pro-image',
+        multiItemModel: 'gemini-3-pro-image',
+        highQualityImageSize: '4K',
       },
     });
 
     expect(routing).toEqual({
-      model: 'gemini-2.5-flash-image',
-      imageSize: null,
+      model: 'gemini-3-pro-image',
+      imageSize: '4K',
       reason: 'single_item_fast',
       qualityMode: 'fast',
     });
@@ -215,14 +341,54 @@ describe('try-on helpers', () => {
         highQualityModel: 'gemini-3.1-flash-image-preview',
         setModel: 'gemini-3.1-flash-image-preview',
         multiItemModel: 'gemini-3.1-flash-image-preview',
-        highQualityImageSize: '2K',
+        highQualityImageSize: '4K',
       },
     });
 
     expect(routing).toEqual({
       model: 'gemini-3.1-flash-image-preview',
-      imageSize: '2K',
+      imageSize: '4K',
       reason: 'single_item_precise_top',
+      qualityMode: 'high_quality',
+    });
+  });
+
+  it('routes dresses to the quality route because they replace both top and bottom', () => {
+    const routing = selectTryOnModelRouting({
+      garments: [{ category: 'dress', name: 'Black Midi Dress' }],
+      config: {
+        singleItemModel: 'gemini-2.5-flash-image',
+        highQualityModel: 'gemini-3-pro-image',
+        setModel: 'gemini-3-pro-image',
+        multiItemModel: 'gemini-3-pro-image',
+        highQualityImageSize: '4K',
+      },
+    });
+
+    expect(routing).toEqual({
+      model: 'gemini-3-pro-image',
+      imageSize: '4K',
+      reason: 'dress_replacement',
+      qualityMode: 'high_quality',
+    });
+  });
+
+  it('routes dress plus shoes to the quality route instead of the two-item fast route', () => {
+    const routing = selectTryOnModelRouting({
+      garments: [{ category: 'dress' }, { category: 'shoes' }],
+      config: {
+        singleItemModel: 'gemini-2.5-flash-image',
+        highQualityModel: 'gemini-3-pro-image',
+        setModel: 'gemini-3-pro-image',
+        multiItemModel: 'gemini-3-pro-image',
+        highQualityImageSize: '4K',
+      },
+    });
+
+    expect(routing).toEqual({
+      model: 'gemini-3-pro-image',
+      imageSize: '4K',
+      reason: 'dress_replacement',
       qualityMode: 'high_quality',
     });
   });
@@ -256,69 +422,92 @@ describe('try-on helpers', () => {
     expect(completionBlock).toContain('image_url: publicUrl');
   });
 
-  it('routes two separate items to the fast 2.5 model', () => {
+  it('defaults active Gemini image routes to quality models and variations to the fast image model', () => {
+    const indexSource = fs.readFileSync(path.join(__dirname, 'index.ts'), 'utf8');
+
+    expect(indexSource).toContain("Deno.env.get('GEMINI_IMAGE_MODEL') || 'gemini-3-pro-image'");
+    expect(indexSource).toContain("Deno.env.get('GEMINI_TRYON_MODEL') || 'gemini-3-pro-image'");
+    expect(indexSource).toContain("Deno.env.get('GEMINI_SINGLE_ITEM_TRYON_MODEL') || Deno.env.get('GEMINI_TRYON_MODEL') || 'gemini-3-pro-image'");
+    expect(indexSource).toContain("Deno.env.get('GEMINI_HIGH_QUALITY_TRYON_MODEL') || 'gemini-3-pro-image'");
+    expect(indexSource).toContain("Deno.env.get('GEMINI_MULTI_ITEM_TRYON_MODEL') || 'gemini-3-pro-image'");
+    expect(indexSource).toContain("Deno.env.get('GEMINI_HIGH_QUALITY_IMAGE_SIZE') || '4K'");
+    expect(indexSource).toContain("Deno.env.get('GEMINI_AVATAR_MODEL') || 'gemini-3-pro-image'");
+    expect(indexSource).toContain("Deno.env.get('GEMINI_VARIATION_MODEL') || 'gemini-2.5-flash-image'");
+  });
+
+  it('keeps the live-probed imageConfig shape for Gemini image options', () => {
+    const indexSource = fs.readFileSync(path.join(__dirname, 'index.ts'), 'utf8');
+
+    expect(indexSource).toContain('gemini-3-pro-image requires the `imageConfig` shape');
+    expect(indexSource).toContain('generationConfig.imageConfig = {};');
+    expect(indexSource).toContain('generationConfig.imageConfig.aspectRatio = options.aspectRatio;');
+    expect(indexSource).toContain('generationConfig.imageConfig.imageSize = options.imageSize;');
+    expect(indexSource).not.toContain('generationConfig.responseFormat = { image: {} };');
+  });
+
+  it('routes two separate items to 4K try-on output', () => {
     const routing = selectTryOnModelRouting({
       garments: [{ category: 'top' }, { category: 'bottom' }],
       config: {
-        singleItemModel: 'gemini-2.5-flash-image',
-        highQualityModel: 'gemini-2.5-flash-image',
-        setModel: 'gemini-3.1-flash-image-preview',
-        multiItemModel: 'gemini-3.1-flash-image-preview',
-        highQualityImageSize: '2K',
+        singleItemModel: 'gemini-3-pro-image',
+        highQualityModel: 'gemini-3-pro-image',
+        setModel: 'gemini-3-pro-image',
+        multiItemModel: 'gemini-3-pro-image',
+        highQualityImageSize: '4K',
       },
     });
 
     expect(routing).toEqual({
-      model: 'gemini-2.5-flash-image',
-      imageSize: null,
+      model: 'gemini-3-pro-image',
+      imageSize: '4K',
       reason: 'two_item_fast',
       qualityMode: 'fast',
     });
   });
 
-  it('routes outfit sets and 3+ separate items to the 2K quality model', () => {
+  it('routes outfit sets and 3+ separate items to 4K output', () => {
     const config = {
-      singleItemModel: 'gemini-2.5-flash-image',
-      highQualityModel: 'gemini-2.5-flash-image',
-      setModel: 'gemini-3.1-flash-image-preview',
-      multiItemModel: 'gemini-3.1-flash-image-preview',
-      highQualityImageSize: '2K',
+      singleItemModel: 'gemini-3-pro-image',
+      highQualityModel: 'gemini-3-pro-image',
+      setModel: 'gemini-3-pro-image',
+      multiItemModel: 'gemini-3-pro-image',
+      highQualityImageSize: '4K',
     };
 
     expect(selectTryOnModelRouting({
       garments: [{ category: 'outfit_set' }],
       config,
     })).toMatchObject({
-      model: 'gemini-3.1-flash-image-preview',
-      imageSize: '2K',
-      reason: 'outfit_set',
+      model: 'gemini-3-pro-image',
+      imageSize: '4K',
+      reason: 'outfit_set_fast',
     });
 
     expect(selectTryOnModelRouting({
       garments: [{ category: 'top' }, { category: 'bottom' }, { category: 'shoes' }],
       config,
     })).toMatchObject({
-      model: 'gemini-3.1-flash-image-preview',
-      imageSize: '2K',
+      model: 'gemini-3-pro-image',
+      imageSize: '4K',
       reason: 'three_plus_item',
     });
   });
 
-  it('keeps outfit sets on the fast 2.5 route without high-quality image sizing when set model is 2.5', () => {
+  it('requests 4K even when outfit sets use the same active try-on model', () => {
     const routing = selectTryOnModelRouting({
       garments: [{ category: 'outfit_set' }],
       config: {
-        singleItemModel: 'gemini-2.5-flash-image',
-        highQualityModel: 'gemini-2.5-flash-image',
-        setModel: 'gemini-2.5-flash-image',
-        multiItemModel: 'gemini-3.1-flash-image-preview',
-        highQualityImageSize: '2K',
+        singleItemModel: 'gemini-3-pro-image',
+        highQualityModel: 'gemini-3-pro-image',
+        setModel: 'gemini-3-pro-image',
+        multiItemModel: 'gemini-3-pro-image',
+        highQualityImageSize: '4K',
       },
     });
 
     expect(routing).toEqual({
-      model: 'gemini-2.5-flash-image',
-      imageSize: null,
+      model: 'gemini-3-pro-image',
+      imageSize: '4K',
       reason: 'outfit_set_fast',
       qualityMode: 'fast',
     });

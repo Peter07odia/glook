@@ -12,7 +12,34 @@ interface PoseOption {
   image: ImageSourcePropType;
 }
 
+/**
+ * Default pose for female try-on results. Pre-selected in the pose selector so
+ * a female user sees the crossed-leg pose highlighted first. (Male default to
+ * follow.)
+ */
+export const FEMALE_DEFAULT_POSE = 'Confident pose, legs crossed';
+
+/**
+ * Default pose for male try-on results. Pre-selected in the pose selector so a
+ * male user sees the hand-in-pocket stance highlighted first.
+ */
+export const MALE_DEFAULT_POSE = 'Hand in pocket, casual stance';
+
+/**
+ * Rich text directives sent to Gemini for poses whose short selector label is
+ * too terse to render reliably. The selector shows the short name; this map
+ * expands it into the explicit description the image model needs. Poses not in
+ * this map fall back to their plain name.
+ */
+export const POSE_PROMPT_DESCRIPTIONS: Record<string, string> = {
+  'Confident pose, legs crossed':
+    'confident fashion pose, one hand on waist, other arm down naturally, legs crossed in front, elegant posture',
+  'Hand in pocket, casual stance':
+    'relaxed confident stance, one hand casually in pocket, other arm hanging naturally, weight slightly on one leg, easygoing posture',
+};
+
 const POSES: PoseOption[] = [
+  { name: FEMALE_DEFAULT_POSE, image: require('../../../assets/poses/Crossed-Leg-Pose.png') },
   { name: 'Standing, hands on hips', image: require('../../../assets/poses/standing-hands-on-hips.png') },
   { name: 'Walking towards camera', image: require('../../../assets/poses/walking-towards-camera.png') },
   { name: 'Leaning against a wall', image: require('../../../assets/poses/leaning-against-a-wall.png') },

@@ -6,8 +6,16 @@ jest.mock('../../../lib/supabase', () => ({
 }));
 
 import { mapFashionSearchResults } from '../SerpAPISearchService';
+import { serpAPISearchService } from '../SerpAPISearchService';
+import { supabase } from '../../../lib/supabase';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 
 describe('fashion search result mapping', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    AsyncStorage.clear();
+  });
+
   it('retains product facts used by inline similar-product cards', () => {
     const [result] = mapFashionSearchResults([{
       title: 'Tailored Jacket',
@@ -30,6 +38,38 @@ describe('fashion search result mapping', () => {
       rating: 4.7,
       reviewCount: 42,
       delivery: 'Free delivery',
+    });
+  });
+
+  it('forwards Discover pool metadata to the fashion-search edge function', async () => {
+    (supabase.functions.invoke as jest.Mock).mockResolvedValue({
+      data: { success: true, results: [] },
+      error: null,
+    });
+
+    await serpAPISearchService.search('tops best sellers', 1, 12, {
+      surface: 'discover',
+      cacheEnabled: false,
+      discoverPool: {
+        category: 'tops',
+        segmentKey: 'gender:female',
+        segmentType: 'gender',
+        genderSegment: 'female',
+        ttlDays: 90,
+      },
+    });
+
+    expect(supabase.functions.invoke).toHaveBeenCalledWith('fashion-search', {
+      body: expect.objectContaining({
+        query: 'tops best sellers',
+        num: 12,
+        surface: 'discover',
+        discoverPool: expect.objectContaining({
+          category: 'tops',
+          segmentKey: 'gender:female',
+          ttlDays: 90,
+        }),
+      }),
     });
   });
 });

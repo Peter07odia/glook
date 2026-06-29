@@ -1,0 +1,10 @@
+[
+  { "id": "fixture-top-1", "name": "Ivory shell", "image_url": "https://example.invalid/top-1.jpg", "source_type": "user_upload", "category_type": "tops" },
+  { "id": "fixture-top-2", "name": "Blue oxford", "image_url": "https://example.invalid/top-2.jpg", "source_type": "user_upload", "category_type": "tops" },
+  { "id": "fixture-bottom-1", "name": "Navy trouser", "image_url": "https://example.invalid/bottom-1.jpg", "source_type": "user_upload", "category_type": "bottoms" },
+  { "id": "fixture-bottom-2", "name": "Straight jean", "image_url": "https://example.invalid/bottom-2.jpg", "source_type": "user_upload", "category_type": "bottoms" },
+  { "id": "fixture-dress-1", "name": "Black column dress", "image_url": "https://example.invalid/dress-1.jpg", "source_type": "user_upload", "category_type": "dresses" },
+  { "id": "fixture-shoe-1", "name": "Pointed slingback", "image_url": "https://example.invalid/shoe-1.jpg", "source_type": "user_upload", "category_type": "footwear" },
+  { "id": "fixture-coat-1", "name": "Camel trench", "image_url": "https://example.invalid/coat-1.jpg", "source_type": "user_upload", "category_type": "outerwear" },
+  { "id": "fixture-bag-1", "name": "Structured tote", "image_url": "https://example.invalid/bag-1.jpg", "source_type": "user_upload", "category_type": "accessories" }
+]

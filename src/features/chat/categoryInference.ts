@@ -4,13 +4,8 @@
  * ("shirt dress" is a dress, "knit cardigan" is outerwear).
  */
 
-export type WardrobeCategory =
-  | 'tops'
-  | 'bottoms'
-  | 'outerwear'
-  | 'dresses'
-  | 'footwear'
-  | 'accessories';
+import type { WardrobeCategory } from '../planner/types';
+export type { WardrobeCategory } from '../planner/types';
 
 export function inferCategory(name: string): WardrobeCategory | undefined {
   const lower = name.toLowerCase();

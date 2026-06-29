@@ -20,9 +20,6 @@ export interface EnvironmentConfig {
   brave: {
     apiKey: string;
   };
-  stripe: {
-    publishableKey: string;
-  };
   weather: {
     apiKey: string;
   };
@@ -121,11 +118,6 @@ export function validateEnvironment(): ValidationResult {
     warnings.push('Missing EXPO_PUBLIC_BRAVE_API_KEY - Brave search fallback unavailable');
   }
 
-  const stripePublishableKey = process.env.EXPO_PUBLIC_STRIPE_PUBLISHABLE_KEY || '';
-  if (!stripePublishableKey) {
-    warnings.push('Missing EXPO_PUBLIC_STRIPE_PUBLISHABLE_KEY - Stripe PaymentSheet unavailable');
-  }
-
   const weatherApiKey = process.env.EXPO_PUBLIC_WEATHER_API_KEY || '';
   if (!weatherApiKey) {
     warnings.push('Missing EXPO_PUBLIC_WEATHER_API_KEY - weather-aware planning unavailable');
@@ -149,9 +141,6 @@ export function validateEnvironment(): ValidationResult {
     },
     brave: {
       apiKey: braveApiKey,
-    },
-    stripe: {
-      publishableKey: stripePublishableKey,
     },
     weather: {
       apiKey: weatherApiKey,
@@ -187,7 +176,6 @@ export function logValidationResults(result: ValidationResult): void {
   console.log(`  Google Search: ${result.config.google?.apiKey ? '✅' : '❌'}`);
   console.log(`  Google OAuth: ${result.config.google?.webClientId ? '✅' : '❌'}`);
   console.log(`  Brave Search: ${result.config.brave?.apiKey ? '✅' : '⚠️'}`);
-  console.log(`  Stripe: ${result.config.stripe?.publishableKey ? '✅' : '⚠️'}`);
   console.log(`  Weather: ${result.config.weather?.apiKey ? '✅' : '⚠️'}`);
   console.log('');
 }
@@ -219,8 +207,6 @@ export function validateService(service: keyof EnvironmentConfig): boolean {
         !!(serviceConfig as EnvironmentConfig['supabase'])?.anonKey?.startsWith('eyJ');
     case 'brave':
       return !!(serviceConfig as EnvironmentConfig['brave'])?.apiKey;
-    case 'stripe':
-      return !!(serviceConfig as EnvironmentConfig['stripe'])?.publishableKey;
     case 'weather':
       return !!(serviceConfig as EnvironmentConfig['weather'])?.apiKey;
     default:

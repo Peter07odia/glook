@@ -1,4 +1,4 @@
-import React, { useMemo, useState, useCallback } from 'react';
+import React, { useMemo, useCallback } from 'react';
 import {
   View,
   Text,
@@ -13,12 +13,13 @@ import { Check } from 'lucide-react-native';
 
 import { useAuth } from '@/contexts/AuthContext';
 import { useEntryTheme } from '@/contexts/EntryThemeContext';
-import { useStripePaymentSheet } from '@/hooks/useStripePaymentSheet';
 import { useAppleIAP } from '@/hooks/useAppleIAP';
 import { SUBSCRIPTION_TIERS } from '@/constants/subscriptions';
 import type { BillingPeriod, SubscriptionTierKey } from '@/constants/subscriptions';
-import { getStoreProductIdForTier } from '@/services/payments/storePurchaseModel';
-import { useUserStore } from '@/lib/store/userStore';
+import {
+  getStoreCatalogUnavailableMessageForPlatform,
+  getStoreProductIdForTier,
+} from '@/services/payments/storePurchaseModel';
 import { Button } from '../ui/Button';
 
 const TERMS_URL = 'https://glook.store/terms.html';
@@ -26,10 +27,7 @@ const PRIVACY_URL = 'https://glook.store/privacy.html';
 
 const isIOS = Platform.OS === 'ios';
 const isAndroid = Platform.OS === 'android';
-// Native store billing (Apple IAP / Google Play Billing) applies on device.
-// Google Play policy requires digital subscriptions to use Play Billing, so
-// Android routes through the same store-purchase path as iOS rather than Stripe.
-const useStoreBillingFlow = isIOS || isAndroid;
+const isNativeStorePlatform = isIOS || isAndroid;
 const storeName = isAndroid ? 'Google Play' : 'App Store';
 
 interface PurchaseFlowProps {
@@ -51,13 +49,6 @@ export default function PurchaseFlow({
   const { palette, fonts } = useEntryTheme();
   const tierConfig = useMemo(() => SUBSCRIPTION_TIERS[tier], [tier]);
   const sectionTitle = 'What you unlock:';
-  const [stripeProcessing, setStripeProcessing] = useState(false);
-
-  const {
-    initializePaymentSheet,
-    presentPaymentSheet,
-    loading: stripeLoading,
-  } = useStripePaymentSheet();
 
   const {
     products: iapProducts,
@@ -75,7 +66,7 @@ export default function PurchaseFlow({
   });
 
   const iapProduct = useMemo(() => {
-    if (!useStoreBillingFlow || iapProducts.length === 0) return null;
+    if (!isNativeStorePlatform || iapProducts.length === 0) return null;
     // Resolve the platform-correct SKU: Apple uses com.glook.* IDs, Google Play
     // uses glook_pro_* IDs. getStoreProductIdForTier owns that mapping.
     const sku = getStoreProductIdForTier(
@@ -87,7 +78,7 @@ export default function PurchaseFlow({
     return iapProducts.find((p) => p.id === sku) ?? null;
   }, [iapProducts, tier, billingPeriod]);
 
-  const stripeChargeAmount = useMemo(
+  const fallbackChargeAmount = useMemo(
     () => (billingPeriod === 'yearly' ? tierConfig.priceYearlyUsd : tierConfig.priceMonthlyUsd),
     [billingPeriod, tierConfig.priceMonthlyUsd, tierConfig.priceYearlyUsd],
   );
@@ -96,75 +87,51 @@ export default function PurchaseFlow({
     if (iapProduct?.displayPrice) {
       return iapProduct.displayPrice;
     }
-    return `$${stripeChargeAmount.toFixed(2)}`;
-  }, [iapProduct, stripeChargeAmount]);
+    return `$${fallbackChargeAmount.toFixed(2)}`;
+  }, [iapProduct, fallbackChargeAmount]);
 
-  const handleStripeCheckout = useCallback(async () => {
+  const processing = iapPurchasing || iapLoading;
+  const storePurchaseReady = Boolean(iapAvailable && iapProduct);
+
+  const handleStoreCheckout = useCallback(async () => {
+    if (!isNativeStorePlatform) {
+      Alert.alert(
+        'Subscription Unavailable',
+        'Purchases are available from the App Store or Google Play on a supported mobile device.',
+      );
+      return;
+    }
+
     if (!authUser) {
       Alert.alert('Sign In Required', 'Please sign in to complete your purchase.');
       return;
     }
 
-    try {
-      setStripeProcessing(true);
+    if (!storePurchaseReady) {
+      const refreshedProducts = await refreshIapProducts();
+      const sku = getStoreProductIdForTier(
+        isAndroid ? 'android' : 'ios',
+        tier,
+        billingPeriod,
+      );
+      const product = sku ? refreshedProducts.find((entry) => entry.id === sku) : null;
 
-      const initialised = await initializePaymentSheet({
-        amount: stripeChargeAmount,
-        customerEmail: authUser.email ?? undefined,
-        metadata: {
-          tier,
-          billingPeriod,
-          source: 'stripe_payment_sheet',
-        },
-      });
-
-      if (!initialised) {
+      if (!product) {
+        Alert.alert(
+          'Subscription Unavailable',
+          getStoreCatalogUnavailableMessageForPlatform(isAndroid ? 'android' : 'ios'),
+        );
         return;
       }
-
-      const completed = await presentPaymentSheet();
-
-      if (completed) {
-        await useUserStore.getState().refreshProfile();
-
-        Alert.alert(
-          'Success!',
-          `Payment received for the ${tierConfig.name} plan. Your subscription will update shortly.`,
-          [
-            {
-              text: 'OK',
-              onPress: () => onSuccess?.(tier),
-            },
-          ],
-        );
-      } else {
-        onCancel?.();
-      }
-    } catch (err) {
-      console.error('Stripe checkout error:', err);
-      Alert.alert(
-        'Payment Failed',
-        err instanceof Error ? err.message : 'There was a problem completing your payment.',
-      );
-      onError?.(err instanceof Error ? err : new Error('Stripe checkout failed'));
-    } finally {
-      setStripeProcessing(false);
     }
-  }, [authUser, billingPeriod, initializePaymentSheet, onCancel, onError, onSuccess, presentPaymentSheet, stripeChargeAmount, tier, tierConfig.name]);
-
-  const handleStoreCheckout = useCallback(() => {
     iapBuy(billingPeriod);
-  }, [iapBuy, billingPeriod]);
+  }, [authUser, billingPeriod, iapBuy, refreshIapProducts, storePurchaseReady, tier]);
 
-  const processing = useStoreBillingFlow
-    ? iapPurchasing || iapLoading
-    : stripeProcessing || stripeLoading;
-  const storePurchaseReady = Boolean(iapAvailable && iapProduct);
   const storePrimaryButtonTitle = processing
     ? `Loading ${storeName} purchase…`
     : storePurchaseReady
       ? `Get ${tierConfig.name} plan`
-      : `${storeName} subscription unavailable`;
+      : `Retry ${storeName} products`;
 
   return (
     <View style={styles.container}>
@@ -201,89 +168,74 @@ export default function PurchaseFlow({
         Limits apply
       </Text>
 
-      {useStoreBillingFlow ? (
-        <>
-          <Button
-            title={storePrimaryButtonTitle}
-            onPress={handleStoreCheckout}
-            disabled={processing || !storePurchaseReady}
-            isLoading={processing}
-            style={[styles.ctaButton, { backgroundColor: palette.ink }]}
-            textStyle={[styles.ctaButtonText, { fontFamily: fonts.bodyStrong }]}
-          />
-
-          {!storePurchaseReady && !iapLoading && (
-            <Text
-              style={[
-                styles.iapUnavailableText,
-                { color: palette.textMuted, fontFamily: fonts.body },
-              ]}
-            >
-              {iapError ??
-                `${storeName} subscription products could not be loaded in this build.`}
-            </Text>
-          )}
-
-          {iapLoading && (
-            <View style={styles.loadingContainer}>
-              <ActivityIndicator size="small" color={palette.ink} />
-              <Text
-                style={[
-                  styles.loadingText,
-                  { color: palette.textMuted, fontFamily: fonts.bodyMedium },
-                ]}
-              >
-                {`Loading ${storeName} subscription options…`}
-              </Text>
-            </View>
-          )}
-
-          {!storePurchaseReady && !iapLoading && (
-            <TouchableOpacity
-              onPress={refreshIapProducts}
-              style={styles.retryButton}
-              activeOpacity={0.7}
-            >
-              <Text
-                style={[
-                  styles.retryText,
-                  { color: palette.ink, fontFamily: fonts.bodyStrong },
-                ]}
-              >
-                {`Retry ${storeName} Products`}
-              </Text>
-            </TouchableOpacity>
-          )}
-
-          <TouchableOpacity
-            onPress={iapRestore}
-            style={styles.restoreButton}
-            activeOpacity={0.7}
-          >
-            <Text
-              style={[
-                styles.restoreText,
-                { color: palette.ink, fontFamily: fonts.bodyStrong },
-              ]}
-            >
-              Restore Purchases
-            </Text>
-          </TouchableOpacity>
-        </>
-      ) : (
+      <>
         <Button
-          title={
-            processing
-              ? 'Preparing payment…'
-              : `Get ${tierConfig.name} plan`
-          }
-          onPress={handleStripeCheckout}
+          title={storePrimaryButtonTitle}
+          onPress={() => void handleStoreCheckout()}
           disabled={processing}
           isLoading={processing}
           style={[styles.ctaButton, { backgroundColor: palette.ink }]}
           textStyle={[styles.ctaButtonText, { fontFamily: fonts.bodyStrong }]}
         />
-      )}
+
+        {!storePurchaseReady && !iapLoading && (
+          <Text
+            style={[
+              styles.iapUnavailableText,
+              { color: palette.textMuted, fontFamily: fonts.body },
+            ]}
+          >
+            {iapError ??
+              `${storeName} subscription products could not be loaded in this build.`}
+          </Text>
+        )}
+
+        {iapLoading && (
+          <View style={styles.loadingContainer}>
+            <ActivityIndicator size="small" color={palette.ink} />
+            <Text
+              style={[
+                styles.loadingText,
+                { color: palette.textMuted, fontFamily: fonts.bodyMedium },
+              ]}
+            >
+              {`Loading ${storeName} subscription options…`}
+            </Text>
+          </View>
+        )}
+
+        {!storePurchaseReady && !iapLoading && (
+          <TouchableOpacity
+            onPress={refreshIapProducts}
+            style={styles.retryButton}
+            activeOpacity={0.7}
+          >
+            <Text
+              style={[
+                styles.retryText,
+                { color: palette.ink, fontFamily: fonts.bodyStrong },
+              ]}
+            >
+              {`Retry ${storeName} Products`}
+            </Text>
+          </TouchableOpacity>
+        )}
+
+        <TouchableOpacity
+          onPress={iapRestore}
+          style={styles.restoreButton}
+          activeOpacity={0.7}
+        >
+          <Text
+            style={[
+              styles.restoreText,
+              { color: palette.ink, fontFamily: fonts.bodyStrong },
+            ]}
+          >
+            Restore Purchases
+          </Text>
+        </TouchableOpacity>
+      </>
 
       <View style={styles.legalRow}>
         <TouchableOpacity
@@ -326,7 +278,7 @@ export default function PurchaseFlow({
           ? 'Cancel anytime in Settings > Apple Account at least a day before each renewal date. Plan automatically renews until cancelled.'
           : isAndroid
             ? 'Cancel anytime in the Google Play Store under Subscriptions at least a day before each renewal date. Plan automatically renews until cancelled.'
-            : `Cancel anytime. Plan automatically renews at ${displayPrice} per ${billingPeriod === 'yearly' ? 'year' : 'month'} until cancelled.`}
+            : `Purchases are available in the App Store or Google Play. Plan price: ${displayPrice}.`}
       </Text>
     </View>
   );

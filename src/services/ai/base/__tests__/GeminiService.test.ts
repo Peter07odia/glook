@@ -50,4 +50,65 @@ describe('GeminiService transient capacity handling', () => {
       expect.objectContaining({ model: 'gemini-2.5-flash-lite' })
     );
   });
+
+  it('requests and parses schema-constrained JSON output', async () => {
+    mockGenerateContent.mockResolvedValueOnce({
+      text: '{"days":[]}',
+      candidates: [{ finishReason: 'STOP' }],
+    });
+
+    const { GeminiService } = require('../GeminiService');
+    const service = new GeminiService();
+    const schema = {
+      type: 'object',
+      properties: { days: { type: 'array', items: { type: 'object' } } },
+      required: ['days'],
+    };
+
+    await expect(service.generateStructuredSingleTurn('Plan it', schema)).resolves.toEqual({ days: [] });
+    expect(mockGenerateContent).toHaveBeenCalledWith(expect.objectContaining({
+      config: expect.objectContaining({
+        responseMimeType: 'application/json',
+        responseSchema: schema,
+      }),
+    }));
+  });
+
+  it('rejects malformed structured output', async () => {
+    mockGenerateContent.mockResolvedValueOnce({ text: 'not json' });
+    const { GeminiService } = require('../GeminiService');
+    const service = new GeminiService();
+
+    await expect(service.generateStructuredSingleTurn('Plan it', { type: 'object' }))
+      .rejects.toThrow(/valid JSON/i);
+  });
+
+  it('retries truncated structured output once with a larger output budget', async () => {
+    mockGenerateContent
+      .mockResolvedValueOnce({
+        text: '{"days":[{"date":"2026-06-27"',
+        candidates: [{ finishReason: 'MAX_TOKENS' }],
+      })
+      .mockResolvedValueOnce({
+        text: '{"days":[]}',
+        candidates: [{ finishReason: 'STOP' }],
+      });
+
+    const { GeminiService } = require('../GeminiService');
+    const service = new GeminiService();
+
+    await expect(service.generateStructuredSingleTurn(
+      'Plan it',
+      { type: 'object' },
+      undefined,
+      6000,
+    )).resolves.toEqual({ days: [] });
+    expect(mockGenerateContent).toHaveBeenCalledTimes(2);
+    expect(mockGenerateContent).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        config: expect.objectContaining({ maxOutputTokens: 12000 }),
+      }),
+    );
+  });
 });

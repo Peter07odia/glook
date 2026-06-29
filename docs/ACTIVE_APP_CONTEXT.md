@@ -19,7 +19,7 @@ Active user-facing surfaces:
 | Flat-lay conversion | `searchItemToWardrobeService`, `item-flat-lay-conversion` Edge Function | Supabase, Gemini | Supabase vars, Gemini Edge Function secret | `tests/test-flat-lay-preview.js` | active | Keep |
 | Wardrobe | `WardrobeScreen`, wardrobe/search/favorites services | Supabase tables/storage | Supabase vars | Wardrobe save/load smoke test | active | Keep |
 | Profile and settings | `ProfileScreen`, settings/subscription modals | Supabase, payments, account deletion | Supabase vars, payment vars | Profile smoke test | active | Keep |
-| Subscriptions and purchases | `SubscriptionModal`, `useAppleIAP`, `validate-apple-receipt`, `validate-google-play-purchase` | Apple IAP, Google Play Billing, Supabase Edge Functions; Stripe retained for non-Android fallback paths | Store public config, Apple shared secret server-side, Google Play service account server-side | Payment smoke test | active | Keep |
+| Subscriptions and purchases | `SubscriptionModal`, `useAppleIAP`, `validate-apple-receipt`, `validate-google-play-purchase` | Apple IAP, Google Play Billing, Supabase Edge Functions | Store public config, Apple shared secret server-side, Google Play service account server-side | Payment smoke test | active | Keep |
 | Video generation | `virtualTryOnService.generateVideoForResult`, `veo-video-generation` Edge Function | Google Veo via Gemini API | `EXPO_PUBLIC_VIDEO_GENERATION_PROVIDER=veo` optional, `GEMINI_API_KEY` server-side | Video smoke test | active | Keep |
 | Tutorial overlays | `FeatureTutorial`, tutorial hooks/components | Local app state | None | UI smoke test | active | Keep |
 
@@ -50,7 +50,6 @@ Current providers:
 - Google Custom Search, SerpAPI, and Brave Search for product discovery.
 - Supabase for auth, database, storage, realtime-compatible data access, and Edge Functions.
 - Apple IAP and Google Play Billing for in-app subscriptions and credit packs.
-- Stripe for retained non-Android fallback/payment-sheet compatibility paths.
 - Google and Apple OAuth for sign-in.
 - Weather service integration when wired into chat/planner flows.
 

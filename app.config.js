@@ -10,10 +10,6 @@ module.exports = ({ config }) => {
   ];
 
   const defaultScheme = 'colorsoflife';
-  const stripeMerchantId =
-    process.env.EXPO_PUBLIC_STRIPE_MERCHANT_ID || 'merchant.com.colorsoflife';
-  const stripeMerchantCountryCode =
-    process.env.EXPO_PUBLIC_STRIPE_MERCHANT_COUNTRY_CODE || 'US';
   const appScheme = process.env.EXPO_PUBLIC_APP_SCHEME || defaultScheme;
 
   // Only validate when NOT in EAS Build/Submit (EAS uses eas.json env section)
@@ -131,14 +127,6 @@ module.exports = ({ config }) => {
       },
       plugins: [
         [
-          '@stripe/stripe-react-native',
-          {
-            merchantIdentifier: stripeMerchantId,
-            merchantCountryCode: stripeMerchantCountryCode,
-            enableGooglePay: true,
-          },
-        ],
-        [
           "expo-camera",
           {
             cameraPermission: "Allow $(PRODUCT_NAME) to access your camera for virtual try-on features."
@@ -153,6 +141,7 @@ module.exports = ({ config }) => {
           }
         ],
         "expo-apple-authentication",
+        "expo-notifications",
         "expo-font",
         "expo-web-browser",
         "react-native-iap"
@@ -186,12 +175,6 @@ module.exports = ({ config }) => {
 
         // App Configuration
         appScheme,
-
-        // Stripe configuration for PaymentSheet / Apple Pay
-        stripePublishableKey: process.env.EXPO_PUBLIC_STRIPE_PUBLISHABLE_KEY,
-        stripeMerchantIdentifier: stripeMerchantId,
-        stripeMerchantCountryCode,
-        stripeUrlScheme: appScheme,
 
         // AI feature config
         geminiApiKey: process.env.EXPO_PUBLIC_GOOGLE_GEMINI_API_KEY,

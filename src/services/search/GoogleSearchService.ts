@@ -70,6 +70,14 @@ export interface SearchOptions {
   includePricing?: boolean;
   personalization?: PersonalizationProfile | null;
   surface?: PersonalizationSurface;
+  discoverPool?: {
+    category: string;
+    segmentKey: string;
+    segmentType: 'gender' | 'profile';
+    genderSegment: string;
+    profileSignature?: string;
+    ttlDays?: number;
+  };
 }
 
 // ===== MAIN SERVICE =====

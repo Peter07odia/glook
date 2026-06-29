@@ -1,0 +1,146 @@
+import {
+  buildWidgetTryOnRequest,
+  classifyTryOnStartFailure,
+  hasValidInternalSecret,
+  isEligibleWidgetAvatar,
+  validateWidgetOutfitItems,
+} from './schedulerModel';
+
+describe('widget try-on scheduler model', () => {
+  it('requires the configured internal secret', () => {
+    expect(hasValidInternalSecret('secret', 'secret')).toBe(true);
+    expect(hasValidInternalSecret('wrong', 'secret')).toBe(false);
+    expect(hasValidInternalSecret('', 'secret')).toBe(false);
+    expect(hasValidInternalSecret('secret', '')).toBe(false);
+  });
+
+  it('accepts completed primary user-created avatars and rejects default models', () => {
+    expect(isEligibleWidgetAvatar({
+      avatar_type: 'ai_generated',
+      avatar_url: 'https://example.com/avatar.png',
+      is_default_model: false,
+      is_primary: true,
+      processing_status: 'completed',
+    })).toBe(true);
+    expect(isEligibleWidgetAvatar({
+      avatar_type: 'custom',
+      avatar_url: 'https://example.com/avatar.png',
+      is_default_model: false,
+      is_primary: true,
+      processing_status: 'completed',
+    })).toBe(true);
+    expect(isEligibleWidgetAvatar({
+      avatar_type: 'generic',
+      avatar_url: 'https://example.com/default.png',
+      is_default_model: true,
+      is_primary: true,
+      processing_status: 'completed',
+    })).toBe(false);
+  });
+
+  it('marks missing item images as user action failures', () => {
+    expect(validateWidgetOutfitItems({
+      name: 'Today',
+      items: [
+        { id: 'item-1', name: 'Top', category: 'tops', source: 'wardrobe', wardrobeItemId: 'item-1', image: 'https://example.com/top.png' },
+        { id: 'item-2', name: 'Trousers', category: 'bottoms', source: 'wardrobe', wardrobeItemId: 'item-2', image: 'https://example.com/trousers.png' },
+        { id: 'item-3', name: 'Shoes', category: 'footwear', source: 'wardrobe', wardrobeItemId: 'item-3' },
+      ],
+      createdAt: 1,
+    })).toEqual({
+      valid: false,
+      errorCode: 'MISSING_ITEM_IMAGE',
+      errorMessage: 'Shoes is missing an image for widget try-on.',
+    });
+  });
+
+  it('builds the internal Gemini try-on request with widget metadata', () => {
+    const request = buildWidgetTryOnRequest({
+      userId: 'user-1',
+      jobId: 'job-1',
+      plannedOutfitId: 'planned-1',
+      outfitVersion: 2,
+      date: '2026-06-26',
+      avatar: {
+        id: 'avatar-1',
+        avatar_url: 'https://example.com/avatar.png',
+      },
+      outfitSnapshot: {
+        name: 'Friday',
+        createdAt: 1,
+        items: [
+          { id: 'top-1', name: 'Top', category: 'tops', source: 'wardrobe', wardrobeItemId: 'top-1', image: 'https://example.com/top.png' },
+          { id: 'bottom-1', name: 'Trouser', category: 'bottoms', source: 'wardrobe', wardrobeItemId: 'bottom-1', image: 'https://example.com/bottom.png' },
+          { id: 'shoe-1', name: 'Shoe', category: 'footwear', source: 'suggestion', acceptedSuggestion: true, image: 'https://example.com/shoe.png' },
+          { id: 'bag-1', name: 'Bag', category: 'accessories', source: 'wardrobe', wardrobeItemId: 'bag-1', image: 'https://example.com/bag.png' },
+        ],
+      },
+    });
+
+    expect(request).toMatchObject({
+      operation: 'virtual_tryon',
+      userId: 'user-1',
+      avatarId: 'avatar-1',
+      avatarUrl: 'https://example.com/avatar.png',
+      workflowMode: 'one_shot_outfit',
+      requestMetadata: {
+        source: 'daily_widget',
+        widgetJobId: 'job-1',
+        plannedOutfitId: 'planned-1',
+        outfitVersion: 2,
+        date: '2026-06-26',
+      },
+      clothingItems: [
+        {
+          imageUrl: 'https://example.com/top.png',
+          category: 'top',
+          name: 'Top',
+          inputSource: 'original',
+        },
+        {
+          imageUrl: 'https://example.com/bottom.png',
+          category: 'bottom',
+          name: 'Trouser',
+          inputSource: 'original',
+        },
+        {
+          imageUrl: 'https://example.com/shoe.png',
+          category: 'shoes',
+          name: 'Shoe',
+          inputSource: 'original',
+        },
+      ],
+    });
+  });
+
+  it('rejects an incomplete core outfit before starting try-on', () => {
+    expect(validateWidgetOutfitItems({
+      items: [
+        { id: 'top', name: 'Top', category: 'tops', source: 'wardrobe', wardrobeItemId: 'top', image: 'top.png' },
+      ],
+    })).toMatchObject({
+      valid: false,
+      errorCode: 'INCOMPLETE_CORE_OUTFIT',
+    });
+  });
+
+  it('classifies credit failures as action-required and provider failures as retryable', () => {
+    expect(classifyTryOnStartFailure({ status: 402, code: 'TRYON_LIMIT_EXCEEDED' }, 0)).toEqual({
+      status: 'needs_action',
+      errorCode: 'TRYON_LIMIT_EXCEEDED',
+      retry: false,
+    });
+
+    expect(classifyTryOnStartFailure({ status: 503, code: 'GEMINI_HIGH_DEMAND' }, 0)).toEqual({
+      status: 'scheduled',
+      errorCode: 'GEMINI_HIGH_DEMAND',
+      retry: true,
+    });
+
+    expect(classifyTryOnStartFailure({ status: 503, code: 'GEMINI_HIGH_DEMAND' }, 1)).toEqual({
+      status: 'failed',
+      errorCode: 'GEMINI_HIGH_DEMAND',
+      retry: false,
+    });
+  });
+});

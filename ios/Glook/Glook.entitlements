@@ -6,9 +6,9 @@
     <array>
       <string>Default</string>
     </array>
-    <key>com.apple.developer.in-app-payments</key>
+    <key>com.apple.security.application-groups</key>
     <array>
-      <string>merchant.com.colorsoflife</string>
+      <string>group.com.colorsoflife.mobile.glook</string>
     </array>
   </dict>
 </plist>

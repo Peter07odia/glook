@@ -24,6 +24,16 @@ describe('validateOutfit', () => {
     expect(result.missingSlots).toEqual(['bottoms', 'shoes']);
   });
 
+  it('trusts the stored vision category instead of guessing from the item name', () => {
+    const result = validateOutfit([
+      { ...item('Silk shell'), category: 'tops' } as OutfitItem,
+      { ...item('Editor trouser'), category: 'bottoms' } as OutfitItem,
+      { ...item('H&M Ladies Pointed Slingbacks'), category: 'footwear' } as OutfitItem,
+    ]);
+
+    expect(result.missingSlots).toEqual([]);
+  });
+
   it('flags competing warm colors', () => {
     const result = validateOutfit([
       item('Red silk blouse'),

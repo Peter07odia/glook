@@ -1,5 +1,5 @@
 import React, { useCallback, useMemo, useEffect, useRef, useState } from 'react';
-import { Modal, View, StyleSheet, ScrollView, Text, TouchableOpacity } from 'react-native';
+import { ActivityIndicator, Alert, Modal, View, StyleSheet, ScrollView, Text, TouchableOpacity, Switch } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Trash2 } from 'lucide-react-native';
 
@@ -12,6 +12,12 @@ import { OutfitCollage } from './components/OutfitCollage';
 import { CalendarDayEntry } from './calendarUtils';
 import { enrichOutfitItems } from '../chat/enrichPlanItems';
 import { searchItemToWardrobeService, SavedWardrobeItem } from '../../services/searchItemToWardrobeService';
+import { plannedOutfitService } from '../../services/plannedOutfitService';
+import { widgetAutomationService } from '../../services/widgetAutomationService';
+import OutfitEditModal from '../chat/components/OutfitEditModal';
+import { validateOutfit } from '../chat/outfitValidator';
+import type { OutfitItem, PlannedOutfit } from './types';
+import { selectWidgetTryOnItems } from '../../services/widgetTryOnSelection';
 
 const formatReadableDate = (dateKey: string) => {
   const date = plannerDateUtils.parseDateKey(dateKey);
@@ -39,11 +45,16 @@ const PlannerSheet = () => {
     goToNextMonth,
     goToPreviousMonth,
     goToToday,
-    clearDay
+    clearDay,
+    refreshFromCloud
   } = usePlannerStore();
 
   const [hasSelectedDate, setHasSelectedDate] = useState(false);
   const [wardrobeItems, setWardrobeItems] = useState<SavedWardrobeItem[]>([]);
+  const [widgetAutomationEnabled, setWidgetAutomationEnabled] = useState(false);
+  const [selectedWidgetTryOnEnabled, setSelectedWidgetTryOnEnabled] = useState(false);
+  const [widgetToggleBusy, setWidgetToggleBusy] = useState(false);
+  const [isEditingOutfit, setIsEditingOutfit] = useState(false);
   const enrichedDates = useRef<Set<string>>(new Set());
 
   // Fetch wardrobe items once when planner opens
@@ -52,12 +63,22 @@ const PlannerSheet = () => {
       searchItemToWardrobeService.getWardrobeItems(user.id)
         .then(items => setWardrobeItems(items))
         .catch(() => { /* non-critical */ });
+      // Re-pull cloud planned outfits so plans made on another device appear here.
+      void refreshFromCloud();
     }
     if (!isOpen) {
       setWardrobeItems([]);
       enrichedDates.current.clear();
+      setIsEditingOutfit(false);
     }
-  }, [isOpen, user?.id]);
+  }, [isOpen, user?.id, refreshFromCloud]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    widgetAutomationService.isAutomationEnabled()
+      .then(setWidgetAutomationEnabled)
+      .catch(() => setWidgetAutomationEnabled(false));
+  }, [isOpen]);
 
   useEffect(() => {
     if (isOpen) {
@@ -86,11 +107,29 @@ const PlannerSheet = () => {
 
     enrichedDates.current.add(selectedDate);
     const enrichedItems = enrichOutfitItems(rawOutfit.items, wardrobeItems);
-    setOutfitForDate(selectedDate, { ...rawOutfit, items: enrichedItems });
-  }, [rawOutfit, selectedDate, wardrobeItems, setOutfitForDate]);
+    const enrichedOutfit = { ...rawOutfit, items: enrichedItems };
+    setOutfitForDate(selectedDate, enrichedOutfit);
+    if (user?.id) {
+      void plannedOutfitService.upsertApprovedOutfit({
+        userId: user.id,
+        dateKey: selectedDate,
+        outfit: enrichedOutfit,
+        widgetTryOnEnabled: Boolean(enrichedOutfit.widgetTryOnEnabled ?? widgetAutomationEnabled),
+      }).catch(() => { /* Non-critical sync; local planner already updated. */ });
+    }
+  }, [rawOutfit, selectedDate, wardrobeItems, setOutfitForDate, user?.id, widgetAutomationEnabled]);
 
   const selectedOutfit = days[selectedDate]?.outfit;
   const dateLabel = useMemo(() => formatReadableDate(selectedDate), [selectedDate]);
+
+  useEffect(() => {
+    if (!selectedOutfit) {
+      setSelectedWidgetTryOnEnabled(false);
+      return;
+    }
+    const canGenerate = selectWidgetTryOnItems(selectedOutfit).canGenerate;
+    setSelectedWidgetTryOnEnabled(Boolean((selectedOutfit.widgetTryOnEnabled ?? widgetAutomationEnabled) && canGenerate));
+  }, [selectedOutfit, widgetAutomationEnabled]);
 
   const handleSelectDate = useCallback((dateKey: string, meta: CalendarDayEntry) => {
     if (meta.isPlaceholder || !meta.date) return;
@@ -108,7 +147,106 @@ const PlannerSheet = () => {
 
   const handleClearDay = useCallback(() => {
     clearDay(selectedDate);
-  }, [clearDay, selectedDate]);
+    if (user?.id) {
+      void plannedOutfitService.deleteApprovedOutfit({ userId: user.id, dateKey: selectedDate })
+        .catch(() => { /* Local remove should still stand if remote sync fails. */ });
+    }
+  }, [clearDay, selectedDate, user?.id]);
+
+  const handleWidgetTryOnToggle = useCallback(async (enabled: boolean) => {
+    if (!selectedOutfit) return;
+    if (!user?.id) {
+      Alert.alert('Sign in required', 'Please sign in to use the daily widget try-on.');
+      return;
+    }
+    if (enabled) {
+      const selection = selectWidgetTryOnItems(selectedOutfit);
+      if (!selection.canGenerate) {
+        Alert.alert(
+          'Complete the core outfit first',
+          `Add ${selection.missingSlots.join(' and ')} before enabling automated widget try-on.`,
+        );
+        return;
+      }
+    }
+
+    setWidgetToggleBusy(true);
+    const previousValue = selectedWidgetTryOnEnabled;
+    setSelectedWidgetTryOnEnabled(enabled);
+
+    try {
+      if (enabled && !widgetAutomationEnabled) {
+        await widgetAutomationService.enableForUser();
+        setWidgetAutomationEnabled(true);
+      }
+
+      const updatedOutfit = { ...selectedOutfit, widgetTryOnEnabled: enabled };
+      setOutfitForDate(selectedDate, updatedOutfit);
+      await plannedOutfitService.upsertApprovedOutfit({
+        userId: user.id,
+        dateKey: selectedDate,
+        outfit: updatedOutfit,
+        widgetTryOnEnabled: enabled,
+      });
+    } catch (error) {
+      setSelectedWidgetTryOnEnabled(previousValue);
+      Alert.alert(
+        'Widget try-on unavailable',
+        error instanceof Error ? error.message : 'We could not update widget try-on for this day.'
+      );
+    } finally {
+      setWidgetToggleBusy(false);
+    }
+  }, [
+    selectedOutfit,
+    selectedDate,
+    selectedWidgetTryOnEnabled,
+    setOutfitForDate,
+    user?.id,
+    widgetAutomationEnabled,
+  ]);
+
+  const saveEditedOutfit = useCallback((outfit: PlannedOutfit) => {
+    setOutfitForDate(selectedDate, outfit);
+    if (user?.id) {
+      void plannedOutfitService.upsertApprovedOutfit({
+        userId: user.id,
+        dateKey: selectedDate,
+        outfit,
+        widgetTryOnEnabled: Boolean(outfit.widgetTryOnEnabled),
+      }).catch(error => {
+        console.warn('Failed to sync edited planner outfit:', error);
+      });
+    }
+  }, [selectedDate, setOutfitForDate, user?.id]);
+
+  const handleEditItem = useCallback((itemIndex: number, newItem: OutfitItem) => {
+    if (!selectedOutfit) return;
+    const items = [...selectedOutfit.items];
+    if (itemIndex >= items.length) items.push(newItem);
+    else items[itemIndex] = newItem;
+    const validation = validateOutfit(items);
+    saveEditedOutfit({
+      ...selectedOutfit,
+      items,
+      missingSlots: validation.missingSlots.length ? validation.missingSlots : undefined,
+      clashWarning: validation.clashWarning ?? undefined,
+      duplicateSlots: validation.duplicateSlots.length ? validation.duplicateSlots : undefined,
+    });
+  }, [saveEditedOutfit, selectedOutfit]);
+
+  const handleRemoveItem = useCallback((itemIndex: number) => {
+    if (!selectedOutfit) return;
+    const items = selectedOutfit.items.filter((_, index) => index !== itemIndex);
+    const validation = validateOutfit(items);
+    saveEditedOutfit({
+      ...selectedOutfit,
+      items,
+      missingSlots: validation.missingSlots.length ? validation.missingSlots : undefined,
+      clashWarning: validation.clashWarning ?? undefined,
+      duplicateSlots: validation.duplicateSlots.length ? validation.duplicateSlots : undefined,
+    });
+  }, [saveEditedOutfit, selectedOutfit]);
 
   // Count how many days this week have planned outfits
   const plannedCount = useMemo(() => {
@@ -151,7 +289,29 @@ const PlannerSheet = () => {
           {hasSelectedDate ? (
             selectedOutfit ? (
               <View>
-                <OutfitCollage outfit={selectedOutfit} dateLabel={dateLabel} />
+                <OutfitCollage
+                  outfit={selectedOutfit}
+                  dateLabel={dateLabel}
+                  onCollagePress={() => setIsEditingOutfit(true)}
+                />
+                <View style={styles.widgetToggleRow}>
+                  <View style={styles.widgetToggleCopy}>
+                    <Text style={styles.widgetToggleTitle}>Widget try-on</Text>
+                    <Text style={styles.widgetToggleDescription}>
+                      Generate this approved look for the iOS widget.
+                    </Text>
+                  </View>
+                  {widgetToggleBusy ? (
+                    <ActivityIndicator size="small" color={colors.primary} />
+                  ) : (
+                    <Switch
+                      value={selectedWidgetTryOnEnabled}
+                      onValueChange={handleWidgetTryOnToggle}
+                      trackColor={{ false: 'rgba(0,0,0,0.16)', true: 'rgba(121, 40, 202, 0.35)' }}
+                      thumbColor={selectedWidgetTryOnEnabled ? colors.primary : '#fff'}
+                    />
+                  )}
+                </View>
                 <TouchableOpacity style={styles.clearButton} onPress={handleClearDay}>
                   <Trash2 size={16} color={colors.text.secondary} />
                   <Text style={styles.clearButtonText}>Remove outfit</Text>
@@ -172,6 +332,20 @@ const PlannerSheet = () => {
             </View>
           )}
         </ScrollView>
+        {selectedOutfit ? (
+          <OutfitEditModal
+            visible={isEditingOutfit}
+            dateKey={selectedDate}
+            outfit={selectedOutfit}
+            wardrobeItems={wardrobeItems}
+            onClose={() => setIsEditingOutfit(false)}
+            onSwapItem={handleEditItem}
+            onRemoveItem={handleRemoveItem}
+            onSave={() => setIsEditingOutfit(false)}
+            onSearchForItem={() => {}}
+            isSaved
+          />
+        ) : null}
       </SafeAreaView>
     </Modal>
   );
@@ -248,6 +422,33 @@ const styles = StyleSheet.create({
   },
   clearButtonText: {
     fontSize: 13,
+    color: colors.text.secondary
+  },
+  widgetToggleRow: {
+    marginHorizontal: 16,
+    marginTop: 12,
+    padding: 14,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(0,0,0,0.08)',
+    backgroundColor: '#fff',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12
+  },
+  widgetToggleCopy: {
+    flex: 1
+  },
+  widgetToggleTitle: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: colors.text.primary
+  },
+  widgetToggleDescription: {
+    marginTop: 3,
+    fontSize: 12,
+    lineHeight: 17,
     color: colors.text.secondary
   }
 });

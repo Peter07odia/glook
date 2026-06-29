@@ -481,6 +481,7 @@ Rules:
 - Confidence must be between 0 and 1.
 - Use facial structure, skin tone, hairline/hair texture, and identity cues.
 - Ignore clothing differences.
+- Ignore differences in body POSE, stance, limb position, camera angle, and how the body is turned. The two images may show the same person standing differently or photographed from a different angle — this does NOT make them different people. Judge identity ONLY from face, skin tone, and hair.
 - If uncertain, set same_person to false.`;
   const validatorResponse = await callGeminiAPI([
     createImagePart(baseAvatarBase64),
@@ -619,6 +620,158 @@ function normalizeTryOnJobError(error) {
   return { message, code, status };
 }
 
+function hasValidWidgetInternalSecret(candidate, expected) {
+  return Boolean(candidate && expected && candidate === expected);
+}
+
+function getWidgetJobId(requestMetadata) {
+  if (!requestMetadata || requestMetadata.source !== 'daily_widget') return null;
+  return typeof requestMetadata.widgetJobId === 'string' && requestMetadata.widgetJobId.length > 0
+    ? requestMetadata.widgetJobId
+    : null;
+}
+
+function getWidgetFailureCode(normalized) {
+  if (normalized.code) return normalized.code;
+  const sourceImageMatch = String(normalized.message || '').match(/SOURCE_IMAGE_[A-Z_]+/);
+  if (sourceImageMatch) return sourceImageMatch[0];
+  return `HTTP_${normalized.status || 500}`;
+}
+
+function isWidgetActionRequiredFailure(errorCode) {
+  return [
+    'SOURCE_IMAGE_FETCH_FAILED',
+    'SOURCE_IMAGE_UNAVAILABLE',
+    'SOURCE_IMAGE_NOT_AN_IMAGE',
+    'SOURCE_IMAGE_EMPTY',
+    'GEMINI_CONTENT_BLOCKED',
+  ].includes(errorCode);
+}
+
+async function sendExpoPushToUser(supabase, userId, message) {
+  const { data: tokens, error } = await supabase
+    .from('user_push_tokens')
+    .select('expo_push_token')
+    .eq('user_id', userId)
+    .eq('enabled', true);
+
+  if (error) {
+    console.error('⚠️ Failed to load push tokens:', error.message);
+    return;
+  }
+
+  const pushTokens = (tokens || [])
+    .map((row)=>row.expo_push_token)
+    .filter(Boolean);
+  if (pushTokens.length === 0) return;
+
+  await fetch('https://exp.host/--/api/v2/push/send', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json'
+    },
+    body: JSON.stringify(pushTokens.map((to)=>({
+      to,
+      title: message.title,
+      body: message.body,
+      data: message.data || {}
+    })))
+  }).catch((pushError)=>{
+    console.error('⚠️ Failed to send Expo push:', pushError);
+  });
+}
+
+async function markWidgetJobReady({ supabase, userId, tryonResultId, requestMetadata }) {
+  const widgetJobId = getWidgetJobId(requestMetadata);
+  if (!widgetJobId) return;
+
+  const completedAt = new Date().toISOString();
+  const { error } = await supabase
+    .from('widget_tryon_jobs')
+    .update({
+      status: 'ready',
+      tryon_result_id: tryonResultId,
+      error_code: null,
+      error_message: null,
+      completed_at: completedAt,
+      updated_at: completedAt
+    })
+    .eq('id', widgetJobId)
+    .eq('user_id', userId);
+
+  if (error) {
+    console.error('⚠️ Failed to mark widget job ready:', error.message);
+    return;
+  }
+
+  await sendExpoPushToUser(supabase, userId, {
+    title: "Today's look is ready",
+    body: 'Your daily try-on is ready to view.',
+    data: {
+      source: 'daily_widget',
+      tryonResultId,
+      date: requestMetadata?.date || null,
+      url: `colorsoflife://tryon-result/${tryonResultId}${requestMetadata?.date ? `?date=${requestMetadata.date}` : ''}`
+    }
+  });
+}
+
+async function markWidgetJobFailure({ supabase, userId, normalized, requestMetadata }) {
+  const widgetJobId = getWidgetJobId(requestMetadata);
+  if (!widgetJobId) return;
+
+  const errorCode = getWidgetFailureCode(normalized);
+  const { data: job, error: loadError } = await supabase
+    .from('widget_tryon_jobs')
+    .select('retry_count')
+    .eq('id', widgetJobId)
+    .eq('user_id', userId)
+    .maybeSingle();
+
+  if (loadError) {
+    console.error('⚠️ Failed to load widget job before failure update:', loadError.message);
+  }
+
+  const retryCount = Number(job?.retry_count || 0);
+  const actionRequired = isWidgetActionRequiredFailure(errorCode);
+  const shouldRetry = !actionRequired && retryCount < 1;
+  const now = new Date().toISOString();
+  const update = {
+    status: actionRequired ? 'needs_action' : shouldRetry ? 'scheduled' : 'failed',
+    error_code: errorCode,
+    error_message: normalized.message,
+    updated_at: now,
+    locked_at: shouldRetry ? null : undefined,
+    due_at: shouldRetry ? new Date(Date.now() + 5 * 60 * 1000).toISOString() : undefined,
+    retry_count: shouldRetry ? retryCount + 1 : retryCount,
+    completed_at: actionRequired || !shouldRetry ? now : null
+  };
+
+  const { error } = await supabase
+    .from('widget_tryon_jobs')
+    .update(update)
+    .eq('id', widgetJobId)
+    .eq('user_id', userId);
+
+  if (error) {
+    console.error('⚠️ Failed to mark widget job failure:', error.message);
+    return;
+  }
+
+  if (actionRequired) {
+    await sendExpoPushToUser(supabase, userId, {
+      title: 'Daily try-on needs attention',
+      body: "One item in today's planned look needs a usable image before try-on.",
+      data: {
+        source: 'daily_widget',
+        errorCode,
+        date: requestMetadata?.date || null
+      }
+    });
+  }
+}
+
 async function processVirtualTryOnJob({
   supabase,
   userId,
@@ -642,6 +795,7 @@ async function processVirtualTryOnJob({
   orderedClothingItems,
   executionPlan,
   resolvedWorkflowMode,
+  poseDirective,
   requestMetadata,
 }) {
   let finalTryonImageData = workingBaseImageBase64;
@@ -677,7 +831,10 @@ async function processVirtualTryOnJob({
         garments: pass.garments,
         passIndex: pass.passIndex,
         passCount: executionPlan.passCount,
-        baseImageRole: pass.passIndex === 1 && workingBaseImageUrl === identityReferenceUrl ? 'avatar_reference' : 'tryon_canvas'
+        baseImageRole: pass.passIndex === 1 && workingBaseImageUrl === identityReferenceUrl ? 'avatar_reference' : 'tryon_canvas',
+        // Bake the pose only on the FINAL pass so earlier passes apply garments
+        // in the avatar's original stance, then the last pass re-poses once.
+        poseDirective: pass.passIndex === executionPlan.passCount ? poseDirective : null,
       });
       finalTryonImageData = passResult.imageData;
       finalOutputFrame = passResult.outputFrame;
@@ -780,6 +937,13 @@ async function processVirtualTryOnJob({
       });
     }
 
+    await markWidgetJobReady({
+      supabase,
+      userId,
+      tryonResultId,
+      requestMetadata
+    });
+
     console.log('✅ Async virtual try-on job completed:', tryonResultId);
   } catch (error) {
     const normalized = normalizeTryOnJobError(error);
@@ -833,6 +997,13 @@ async function processVirtualTryOnJob({
         request_metadata: requestMetadata || null
       }
     }).eq('id', tryonResultId).eq('user_id', userId);
+
+    await markWidgetJobFailure({
+      supabase,
+      userId,
+      normalized,
+      requestMetadata
+    });
   }
 }
 
@@ -851,7 +1022,8 @@ async function executeTryOnPass({
   garments,
   passIndex,
   passCount,
-  baseImageRole
+  baseImageRole,
+  poseDirective
 }) {
   const preparedGarments = await Promise.all(garments.map(async (garment, index)=>{
     let base64Data;
@@ -870,8 +1042,32 @@ async function executeTryOnPass({
       ratio: providedDimensions?.ratio ?? (parsedDimensions?.width && parsedDimensions?.height ? toRatio(parsedDimensions.width, parsedDimensions.height) : null)
     };
     const normalizedInputSource = garment.inputSource === 'flat_lay' ? 'flat_lay' : 'original';
+
+    // Optional on-model fit reference. The primary garment image is the source
+    // of truth; this second image is a drape/length/silhouette hint only.
+    // Fetching it must be NON-FATAL: a stale/expired reference URL degrades the
+    // garment to single-image rather than failing the whole try-on. urlToBase64
+    // already guards against 404/non-image bodies, so any throw here is treated
+    // as "no usable reference" and swallowed.
+    const wantsReference = garment.referenceRole === 'fit_reference' && !!garment.referenceImageUrl;
+    let referencePart = null;
+    let hasReferenceImage = false;
+    if (wantsReference) {
+      try {
+        const referenceBase64 = await urlToBase64(garment.referenceImageUrl);
+        referencePart = createImagePart(referenceBase64);
+        hasReferenceImage = true;
+      } catch (referenceError) {
+        console.warn(`⚠️ Fit reference unavailable for garment ${index + 1} (${garment.name || 'unnamed'}); falling back to single image:`, referenceError?.message || referenceError);
+      }
+    }
+
+    // Parts are ordered primary-then-reference so the flattened array matches
+    // the ordinal numbering produced by buildTryOnPrompt exactly.
+    const parts = hasReferenceImage ? [createImagePart(base64Data), referencePart] : [createImagePart(base64Data)];
+
     return {
-      part: createImagePart(base64Data),
+      parts,
       input: {
         index: index + 1,
         name: garment.name || `Garment ${index + 1}`,
@@ -880,19 +1076,22 @@ async function executeTryOnPass({
         width: garmentFrame.width,
         height: garmentFrame.height,
         ratio: garmentFrame.ratio,
-        imageUrl: garment.imageUrl || null
+        imageUrl: garment.imageUrl || null,
+        referenceRole: hasReferenceImage ? 'fit_reference' : null,
+        hasReferenceImage
       }
     };
   }));
 
-  const garmentParts = preparedGarments.map((garment)=>garment.part);
+  const garmentParts = preparedGarments.flatMap((garment)=>garment.parts);
   const garmentInputs = preparedGarments.map((garment)=>garment.input);
   const prompt = buildTryOnPrompt({
     garments: garmentInputs,
     baseFrame,
     passIndex,
     passCount,
-    baseImageRole
+    baseImageRole,
+    poseDirective
   });
 
   console.log(`🪄 Executing try-on pass ${passIndex}/${passCount}`, {
@@ -1008,7 +1207,7 @@ serve(async (req)=>{
   const HIGH_QUALITY_TRYON_MODEL = (Deno.env.get('GEMINI_HIGH_QUALITY_TRYON_MODEL') || 'gemini-3-pro-image').trim();
   const SET_TRYON_MODEL = (Deno.env.get('GEMINI_SET_TRYON_MODEL') || HIGH_QUALITY_TRYON_MODEL).trim();
   const MULTI_ITEM_TRYON_MODEL = (Deno.env.get('GEMINI_MULTI_ITEM_TRYON_MODEL') || 'gemini-3-pro-image').trim();
-  const HIGH_QUALITY_IMAGE_SIZE = (Deno.env.get('GEMINI_HIGH_QUALITY_IMAGE_SIZE') || '2K').trim();
+  const HIGH_QUALITY_IMAGE_SIZE = (Deno.env.get('GEMINI_HIGH_QUALITY_IMAGE_SIZE') || '4K').trim();
   const DEFAULT_AVATAR_MODEL = (Deno.env.get('GEMINI_AVATAR_MODEL') || 'gemini-3-pro-image').trim();
   const AVATAR_IMAGE_SIZE = normalizeAvatarImageSize(Deno.env.get('GEMINI_AVATAR_IMAGE_SIZE'));
   const AVATAR_ANALYSIS_MODEL = (Deno.env.get('GEMINI_AVATAR_ANALYSIS_MODEL') || Deno.env.get('GEMINI_IDENTITY_VALIDATOR_MODEL') || 'gemini-2.5-flash').trim();
@@ -1020,7 +1219,7 @@ serve(async (req)=>{
     const raw = Number(Deno.env.get('GEMINI_AVATAR_MAX_RETRIES'));
     return Number.isFinite(raw) ? Math.max(0, Math.min(3, Math.round(raw))) : 1;
   })();
-  const DEFAULT_VARIATION_MODEL = (Deno.env.get('GEMINI_VARIATION_MODEL') || 'gemini-3-pro-image').trim();
+  const DEFAULT_VARIATION_MODEL = (Deno.env.get('GEMINI_VARIATION_MODEL') || 'gemini-2.5-flash-image').trim();
   // CORS headers
   if (req.method === 'OPTIONS') {
     return new Response(null, {
@@ -1028,42 +1227,66 @@ serve(async (req)=>{
       headers: {
         'Access-Control-Allow-Origin': '*',
         'Access-Control-Allow-Methods': 'POST, OPTIONS',
-        'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type'
+        'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-widget-internal-secret'
       }
     });
   }
   let creditReservation = null;
   let variationReservation = null;
   let supabase = null;
+  let currentUserId = null;
+  let currentRequestMetadata = null;
   try {
-    // --- Authentication: verify the caller's JWT ---
-    const authHeader = req.headers.get('Authorization');
-    if (!authHeader || authHeader === 'Bearer null' || authHeader === 'Bearer undefined') {
-      return new Response(
-        JSON.stringify({ success: false, error: 'Authentication required' }),
-        { status: 401, headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' } }
-      );
-    }
-
     const supabaseUrl = Deno.env.get('SUPABASE_URL');
     const supabaseAnonKey = Deno.env.get('SUPABASE_ANON_KEY');
     const supabaseServiceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
 
-    const authClient = createClient(supabaseUrl, supabaseAnonKey, {
-      global: { headers: { Authorization: authHeader } },
-      auth: { persistSession: false, autoRefreshToken: false },
-    });
+    // Parse request body before auth so trusted scheduler calls can supply the
+    // target user ID without a user JWT. Public requests still ignore body.userId.
+    const body = await req.json();
+    const { operation } = body;
+    currentRequestMetadata = body.requestMetadata || null;
+    const widgetInternalSecret = Deno.env.get('WIDGET_TRYON_INTERNAL_SECRET');
+    const isTrustedWidgetRequest =
+      operation === 'virtual_tryon' &&
+      hasValidWidgetInternalSecret(req.headers.get('x-widget-internal-secret'), widgetInternalSecret);
 
-    const { data: { user }, error: userError } = await authClient.auth.getUser();
-    if (userError || !user) {
-      return new Response(
-        JSON.stringify({ success: false, error: 'Authentication invalid or expired' }),
-        { status: 401, headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' } }
-      );
+    let userId;
+    if (isTrustedWidgetRequest) {
+      if (!body.userId) {
+        return new Response(
+          JSON.stringify({ success: false, error: 'userId is required for trusted widget try-on requests' }),
+          { status: 400, headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' } }
+        );
+      }
+      userId = body.userId;
+    } else {
+      // --- Authentication: verify the caller's JWT ---
+      const authHeader = req.headers.get('Authorization');
+      if (!authHeader || authHeader === 'Bearer null' || authHeader === 'Bearer undefined') {
+        return new Response(
+          JSON.stringify({ success: false, error: 'Authentication required' }),
+          { status: 401, headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' } }
+        );
+      }
+
+      const authClient = createClient(supabaseUrl, supabaseAnonKey, {
+        global: { headers: { Authorization: authHeader } },
+        auth: { persistSession: false, autoRefreshToken: false },
+      });
+
+      const { data: { user }, error: userError } = await authClient.auth.getUser();
+      if (userError || !user) {
+        return new Response(
+          JSON.stringify({ success: false, error: 'Authentication invalid or expired' }),
+          { status: 401, headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' } }
+        );
+      }
+
+      // Use the authenticated user's ID — never trust client-supplied userId
+      userId = user.id;
     }
-
-    // Use the authenticated user's ID — never trust client-supplied userId
-    const userId = user.id;
+    currentUserId = userId;
 
     // Initialize Supabase client with service role for database operations
     supabase = createClient(supabaseUrl, supabaseServiceKey);
@@ -1072,10 +1295,7 @@ serve(async (req)=>{
     if (!geminiApiKey) {
       throw new Error('GEMINI_API_KEY not configured');
     }
-    // Parse request body
-    const body = await req.json();
-    const { operation } = body;
-    console.log(`🚀 Processing ${operation} for user ${userId}`);
+    console.log(`🚀 Processing ${operation} for user ${userId}${isTrustedWidgetRequest ? ' (trusted widget)' : ''}`);
     // =====================================
     // Operation: Analyze Avatar Source
     // =====================================
@@ -1310,6 +1530,11 @@ serve(async (req)=>{
       });
     } else if (operation === 'virtual_tryon') {
       const { avatarId, avatarUrl, clothingItems, workflowMode, identityLock } = body;
+      // Optional pose to bake into the result (e.g. gender-based default). Plain
+      // text; trimmed and length-capped defensively before it reaches the prompt.
+      const poseDirective = typeof body?.poseDirective === 'string' && body.poseDirective.trim()
+        ? body.poseDirective.trim().slice(0, 300)
+        : null;
       if (!avatarId || !clothingItems || clothingItems.length === 0) {
         throw new Error('avatarId and clothingItems are required for virtual_tryon operation');
       }
@@ -1500,9 +1725,11 @@ serve(async (req)=>{
         orderedClothingItems,
         executionPlan,
         resolvedWorkflowMode,
+        poseDirective,
         requestMetadata: {
           ...(body.requestMetadata || {}),
           modelRouting: tryonModelRouting,
+          poseDirective,
         },
       });
 
@@ -1628,6 +1855,14 @@ serve(async (req)=>{
       await refundVariationCredit(supabase, variationReservation);
       console.log('💰 Refunded variation credit due to error');
       variationReservation = null;
+    }
+    if (supabase && currentUserId && currentRequestMetadata) {
+      await markWidgetJobFailure({
+        supabase,
+        userId: currentUserId,
+        normalized: normalizeTryOnJobError(error),
+        requestMetadata: currentRequestMetadata
+      });
     }
     const errorMessage = error instanceof Error ? error.message : String(error || 'Unknown error');
     const normalizedMessage = errorMessage.toLowerCase();

@@ -45,9 +45,16 @@ import { useAppFlowStore } from '../../lib/store/appFlowStore';
 import {
   extractStylePreferences,
   extractClothingSizes,
+  extractBodyMeasurements,
   extractPreferredBrands,
   hasCompletedOnboarding,
+  normalizeProfileGender,
 } from '../../services/profileService';
+import { discoverFeedService } from '../../services/discoverFeedService';
+import GenderSelection from '../onboarding/GenderSelection';
+import SizeSelection from '../onboarding/SizeSelection';
+import VisualJourney from '../onboarding/VisualJourney';
+import BrandSelection from '../onboarding/BrandSelection';
 
 type SettingsScreen = 'main' | 'editProfile' | 'preferences' | 'subscription';
 
@@ -151,6 +158,31 @@ const Section: React.FC<SectionProps> = ({ title, children, isLast = false }) =>
 
 type PreferenceStepId = 'gender' | 'sizes' | 'styles' | 'budget' | 'brands';
 
+type GenderDraft = 'male' | 'female' | 'non-binary' | 'prefer-not-to-say' | '';
+type FitDraft = 'tight' | 'regular' | 'relaxed' | 'oversized' | '';
+
+interface PreferenceDraft {
+  gender: GenderDraft;
+  sizes: {
+    tops: string;
+    bottoms: string;
+    shoes: string;
+    bottomSizeMode: 'us' | 'waist' | '';
+    fitScale: 'petite' | 'regular' | 'tall' | 'plus' | '';
+    braBand: string;
+    braCup: string;
+  };
+  measurements: {
+    bust: string;
+    waist: string;
+    hips: string;
+  };
+  fitPreference: FitDraft;
+  styles: string[];
+  budgetRange: string;
+  brandsText: string;
+}
+
 interface PreferenceSectionItem {
   id: PreferenceStepId;
   title: string;
@@ -201,6 +233,62 @@ const preferenceSections: Array<{ title: string; items: PreferenceSectionItem[] 
   },
 ];
 
+const genderOptions: Array<{ value: GenderDraft; label: string }> = [
+  { value: 'male', label: 'Men' },
+  { value: 'female', label: 'Women' },
+  { value: 'non-binary', label: 'Non-binary' },
+  { value: 'prefer-not-to-say', label: 'Prefer not to say' },
+];
+
+const topSizeOptions = ['XS', 'S', 'M', 'L', 'XL', 'XXL'];
+const bottomSizeOptions = ['0', '2', '4', '6', '8', '10', '12', '14', '24', '26', '28', '30', '32', '34', '36', '38'];
+const shoeSizeOptions = ['5', '6', '7', '8', '9', '10', '11', '12', '13'];
+const fitOptions: Array<{ value: FitDraft; label: string }> = [
+  { value: 'tight', label: 'Tight' },
+  { value: 'regular', label: 'Regular' },
+  { value: 'relaxed', label: 'Relaxed' },
+  { value: 'oversized', label: 'Oversized' },
+];
+const styleOptions = [
+  { id: 'casual', label: 'Casual' },
+  { id: 'professional', label: 'Professional' },
+  { id: 'bohemian', label: 'Bohemian' },
+  { id: 'minimalist', label: 'Minimalist' },
+  { id: 'vintage', label: 'Vintage' },
+  { id: 'glamorous', label: 'Glamorous' },
+  { id: 'athleisure', label: 'Athleisure' },
+  { id: 'streetwear', label: 'Streetwear' },
+];
+const budgetOptions = ['Under $100', '$100-$250', '$250-$500', '$500+'];
+
+const emptyPreferenceDraft: PreferenceDraft = {
+  gender: '',
+  sizes: {
+    tops: '',
+    bottoms: '',
+    shoes: '',
+    bottomSizeMode: '',
+    fitScale: '',
+    braBand: '',
+    braCup: '',
+  },
+  measurements: {
+    bust: '',
+    waist: '',
+    hips: '',
+  },
+  fitPreference: '',
+  styles: [],
+  budgetRange: '',
+  brandsText: '',
+};
+
+const parseBrandsText = (value: string): string[] =>
+  value
+    .split(',')
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   visible,
   onClose,
@@ -248,6 +336,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   });
   const [imagePickerLoading, setImagePickerLoading] = useState(false);
   const [preferencesLoading, setPreferencesLoading] = useState(false);
+  const [activePreferenceStep, setActivePreferenceStep] = useState<PreferenceStepId | null>(null);
+  const [savingPreferenceStep, setSavingPreferenceStep] = useState<PreferenceStepId | null>(null);
+  const [preferenceDraft, setPreferenceDraft] = useState<PreferenceDraft>(emptyPreferenceDraft);
   const [preferenceStatus, setPreferenceStatus] = useState<Record<PreferenceStepId, boolean>>({
     gender: false,
     sizes: false,
@@ -327,7 +418,52 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
       const stylePrefs = extractStylePreferences(profile);
       const sizes = extractClothingSizes(profile);
+      const measurements = extractBodyMeasurements(profile);
       const brands = extractPreferredBrands(profile);
+      const normalizedGender = normalizeProfileGender(profile.gender);
+
+      setPreferenceDraft({
+        gender:
+          normalizedGender === 'male' ||
+          normalizedGender === 'female' ||
+          normalizedGender === 'non-binary' ||
+          normalizedGender === 'prefer-not-to-say'
+            ? normalizedGender
+            : '',
+            sizes: {
+              tops: sizes.tops ?? '',
+              bottoms: sizes.bottoms ?? '',
+              shoes: sizes.shoes ?? '',
+              bottomSizeMode:
+                sizes.bottomSizeMode === 'us' || sizes.bottomSizeMode === 'waist'
+                  ? sizes.bottomSizeMode
+                  : '',
+              fitScale:
+                sizes.fitScale === 'petite' ||
+                sizes.fitScale === 'regular' ||
+                sizes.fitScale === 'tall' ||
+                sizes.fitScale === 'plus'
+                  ? sizes.fitScale
+                  : '',
+              braBand: sizes.braBand ? String(sizes.braBand) : '',
+              braCup: sizes.braCup ? String(sizes.braCup) : '',
+            },
+        measurements: {
+          bust: measurements.bust ? String(measurements.bust) : '',
+          waist: measurements.waist ? String(measurements.waist) : '',
+          hips: measurements.hips ? String(measurements.hips) : '',
+        },
+        fitPreference:
+          stylePrefs.fitPreference === 'tight' ||
+          stylePrefs.fitPreference === 'regular' ||
+          stylePrefs.fitPreference === 'relaxed' ||
+          stylePrefs.fitPreference === 'oversized'
+            ? stylePrefs.fitPreference
+            : '',
+        styles: Array.isArray(stylePrefs.styles) ? stylePrefs.styles : [],
+        budgetRange: stylePrefs.budgetRange ?? '',
+        brandsText: brands.join(', '),
+      });
 
       const status: Record<PreferenceStepId, boolean> = {
         gender: Boolean(profile.gender && profile.gender !== 'prefer-not-to-say'),
@@ -380,11 +516,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   };
 
   const handlePreferencesPress = () => {
+    setActivePreferenceStep(null);
     loadPreferencesSummary();
     animateToScreen('preferences');
   };
 
   const handleBackToEditProfile = () => {
+    if (activePreferenceStep) {
+      setActivePreferenceStep(null);
+      return;
+    }
     animateToScreen('editProfile');
   };
 
@@ -462,11 +603,91 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     updateOnboardingProgressStore,
   ]);
 
-  const handlePreferenceRowPress = (item: PreferenceSectionItem, isComplete: boolean) => {
-    const message = isComplete
-      ? 'Updating preferences from this screen is coming soon. For now you can revisit onboarding steps to make changes.'
-      : 'We will guide you through completing this preference soon. For now you can restart onboarding to fill it in.';
-    Alert.alert(item.title, message, [{ text: 'OK' }]);
+  const handlePreferenceRowPress = (item: PreferenceSectionItem) => {
+    setActivePreferenceStep(item.id);
+  };
+
+  const finishPreferenceSave = async () => {
+    await discoverFeedService.invalidateCache();
+    await useUserStore.getState().refreshProfile();
+    await loadPreferencesSummary();
+    setActivePreferenceStep(null);
+    onEditProfileSave?.();
+  };
+
+  const savePreferencePayload = async (step: PreferenceStepId, payload: Record<string, any>) => {
+    if (!updateProfile || savingPreferenceStep) {
+      return;
+    }
+
+    setSavingPreferenceStep(step);
+    try {
+      const result = await updateProfile(payload);
+      if (result?.error) {
+        throw result.error;
+      }
+
+      await finishPreferenceSave();
+    } catch (error) {
+      console.error('Error saving preferences:', error);
+      Alert.alert('Error', 'We could not save your preferences. Please try again.');
+    } finally {
+      setSavingPreferenceStep(null);
+    }
+  };
+
+  const savePreferenceStep = async (step: PreferenceStepId) => {
+    let payload: Record<string, any>;
+
+    switch (step) {
+      case 'gender':
+        payload = { gender: preferenceDraft.gender || null };
+        break;
+      case 'sizes':
+        payload = {
+          clothingSizes: {
+            tops: preferenceDraft.sizes.tops || null,
+            bottoms: preferenceDraft.sizes.bottoms || null,
+              shoes: preferenceDraft.sizes.shoes || null,
+              bottomSizeMode: preferenceDraft.sizes.bottomSizeMode || null,
+              fitScale: preferenceDraft.sizes.fitScale || null,
+              braBand: preferenceDraft.sizes.braBand || null,
+              braCup: preferenceDraft.sizes.braCup || null,
+            },
+          bodyMeasurements: {
+            bust: preferenceDraft.measurements.bust || null,
+            waist: preferenceDraft.measurements.waist || null,
+            hips: preferenceDraft.measurements.hips || null,
+          },
+          stylePreferences: {
+            fitPreference: preferenceDraft.fitPreference || null,
+          },
+        };
+        break;
+      case 'styles':
+        payload = {
+          stylePreferences: {
+            styles: preferenceDraft.styles,
+          },
+        };
+        break;
+      case 'budget':
+        payload = {
+          stylePreferences: {
+            budgetRange: preferenceDraft.budgetRange || null,
+          },
+        };
+        break;
+      case 'brands':
+        payload = {
+          preferredBrands: parseBrandsText(preferenceDraft.brandsText),
+        };
+        break;
+      default:
+        payload = {};
+    }
+
+    await savePreferencePayload(step, payload);
   };
 
   const handleResetPreferences = () => {
@@ -492,6 +713,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     tops: null,
                     bottoms: null,
                     shoes: null,
+                    bottomSizeMode: null,
+                    fitScale: null,
+                    braBand: null,
+                    braCup: null,
                   },
                   bodyMeasurements: {
                     bust: null,
@@ -509,6 +734,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
               await AsyncStorage.removeItem('userPreferences');
               await AsyncStorage.setItem('hasCompletedOnboarding', 'false');
+              await discoverFeedService.invalidateCache();
+              await useUserStore.getState().refreshProfile();
 
               resetOnboardingProgress();
               updateOnboardingProgressStore({
@@ -635,6 +862,377 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     } finally {
       setLoading(false);
     }
+  };
+
+  const mapDraftGenderToOnboarding = (): 'male' | 'female' | 'other' => {
+    if (preferenceDraft.gender === 'male' || preferenceDraft.gender === 'female') {
+      return preferenceDraft.gender;
+    }
+
+    return 'other';
+  };
+
+  const renderPreferenceSavingOverlay = (message = 'Saving preferences...') => (
+    <View style={styles.preferenceSavingOverlay} pointerEvents="auto">
+      <View style={styles.preferenceSavingCard}>
+        <ActivityIndicator size="small" color={colors.primary} />
+        <AppText style={styles.preferenceSavingText}>{message}</AppText>
+      </View>
+    </View>
+  );
+
+  const renderOnboardingPreferenceScreen = () => {
+    if (!activePreferenceStep) {
+      return null;
+    }
+
+    const saving = savingPreferenceStep === activePreferenceStep;
+    const onboardingGender = mapDraftGenderToOnboarding();
+    const closeEditor = () => setActivePreferenceStep(null);
+
+    switch (activePreferenceStep) {
+      case 'gender':
+        return (
+          <View style={styles.onboardingPreferenceSurface}>
+            <GenderSelection
+              initialValue={onboardingGender}
+              submitLabel="Save"
+              autoSubmitOnSelect={false}
+              onGenderSelect={(gender) => {
+                const nextGender: GenderDraft = gender === 'other' ? 'non-binary' : gender;
+                setPreferenceDraft(prev => ({ ...prev, gender: nextGender }));
+                void savePreferencePayload('gender', { gender: nextGender });
+              }}
+              onSkip={() => {
+                setPreferenceDraft(prev => ({ ...prev, gender: 'prefer-not-to-say' }));
+                void savePreferencePayload('gender', { gender: 'prefer-not-to-say' });
+              }}
+            />
+            {saving ? renderPreferenceSavingOverlay() : null}
+          </View>
+        );
+      case 'sizes':
+        return (
+          <View style={styles.onboardingPreferenceSurface}>
+            <SizeSelection
+              gender={onboardingGender}
+              submitLabel="Save"
+              initialValues={{
+                tops: preferenceDraft.sizes.tops,
+                bottoms: preferenceDraft.sizes.bottoms,
+                shoes: preferenceDraft.sizes.shoes,
+                fitPreference: preferenceDraft.fitPreference || undefined,
+                bottomSizeMode: preferenceDraft.sizes.bottomSizeMode || undefined,
+                fitScale: preferenceDraft.sizes.fitScale || undefined,
+                braBand: preferenceDraft.sizes.braBand || undefined,
+                braCup: preferenceDraft.sizes.braCup || undefined,
+              }}
+              onBack={closeEditor}
+              onSkip={() => {
+                setPreferenceDraft(prev => ({
+                  ...prev,
+                  sizes: {
+                    tops: '',
+                    bottoms: '',
+                    shoes: '',
+                    bottomSizeMode: '',
+                    fitScale: '',
+                    braBand: '',
+                    braCup: '',
+                  },
+                  measurements: { bust: '', waist: '', hips: '' },
+                  fitPreference: '',
+                }));
+                void savePreferencePayload('sizes', {
+                  clothingSizes: {
+                    tops: null,
+                    bottoms: null,
+                    shoes: null,
+                    bottomSizeMode: null,
+                    fitScale: null,
+                    braBand: null,
+                    braCup: null,
+                  },
+                  bodyMeasurements: { bust: null, waist: null, hips: null },
+                  stylePreferences: { fitPreference: null },
+                });
+              }}
+              onSubmit={(values) => {
+                setPreferenceDraft(prev => ({
+                  ...prev,
+                  sizes: {
+                    tops: values.tops,
+                    bottoms: values.bottoms,
+                    shoes: values.shoes,
+                    bottomSizeMode: values.bottomSizeMode ?? '',
+                    fitScale: values.fitScale ?? '',
+                    braBand: values.braBand ?? '',
+                    braCup: values.braCup ?? '',
+                  },
+                  measurements: {
+                    bust: values.bust ?? '',
+                    waist: values.waist ?? '',
+                    hips: values.hips ?? '',
+                  },
+                  fitPreference: values.fitPreference,
+                }));
+                void savePreferencePayload('sizes', {
+                  clothingSizes: {
+                    tops: values.tops,
+                    bottoms: values.bottoms,
+                    shoes: values.shoes,
+                    bottomSizeMode: values.bottomSizeMode ?? null,
+                    fitScale: values.fitScale ?? null,
+                    braBand: values.braBand ?? null,
+                    braCup: values.braCup ?? null,
+                  },
+                  bodyMeasurements: {
+                    bust: values.bust ?? null,
+                    waist: values.waist ?? null,
+                    hips: values.hips ?? null,
+                  },
+                  stylePreferences: {
+                    fitPreference: values.fitPreference,
+                  },
+                });
+              }}
+            />
+            {saving ? renderPreferenceSavingOverlay() : null}
+          </View>
+        );
+      case 'styles':
+        return (
+          <View style={styles.onboardingPreferenceSurface}>
+            <VisualJourney
+              gender={onboardingGender}
+              submitLabel="Save"
+              initialSelectedStyles={preferenceDraft.styles}
+              onBack={closeEditor}
+              onSkip={() => {
+                setPreferenceDraft(prev => ({ ...prev, styles: [] }));
+                void savePreferencePayload('styles', { stylePreferences: { styles: [] } });
+              }}
+              onStylesSelect={(styles) => {
+                setPreferenceDraft(prev => ({ ...prev, styles }));
+                void savePreferencePayload('styles', { stylePreferences: { styles } });
+              }}
+            />
+            {saving ? renderPreferenceSavingOverlay() : null}
+          </View>
+        );
+      case 'brands':
+        return (
+          <View style={styles.onboardingPreferenceSurface}>
+            <BrandSelection
+              submitLabel="Save"
+              initialSelectedBrands={parseBrandsText(preferenceDraft.brandsText)}
+              onBack={closeEditor}
+              onSkip={() => {
+                setPreferenceDraft(prev => ({ ...prev, brandsText: '' }));
+                void savePreferencePayload('brands', { preferredBrands: [] });
+              }}
+              onBrandsSelect={(brands) => {
+                setPreferenceDraft(prev => ({ ...prev, brandsText: brands.join(', ') }));
+                void savePreferencePayload('brands', { preferredBrands: brands });
+              }}
+            />
+            {saving ? renderPreferenceSavingOverlay() : null}
+          </View>
+        );
+      default:
+        return null;
+    }
+  };
+
+  const renderChoiceChip = (
+    label: string,
+    selected: boolean,
+    onPress: () => void,
+  ) => (
+    <TouchableOpacity
+      key={label}
+      style={[styles.preferenceChip, selected && styles.preferenceChipSelected]}
+      onPress={onPress}
+      activeOpacity={0.82}
+    >
+      <AppText style={[
+        styles.preferenceChipText,
+        selected && styles.preferenceChipTextSelected,
+      ]}>
+        {label}
+      </AppText>
+    </TouchableOpacity>
+  );
+
+  const renderPreferenceEditor = () => {
+    if (!activePreferenceStep) {
+      return null;
+    }
+
+    const saving = savingPreferenceStep === activePreferenceStep;
+
+    const renderEditorBody = () => {
+      switch (activePreferenceStep) {
+        case 'gender':
+          return (
+            <View style={styles.preferenceChipGrid}>
+              {genderOptions.map((option) =>
+                renderChoiceChip(
+                  option.label,
+                  preferenceDraft.gender === option.value,
+                  () => setPreferenceDraft(prev => ({ ...prev, gender: option.value })),
+                )
+              )}
+            </View>
+          );
+        case 'sizes':
+          return (
+            <>
+              <AppText style={styles.editorFieldLabel}>Top size</AppText>
+              <View style={styles.preferenceChipGrid}>
+                {topSizeOptions.map((size) =>
+                  renderChoiceChip(size, preferenceDraft.sizes.tops === size, () =>
+                    setPreferenceDraft(prev => ({
+                      ...prev,
+                      sizes: { ...prev.sizes, tops: size },
+                    }))
+                  )
+                )}
+              </View>
+
+              <AppText style={styles.editorFieldLabel}>Bottom size</AppText>
+              <View style={styles.preferenceChipGrid}>
+                {bottomSizeOptions.map((size) =>
+                  renderChoiceChip(size, preferenceDraft.sizes.bottoms === size, () =>
+                    setPreferenceDraft(prev => ({
+                      ...prev,
+                      sizes: { ...prev.sizes, bottoms: size },
+                    }))
+                  )
+                )}
+              </View>
+
+              <AppText style={styles.editorFieldLabel}>Shoe size</AppText>
+              <View style={styles.preferenceChipGrid}>
+                {shoeSizeOptions.map((size) =>
+                  renderChoiceChip(size, preferenceDraft.sizes.shoes === size, () =>
+                    setPreferenceDraft(prev => ({
+                      ...prev,
+                      sizes: { ...prev.sizes, shoes: size },
+                    }))
+                  )
+                )}
+              </View>
+
+              <AppText style={styles.editorFieldLabel}>Fit preference</AppText>
+              <View style={styles.preferenceChipGrid}>
+                {fitOptions.map((option) =>
+                  renderChoiceChip(option.label, preferenceDraft.fitPreference === option.value, () =>
+                    setPreferenceDraft(prev => ({ ...prev, fitPreference: option.value }))
+                  )
+                )}
+              </View>
+
+              <AppText style={styles.editorFieldLabel}>Optional measurements</AppText>
+              <View style={styles.measurementRow}>
+                {(['bust', 'waist', 'hips'] as const).map((key) => (
+                  <TextInput
+                    key={key}
+                    style={[styles.textInput, styles.measurementInput]}
+                    value={preferenceDraft.measurements[key]}
+                    onChangeText={(text) =>
+                      setPreferenceDraft(prev => ({
+                        ...prev,
+                        measurements: { ...prev.measurements, [key]: text },
+                      }))
+                    }
+                    placeholder={key[0].toUpperCase() + key.slice(1)}
+                    placeholderTextColor={colors.text.tertiary}
+                    keyboardType="numeric"
+                  />
+                ))}
+              </View>
+            </>
+          );
+        case 'styles':
+          return (
+            <View style={styles.preferenceChipGrid}>
+              {styleOptions.map((option) =>
+                renderChoiceChip(
+                  option.label,
+                  preferenceDraft.styles.includes(option.id),
+                  () => setPreferenceDraft(prev => ({
+                    ...prev,
+                    styles: prev.styles.includes(option.id)
+                      ? prev.styles.filter((id) => id !== option.id)
+                      : [...prev.styles, option.id],
+                  })),
+                )
+              )}
+            </View>
+          );
+        case 'budget':
+          return (
+            <View style={styles.preferenceChipGrid}>
+              {budgetOptions.map((option) =>
+                renderChoiceChip(option, preferenceDraft.budgetRange === option, () =>
+                  setPreferenceDraft(prev => ({ ...prev, budgetRange: option }))
+                )
+              )}
+            </View>
+          );
+        case 'brands':
+          return (
+            <View style={styles.inputSection}>
+              <AppText style={styles.inputLabel}>Preferred brands</AppText>
+              <TextInput
+                style={[styles.textInput, styles.brandTextInput]}
+                value={preferenceDraft.brandsText}
+                onChangeText={(text) => setPreferenceDraft(prev => ({ ...prev, brandsText: text }))}
+                placeholder="Nike, Zara, Uniqlo"
+                placeholderTextColor={colors.text.tertiary}
+                multiline
+              />
+            </View>
+          );
+        default:
+          return null;
+      }
+    };
+
+    const activeItem = preferenceSections
+      .flatMap(section => section.items)
+      .find(item => item.id === activePreferenceStep);
+
+    return (
+      <View style={styles.preferenceEditorCard}>
+        <AppText style={styles.preferenceEditorTitle}>{activeItem?.title}</AppText>
+        <AppText style={styles.preferenceEditorSubtitle}>{activeItem?.description}</AppText>
+        {renderEditorBody()}
+        <View style={styles.preferenceEditorActions}>
+          <TouchableOpacity
+            style={styles.preferenceCancelButton}
+            onPress={() => setActivePreferenceStep(null)}
+            activeOpacity={0.8}
+            disabled={saving}
+          >
+            <AppText style={styles.preferenceCancelText}>Cancel</AppText>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.preferenceSaveButton, saving && styles.preferenceSaveButtonDisabled]}
+            onPress={() => void savePreferenceStep(activePreferenceStep)}
+            activeOpacity={0.82}
+            disabled={saving}
+          >
+            {saving ? (
+              <ActivityIndicator size="small" color={colors.background.main} />
+            ) : (
+              <AppText style={styles.preferenceSaveText}>Save</AppText>
+            )}
+          </TouchableOpacity>
+        </View>
+      </View>
+    );
   };
 
   const hasChanges = JSON.stringify(profileData) !== JSON.stringify(originalData);
@@ -926,97 +1524,109 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               },
             ]}
           >
-            <View style={styles.editHeader}>
-              <TouchableOpacity
-                style={styles.backButton}
-                onPress={handleBackToEditProfile}
-                activeOpacity={0.7}
-              >
-                <ChevronLeft size={28} color={colors.text.primary} strokeWidth={2} />
-              </TouchableOpacity>
+            {activePreferenceStep && activePreferenceStep !== 'budget' ? (
+              renderOnboardingPreferenceScreen()
+            ) : (
+              <>
+                <View style={styles.editHeader}>
+                  <TouchableOpacity
+                    style={styles.backButton}
+                    onPress={handleBackToEditProfile}
+                    activeOpacity={0.7}
+                  >
+                    <ChevronLeft size={28} color={colors.text.primary} strokeWidth={2} />
+                  </TouchableOpacity>
 
-              <View style={styles.headerCenter}>
-                <Heading level={4} style={styles.headerTitle}>
-                  Style & Preferences
-                </Heading>
-              </View>
+                  <View style={styles.headerCenter}>
+                    <Heading level={4} style={styles.headerTitle}>
+                      Style & Preferences
+                    </Heading>
+                  </View>
 
-              <View style={styles.headerRight} />
-            </View>
+                  <View style={styles.headerRight} />
+                </View>
 
-            <ScrollView style={styles.preferencesScroll} showsVerticalScrollIndicator={false}>
-              {preferencesLoading ? (
+                <ScrollView style={styles.preferencesScroll} showsVerticalScrollIndicator={false}>
+                  {preferencesLoading ? (
                 <View style={styles.loadingContainer}>
                   <ActivityIndicator size="large" color={colors.primary} />
                   <AppText style={styles.loadingText}>Checking preferences...</AppText>
                 </View>
-              ) : (
+                  ) : (
                 <View style={styles.preferencesContent}>
-                  <View style={styles.preferencesCard}>
-                    <AppText style={styles.preferencesCardTitle}>Onboarding progress</AppText>
-                    <AppText style={styles.preferencesCardSubtitle}>{completionSummary}</AppText>
-                    <View style={styles.preferencesProgressBar}>
-                      <View style={[styles.preferencesProgressFill, { width: `${clampedCompletion}%` }]} />
-                    </View>
-                    <AppText style={styles.preferencesCardPercentage}>{clampedCompletion}% complete</AppText>
-                  </View>
-
-                  {preferenceSections.map((section) => (
-                    <View key={section.title} style={styles.preferenceCategory}>
-                      <AppText style={styles.preferenceCategoryTitle}>{section.title}</AppText>
-                      <View style={styles.preferenceList}>
-                        {section.items.map((item) => {
-                          const isComplete = preferenceStatus[item.id];
-                          return (
-                            <TouchableOpacity
-                              key={item.id}
-                              style={styles.preferenceRow}
-                              onPress={() => handlePreferenceRowPress(item, isComplete)}
-                              activeOpacity={0.8}
-                            >
-                              <View style={styles.preferenceRowLeft}>
-                                <View style={styles.preferenceStatusIcon}>
-                                  {isComplete ? (
-                                    <CheckCircle size={20} color={colors.success} />
-                                  ) : (
-                                    <Circle size={20} color={colors.text.tertiary} />
-                                  )}
-                                </View>
-                                <View style={styles.preferenceTextWrap}>
-                                  <AppText style={styles.preferenceRowTitle}>{item.title}</AppText>
-                                  <AppText
-                                    style={styles.preferenceRowSubtitle}
-                                    numberOfLines={2}
-                                  >
-                                    {isComplete ? 'Complete' : item.description}
-                                  </AppText>
-                                </View>
-                              </View>
-                              <ChevronLeft
-                                size={16}
-                                color={colors.text.tertiary}
-                                style={styles.chevronRight}
-                              />
-                            </TouchableOpacity>
-                          );
-                        })}
+                  {activePreferenceStep ? (
+                    renderPreferenceEditor()
+                  ) : (
+                    <>
+                      <View style={styles.preferencesCard}>
+                        <AppText style={styles.preferencesCardTitle}>Onboarding progress</AppText>
+                        <AppText style={styles.preferencesCardSubtitle}>{completionSummary}</AppText>
+                        <View style={styles.preferencesProgressBar}>
+                          <View style={[styles.preferencesProgressFill, { width: `${clampedCompletion}%` }]} />
+                        </View>
+                        <AppText style={styles.preferencesCardPercentage}>{clampedCompletion}% complete</AppText>
                       </View>
-                    </View>
-                  ))}
 
-                  <TouchableOpacity
-                    style={styles.resetButton}
-                    onPress={handleResetPreferences}
-                    activeOpacity={0.8}
-                  >
-                    <View style={styles.resetIcon}>
-                      <RotateCcw size={18} color={colors.error} />
-                    </View>
-                    <AppText style={styles.resetButtonText}>Reset all preferences</AppText>
-                  </TouchableOpacity>
+                      {preferenceSections.map((section) => (
+                        <View key={section.title} style={styles.preferenceCategory}>
+                          <AppText style={styles.preferenceCategoryTitle}>{section.title}</AppText>
+                          <View style={styles.preferenceList}>
+                            {section.items.map((item) => {
+                              const isComplete = preferenceStatus[item.id];
+                              return (
+                                <TouchableOpacity
+                                  key={item.id}
+                                  style={styles.preferenceRow}
+                                  onPress={() => handlePreferenceRowPress(item)}
+                                  activeOpacity={0.8}
+                                >
+                                  <View style={styles.preferenceRowLeft}>
+                                    <View style={styles.preferenceStatusIcon}>
+                                      {isComplete ? (
+                                        <CheckCircle size={20} color={colors.success} />
+                                      ) : (
+                                        <Circle size={20} color={colors.text.tertiary} />
+                                      )}
+                                    </View>
+                                    <View style={styles.preferenceTextWrap}>
+                                      <AppText style={styles.preferenceRowTitle}>{item.title}</AppText>
+                                      <AppText
+                                        style={styles.preferenceRowSubtitle}
+                                        numberOfLines={2}
+                                      >
+                                        {isComplete ? 'Tap to edit' : item.description}
+                                      </AppText>
+                                    </View>
+                                  </View>
+                                  <ChevronLeft
+                                    size={16}
+                                    color={colors.text.tertiary}
+                                    style={styles.chevronRight}
+                                  />
+                                </TouchableOpacity>
+                              );
+                            })}
+                          </View>
+                        </View>
+                      ))}
+
+                      <TouchableOpacity
+                        style={styles.resetButton}
+                        onPress={handleResetPreferences}
+                        activeOpacity={0.8}
+                      >
+                        <View style={styles.resetIcon}>
+                          <RotateCcw size={18} color={colors.error} />
+                        </View>
+                        <AppText style={styles.resetButtonText}>Reset all preferences</AppText>
+                      </TouchableOpacity>
+                    </>
+                  )}
                 </View>
-              )}
-            </ScrollView>
+                  )}
+                </ScrollView>
+              </>
+            )}
           </Animated.View>
 
           <Animated.View
@@ -1317,6 +1927,32 @@ const styles = StyleSheet.create({
   preferencesScreen: {
     // Additional styling handled by animated transforms
   },
+  onboardingPreferenceSurface: {
+    flex: 1,
+    backgroundColor: colors.background.main,
+  },
+  preferenceSavingOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255,255,255,0.42)',
+  },
+  preferenceSavingCard: {
+    minWidth: 180,
+    borderRadius: 16,
+    paddingHorizontal: 18,
+    paddingVertical: 16,
+    backgroundColor: colors.background.card,
+    borderWidth: 1,
+    borderColor: colors.border.light,
+    alignItems: 'center',
+    gap: 10,
+  },
+  preferenceSavingText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: colors.text.secondary,
+  },
   subscriptionScreen: {
     // Additional styling handled by animated transforms
   },
@@ -1431,5 +2067,108 @@ const styles = StyleSheet.create({
   },
   resetIcon: {
     marginRight: 8,
+  },
+  preferenceEditorCard: {
+    backgroundColor: colors.background.card,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: colors.border.light,
+    padding: 18,
+  },
+  preferenceEditorTitle: {
+    fontSize: 20,
+    fontWeight: '700',
+    color: colors.text.primary,
+  },
+  preferenceEditorSubtitle: {
+    marginTop: 6,
+    marginBottom: 18,
+    fontSize: 14,
+    lineHeight: 20,
+    color: colors.text.secondary,
+  },
+  preferenceChipGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+    marginBottom: 18,
+  },
+  preferenceChip: {
+    minHeight: 42,
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.background.main,
+    borderWidth: 1,
+    borderColor: colors.border.light,
+  },
+  preferenceChipSelected: {
+    backgroundColor: colors.primary,
+    borderColor: colors.primary,
+  },
+  preferenceChipText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: colors.text.primary,
+  },
+  preferenceChipTextSelected: {
+    color: colors.background.main,
+  },
+  editorFieldLabel: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: colors.text.primary,
+    marginBottom: 10,
+  },
+  measurementRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginBottom: 18,
+  },
+  measurementInput: {
+    flex: 1,
+    fontSize: 14,
+    paddingHorizontal: 10,
+  },
+  brandTextInput: {
+    minHeight: 96,
+    textAlignVertical: 'top',
+  },
+  preferenceEditorActions: {
+    flexDirection: 'row',
+    gap: 12,
+    marginTop: 6,
+  },
+  preferenceCancelButton: {
+    flex: 1,
+    minHeight: 48,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: colors.border.light,
+  },
+  preferenceCancelText: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: colors.text.primary,
+  },
+  preferenceSaveButton: {
+    flex: 1,
+    minHeight: 48,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.primary,
+  },
+  preferenceSaveButtonDisabled: {
+    opacity: 0.65,
+  },
+  preferenceSaveText: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: colors.background.main,
   },
 });

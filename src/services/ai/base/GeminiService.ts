@@ -6,6 +6,7 @@
 import {
   GoogleGenAI,
   type Content,
+  type GenerateContentConfig,
   type GenerateContentResponse,
   type Part
 } from '@google/genai';
@@ -262,6 +263,53 @@ export class GeminiService {
     }
   }
 
+  async generateStructuredSingleTurn<T>(
+    prompt: string,
+    responseSchema: Record<string, unknown>,
+    systemInstruction?: string,
+    maxOutputTokens?: number,
+  ): Promise<T> {
+    const contents: Content[] = [];
+    if (systemInstruction) {
+      contents.push({ role: 'user', parts: [{ text: systemInstruction }] });
+      contents.push({ role: 'model', parts: [{ text: 'Understood.' }] });
+    }
+    contents.push({ role: 'user', parts: [{ text: prompt }] });
+
+    let outputTokenBudget = maxOutputTokens;
+
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const { response, model } = await this.callGemini(contents, {
+        maxOutputTokens: outputTokenBudget,
+        responseMimeType: 'application/json',
+        responseSchema,
+      });
+      const raw = this.extractText(response).trim();
+      const cleaned = raw
+        .replace(/^```json\s*/i, '')
+        .replace(/^```\s*/, '')
+        .replace(/```$/, '')
+        .trim();
+
+      try {
+        return JSON.parse(cleaned) as T;
+      } catch (parseError) {
+        const finishReason = response.candidates?.[0]?.finishReason;
+        if (attempt === 0 && finishReason === 'MAX_TOKENS') {
+          outputTokenBudget = Math.min((outputTokenBudget || 6000) * 2, 32000);
+          continue;
+        }
+
+        throw new GeminiServiceError(
+          'Gemini did not return valid JSON for structured output',
+          { parseError, finishReason, model, outputLength: raw.length },
+        );
+      }
+    }
+
+    throw new GeminiServiceError('Gemini did not return valid JSON for structured output');
+  }
+
   /**
    * Analyze response for search triggers (string heuristics)
    */
@@ -360,7 +408,7 @@ export class GeminiService {
 
   private async callGemini(
     contents: Content[],
-    config?: { maxOutputTokens?: number }
+    config?: GenerateContentConfig,
   ): Promise<GeminiCallResult> {
     const models = [this.model, ...this.fallbackModels];
     let lastError: GeminiServiceError | null = null;
@@ -372,7 +420,7 @@ export class GeminiService {
         const request: {
           model: string;
           contents: Content[];
-          config?: { maxOutputTokens?: number };
+          config?: GenerateContentConfig;
         } = {
           model,
           contents

@@ -55,6 +55,14 @@ export interface ClothingItem {
   category: string;
   categoryType?: 'outfit_set' | 'tops' | 'bottoms' | 'outerwear' | 'dresses' | 'shoes' | 'accessories';
   inputSource?: 'flat_lay' | 'original';
+  /**
+   * Optional on-model fit reference (the original product/on-model photo) sent
+   * alongside the primary flat-lay image. Used by Gemini ONLY as a drape/length/
+   * silhouette hint — never as identity/pose. Gated client-side to clean
+   * on-model originals that differ from the flat-lay.
+   */
+  referenceImageUrl?: string | null;
+  referenceRole?: 'fit_reference' | null;
   inputDimensions?: {
     width?: number;
     height?: number;
@@ -80,6 +88,13 @@ export interface VirtualTryOnRequest {
   };
   qualityMode?: 'fast' | 'high_quality';
   tryOnMode?: 'single' | 'outfit'; // single item or complete outfit
+  /**
+   * Optional pose to bake into the initial try-on result (e.g. a gender-based
+   * default like the crossed-leg pose for female users). When provided, the
+   * generated result is posed accordingly instead of preserving the avatar's
+   * original stance. Plain-text description read by the image model.
+   */
+  poseDirective?: string | null;
 }
 
 export interface VirtualTryOnResponse {
@@ -417,7 +432,7 @@ class VirtualTryOnService {
   /**
    * Infer category type from category name
    */
-  private inferCategoryType(category: string): 'outfit_set' | 'tops' | 'bottoms' | 'outerwear' | 'dresses' | 'footwear' | 'accessories' {
+  private inferCategoryType(category: string): 'outfit_set' | 'tops' | 'bottoms' | 'outerwear' | 'dresses' | 'shoes' | 'accessories' {
     const categoryLower = category.toLowerCase();
 
     if (categoryLower.includes('outfit_set') || categoryLower === 'set') {
@@ -433,7 +448,7 @@ class VirtualTryOnService {
       return 'dresses';
     } else if (categoryLower.includes('shoe') || categoryLower.includes('shoes') || categoryLower.includes('sneaker') ||
                categoryLower.includes('boot') || categoryLower.includes('heel') || categoryLower.includes('sandal')) {
-      return 'footwear';
+      return 'shoes';
     } else if (categoryLower.includes('bag') || categoryLower.includes('purse') || categoryLower.includes('handbag') ||
                categoryLower.includes('backpack') || categoryLower.includes('clutch') || categoryLower.includes('tote')) {
       return 'accessories';
@@ -448,11 +463,18 @@ class VirtualTryOnService {
   private validateOutfitCombination(items: ClothingItem[]): { valid: boolean; message?: string } {
     const categorized = this.categorizeClothingItems(items);
 
-    if (categorized.outfit_set.length > 0 && items.length > 1) {
-      return {
-        valid: false,
-        message: 'A coordinated set must be tried on as one complete look'
-      };
+    if (categorized.outfit_set.length > 0) {
+      const nonSupplementalItems = items.filter((item) => {
+        const categoryType = item.categoryType || this.inferCategoryType(item.category);
+        return !['outfit_set', 'shoes', 'accessories'].includes(categoryType);
+      });
+
+      if (categorized.outfit_set.length > 1 || nonSupplementalItems.length > 0) {
+        return {
+          valid: false,
+          message: 'A coordinated set can only be combined with shoes or accessories'
+        };
+      }
     }
     
     // Check for conflicting combinations
@@ -657,16 +679,34 @@ class VirtualTryOnService {
         const metadata = (entry?.processing_metadata || {}) as Record<string, any>;
         const baseFrame = metadata.base_frame || null;
         const identityLock = metadata.identity_lock || null;
+        // Surface what the EDGE FUNCTION actually recorded per garment, so we can
+        // confirm whether the dual-reference fit image was attached server-side.
+        const garmentInputs = Array.isArray(metadata.garment_inputs)
+          ? metadata.garment_inputs.map((g: any) => ({
+              name: g?.name ?? null,
+              category: g?.category ?? null,
+              source: g?.source ?? null,
+              referenceRole: g?.referenceRole ?? null,
+              hasReferenceImage: g?.hasReferenceImage ?? false,
+            }))
+          : null;
         return {
           id: entry.id,
           avatarId: entry.avatar_id,
           createdAt: entry.created_at,
           baseFrame,
-          identityLock
+          identityLock,
+          garmentInputs
         };
       });
 
       console.log('🧪 Recent try-on snapshots (pre-request):', snapshots);
+      // Flatten garment inputs to a string so React Native's logger doesn't
+      // collapse the nested objects to "[Object]" and hide hasReferenceImage.
+      console.log(
+        '🧵 [recorded garment inputs]',
+        JSON.stringify(snapshots.map((s: any) => ({ id: s.id, g: s.garmentInputs })), null, 2),
+      );
     } catch (error) {
       console.warn('⚠️ Unexpected error while logging try-on snapshots:', error);
     }
@@ -708,6 +748,7 @@ class VirtualTryOnService {
           workflowMode: request.workflowMode,
           identityLock: request.identityLock ?? null,
           qualityMode: request.qualityMode ?? 'fast',
+          poseDirective: request.poseDirective ?? null,
           requestMetadata: request.debugMetadata ?? null,
           clothingItems: preparedItems.map(item => {
             // Normalize category to match edge function expectations
@@ -724,7 +765,7 @@ class VirtualTryOnService {
               normalizedCategory = 'dress';
             } else if (categoryType === 'outerwear') {
               normalizedCategory = 'outerwear';
-            } else if (categoryType === 'shoes' || categoryType === 'footwear') {
+            } else if (categoryType === 'shoes') {
               normalizedCategory = 'shoes';
             } else if (categoryType === 'accessories') {
               normalizedCategory = 'bag';
@@ -744,6 +785,8 @@ class VirtualTryOnService {
               inputDimensions: item.inputDimensions || null,
               preparedAsset: item.preparedAsset || null,
               preparationRequest: item.preparationRequest || null,
+              referenceImageUrl: item.referenceImageUrl || null,
+              referenceRole: item.referenceImageUrl ? (item.referenceRole || 'fit_reference') : null,
             };
           })
         }

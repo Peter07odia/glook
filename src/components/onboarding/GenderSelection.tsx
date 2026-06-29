@@ -10,6 +10,8 @@ interface GenderSelectionProps {
   onGenderSelect: (gender: 'male' | 'female' | 'other') => void;
   onBack?: () => void;
   onSkip?: () => void;
+  submitLabel?: string;
+  autoSubmitOnSelect?: boolean;
 }
 
 const genderOptions: Array<{
@@ -39,17 +41,38 @@ export default function GenderSelection({
   introSignal,
   onGenderSelect,
   onSkip,
+  submitLabel = 'Continue',
+  autoSubmitOnSelect = true,
 }: GenderSelectionProps) {
-  const [selectedGender, setSelectedGender] = useState<string | null>(initialValue ?? null);
+  const [selectedGender, setSelectedGender] = useState<'male' | 'female' | 'other' | null>(
+    initialValue === 'male' || initialValue === 'female' || initialValue === 'other'
+      ? initialValue
+      : null
+  );
   const introCopy = getIntroSignalCopy(introSignal);
 
   const handleSelect = (genderId: 'male' | 'female' | 'other') => {
     setSelectedGender(genderId);
 
-    setTimeout(() => {
-      onGenderSelect(genderId);
-    }, 120);
+    if (autoSubmitOnSelect) {
+      setTimeout(() => {
+        onGenderSelect(genderId);
+      }, 120);
+    }
   };
+
+  const footer = autoSubmitOnSelect ? undefined : (
+    <TouchableOpacity
+      style={[styles.primaryButton, !selectedGender && styles.primaryButtonDisabled]}
+      onPress={() => selectedGender && onGenderSelect(selectedGender)}
+      disabled={!selectedGender}
+      activeOpacity={0.85}
+    >
+      <Text style={[styles.primaryButtonText, !selectedGender && styles.primaryButtonTextDisabled]}>
+        {submitLabel}
+      </Text>
+    </TouchableOpacity>
+  );
 
   return (
     <OnboardingLayout
@@ -57,6 +80,7 @@ export default function GenderSelection({
       title="Who are we styling for?"
       subtitle={introCopy.onboardingSubtitle}
       onSkip={onSkip}
+      footer={footer}
       contentStyle={styles.content}
     >
       <View style={styles.options}>
@@ -114,5 +138,22 @@ const styles = StyleSheet.create({
     color: onboardingTheme.muted,
     fontSize: 14,
     lineHeight: 20,
+  },
+  primaryButton: {
+    backgroundColor: onboardingTheme.accent,
+    borderRadius: 12,
+    paddingVertical: 15,
+    alignItems: 'center',
+  },
+  primaryButtonDisabled: {
+    backgroundColor: onboardingTheme.border,
+  },
+  primaryButtonText: {
+    color: '#FFFFFF',
+    fontSize: 16,
+    fontWeight: '600',
+  },
+  primaryButtonTextDisabled: {
+    color: onboardingTheme.muted,
   },
 });

@@ -91,6 +91,7 @@ import {
 } from '../../constants/defaultModels';
 // NEW: Gemini variation components
 import PoseSelector, { FEMALE_DEFAULT_POSE, MALE_DEFAULT_POSE, POSE_PROMPT_DESCRIPTIONS } from '../tryOn/PoseSelector';
+import { useBringToLife } from '../tryOn/useBringToLife';
 import SceneSelector from '../tryOn/SceneSelector';
 import ColorPicker, { COLOR_SWATCHES, type LayerInfo } from '../tryOn/ColorPicker';
 // Removed DEFAULT_MODELS import to fix errors
@@ -789,6 +790,22 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
     // Clear the route param so a re-focus doesn't re-trigger.
     (tryOnNavigation as any).setParams({ product: undefined, garment: undefined, preparation: undefined });
   }, [tryOnRoute.params, tryOnNavigation]);
+
+  // Edit-in-canvas deep link: load a saved result onto the canvas to keep
+  // editing it (composite mode). editNonce makes repeated taps re-fire; the
+  // ref guard prevents re-loading on unrelated re-renders/refocus.
+  const consumedEditNonceRef = useRef<number | null>(null);
+  useEffect(() => {
+    const params = tryOnRoute.params;
+    const nonce = params?.editNonce;
+    if (typeof nonce !== 'number' || !params?.editResult) return;
+    if (consumedEditNonceRef.current === nonce) return;
+    consumedEditNonceRef.current = nonce;
+    // Existing loader: sets canvasTryOnResult + tryOnResults, marks step complete.
+    handleTryOnResult(params.editResult);
+    // Clear so a re-focus doesn't re-trigger.
+    (tryOnNavigation as any).setParams({ editResult: undefined, editNonce: undefined });
+  }, [tryOnRoute.params?.editNonce]);
 
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
   const [mediaPermission, requestMediaPermission] = MediaLibrary.usePermissions();
@@ -1978,6 +1995,27 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
     );
     return false;
   }, [variationAccess]);
+
+  // After a video is generated, re-fetch the result so the canvas reflects it.
+  // Guarded on the id still matching so we don't clobber a different result the
+  // user may have navigated to in the meantime.
+  const refreshCanvasResultVideo = useCallback(async () => {
+    const id = canvasTryOnResult?.id;
+    if (!id) return;
+    try {
+      const refreshed = await virtualTryOnService.getTryOnResult(id);
+      if (refreshed && canvasTryOnResult?.id === refreshed.id) {
+        setCanvasTryOnResult(refreshed);
+      }
+    } catch (err) {
+      console.warn('Bring-to-life refresh failed', err);
+    }
+  }, [canvasTryOnResult?.id]);
+
+  const { bringToLife, isGeneratingVideo: isCanvasVideoLoading } = useBringToLife({
+    onUpgrade: openUpgradePaywall,
+    onVideoGenerated: refreshCanvasResultVideo,
+  });
 
   // One-shot outfit apply: stage all categories first, then run a single generation
   const handleVirtualTryOn = async () => {
@@ -3493,6 +3531,32 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
                 />
                 {canvasTryOnResult && <FeatureTip id="tip_tryon_poses" />}
               </View>
+
+              {/* Bring to life (video) - sits with the other variation controls */}
+              {!!canvasTryOnResult?.result_image_url && (
+                <View style={styles.controlSection}>
+                  <TouchableOpacity
+                    style={styles.bringToLifeButton}
+                    activeOpacity={0.85}
+                    disabled={isCanvasVideoLoading}
+                    onPress={() =>
+                      bringToLife({
+                        resultId: canvasTryOnResult.id,
+                        imageUrl: canvasTryOnResult.result_image_url ?? null,
+                      })
+                    }
+                  >
+                    {isCanvasVideoLoading ? (
+                      <AppSpinner size={18} color="#fff" />
+                    ) : (
+                      <PlayCircle size={18} color="#fff" />
+                    )}
+                    <Text style={styles.bringToLifeButtonText}>
+                      {isCanvasVideoLoading ? 'Bringing to life...' : 'Bring to life'}
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+              )}
             </ScrollView>
           </View>
         )}
@@ -4533,7 +4597,22 @@ const styles = StyleSheet.create({
   controlSection: {
     marginBottom: 24,
   },
-  
+
+  bringToLifeButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: colors.primary,
+    paddingVertical: 12,
+    borderRadius: 12,
+  },
+  bringToLifeButtonText: {
+    color: '#fff',
+    fontSize: 15,
+    fontWeight: '600',
+  },
+
   controlSectionTitle: {
     fontSize: 16,
     fontWeight: '600',

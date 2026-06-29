@@ -1,8 +1,12 @@
+import React, { useEffect } from 'react';
+import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { Alert } from 'react-native';
 import {
   canApplyCanvasVideoRefresh,
   runBringToLife,
   shouldReleaseAutoResume,
+  useBringToLife,
+  type UseBringToLifeArgs,
 } from '../useBringToLife';
 import { virtualTryOnService } from '../../../services/virtualTryOnService';
 
@@ -15,6 +19,31 @@ jest.mock('../../../services/virtualTryOnService', () => ({
 
 const mockGenerate = virtualTryOnService.generateVideoForResult as jest.Mock;
 const mockPoll = virtualTryOnService.pollVideoGeneration as jest.Mock;
+
+interface ResumeHarnessProps extends UseBringToLifeArgs {
+  resultId: string;
+  onHook: (value: ReturnType<typeof useBringToLife>) => void;
+  onSignal: (resultId: string, signal: AbortSignal) => void;
+}
+
+function ResumeHarness({ resultId, onHook, onSignal, ...callbacks }: ResumeHarnessProps) {
+  const hook = useBringToLife(callbacks);
+  onHook(hook);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    onSignal(resultId, controller.signal);
+    void hook.bringToLife({
+      resultId,
+      imageUrl: null,
+      resumeOnly: true,
+      signal: controller.signal,
+    });
+    return () => controller.abort();
+  }, [resultId, hook.bringToLife, onSignal]);
+
+  return null;
+}
 
 describe('runBringToLife', () => {
   beforeEach(() => {
@@ -199,5 +228,86 @@ describe('automatic video resume state', () => {
     expect(canApplyCanvasVideoRefresh('r1', 'r1', 'r1')).toBe(true);
     expect(canApplyCanvasVideoRefresh('r1', 'r2', 'r1')).toBe(false);
     expect(canApplyCanvasVideoRefresh('r1', 'r1', 'r2')).toBe(false);
+  });
+});
+
+describe('useBringToLife identity', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+  });
+
+  it('keeps bringToLife stable, uses latest callbacks, and preserves effect cleanup', async () => {
+    let resolveFirstPoll!: (value: unknown) => void;
+    const firstPoll = new Promise((resolve) => {
+      resolveFirstPoll = resolve;
+    });
+    mockPoll.mockImplementation((resultId, options) => {
+      if (resultId === 'r1') return firstPoll;
+      return new Promise((resolve) => {
+        options.signal.addEventListener('abort', () => resolve(null), { once: true });
+      });
+    });
+    const oldVideoGenerated = jest.fn();
+    const latestVideoGenerated = jest.fn();
+    const hookSnapshots: Array<ReturnType<typeof useBringToLife>> = [];
+    const signals: Array<{ resultId: string; signal: AbortSignal }> = [];
+    const onHook = (value: ReturnType<typeof useBringToLife>) => hookSnapshots.push(value);
+    const onSignal = (resultId: string, signal: AbortSignal) => signals.push({ resultId, signal });
+    let renderer!: ReactTestRenderer;
+
+    await act(async () => {
+      renderer = create(React.createElement(ResumeHarness, {
+        resultId: 'r1',
+        onVideoGenerated: oldVideoGenerated,
+        onHook,
+        onSignal,
+      }));
+      await Promise.resolve();
+    });
+    const initialBringToLife = hookSnapshots[0].bringToLife;
+    expect(hookSnapshots.at(-1)?.isGeneratingVideo).toBe(true);
+    expect(mockPoll).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      renderer.update(React.createElement(ResumeHarness, {
+        resultId: 'r1',
+        onVideoGenerated: latestVideoGenerated,
+        onHook,
+        onSignal,
+      }));
+      await Promise.resolve();
+    });
+
+    expect(hookSnapshots.at(-1)?.bringToLife).toBe(initialBringToLife);
+    expect(signals).toHaveLength(1);
+    expect(signals[0].signal.aborted).toBe(false);
+    expect(mockPoll).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      resolveFirstPoll({ id: 'r1', result_video_url: 'https://videos/clip.mp4' });
+      await firstPoll;
+      await Promise.resolve();
+    });
+    expect(oldVideoGenerated).not.toHaveBeenCalled();
+    expect(latestVideoGenerated).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      renderer.update(React.createElement(ResumeHarness, {
+        resultId: 'r2',
+        onVideoGenerated: latestVideoGenerated,
+        onHook,
+        onSignal,
+      }));
+      await Promise.resolve();
+    });
+    expect(signals[0].signal.aborted).toBe(true);
+    expect(signals[1].resultId).toBe('r2');
+    expect(signals[1].signal.aborted).toBe(false);
+    expect(mockPoll).toHaveBeenCalledTimes(2);
+
+    await act(async () => renderer.unmount());
+    expect(signals[1].signal.aborted).toBe(true);
   });
 });

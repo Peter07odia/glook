@@ -141,11 +141,12 @@ export interface UseBringToLifeArgs {
 
 /** Thin React wrapper: owns progress/loading state, delegates to runBringToLife. */
 export function useBringToLife(args: UseBringToLifeArgs = {}) {
-  const { onUpgrade, onVideoGenerated, onAfterSuccess } = args;
   const [isGeneratingVideo, setIsGeneratingVideo] = useState(false);
   const [progressLabel, setProgressLabel] = useState<string | null>(null);
   const [progressPercentage, setProgressPercentage] = useState(0);
   const activeRunIdRef = useRef(0);
+  const callbacksRef = useRef(args);
+  callbacksRef.current = args;
 
   const bringToLife = useCallback(
     async (input: BringToLifeInput) => {
@@ -155,13 +156,13 @@ export function useBringToLife(args: UseBringToLifeArgs = {}) {
       try {
         return await runBringToLife(input, {
           onUpgrade: () => {
-            if (isActiveRun()) onUpgrade?.();
+            if (isActiveRun()) callbacksRef.current.onUpgrade?.();
           },
           onVideoGenerated: () => {
-            if (isActiveRun()) onVideoGenerated?.();
+            if (isActiveRun()) callbacksRef.current.onVideoGenerated?.();
           },
           onAfterSuccess: () => {
-            if (isActiveRun()) onAfterSuccess?.();
+            if (isActiveRun()) callbacksRef.current.onAfterSuccess?.();
           },
           setProgress: (label, pct) => {
             if (isActiveRun()) {
@@ -174,7 +175,7 @@ export function useBringToLife(args: UseBringToLifeArgs = {}) {
         if (activeRunIdRef.current === runId) setIsGeneratingVideo(false);
       }
     },
-    [onUpgrade, onVideoGenerated, onAfterSuccess],
+    [],
   );
 
   return { bringToLife, isGeneratingVideo, progressLabel, progressPercentage };

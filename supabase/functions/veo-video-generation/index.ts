@@ -17,7 +17,11 @@ import {
   VIDEO_DIRECTOR_VERSION,
 } from './video-director.ts';
 import { analyzeVideoSource } from './video-analysis-client.ts';
-import { buildVeoPayload, resolveVeoRuntimeConfig } from './veo-request.ts';
+import {
+  buildVeoPayload,
+  resolveVeoProviderCostBoundary,
+  resolveVeoRuntimeConfig,
+} from './veo-request.ts';
 import { canonicalizeVideoSource, normalizeOptionalString } from './video-source.ts';
 import {
   isValidVeoOperationName,
@@ -258,6 +262,7 @@ const handleStart = async (
   }
 
   let operationName: string;
+  let providerAccepted = false;
   try {
     const requestedAt = new Date().toISOString();
     await patchMetadata(supabaseAdmin, tryOnResultId, userId, {
@@ -323,6 +328,10 @@ const handleStart = async (
       },
       body: JSON.stringify(veoPayload),
     });
+    // HTTP success is the conservative provider-cost boundary. Once crossed,
+    // malformed JSON or a missing operation name may still represent a
+    // billable/running job, so the reservation must not be refunded.
+    providerAccepted = resolveVeoProviderCostBoundary(startResp.ok).providerAccepted;
 
     if (!startResp.ok) {
       const errBody = await startResp.text();
@@ -364,7 +373,10 @@ const handleStart = async (
       console.error('Failed to finalize pre-acceptance video metadata');
     }
 
-    if (videoReservation) {
+    if (
+      videoReservation
+      && resolveVeoProviderCostBoundary(providerAccepted).shouldRefundReservation
+    ) {
       try {
         await refundVideoCredit(supabaseAdmin, videoReservation);
       } catch {
@@ -374,8 +386,8 @@ const handleStart = async (
     throw error;
   }
 
-  // A non-empty operation name means Veo accepted the job. Later failures must
-  // not refund a generation that is already running at the provider.
+  // A valid operation name lets the client recover and poll the accepted job.
+  // The non-refundable cost boundary was already crossed at provider HTTP 2xx.
   try {
     await patchMetadata(supabaseAdmin, tryOnResultId, userId, {
       veo_operation_name: operationName,

@@ -69,6 +69,9 @@ describe('analyzeVideoSource', () => {
     expect(instruction).toMatch(/do not identify or recognize the person/i);
     expect(instruction).toMatch(/only visible motion constraints/i);
     expect(instruction).toMatch(/fashion-video direction/i);
+    expect(instruction).toMatch(
+      /classify footwear as unknown whenever (?:the )?feet or footwear are cropped, occluded, obscured, or not clearly visible/i,
+    );
 
     expect(body.generationConfig).toEqual({
       responseMimeType: 'application/json',

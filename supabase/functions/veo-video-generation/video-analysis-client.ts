@@ -59,6 +59,7 @@ const ANALYSIS_INSTRUCTION = [
   'Analyze this source image and report only visible motion constraints for fashion-video direction.',
   'Do not identify or recognize the person, and do not infer who they are.',
   'Report only the visible framing, stance, footwear category, garment motion, available movement space, hand risk, motion risk, and confidence.',
+  'Classify footwear as unknown whenever feet or footwear are cropped, occluded, obscured, or not clearly visible.',
 ].join(' ');
 
 const RESPONSE_SCHEMA = {

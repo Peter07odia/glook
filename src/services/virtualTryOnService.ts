@@ -2179,13 +2179,12 @@ class VirtualTryOnService {
         throw new Error('Try-on result not found');
       }
 
-      const originalImageUrl = tryOnResult.result_image_url ?? null;
-      const variationRecord = options.variationId
+      const explicitVariationRecord = options.variationId
         ? tryOnResult.variations?.find(variation => variation.id === options.variationId) ?? null
         : null;
 
       const resolvedImageUrl = options.imageUrl
-        ?? variationRecord?.image_url
+        ?? explicitVariationRecord?.image_url
         ?? tryOnResult.result_image_url
         ?? null;
 
@@ -2193,8 +2192,28 @@ class VirtualTryOnService {
         throw new Error('No image available for video generation');
       }
 
+      // The canvas can supply only its active image URL. Resolve that URL back
+      // to an owned, non-base variation so the Edge Function can validate the
+      // exact source row. Never turn a synthetic/base gallery item into a
+      // selected variation identity.
+      const inferredVariationRecord = options.variationId
+        ? null
+        : tryOnResult.variations?.find(variation =>
+            variation.variation_type !== 'base'
+            && variation.image_url === resolvedImageUrl
+          ) ?? null;
+      const variationRecord = explicitVariationRecord ?? inferredVariationRecord;
+      const canonicalVariationId = options.variationId ?? variationRecord?.id ?? null;
+      const canonicalBaseImageUrl = variationRecord?.variation_type !== 'base'
+        ? tryOnResult.variations?.find(variation =>
+            variation.variation_type === 'base' && Boolean(variation.image_url)
+          )?.image_url ?? null
+        : null;
+      const originalImageUrl = canonicalBaseImageUrl ?? tryOnResult.result_image_url ?? null;
+
       const generationOptions: VideoGenerationOptions = {
         ...options,
+        variationId: canonicalVariationId,
         variationType: options.variationType ?? variationRecord?.variation_type,
         variationValue: options.variationValue ?? variationRecord?.variation_value ?? null,
         variationLabel: options.variationLabel ?? this.getVariationLabelFromRecord(variationRecord),

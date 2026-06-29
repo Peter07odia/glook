@@ -163,7 +163,34 @@ describe('image-aware fashion video director', () => {
     })).not.toContain('single_step_track');
   });
 
-  it.each(['flowy', 'layered'] as const)('allows locked fabric response for %s garments', (garment_motion) => {
+  it('restricts unknown footwear to pose-safe options across stances and seeds', () => {
+    const analyses = [
+      { ...balancedAnalysis, footwear: 'unknown' as const },
+      { ...balancedAnalysis, footwear: 'unknown' as const, stance: 'walking' as const },
+    ];
+
+    for (const analysis of analyses) {
+      expect(getCompatibleVideoPresetIds(analysis)).toEqual([
+        'pose_hold_push_in',
+        'subtle_shift_locked',
+      ]);
+      const selected = Array.from({ length: 40 }, (_, index) =>
+        selectVideoPreset(analysis, `unknown-feet-${analysis.stance}-${index}`).id,
+      );
+      expect(selected).not.toContain('three_quarter_pivot');
+      expect(selected).not.toContain('single_step_track');
+    }
+  });
+
+  it('does not use fabric response while walking in a flowy garment', () => {
+    expect(getCompatibleVideoPresetIds({
+      ...balancedAnalysis,
+      stance: 'walking',
+      garment_motion: 'flowy',
+    })).not.toContain('fabric_response_locked');
+  });
+
+  it.each(['flowy', 'layered'] as const)('allows locked fabric response for stable %s garments', (garment_motion) => {
     expect(getCompatibleVideoPresetIds({ ...balancedAnalysis, garment_motion })).toContain(
       'fabric_response_locked',
     );

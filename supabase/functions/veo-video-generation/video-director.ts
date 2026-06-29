@@ -120,6 +120,7 @@ export const getCompatibleVideoPresetIds = (input: unknown): VideoPresetId[] => 
   if (
     analysis.stance === 'crossed_legs'
     || analysis.footwear === 'heels'
+    || analysis.footwear === 'unknown'
     || analysis.movement_space === 'limited'
   ) {
     return ['pose_hold_push_in', 'subtle_shift_locked'];
@@ -137,7 +138,10 @@ export const getCompatibleVideoPresetIds = (input: unknown): VideoPresetId[] => 
   ) {
     compatible.push('single_step_track');
   }
-  if (analysis.garment_motion === 'flowy' || analysis.garment_motion === 'layered') {
+  if (
+    analysis.stance === 'stable_parallel'
+    && (analysis.garment_motion === 'flowy' || analysis.garment_motion === 'layered')
+  ) {
     compatible.push('fabric_response_locked');
   }
 

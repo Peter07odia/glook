@@ -1,4 +1,8 @@
-import { buildVeoPayload, resolveVeoRuntimeConfig } from './veo-request';
+import {
+  buildVeoPayload,
+  resolveVeoProviderCostBoundary,
+  resolveVeoRuntimeConfig,
+} from './veo-request';
 
 describe('Veo request configuration', () => {
   it('uses the approved Fast 1080p vertical defaults', () => {
@@ -52,6 +56,22 @@ describe('Veo request configuration', () => {
         resolution: '1080p',
         numberOfVideos: 1,
       },
+    });
+  });
+});
+
+describe('Veo provider cost boundary', () => {
+  it('refunds when the provider has not returned HTTP success', () => {
+    expect(resolveVeoProviderCostBoundary(false)).toEqual({
+      providerAccepted: false,
+      shouldRefundReservation: true,
+    });
+  });
+
+  it('does not refund after HTTP success even if response decoding later fails', () => {
+    expect(resolveVeoProviderCostBoundary(true)).toEqual({
+      providerAccepted: true,
+      shouldRefundReservation: false,
     });
   });
 });

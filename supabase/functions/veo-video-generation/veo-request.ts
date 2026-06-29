@@ -6,6 +6,23 @@ export interface VeoRuntimeConfig {
   numberOfVideos: 1;
 }
 
+export interface VeoProviderCostBoundary {
+  providerAccepted: boolean;
+  shouldRefundReservation: boolean;
+}
+
+/**
+ * A successful provider HTTP response is the conservative billable boundary.
+ * Response parsing and operation-name validation happen after that boundary,
+ * so those failures must not automatically refund a potentially running job.
+ */
+export const resolveVeoProviderCostBoundary = (
+  responseOk: boolean,
+): VeoProviderCostBoundary => ({
+  providerAccepted: responseOk,
+  shouldRefundReservation: !responseOk,
+});
+
 export function resolveVeoRuntimeConfig(
   env: Record<string, string | undefined>,
 ): VeoRuntimeConfig {

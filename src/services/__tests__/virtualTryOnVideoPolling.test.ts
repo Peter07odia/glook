@@ -114,7 +114,7 @@ describe('pollVideoGeneration', () => {
   });
 });
 
-describe('generateVideoForResult failure propagation', () => {
+describe('generateVideoForResult', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     jest.spyOn(console, 'error').mockImplementation(() => {});
@@ -149,5 +149,112 @@ describe('generateVideoForResult failure propagation', () => {
       message: edgeMessage,
       error: edgeMessage,
     });
+  });
+
+  it('infers the owned active variation from its exact image and restores the canonical base image', async () => {
+    const baseImageUrl = 'https://images/base.png';
+    const variationImageUrl = 'https://images/rooftop.png';
+    const result = {
+      id: 'result-1',
+      user_id: 'user-1',
+      result_image_url: variationImageUrl,
+      result_video_url: null,
+      processing_status: 'completed',
+      processing_metadata: {},
+      variations: [
+        {
+          id: 'base-owned-1',
+          user_id: 'user-1',
+          tryon_result_id: 'result-1',
+          variation_type: 'base',
+          variation_value: 'Original',
+          image_url: baseImageUrl,
+          created_at: '2026-06-29T12:00:00.000Z',
+        },
+        {
+          id: 'variation-owned-1',
+          user_id: 'user-1',
+          tryon_result_id: 'result-1',
+          variation_type: 'scene',
+          variation_value: 'rooftop',
+          image_url: variationImageUrl,
+          created_at: '2026-06-29T12:01:00.000Z',
+        },
+      ],
+    };
+    (getCurrentUser as jest.Mock).mockResolvedValue({ id: 'user-1' });
+    jest.spyOn(virtualTryOnService, 'getTryOnResult').mockResolvedValue(result as any);
+    const restore = jest.spyOn(virtualTryOnService, 'updateTryOnImage').mockResolvedValue();
+    (supabase.functions.invoke as jest.Mock).mockResolvedValue({
+      data: {
+        success: true,
+        data: {
+          operationName: 'operations/veo-123',
+          operationPersisted: true,
+        },
+      },
+      error: null,
+    });
+
+    await expect(virtualTryOnService.generateVideoForResult('result-1', {
+      imageUrl: variationImageUrl,
+    })).resolves.toEqual(expect.objectContaining({ success: true }));
+
+    expect(supabase.functions.invoke).toHaveBeenCalledWith('veo-video-generation', {
+      body: {
+        action: 'start',
+        tryOnResultId: 'result-1',
+        imageUrl: variationImageUrl,
+        variationId: 'variation-owned-1',
+        variationType: 'scene',
+        variationValue: 'rooftop',
+        variationLabel: 'rooftop',
+      },
+    });
+    expect(restore).toHaveBeenCalledWith('result-1', baseImageUrl);
+  });
+
+  it('does not manufacture a selected variation identity from a base image match', async () => {
+    const baseImageUrl = 'https://images/base.png';
+    const result = {
+      id: 'result-1',
+      user_id: 'user-1',
+      result_image_url: baseImageUrl,
+      result_video_url: null,
+      processing_status: 'completed',
+      processing_metadata: {},
+      variations: [
+        {
+          id: 'base-result-1',
+          user_id: 'user-1',
+          tryon_result_id: 'result-1',
+          variation_type: 'base',
+          variation_value: 'Original',
+          image_url: baseImageUrl,
+          metadata: { synthetic: true },
+          created_at: '2026-06-29T12:00:00.000Z',
+        },
+      ],
+    };
+    (getCurrentUser as jest.Mock).mockResolvedValue({ id: 'user-1' });
+    jest.spyOn(virtualTryOnService, 'getTryOnResult').mockResolvedValue(result as any);
+    const restore = jest.spyOn(virtualTryOnService, 'updateTryOnImage').mockResolvedValue();
+    (supabase.functions.invoke as jest.Mock).mockResolvedValue({
+      data: { success: true, data: { operationName: 'operations/veo-123' } },
+      error: null,
+    });
+
+    await virtualTryOnService.generateVideoForResult('result-1', { imageUrl: baseImageUrl });
+
+    expect(supabase.functions.invoke).toHaveBeenCalledWith('veo-video-generation', {
+      body: expect.objectContaining({
+        imageUrl: baseImageUrl,
+        variationId: null,
+        variationType: null,
+        variationValue: null,
+        variationLabel: null,
+      }),
+    });
+    expect(restore).not.toHaveBeenCalled();
   });
 });

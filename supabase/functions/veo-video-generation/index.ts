@@ -8,8 +8,16 @@
  * Requires GEMINI_API_KEY in Supabase Edge Function secrets.
  */
 import { serve } from 'https://deno.land/std@0.177.0/http/server.ts';
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { consumeVideoCredit, refundVideoCredit } from '../_shared/subscription.ts';
+import {
+  buildFashionVideoPrompt,
+  SAFE_VIDEO_ANALYSIS,
+  selectVideoPreset,
+  VIDEO_DIRECTOR_VERSION,
+} from './video-director.ts';
+import { analyzeVideoSource } from './video-analysis-client.ts';
+import { buildVeoPayload, resolveVeoRuntimeConfig } from './veo-request.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -18,7 +26,7 @@ const corsHeaders = {
 };
 
 const GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta';
-const DEFAULT_MODEL = 'veo-3.1-fast-generate-preview';
+type SupabaseAdminClient = SupabaseClient<any, any, any>;
 
 interface JsonError extends Error {
   status?: number;
@@ -82,18 +90,26 @@ const authenticateUser = async (req: Request) => {
 // DB helpers
 // ---------------------------------------------------------------------------
 const patchMetadata = async (
-  supabaseAdmin: ReturnType<typeof createClient>,
+  supabaseAdmin: SupabaseAdminClient,
   tryOnResultId: string,
   userId: string,
   patch: Record<string, unknown>,
   extraColumns: Record<string, unknown> = {},
+  throwOnError = false,
 ) => {
-  const { data: existing } = await supabaseAdmin
+  const { data: existing, error: readError } = await supabaseAdmin
     .from('virtual_tryon_results')
     .select('processing_metadata')
     .eq('id', tryOnResultId)
     .eq('user_id', userId)
     .single();
+
+  if (readError) {
+    console.error('DB metadata read failed:', readError.message);
+    if (throwOnError) {
+      throw createJsonError('Failed to read video metadata', 500, 'VIDEO_METADATA_READ_FAILED');
+    }
+  }
 
   const current = ((existing?.processing_metadata as Record<string, unknown>) ?? {}) as Record<string, unknown>;
   const now = new Date().toISOString();
@@ -110,6 +126,9 @@ const patchMetadata = async (
 
   if (error) {
     console.error('DB patch failed:', error.message);
+    if (throwOnError) {
+      throw createJsonError('Failed to update video metadata', 500, 'VIDEO_METADATA_UPDATE_FAILED');
+    }
   }
 };
 
@@ -151,16 +170,21 @@ const extractVideoUri = (payload: Record<string, any>): string | null => {
 // ACTION: start — submit Veo job and return immediately
 // ---------------------------------------------------------------------------
 const handleStart = async (
-  supabaseAdmin: ReturnType<typeof createClient>,
+  supabaseAdmin: SupabaseAdminClient,
   userId: string,
   body: Record<string, any>,
 ) => {
+  const config = resolveVeoRuntimeConfig({
+    VEO_VIDEO_MODEL: Deno.env.get('VEO_VIDEO_MODEL'),
+    VEO_VIDEO_RESOLUTION: Deno.env.get('VEO_VIDEO_RESOLUTION'),
+    VEO_VIDEO_ASPECT_RATIO: Deno.env.get('VEO_VIDEO_ASPECT_RATIO'),
+    VEO_VIDEO_DURATION_SECONDS: Deno.env.get('VEO_VIDEO_DURATION_SECONDS'),
+  });
   const tryOnResultId = body.tryOnResultId?.trim();
   const imageUrl = body.imageUrl?.trim();
-  const prompt = body.prompt?.trim();
 
-  if (!tryOnResultId || !imageUrl || !prompt) {
-    throw createJsonError('Missing required fields: tryOnResultId, imageUrl, prompt', 400, 'INVALID_REQUEST');
+  if (!tryOnResultId || !imageUrl) {
+    throw createJsonError('Missing required fields: tryOnResultId, imageUrl', 400, 'INVALID_REQUEST');
   }
 
   const { data: row, error: rowError } = await supabaseAdmin
@@ -172,6 +196,12 @@ const handleStart = async (
   if (rowError || !row) {
     throw createJsonError('Try-on result not found', 404, 'TRYON_RESULT_NOT_FOUND');
   }
+
+  const geminiApiKey = Deno.env.get('GEMINI_API_KEY') ?? '';
+  if (!geminiApiKey) {
+    throw createJsonError('GEMINI_API_KEY is not configured', 500, 'GEMINI_ENV_MISSING');
+  }
+  const analysisModel = Deno.env.get('GEMINI_VIDEO_ANALYSIS_MODEL') || 'gemini-2.5-flash';
 
   const allowUnlimited = (Deno.env.get('ALLOW_UNLIMITED_TRYONS') || '').toLowerCase() === 'true';
   let videoReservation = null;
@@ -188,80 +218,100 @@ const handleStart = async (
     }
   }
 
-  const geminiApiKey = Deno.env.get('GEMINI_API_KEY') ?? '';
-  if (!geminiApiKey) {
-    throw createJsonError('GEMINI_API_KEY is not configured', 500, 'GEMINI_ENV_MISSING');
-  }
+  let operationName: string;
+  try {
+    await patchMetadata(supabaseAdmin, tryOnResultId, userId, {
+      video_generation_status: 'processing',
+      video_requested_at: new Date().toISOString(),
+      video_generation_error: null,
+      video_provider: 'google_veo',
+      video_model_used: config.model,
+      video_resolution: config.resolution,
+      video_aspect_ratio: config.aspectRatio,
+      video_duration_seconds: config.durationSeconds,
+    }, { processing_status: 'processing', error_message: null }, true);
 
-  // Mark as processing
-  await patchMetadata(supabaseAdmin, tryOnResultId, userId, {
-    video_generation_status: 'processing',
-    video_requested_at: new Date().toISOString(),
-    video_generation_error: null,
-    video_provider: 'google_veo',
-    video_model_used: DEFAULT_MODEL,
-  }, { processing_status: 'processing', error_message: null });
+    const imageData = await imageUrlToBase64(imageUrl);
 
-  // Fetch image and convert to base64
-  const imageData = await imageUrlToBase64(imageUrl);
-
-  const aspectRatio = body.aspectRatio || '9:16';
-  const durationSeconds = parseInt(body.durationSeconds, 10) || 8;
-
-  // Submit to Veo
-  const veoPayload = {
-    instances: [
-      {
-        prompt,
-        image: {
-          bytesBase64Encoded: imageData.data,
-          mimeType: imageData.mimeType,
-        },
-      },
-    ],
-    parameters: {
-      aspectRatio,
-      durationSeconds,
-    },
-  };
-
-  const startResp = await fetch(`${GEMINI_BASE_URL}/models/${DEFAULT_MODEL}:predictLongRunning`, {
-    method: 'POST',
-    headers: {
-      'x-goog-api-key': geminiApiKey,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify(veoPayload),
-  });
-
-  if (!startResp.ok) {
-    const errBody = await startResp.text();
-    let msg = errBody;
+    let analysis = SAFE_VIDEO_ANALYSIS;
+    let analysisFallbackReason: string | null = null;
+    const analysisStartedAt = Date.now();
     try {
-      const parsed = JSON.parse(errBody);
-      msg = parsed?.error?.message || errBody;
-    } catch { /* use raw */ }
+      analysis = await analyzeVideoSource({
+        apiKey: geminiApiKey,
+        model: analysisModel,
+        image: imageData,
+      });
+    } catch (error) {
+      analysisFallbackReason = error instanceof Error ? error.message : 'analysis_failed';
+    }
+    const analysisDurationMs = Date.now() - analysisStartedAt;
+    const preset = selectVideoPreset(analysis, tryOnResultId + ':' + imageUrl);
+    const prompt = buildFashionVideoPrompt(preset.id);
+    const veoPayload = buildVeoPayload({ prompt, image: imageData, config });
 
     await patchMetadata(supabaseAdmin, tryOnResultId, userId, {
-      video_generation_status: 'failed',
-      video_generation_error: msg,
-    }, { processing_status: 'failed', error_message: msg });
+      video_analysis_model: analysisModel,
+      video_source_analysis: analysis,
+      video_analysis_fallback_reason: analysisFallbackReason,
+      video_director_version: VIDEO_DIRECTOR_VERSION,
+      video_preset_id: preset.id,
+      video_generation_prompt: prompt,
+      video_analysis_duration_ms: analysisDurationMs,
+    }, {}, true);
 
-    if (videoReservation) await refundVideoCredit(supabaseAdmin, videoReservation);
+    const startResp = await fetch(`${GEMINI_BASE_URL}/models/${config.model}:predictLongRunning`, {
+      method: 'POST',
+      headers: {
+        'x-goog-api-key': geminiApiKey,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(veoPayload),
+    });
 
-    throw createJsonError(`Veo API error: ${msg}`, 502, 'VEO_START_FAILED', errBody);
+    if (!startResp.ok) {
+      const errBody = await startResp.text();
+      let msg = errBody;
+      try {
+        const parsed = JSON.parse(errBody);
+        msg = parsed?.error?.message || errBody;
+      } catch { /* use raw */ }
+
+      await patchMetadata(supabaseAdmin, tryOnResultId, userId, {
+        video_generation_status: 'failed',
+        video_generation_error: msg,
+      }, { processing_status: 'failed', error_message: msg }, true);
+
+      throw createJsonError(
+        `Veo API error: ${msg}`,
+        502,
+        'VEO_START_FAILED',
+        { providerStatus: startResp.status },
+      );
+    }
+
+    const startData = await startResp.json();
+    operationName = String(startData?.name || '').trim();
+    if (!operationName) {
+      throw createJsonError('Veo did not return an operation name', 502, 'VEO_OPERATION_NAME_MISSING');
+    }
+  } catch (error) {
+    if (videoReservation) {
+      try {
+        await refundVideoCredit(supabaseAdmin, videoReservation);
+      } catch {
+        console.error('Video credit refund failed');
+      }
+    }
+    throw error;
   }
 
-  const startData = await startResp.json();
-  const operationName = String(startData?.name || '');
-  if (!operationName) {
-    throw createJsonError('Veo did not return an operation name', 502, 'VEO_OPERATION_NAME_MISSING');
-  }
-
-  // Save operation name so 'check' action can pick it up
+  // A non-empty operation name means Veo accepted the job. Later failures must
+  // not refund a generation that is already running at the provider.
   await patchMetadata(supabaseAdmin, tryOnResultId, userId, {
     veo_operation_name: operationName,
-  });
+    video_generation_status: 'processing',
+  }, {}, true);
 
   return jsonResponse({
     success: true,
@@ -274,7 +324,7 @@ const handleStart = async (
 // ACTION: check — poll the Veo operation once; if done, download + upload
 // ---------------------------------------------------------------------------
 const handleCheck = async (
-  supabaseAdmin: ReturnType<typeof createClient>,
+  supabaseAdmin: SupabaseAdminClient,
   userId: string,
   body: Record<string, any>,
 ) => {
@@ -378,7 +428,7 @@ const handleCheck = async (
   const videoUri = extractVideoUri(opData);
   if (!videoUri) {
     const errMsg = 'Veo completed but no video URI was returned';
-    console.error('Unexpected Veo response shape:', JSON.stringify(opData));
+    console.error('Unexpected Veo response shape for completed operation');
     await patchMetadata(supabaseAdmin, tryOnResultId, userId, {
       video_generation_status: 'failed',
       video_generation_error: errMsg,
@@ -453,7 +503,7 @@ serve(async (req: Request): Promise<Response> => {
     throw createJsonError(`Unknown action: ${action}`, 400, 'INVALID_ACTION');
   } catch (rawError) {
     const error = rawError as JsonError;
-    console.error('veo-video-generation error:', error.message, error.details ?? '');
+    console.error('veo-video-generation error:', error.code ?? 'UNKNOWN_ERROR');
     return jsonResponse(
       { success: false, error: error.message, code: error.code ?? 'UNKNOWN_ERROR', details: error.details ?? null },
       error.status ?? 500,

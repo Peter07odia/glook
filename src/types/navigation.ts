@@ -28,6 +28,10 @@ export type RootTabParamList = {
     product?: TryOnProductDeepLink;
     garment?: TryOnGarmentDeepLink;
     preparation?: GarmentPreparationRequest;
+    // Load a saved result back onto the canvas to keep editing it (composite).
+    // editNonce is a one-shot trigger so repeated "Edit in canvas" taps re-fire.
+    editResult?: TryOnResult;
+    editNonce?: number;
   } | undefined;
   Search: {
     tryOnContext?: TryOnResult;

@@ -48,6 +48,12 @@ interface SearchScreenProps {
 
 const TRENDING_PAGE_SIZE = 8;
 
+// SerpAPI returns all results in a single call (hasMore is always false), so
+// the initial request size is the ONLY lever on how many products the user
+// sees. The fashion-search edge function clamps `num` to 60, so request the
+// full ceiling rather than a small page.
+const SEARCH_RESULT_LIMIT = 60;
+
 export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
   const navigation = useNavigation();
   const route = useRoute<RouteProp<RootStackParamList, 'SearchScreen'>>();
@@ -151,11 +157,11 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
 
     try {
       console.log(`🔍 Starting Google Custom Search for: "${query}"`);
-      const response = await googleCustomSearchService.search(query, 1, 8, {
+      const response = await googleCustomSearchService.search(query, 1, SEARCH_RESULT_LIMIT, {
         cacheEnabled: true,
         personalization,
         surface: 'search',
-      }); // Start with 8 results
+      });
       
       if (response.results.length > 0) {
         console.log(`✅ Google Custom Search successful: Found ${response.results.length} items`);
@@ -205,7 +211,7 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
 
     try {
       console.log(`🔍 Loading more results for: "${searchQuery}" (start: ${nextStartIndex})`);
-      const response = await googleCustomSearchService.loadMoreResults(searchQuery, nextStartIndex, 8, {
+      const response = await googleCustomSearchService.loadMoreResults(searchQuery, nextStartIndex, SEARCH_RESULT_LIMIT, {
         cacheEnabled: true,
         personalization,
         surface: 'search',
@@ -302,6 +308,8 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
       
       if (result.success) {
         console.log('✅ Item added to wardrobe successfully:', result.message);
+        // Save in place — stay on the trending/search results so the user
+        // keeps their scroll position. The toast confirms the save.
         showToast(`✨ "${item.title}" added to wardrobe!`, 'success');
       } else {
         if (result.message.includes('already in wardrobe')) {
@@ -371,7 +379,10 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
       
       if (result.success) {
         console.log('✅ Item added to wardrobe successfully:', result.message);
+        // Save in place — close the product modal back to the trending/search
+        // results instead of switching to the Wardrobe tab. The toast confirms.
         showToast(`✨ "${mappedProduct.title}" added to wardrobe!`, 'success');
+        setShowProductModal(false);
       } else {
         if (result.message.includes('already in wardrobe')) {
           console.log('ℹ️ Item already in wardrobe:', mappedProduct.title);
@@ -416,8 +427,11 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
         isLiked={savedItemIds.has(item.id)}
         url={item.url}
         onPress={() => handleItemPress(item)}
-        onTryOn={usesHotspotInspection ? undefined : () => navigateToTryOnWithProduct(item)}
-        onWardrobe={usesHotspotInspection ? undefined : () => handleAddToWardrobe(item)}
+        // Trending cards show only the Like button — Try-On (and the
+        // fallback Wardrobe primary action) live in the product modal that
+        // opens on tap. Regular search keeps the inline Try-On affordance.
+        onTryOn={isTrending || usesHotspotInspection ? undefined : () => navigateToTryOnWithProduct(item)}
+        onWardrobe={isTrending || usesHotspotInspection ? undefined : () => handleAddToWardrobe(item)}
         onLike={() => handleItemSave(item)}
       />
     );

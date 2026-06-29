@@ -8,7 +8,7 @@
  * - Image taps open ProductPreviewModal for inline hotspot inspection.
  * - Feed cards flow through two independent masonry columns at natural ratios.
  * - The sparkle affordance routes directly to Try On for that product.
- * - Pull-to-refresh re-runs the configured product search AND clears local hotspot cache.
+ * - Pull-to-refresh rotates/refetches only the active category and preserves hotspot cache.
  *
  * Design tradeoff: items are bucketed per-category at fetch time so chip
  * taps cost zero network. The downside is one provider request per category
@@ -29,7 +29,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
 import { useBottomTabBarHeight } from '@react-navigation/bottom-tabs';
-import { Camera, Search as SearchIcon, Shirt, Sparkles } from 'lucide-react-native';
+import { Camera, Heart, Search as SearchIcon, Sparkles } from 'lucide-react-native';
 
 import HotspotImageView from '../ui/HotspotImageView';
 import ProductPreviewModal from '../ui/ProductPreviewModal';
@@ -39,8 +39,12 @@ import { colors } from '../../constants/colors';
 import {
   discoverFeedService,
   DISCOVER_CATEGORIES,
+  getDiscoverCategories,
   DiscoverCategory,
 } from '../../services/discoverFeedService';
+import { useUserStore } from '../../lib/store/userStore';
+import { searchItemToWardrobeService } from '../../services/searchItemToWardrobeService';
+import { savedItemsService } from '../../services/savedItemsService';
 import type { SearchResult } from '../../services/search';
 import {
   DEFAULT_MASONRY_ASPECT_RATIO,
@@ -69,12 +73,46 @@ export default function DiscoverScreen() {
   const [feed, setFeed] = useState<Record<DiscoverCategory, FeedItem[]>>(
     () => emptyFeed(),
   );
-  const [activeCategory, setActiveCategory] = useState<DiscoverCategory>('for you');
+  const [activeCategory, setActiveCategory] = useState<DiscoverCategory>('trending');
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
+  // The chip rail is gender-aware: female/broad audiences see the full set
+  // (incl. dresses & skirts); male profiles get a men's-appropriate subset.
+  // Reading the live profile makes the rail re-render the moment gender
+  // changes (e.g. after onboarding or a fresh login).
+  const profile = useUserStore((state) => state.user);
+  const categories = useMemo(() => getDiscoverCategories(profile), [profile]);
+
+  // Guard: if a gender change removes the currently-active chip (e.g. a former
+  // female user's 'dresses' chip disappears), snap back to 'trending' so the
+  // feed never points at a hidden category.
+  useEffect(() => {
+    if (!categories.includes(activeCategory)) {
+      setActiveCategory('trending');
+    }
+  }, [categories, activeCategory]);
+
   const [previewProduct, setPreviewProduct] = useState<FeedItem | null>(null);
+  const [likedItemIds, setLikedItemIds] = useState<Set<string>>(() => new Set());
+
+  // Hydrate the liked set from the local favorites store so hearts render
+  // filled for items the user already liked (across sessions/screens).
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const items = await savedItemsService.getSavedItems();
+        if (!cancelled) setLikedItemIds(new Set(items.map((i) => i.id)));
+      } catch (err) {
+        console.warn('DiscoverScreen: liked items load failed', err);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const loadFeed = useCallback(async (force = false) => {
     try {
@@ -104,9 +142,18 @@ export default function DiscoverScreen() {
 
   const handleRefresh = useCallback(async () => {
     setRefreshing(true);
-    await loadFeed(true);
+    try {
+      const items = await discoverFeedService.refreshCategory(activeCategory);
+      setFeed((current) => ({
+        ...current,
+        [activeCategory]: items as FeedItem[],
+      }));
+      setVisibleCount(PAGE_SIZE);
+    } catch (err) {
+      console.warn('DiscoverScreen: category refresh failed', err);
+    }
     setRefreshing(false);
-  }, [loadFeed]);
+  }, [activeCategory]);
 
   const activeItems = useMemo(() => feed[activeCategory] ?? [], [feed, activeCategory]);
   const visibleItems = useMemo(
@@ -154,6 +201,69 @@ export default function DiscoverScreen() {
     });
   }, [navigation]);
 
+  const handleLikePress = useCallback(async (item: FeedItem) => {
+    // Optimistically flip the heart, then persist. Toggling in place keeps the
+    // user on the feed — no navigation, matching add-to-wardrobe behavior.
+    setLikedItemIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(item.id)) {
+        next.delete(item.id);
+      } else {
+        next.add(item.id);
+      }
+      return next;
+    });
+
+    try {
+      await savedItemsService.toggleItemSaved({
+        id: item.id,
+        title: item.title,
+        brand: item.brand,
+        price: item.price,
+        image: item.image,
+        source: 'web',
+        url: item.url,
+        savedAt: new Date().toISOString(),
+      });
+    } catch (err) {
+      console.warn('DiscoverScreen: like toggle failed', err);
+      // Revert the optimistic change if persistence failed.
+      setLikedItemIds((prev) => {
+        const next = new Set(prev);
+        if (next.has(item.id)) {
+          next.delete(item.id);
+        } else {
+          next.add(item.id);
+        }
+        return next;
+      });
+    }
+  }, []);
+
+  const handleAddToWardrobePress = useCallback(async (item: FeedItem) => {
+    const result = await searchItemToWardrobeService.saveToWardrobe({
+      id: item.id,
+      title: item.title,
+      brand: item.brand,
+      price: item.price,
+      image: item.image,
+      source: 'web',
+      url: item.url,
+    });
+
+    setPreviewProduct(null);
+    if (result.success || result.message.includes('already in wardrobe')) {
+      (navigation as any).navigate('Main', {
+        screen: 'Wardrobe',
+        params: {
+          highlightItemId: result.itemId,
+          refreshToken: Date.now(),
+        },
+      });
+      return;
+    }
+  }, [navigation]);
+
   const openSearchModal = useCallback(() => {
     (navigation as any).navigate('SearchScreen', { mode: 'search' });
   }, [navigation]);
@@ -183,7 +293,7 @@ export default function DiscoverScreen() {
         style={styles.chipScroll}
         contentContainerStyle={styles.chipRow}
       >
-        {DISCOVER_CATEGORIES.map((cat) => {
+        {categories.map((cat) => {
           const isActive = cat === activeCategory;
           return (
             <TouchableOpacity
@@ -226,7 +336,8 @@ export default function DiscoverScreen() {
                     key={item.id}
                     item={item}
                     onImagePress={handleImagePress}
-                    onTryOnPress={handleTryOnPress}
+                    onLikePress={handleLikePress}
+                    isLiked={likedItemIds.has(item.id)}
                   />
                 ))}
               </View>
@@ -266,6 +377,9 @@ export default function DiscoverScreen() {
             setPreviewProduct(null);
             handleTryOnPress(previewProduct);
           }}
+          onAddToWardrobe={() => {
+            void handleAddToWardrobePress(previewProduct);
+          }}
         />
       ) : null}
     </SafeAreaView>
@@ -275,11 +389,13 @@ export default function DiscoverScreen() {
 function DiscoverMasonryCard({
   item,
   onImagePress,
-  onTryOnPress,
+  onLikePress,
+  isLiked,
 }: {
   item: FeedItem;
   onImagePress: (item: FeedItem) => void;
-  onTryOnPress: (item: FeedItem) => void;
+  onLikePress: (item: FeedItem) => void;
+  isLiked: boolean;
 }) {
   const [aspectRatio, setAspectRatio] = useState(DEFAULT_MASONRY_ASPECT_RATIO);
   const handleNaturalSizeResolved = useCallback((width: number, height: number) => {
@@ -305,12 +421,17 @@ function DiscoverMasonryCard({
         {isLifestyle ? null : (
           <TouchableOpacity
             accessibilityRole="button"
-            accessibilityLabel={`Try on ${item.title}`}
+            accessibilityLabel={`${isLiked ? 'Unlike' : 'Like'} ${item.title}`}
+            accessibilityState={{ selected: isLiked }}
             activeOpacity={0.82}
-            onPress={() => onTryOnPress(item)}
-            style={styles.tryOnBadge}
+            onPress={() => onLikePress(item)}
+            style={styles.likeBadge}
           >
-            <Shirt size={17} color={colors.text.primary} />
+            <Heart
+              size={17}
+              color={isLiked ? colors.error : colors.text.primary}
+              fill={isLiked ? colors.error : 'transparent'}
+            />
           </TouchableOpacity>
         )}
       </View>
@@ -409,7 +530,7 @@ const styles = StyleSheet.create({
   cardMedia: {
     position: 'relative',
   },
-  tryOnBadge: {
+  likeBadge: {
     position: 'absolute',
     top: 10,
     right: 10,

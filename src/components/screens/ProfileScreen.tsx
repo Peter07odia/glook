@@ -46,9 +46,9 @@ import { EmailSignInModal } from '../ui/EmailSignInModal';
 import { CreditDropdown } from '../ui/CreditDropdown';
 import Toast from '../ui/Toast';
 // EditProfileModal import removed - now integrated within SettingsModal
-import { useNavigation } from '@react-navigation/native';
+import { RouteProp, useNavigation, useRoute } from '@react-navigation/native';
 import { StackNavigationProp } from '@react-navigation/stack';
-import { RootStackParamList } from '../../types/navigation';
+import { RootStackParamList, RootTabParamList } from '../../types/navigation';
 import { favoritesService } from '../../services/favoritesService';
 import { savedItemsService } from '../../services/savedItemsService';
 import { LikedProfileItem, isDatabaseFavoriteItemId, mergeLikedProfileItems, removeLikedProfileItem } from './searchScreenState';
@@ -73,6 +73,7 @@ type ProfileScreenNavigationProp = StackNavigationProp<RootStackParamList>;
 
 export default function ProfileScreen() {
   const navigation = useNavigation<ProfileScreenNavigationProp>();
+  const route = useRoute<RouteProp<RootTabParamList, 'Profile'>>();
   const { shouldShowOnboarding, getOnboardingCompletionPercentage } = useUserStore();
   const { hasNewResults, markResultsAsRead, getAndClearPendingResults } = useTryOnContext();
   const [activeTab, setActiveTab] = useState<TabType>('tryOn');
@@ -105,6 +106,8 @@ export default function ProfileScreen() {
 
   // Prevent duplicate API calls with ref
   const loadingRef = useRef(false);
+  const openedDeepLinkResultRef = useRef<string | null>(null);
+  const openedSubscriptionNonceRef = useRef<number | null>(null);
 
   const showToast = useCallback((message: string, type: 'success' | 'error' | 'warning' | 'info' = 'success') => {
     setToastMessage(message);
@@ -611,6 +614,54 @@ export default function ProfileScreen() {
       loadingRef.current = false;
     }
   }, [deduplicateAndFilterResults]);
+
+  useEffect(() => {
+    const resultId = route.params?.tryOnResultId;
+    if (!resultId || !isAuthenticated) return;
+    if (openedDeepLinkResultRef.current === resultId) return;
+
+    openedDeepLinkResultRef.current = resultId;
+    setActiveTab('tryOn');
+    setShowTryOnModal(true);
+    setIsTryOnModalLoading(true);
+    setSelectedTryOnResult(null);
+
+    virtualTryOnService.getProfileTryOnResult(resultId)
+      .then((result) => {
+        if (result) {
+          setSelectedTryOnResult(result);
+          return;
+        }
+        setShowTryOnModal(false);
+        showToast('We could not find that try-on result yet.', 'warning');
+      })
+      .catch(() => {
+        setShowTryOnModal(false);
+        showToast('We could not open that try-on result.', 'error');
+      })
+      .finally(() => {
+        setIsTryOnModalLoading(false);
+      });
+  }, [isAuthenticated, route.params?.tryOnResultId, showToast]);
+
+  // Deep-link from other tabs: open the in-app subscription paywall.
+  // The nonce changes on every request so repeated upgrade taps re-fire,
+  // and the ref guard prevents re-opening on unrelated re-renders/refocus.
+  useEffect(() => {
+    const nonce = route.params?.openSubscription;
+    if (typeof nonce !== 'number') return;
+    if (openedSubscriptionNonceRef.current === nonce) return;
+
+    openedSubscriptionNonceRef.current = nonce;
+
+    if (!isAuthenticated) {
+      setShowAuthModal(true);
+      return;
+    }
+
+    setShowSettingsModal(true);
+    setSubscriptionEntryRequest((prev) => prev + 1);
+  }, [isAuthenticated, route.params?.openSubscription]);
 
   // Load liked items from favorites
   const loadLikedItems = useCallback(async () => {
@@ -1715,6 +1766,7 @@ export default function ProfileScreen() {
         onVideoGenerated={handleVideoGenerated} // Uses enhanced callback with deduplication
         onDelete={handleDeleteTryOnResult}
         onNavigateToChat={handleChatWithItem}
+        onUpgrade={handleUpgradePress}
       />
 
       {/* Settings Modal */}

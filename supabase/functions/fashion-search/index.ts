@@ -1,6 +1,7 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.49.8'
 import {
   buildFashionSearchCacheKey,
+  buildDiscoverPoolKey,
   deduplicateResults,
   normalizeHasDataShopping,
   normalizeSerpAmazon,
@@ -47,6 +48,14 @@ interface SearchRequest {
   num?: number
   surface?: FashionSearchSurface
   market?: string
+  discoverPool?: {
+    category?: string
+    segmentKey?: string
+    segmentType?: 'gender' | 'profile'
+    genderSegment?: string
+    profileSignature?: string
+    ttlDays?: number
+  }
 }
 
 interface ProviderSearchResult {
@@ -332,6 +341,57 @@ async function writeCache(
   if (error) console.warn('fashion_search_cache write failed:', error.message)
 }
 
+async function writeDiscoverPool(
+  serviceClient: ReturnType<typeof createClient> | null,
+  params: {
+    pool: NonNullable<SearchRequest['discoverPool']>
+    provider: FashionSearchProvider
+    market: string
+    query: string
+    results: UnifiedSearchItem[]
+  },
+): Promise<void> {
+  if (!serviceClient || params.results.length === 0) return
+  const category = params.pool.category?.trim().toLowerCase()
+  const segmentKey = params.pool.segmentKey?.trim()
+  const segmentType = params.pool.segmentType === 'profile' ? 'profile' : 'gender'
+  const genderSegment = params.pool.genderSegment?.trim().toLowerCase() || 'broad'
+  if (!category || !segmentKey) return
+
+  const ttlDays = Math.min(Math.max(Number(params.pool.ttlDays ?? 90), 1), 180)
+  const expiresAt = new Date(Date.now() + ttlDays * 24 * 60 * 60 * 1000).toISOString()
+  const now = new Date().toISOString()
+  const rows = params.results.map((item) => ({
+    pool_key: buildDiscoverPoolKey({
+      category,
+      market: params.market,
+      segmentKey,
+      item,
+    }),
+    category,
+    market: params.market,
+    segment_key: segmentKey,
+    segment_type: segmentType,
+    gender_segment: genderSegment,
+    profile_signature: params.pool.profileSignature ?? null,
+    query: params.query,
+    provider: params.provider,
+    item,
+    source: item.source || null,
+    image_url: item.image || null,
+    product_url: item.url || null,
+    approved: true,
+    last_seen_at: now,
+    expires_at: expiresAt,
+  }))
+
+  const { error } = await serviceClient
+    .from('discover_feed_pool')
+    .upsert(rows, { onConflict: 'pool_key' })
+
+  if (error) console.warn('discover_feed_pool write failed:', error.message)
+}
+
 Deno.serve(async (req: Request) => {
   const origin = req.headers.get('origin')
   const corsHeaders = getCorsHeaders(origin)
@@ -372,7 +432,7 @@ Deno.serve(async (req: Request) => {
     const body = (await req.json()) as SearchRequest
     const query = body?.query?.trim()
     const surface = body?.surface ?? 'search'
-    const num = Math.min(Math.max(Number(body?.num ?? 20), 1), 50)
+    const num = Math.min(Math.max(Number(body?.num ?? 20), 1), 60)
     const market = (body?.market ?? DEFAULT_MARKET).trim().toLowerCase()
     if (!query || typeof query !== 'string') {
       return new Response(
@@ -385,6 +445,15 @@ Deno.serve(async (req: Request) => {
     const cacheKey = buildFashionSearchCacheKey({ provider, surface, market, query, limit: num })
     const cached = await readExactCache(serviceClient, cacheKey, surface, num)
     if (cached?.length) {
+      if (surface === 'discover' && body.discoverPool) {
+        await writeDiscoverPool(serviceClient, {
+          pool: body.discoverPool,
+          provider,
+          market,
+          query,
+          results: cached,
+        })
+      }
       return new Response(
         JSON.stringify({
           success: true,
@@ -430,6 +499,15 @@ Deno.serve(async (req: Request) => {
         results: providerResult.results,
         requestedCount: num,
       })
+      if (surface === 'discover' && body.discoverPool) {
+        await writeDiscoverPool(serviceClient, {
+          pool: body.discoverPool,
+          provider: providerResult.provider,
+          market,
+          query,
+          results: providerResult.results,
+        })
+      }
 
       return new Response(
         JSON.stringify({

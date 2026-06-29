@@ -15,7 +15,6 @@ import {
   ImageSourcePropType,
   Platform,
   RefreshControl,
-  Linking,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BlurView } from 'expo-blur';
@@ -52,7 +51,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Camera as ExpoCamera, useCameraPermissions } from 'expo-camera';
 import * as MediaLibrary from 'expo-media-library';
 import { Video } from 'expo-av';
-import { useFocusEffect, useNavigation, useRoute, RouteProp } from '@react-navigation/native';
+import { useFocusEffect, useNavigation, useRoute, RouteProp, type NavigationProp } from '@react-navigation/native';
 import type { RootTabParamList } from '../../types/navigation';
 import FeatureTip from '../tutorial/FeatureTip';
 import { fashionItemService } from '../../services/fashionItemService';
@@ -86,8 +85,12 @@ import { BackgroundTryOnService } from '../../services/backgroundTryOnService';
 import { PhotoUploadScreen } from '../tryOn/PhotoUploadScreen';
 import LottieLoader from '../common/LottieLoader';
 import { detectOutfitSetFromText } from '../../services/itemSetDetection';
+import {
+  DEFAULT_MODEL_FALLBACK_ID,
+  normalizeDefaultModelId,
+} from '../../constants/defaultModels';
 // NEW: Gemini variation components
-import PoseSelector from '../tryOn/PoseSelector';
+import PoseSelector, { FEMALE_DEFAULT_POSE, MALE_DEFAULT_POSE, POSE_PROMPT_DESCRIPTIONS } from '../tryOn/PoseSelector';
 import SceneSelector from '../tryOn/SceneSelector';
 import ColorPicker, { COLOR_SWATCHES, type LayerInfo } from '../tryOn/ColorPicker';
 // Removed DEFAULT_MODELS import to fix errors
@@ -228,11 +231,15 @@ const isDefaultModelAvatar = (avatar: any) =>
   avatar?.enhancement_metadata?.isDefaultModel ||
   avatar?.is_default_model;
 
-const getDefaultModelConstantId = (avatar: any): string | null =>
-  avatar?.defaultModelId ||
-  avatar?.metadata?.defaultModelId ||
-  avatar?.enhancement_metadata?.defaultModelId ||
-  (typeof avatar?.id === 'string' && avatar.id.startsWith('default-') ? avatar.id : null);
+const getDefaultModelConstantId = (avatar: any): string | null => {
+  const rawDefaultModelId =
+    avatar?.defaultModelId ||
+    avatar?.metadata?.defaultModelId ||
+    avatar?.enhancement_metadata?.defaultModelId ||
+    (typeof avatar?.id === 'string' && avatar.id.startsWith('default-') ? avatar.id : null);
+
+  return rawDefaultModelId ? normalizeDefaultModelId(rawDefaultModelId) : null;
+};
 
 type AvatarSelectionType = 'default' | 'user';
 
@@ -275,6 +282,16 @@ const parseCachedDefaultAvatarSelection = (raw: string | null): CachedDefaultAva
       typeof parsed?.selectedId === 'string' &&
       (parsed.selectedType === 'default' || parsed.selectedType === 'user')
     ) {
+      if (parsed.selectedType === 'default') {
+        const normalizedSelectedId = normalizeDefaultModelId(parsed.selectedId);
+        return {
+          ...parsed,
+          selectedId: normalizedSelectedId,
+          avatarUrl: normalizedSelectedId === parsed.selectedId ? parsed.avatarUrl : null,
+          originalImageUrl: normalizedSelectedId === parsed.selectedId ? parsed.originalImageUrl : null,
+        };
+      }
+
       return parsed;
     }
   } catch (error) {
@@ -308,7 +325,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
     failBackgroundJob,
     clearBackgroundJob
   } = useTryOnContext();
-  const { user: authUser, isAuthenticated } = useAuth();
+  const { user: authUser, isAuthenticated, getProfile } = useAuth();
   const { data: usageBalance } = useUsageBalance();
   const variationAccess = useMemo<VariationAccess>(() => {
     if (!usageBalance) {
@@ -377,6 +394,40 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
 
   // NEW: Gemini variation controls
   const [currentPose, setCurrentPose] = useState("Standing, hands on hips");
+  // Profile gender drives the default try-on pose. Female results are baked into
+  // the crossed-leg pose; the selector also highlights that pose by default.
+  const [profileGender, setProfileGender] = useState<string | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const profile = await getProfile();
+        if (cancelled) return;
+        const gender = profile?.gender ?? null;
+        setProfileGender(gender);
+        if (gender === 'female') {
+          setCurrentPose(FEMALE_DEFAULT_POSE);
+        } else if (gender === 'male') {
+          setCurrentPose(MALE_DEFAULT_POSE);
+        }
+      } catch {
+        // Non-fatal: fall back to the existing default highlight + no baked pose.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [getProfile]);
+
+  // The pose directive baked into the initial try-on result, keyed by gender.
+  // Female → crossed-leg; male → hand-in-pocket; others → none (preserve avatar
+  // pose).
+  const defaultTryOnPoseDirective =
+    profileGender === 'female'
+      ? POSE_PROMPT_DESCRIPTIONS[FEMALE_DEFAULT_POSE]
+      : profileGender === 'male'
+        ? POSE_PROMPT_DESCRIPTIONS[MALE_DEFAULT_POSE]
+        : null;
   const [currentScene, setCurrentScene] = useState("Neutral Studio");
   const [currentColor, setCurrentColor] = useState("#FFFFFF");
   const [isGeneratingVariation, setIsGeneratingVariation] = useState(false);
@@ -592,7 +643,12 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
           wardrobeCategoryType: item.category_type,
           supabaseCategoryName: item.supabase_category_name,
           analysisCategory: item.ai_analysis?.category,
-          analysisSubCategory: item.ai_analysis?.subCategory
+          analysisSubCategory: item.ai_analysis?.subCategory,
+          // Carried for the dual-reference fit gate: when the original product
+          // photo is a clean on-model shot, it can serve as a drape/fit hint
+          // alongside the flat-lay.
+          photoStyle: item.ai_analysis?.photoStyle,
+          photoStyleConfidence: item.ai_analysis?.photoStyleConfidence
         };
       });
 
@@ -634,7 +690,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
   // handleTryOnItem path (no new state machinery) and shows a banner so the
   // user understands where the selection came from.
   const tryOnRoute = useRoute<RouteProp<RootTabParamList, 'TryOn'>>();
-  const tryOnNavigation = useNavigation();
+  const tryOnNavigation = useNavigation<NavigationProp<RootTabParamList>>();
   const [deepLinkBanner, setDeepLinkBanner] = useState<string | null>(null);
   const consumedDeepLinkRef = useRef<string | null>(null);
 
@@ -1171,7 +1227,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
 
         const shouldApplyLoadedDefault =
           !avatarSettings.selectedId ||
-          avatarSettings.selectedId === 'default-george' ||
+          avatarSettings.selectedId === DEFAULT_MODEL_FALLBACK_ID ||
           avatarSettings.selectedId === cachedSelection?.selectedId;
 
         if (shouldApplyLoadedDefault) {
@@ -1186,17 +1242,17 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
             setDefaultModelId(preferredUserAvatar.id);
             console.log('✅ Auto-selected primary user avatar for try-on:', preferredUserAvatar.id);
           } else if (!cachedSelection?.selectedId) {
-            setAvatarSettings({ selectedId: 'default-george', selectedType: 'default' });
+            setAvatarSettings({ selectedId: DEFAULT_MODEL_FALLBACK_ID, selectedType: 'default' });
             setDefaultAvatarType('default');
-            setDefaultModelId('default-george');
+            setDefaultModelId(DEFAULT_MODEL_FALLBACK_ID);
           }
         }
       } else {
         setUserAvatars([]);
         setAllUserAvatars([]);
-        setAvatarSettings({ selectedId: 'default-george', selectedType: 'default' });
+        setAvatarSettings({ selectedId: DEFAULT_MODEL_FALLBACK_ID, selectedType: 'default' });
         setDefaultAvatarType('default');
-        setDefaultModelId('default-george');
+        setDefaultModelId(DEFAULT_MODEL_FALLBACK_ID);
       }
     } catch (error) {
       console.error('Failed to load user avatars:', error);
@@ -1342,7 +1398,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
                   // If the deleted avatar was the currently selected one, switch to another
                   if (avatarSettings.selectedId === avatarId && avatarSettings.selectedType === 'user') {
                     // Switch to default model
-                    attemptAvatarSwitch(defaultModelId || 'default-george', 'default');
+                    attemptAvatarSwitch(defaultModelId || DEFAULT_MODEL_FALLBACK_ID, 'default');
                   }
 
                   // Reload both lists
@@ -1858,12 +1914,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
     const dispatch = (action: TryOnErrorAction) => {
       switch (action.kind) {
         case 'open_paywall':
-          void Linking.openURL('https://glook.store/pricing').catch(() => {
-            Alert.alert(
-              'Manage subscription',
-              'Visit https://glook.store/pricing to manage your plan.'
-            );
-          });
+          openUpgradePaywall();
           return;
         case 'retry':
           void handleVirtualTryOn();
@@ -1897,13 +1948,17 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
     Alert.alert(ux.title, ux.body, buttons);
   }
 
+  // Routes an "Upgrade" tap to the real in-app paywall (ProfileScreen's
+  // SettingsModal subscription screen, which runs the IAP purchase flow).
+  // Purchases must happen in-app, so we navigate rather than opening the
+  // external marketing site. The nonce makes repeated taps re-fire.
+  function openUpgradePaywall() {
+    tryOnNavigation.navigate('Profile', { openSubscription: Date.now() });
+  }
+
+  // Kept for existing call sites; now delegates to the in-app paywall.
   function openPricingPage() {
-    void Linking.openURL('https://glook.store/pricing').catch(() => {
-      Alert.alert(
-        'Manage subscription',
-        'Visit https://glook.store/pricing to manage your plan.'
-      );
-    });
+    openUpgradePaywall();
   }
 
   const ensureVariationAccess = useCallback(() => {
@@ -2031,32 +2086,25 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
 
       let avatarId: string;
       let avatarUrl: string = '';
-      const selectedAvatarId = avatarSettings.selectedId || 'default-george';
+      const selectedAvatarId = avatarSettings.selectedType === 'default'
+        ? normalizeDefaultModelId(avatarSettings.selectedId)
+        : avatarSettings.selectedId || DEFAULT_MODEL_FALLBACK_ID;
 
       if (avatarSettings.selectedType === 'user' && avatarSettings.selectedId) {
         avatarId = avatarSettings.selectedId;
         const selectedAvatar = userAvatars.find(avatar => avatar.id === avatarSettings.selectedId);
         avatarUrl = selectedAvatar?.avatar_url || selectedAvatar?.original_image_url || '';
       } else {
-        console.log('🎯 Looking for default model:', selectedAvatarId);
-        const defaultFromDB = allUserAvatars.find(avatar => avatar.id === selectedAvatarId);
+        console.log('🔄 Resolving default model through service:', selectedAvatarId);
+        const defaultModelAvatar = await defaultModelService.getDefaultModelById(userId, selectedAvatarId);
 
-        if (defaultFromDB) {
-          avatarId = defaultFromDB.id;
-          avatarUrl = defaultFromDB.avatar_url || defaultFromDB.original_image_url || '';
-          console.log('✅ Found default model in database:', avatarId);
-        } else {
-          console.log('🔄 Fetching default model from service...');
-          const defaultModelAvatar = await defaultModelService.getDefaultModelById(userId, selectedAvatarId);
-
-          if (!defaultModelAvatar) {
-            throw new Error(`Failed to create or get default model: ${selectedAvatarId}`);
-          }
-
-          avatarId = defaultModelAvatar.id;
-          avatarUrl = '';
-          console.log('✅ Got default model from service:', avatarId);
+        if (!defaultModelAvatar) {
+          throw new Error(`Failed to create or get default model: ${selectedAvatarId}`);
         }
+
+        avatarId = defaultModelAvatar.id;
+        avatarUrl = defaultModelAvatar.avatar_url || defaultModelAvatar.original_image_url || '';
+        console.log('✅ Resolved default model for try-on:', avatarId);
       }
       logTryOnTiming('avatar_resolved', {
         avatarId,
@@ -2135,21 +2183,84 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
           throw new Error(`No garment image available for ${item?.name || item?.title || category}`);
         }
 
-        const inputDimensions = await getRemoteImageMetrics(resolvedImageUrl);
+        const itemId = item?.id || `${category}-${Date.now()}`;
+        const tryOnImageUrl = await searchItemToWardrobeService.ensureTryOnImageUrl(
+          resolvedImageUrl,
+          itemId,
+        );
+
+        if (!tryOnImageUrl) {
+          throw new Error(`${item?.name || item?.title || 'This item'} image is no longer available for try-on.`);
+        }
+
+        const inputDimensions = await getRemoteImageMetrics(tryOnImageUrl);
         const normalizedCategory = categoryTypeMap[category] || category;
+
+        // Dual-reference fit gate. When the primary try-on image is the flat-lay,
+        // the original product photo can be sent as a secondary FIT reference
+        // (drape/length/silhouette). Conditions:
+        //   1. a flat-lay is the primary image (otherwise the original already IS
+        //      the primary, so there is no distinct second image), and
+        //   2. the original is a DISTINCT image from the flat-lay, and
+        //   3. the original is NOT explicitly a non-model presentation.
+        //
+        // IMPORTANT: photoStyle is only populated by the vision-analysis path
+        // (uploads / wardrobe analysis); fashion-search NEVER sets it. So a
+        // SEARCH item's product photo (which is on-model by definition) has an
+        // undefined photoStyle. We therefore treat photoStyle as a NEGATIVE
+        // signal only: a missing/unknown value PASSES (covers search items), and
+        // we exclude solely when it is explicitly a flat/hanger/folded/closeup
+        // shot. Otherwise the most common case (try on a search result) would be
+        // silently disabled.
+        let referenceImageUrl: string | null = null;
+        const originalImageUrl = item?.originalImage || item?.image_url || null;
+        const photoStyle = item?.photoStyle;
+        const nonModelStyles = ['flat_lay', 'hanger', 'folded', 'detail_closeup'];
+        const isExplicitlyNonModel = !!photoStyle && nonModelStyles.includes(photoStyle);
+        const originalIsDistinct = !!originalImageUrl && originalImageUrl !== flatLayUrl;
+        const referenceEligible = hasFlatLay && originalIsDistinct && !isExplicitlyNonModel;
+
+        if (referenceEligible) {
+          const ensuredReferenceUrl = await searchItemToWardrobeService.ensureTryOnImageUrl(
+            originalImageUrl as string,
+            `${itemId}-ref`,
+          );
+          // Reference attachment is best-effort; if the URL can't be ensured we
+          // simply omit it and proceed with the flat-lay only.
+          if (ensuredReferenceUrl && ensuredReferenceUrl !== tryOnImageUrl) {
+            referenceImageUrl = ensuredReferenceUrl;
+          }
+        }
+
+        // Visible gate diagnostic so the dual-reference decision is observable
+        // in the Metro/device console without needing edge-function logs.
+        console.log('🧵 [dual-ref gate]', {
+          item: item?.name || item?.title || category,
+          hasFlatLay,
+          inputSource,
+          photoStyle: photoStyle ?? '(none)',
+          isExplicitlyNonModel,
+          originalIsDistinct,
+          referenceEligible,
+          flatLayUrl: flatLayUrl ? `${String(flatLayUrl).slice(0, 60)}…` : null,
+          originalImageUrl: originalImageUrl ? `${String(originalImageUrl).slice(0, 60)}…` : null,
+          referenceAttached: !!referenceImageUrl,
+        });
 
         return {
           category,
           categoryType: normalizedCategory,
-          imageUrl: resolvedImageUrl,
+          imageUrl: tryOnImageUrl,
           name: item?.name || item?.title || 'Clothing Item',
-          itemId: item?.id || `${category}-${Date.now()}`,
+          itemId,
           price: item?.price,
           brand: item?.brand || 'Unknown Brand',
           inputSource,
           inputDimensions: inputDimensions || undefined,
           preparedAsset: item?.preparedAsset,
           preparationRequest: item?.preparationRequest,
+          referenceImageUrl,
+          referenceRole: referenceImageUrl ? ('fit_reference' as const) : null,
         };
       }));
 
@@ -2203,6 +2314,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
           strict: isUserAvatar,
           minConfidence: 0.85
         },
+        poseDirective: defaultTryOnPoseDirective,
         debugMetadata: requestMetadata,
         clothingItems: selectedItems.map(item => ({
           id: item.itemId,
@@ -2215,6 +2327,8 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
           inputDimensions: item.inputDimensions,
           preparedAsset: item.preparedAsset,
           preparationRequest: item.preparationRequest,
+          referenceImageUrl: item.referenceImageUrl,
+          referenceRole: item.referenceRole,
         })),
         tryOnMode: selectedItems.length > 1 ? 'outfit' : 'single'
       });
@@ -2350,10 +2464,13 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
     setIsRightSidebarCollapsed(true);
 
     try {
-      console.log('🎭 Generating pose variation:', newPose);
+      // Expand a terse selector label into the explicit pose description the
+      // image model needs (falls back to the label itself when unmapped).
+      const poseDirective = POSE_PROMPT_DESCRIPTIONS[newPose] || newPose;
+      console.log('🎭 Generating pose variation:', newPose, '→', poseDirective);
       const result = await virtualTryOnService.generatePoseVariation(
         canvasTryOnResult.id,
-        newPose
+        poseDirective
       );
 
       if (result.success && result.variationImageUrl) {
@@ -3169,14 +3286,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
           {showLowCreditsBanner && showTryOnButton && !isProcessingTryOn && (
             <TouchableOpacity
               style={styles.lowCreditsBanner}
-              onPress={() =>
-                Linking.openURL('https://glook.store/pricing').catch(() => {
-                  Alert.alert(
-                    'Upgrade',
-                    'Visit https://glook.store/pricing to see plans.'
-                  );
-                })
-              }
+              onPress={openUpgradePaywall}
               activeOpacity={0.8}
             >
               <Text style={styles.lowCreditsBannerText}>

@@ -42,8 +42,18 @@ export type RootTabParamList = {
       source?: string;
     };
   } | undefined; // AI Chat Stylist with optional try-on context or product context
-  Wardrobe: undefined;
-  Profile: undefined;
+  Wardrobe: {
+    highlightItemId?: string;
+    refreshToken?: number;
+  } | undefined;
+  Profile: {
+    tryOnResultId?: string;
+    date?: string;
+    // One-shot nonce: when present (and changed), open the in-app subscription
+    // paywall inside ProfileScreen's SettingsModal. Used by other tabs to route
+    // an "Upgrade" tap to the real in-app paywall instead of an external page.
+    openSubscription?: number;
+  } | undefined;
 };
 
 export type RootStackParamList = {

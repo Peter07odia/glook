@@ -314,6 +314,28 @@ serve(async (req: Request) => {
           .from('usage_balances')
           .update(updates)
           .eq('id', usage.id);
+      } else {
+        // No active balance row (e.g. an add-on bought without an active
+        // subscription period). Create one so the purchased credits are not
+        // silently dropped. Base tier stays 'free'; only the purchased
+        // add-on credits are granted on top of zero.
+        const periodStart = startOfUtcMonth(now);
+        const periodEnd = endOfUtcMonth(now);
+        await supabase.from('usage_balances').insert({
+          user_id: userId,
+          tier: 'free',
+          period_start: periodStart.toISOString(),
+          period_end: periodEnd.toISOString(),
+          tryon_credits_total: addOnCredits.tryOns ?? 0,
+          tryon_credits_used: 0,
+          variation_credits_total: 0,
+          variation_credits_used: 0,
+          video_credits_total: addOnCredits.videos ?? 0,
+          video_credits_used: 0,
+          hourly_tryon_counters: {},
+          created_at: now.toISOString(),
+          updated_at: now.toISOString(),
+        });
       }
 
       console.log(`✅ Add-on credits applied for user ${userId}`);

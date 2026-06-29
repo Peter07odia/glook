@@ -182,6 +182,15 @@ const handleStart = async (
   });
   const tryOnResultId = body.tryOnResultId?.trim();
   const imageUrl = body.imageUrl?.trim();
+  const normalizeOptionalString = (value: unknown): string | null => {
+    if (typeof value !== 'string') return null;
+    const normalized = value.trim();
+    return normalized || null;
+  };
+  const variationId = normalizeOptionalString(body.variationId);
+  const variationType = normalizeOptionalString(body.variationType);
+  const variationValue = normalizeOptionalString(body.variationValue);
+  const variationLabel = normalizeOptionalString(body.variationLabel);
 
   if (!tryOnResultId || !imageUrl) {
     throw createJsonError('Missing required fields: tryOnResultId, imageUrl', 400, 'INVALID_REQUEST');
@@ -189,7 +198,7 @@ const handleStart = async (
 
   const { data: row, error: rowError } = await supabaseAdmin
     .from('virtual_tryon_results')
-    .select('id')
+    .select('id, result_image_url')
     .eq('id', tryOnResultId)
     .eq('user_id', userId)
     .single();
@@ -220,15 +229,24 @@ const handleStart = async (
 
   let operationName: string;
   try {
+    const requestedAt = new Date().toISOString();
+    const originalImageUrl = normalizeOptionalString(row.result_image_url) ?? imageUrl;
     await patchMetadata(supabaseAdmin, tryOnResultId, userId, {
       video_generation_status: 'processing',
-      video_requested_at: new Date().toISOString(),
+      video_requested_at: requestedAt,
       video_generation_error: null,
       video_provider: 'google_veo',
       video_model_used: config.model,
       video_resolution: config.resolution,
       video_aspect_ratio: config.aspectRatio,
       video_duration_seconds: config.durationSeconds,
+      video_variation_id: variationId,
+      video_variation_type: variationId ? variationType : null,
+      video_variation_value: variationId ? variationValue : null,
+      video_variation_label: variationId ? variationLabel : null,
+      video_original_image_url: originalImageUrl,
+      video_variation_image_url: imageUrl,
+      video_last_requested_at: requestedAt,
     }, { processing_status: 'processing', error_message: null }, true);
 
     const imageData = await imageUrlToBase64(imageUrl);

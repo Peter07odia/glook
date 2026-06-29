@@ -15,10 +15,11 @@ export interface CanonicalVariationRow {
 interface CanonicalizeVideoSourceInput {
   requestedImageUrl: unknown;
   parentImageUrl: unknown;
+  canonicalBaseImageUrl?: unknown;
   variation: CanonicalVariationRow | null;
 }
 
-interface CanonicalVideoSource {
+export interface CanonicalVideoSource {
   imageUrl: string;
   originalImageUrl: string;
   variationId: string | null;
@@ -26,6 +27,17 @@ interface CanonicalVideoSource {
   variationValue: string | null;
   variationLabel: string | null;
 }
+
+export const buildVideoSourceMetadata = (
+  source: CanonicalVideoSource,
+): Record<string, string | null> => ({
+  video_variation_id: source.variationId,
+  video_variation_type: source.variationId ? source.variationType : null,
+  video_variation_value: source.variationId ? source.variationValue : null,
+  video_variation_label: source.variationId ? source.variationLabel : null,
+  video_original_image_url: source.originalImageUrl,
+  video_variation_image_url: source.imageUrl,
+});
 
 type CanonicalizeVideoSourceResult =
   | { ok: true; source: CanonicalVideoSource }
@@ -53,6 +65,7 @@ export const canonicalizeVideoSource = (
 ): CanonicalizeVideoSourceResult => {
   const requestedImageUrl = normalizeOptionalString(input.requestedImageUrl);
   const parentImageUrl = normalizeOptionalString(input.parentImageUrl);
+  const canonicalBaseImageUrl = normalizeOptionalString(input.canonicalBaseImageUrl);
 
   if (input.variation) {
     const variationId = normalizeOptionalString(input.variation.id);
@@ -78,7 +91,7 @@ export const canonicalizeVideoSource = (
       ok: true,
       source: {
         imageUrl: variationImageUrl,
-        originalImageUrl: parentImageUrl ?? variationImageUrl,
+        originalImageUrl: canonicalBaseImageUrl ?? parentImageUrl ?? variationImageUrl,
         variationId,
         variationType,
         variationValue,

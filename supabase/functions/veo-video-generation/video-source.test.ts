@@ -1,4 +1,5 @@
 import {
+  buildVideoSourceMetadata,
   canonicalizeVideoSource,
   normalizeOptionalString,
 } from './video-source';
@@ -32,6 +33,49 @@ describe('video source canonicalization', () => {
         variationValue: 'crimson',
         variationLabel: 'Ruby Red',
       },
+    });
+  });
+
+  it('keeps the canonical base image when the parent row currently shows the selected variation', () => {
+    expect(canonicalizeVideoSource({
+      requestedImageUrl: 'https://images/variation.png',
+      parentImageUrl: 'https://images/variation.png',
+      canonicalBaseImageUrl: 'https://images/base.png',
+      variation: {
+        id: 'variation-1',
+        variation_type: 'scene',
+        variation_value: 'rooftop',
+        image_url: 'https://images/variation.png',
+        metadata: null,
+      },
+    })).toEqual({
+      ok: true,
+      source: {
+        imageUrl: 'https://images/variation.png',
+        originalImageUrl: 'https://images/base.png',
+        variationId: 'variation-1',
+        variationType: 'scene',
+        variationValue: 'rooftop',
+        variationLabel: 'rooftop',
+      },
+    });
+  });
+
+  it('maps the canonical source to the exact Edge metadata used by polling', () => {
+    expect(buildVideoSourceMetadata({
+      imageUrl: 'https://images/variation.png',
+      originalImageUrl: 'https://images/base.png',
+      variationId: 'variation-1',
+      variationType: 'scene',
+      variationValue: 'rooftop',
+      variationLabel: 'Rooftop',
+    })).toEqual({
+      video_variation_id: 'variation-1',
+      video_variation_type: 'scene',
+      video_variation_value: 'rooftop',
+      video_variation_label: 'Rooftop',
+      video_original_image_url: 'https://images/base.png',
+      video_variation_image_url: 'https://images/variation.png',
     });
   });
 

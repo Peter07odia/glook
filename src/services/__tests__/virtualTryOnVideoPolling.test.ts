@@ -1,5 +1,6 @@
 import { virtualTryOnService } from '../virtualTryOnService';
 import { getCurrentUser, supabase } from '../../lib/supabase';
+import { buildVideoSourceMetadata } from '../../../supabase/functions/veo-video-generation/video-source';
 
 jest.mock('../../lib/supabase', () => ({
   getCurrentUser: jest.fn(),
@@ -111,6 +112,43 @@ describe('pollVideoGeneration', () => {
     await expect(polling).resolves.toBeNull();
     expect(invoke).not.toHaveBeenCalled();
     expect(jest.getTimerCount()).toBe(0);
+  });
+
+  it('keeps the canonical base image while polling a selected variation video', async () => {
+    const baseImageUrl = 'https://images/base.png';
+    const variationImageUrl = 'https://images/variation.png';
+    const processing = {
+      id: 'result-1',
+      result_video_url: null,
+      result_image_url: baseImageUrl,
+      processing_status: 'processing',
+      processing_metadata: {
+        video_provider: 'google_veo',
+        video_generation_status: 'processing',
+        veo_operation_name: 'operations/veo-123',
+        ...buildVideoSourceMetadata({
+          imageUrl: variationImageUrl,
+          originalImageUrl: baseImageUrl,
+          variationId: 'variation-1',
+          variationType: 'scene',
+          variationValue: 'rooftop',
+          variationLabel: 'Rooftop',
+        }),
+      },
+    };
+    jest.spyOn(virtualTryOnService, 'getTryOnResult').mockResolvedValue(processing as any);
+    const updateImage = jest.spyOn(virtualTryOnService, 'updateTryOnImage').mockResolvedValue();
+    (supabase.functions.invoke as jest.Mock).mockResolvedValue({
+      data: { success: true, data: { status: 'processing' } },
+      error: null,
+    });
+
+    await expect(virtualTryOnService.pollVideoGeneration('result-1', {
+      maxAttempts: 1,
+    })).resolves.toBe(processing);
+
+    expect(updateImage).not.toHaveBeenCalled();
+    expect(processing.result_image_url).toBe(baseImageUrl);
   });
 });
 

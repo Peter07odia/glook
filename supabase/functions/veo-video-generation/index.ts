@@ -22,7 +22,11 @@ import {
   resolveVeoProviderCostBoundary,
   resolveVeoRuntimeConfig,
 } from './veo-request.ts';
-import { canonicalizeVideoSource, normalizeOptionalString } from './video-source.ts';
+import {
+  buildVideoSourceMetadata,
+  canonicalizeVideoSource,
+  normalizeOptionalString,
+} from './video-source.ts';
 import {
   isValidVeoOperationName,
   signOperationRecoveryToken,
@@ -209,6 +213,7 @@ const handleStart = async (
   }
 
   let variation = null;
+  let canonicalBaseImageUrl: string | null = null;
   if (variationId) {
     const { data: variationRow, error: variationError } = await supabaseAdmin
       .from('virtual_tryon_variations')
@@ -221,24 +226,48 @@ const handleStart = async (
       throw createJsonError('Selected variation was not found', 404, 'VARIATION_NOT_FOUND');
     }
     variation = variationRow;
+
+    const { data: baseVariationRow, error: baseVariationError } = await supabaseAdmin
+      .from('virtual_tryon_variations')
+      .select('image_url, created_at')
+      .eq('tryon_result_id', tryOnResultId)
+      .eq('user_id', userId)
+      .eq('variation_type', 'base')
+      .order('created_at', { ascending: true })
+      .limit(1)
+      .maybeSingle();
+    if (baseVariationError) {
+      throw createJsonError(
+        'Failed to resolve the original try-on image',
+        500,
+        'BASE_VARIATION_LOOKUP_FAILED',
+      );
+    }
+    if (baseVariationRow) {
+      canonicalBaseImageUrl = normalizeOptionalString(baseVariationRow.image_url);
+      if (!canonicalBaseImageUrl) {
+        throw createJsonError(
+          'Original try-on image is invalid',
+          400,
+          'BASE_VARIATION_SOURCE_INVALID',
+        );
+      }
+    }
+    // Legacy rows may predate base snapshots. Only in that case retain the
+    // prior parent-row fallback; canonical base snapshots always take priority.
   }
 
   const canonicalSource = canonicalizeVideoSource({
     requestedImageUrl,
     parentImageUrl: row.result_image_url,
+    canonicalBaseImageUrl,
     variation,
   });
   if (!canonicalSource.ok) {
     throw createJsonError(canonicalSource.message, 400, canonicalSource.code);
   }
-  const {
-    imageUrl,
-    originalImageUrl,
-    variationId: canonicalVariationId,
-    variationType,
-    variationValue,
-    variationLabel,
-  } = canonicalSource.source;
+  const { imageUrl } = canonicalSource.source;
+  const videoSourceMetadata = buildVideoSourceMetadata(canonicalSource.source);
 
   const geminiApiKey = Deno.env.get('GEMINI_API_KEY') ?? '';
   if (!geminiApiKey) {
@@ -278,12 +307,7 @@ const handleStart = async (
       video_resolution: config.resolution,
       video_aspect_ratio: config.aspectRatio,
       video_duration_seconds: config.durationSeconds,
-      video_variation_id: canonicalVariationId,
-      video_variation_type: canonicalVariationId ? variationType : null,
-      video_variation_value: canonicalVariationId ? variationValue : null,
-      video_variation_label: canonicalVariationId ? variationLabel : null,
-      video_original_image_url: originalImageUrl,
-      video_variation_image_url: imageUrl,
+      ...videoSourceMetadata,
       video_last_requested_at: requestedAt,
       video_prompt_used: null,
       video_scene_description: null,

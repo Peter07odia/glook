@@ -11,7 +11,6 @@ describe('Veo request configuration', () => {
       resolution: '1080p',
       aspectRatio: '9:16',
       durationSeconds: 8,
-      numberOfVideos: 1,
     });
   });
 
@@ -54,7 +53,6 @@ describe('Veo request configuration', () => {
         aspectRatio: '9:16',
         durationSeconds: 8,
         resolution: '1080p',
-        numberOfVideos: 1,
       },
     });
   });

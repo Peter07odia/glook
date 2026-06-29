@@ -3,7 +3,6 @@ export interface VeoRuntimeConfig {
   resolution: '1080p';
   aspectRatio: '9:16';
   durationSeconds: 8;
-  numberOfVideos: 1;
 }
 
 export interface VeoProviderCostBoundary {
@@ -51,7 +50,6 @@ export function resolveVeoRuntimeConfig(
     resolution,
     aspectRatio,
     durationSeconds,
-    numberOfVideos: 1,
   };
 }
 
@@ -72,7 +70,6 @@ export function buildVeoPayload(args: {
       aspectRatio: args.config.aspectRatio,
       durationSeconds: args.config.durationSeconds,
       resolution: args.config.resolution,
-      numberOfVideos: args.config.numberOfVideos,
     },
   };
 }

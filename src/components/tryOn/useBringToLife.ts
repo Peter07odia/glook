@@ -36,6 +36,7 @@ export interface BringToLifeDeps {
   onVideoGenerated?: () => void;
   onAfterSuccess?: () => void;
   setProgress?: (label: string | null, pct: number) => void;
+  showSuccessAlert?: boolean;
 }
 
 /**
@@ -46,7 +47,13 @@ export async function runBringToLife(
   input: BringToLifeInput,
   deps: BringToLifeDeps = {},
 ): Promise<BringToLifeOutcome> {
-  const { onUpgrade, onVideoGenerated, onAfterSuccess, setProgress } = deps;
+  const {
+    onUpgrade,
+    onVideoGenerated,
+    onAfterSuccess,
+    setProgress,
+    showSuccessAlert = true,
+  } = deps;
   if (input.signal?.aborted) return 'cancelled';
   if (!input.resultId) return 'failed';
   if (!input.imageUrl && !input.resumeOnly) {
@@ -89,13 +96,17 @@ export async function runBringToLife(
     if (completed?.result_video_url) {
       setProgress?.('Video ready!', 100);
       onVideoGenerated?.();
-      Alert.alert(
-        'Success!',
-        input.variationLabel
-          ? `Your "${input.variationLabel}" look has been brought to life!`
-          : 'Your try-on has been brought to life! You can now view the video.',
-        [{ text: 'Great!', onPress: () => onAfterSuccess?.() }],
-      );
+      if (showSuccessAlert) {
+        Alert.alert(
+          'Success!',
+          input.variationLabel
+            ? `Your "${input.variationLabel}" look has been brought to life!`
+            : 'Your try-on has been brought to life! You can now view the video.',
+          [{ text: 'Great!', onPress: () => onAfterSuccess?.() }],
+        );
+      } else {
+        onAfterSuccess?.();
+      }
       return 'completed';
     } else if (completed?.processing_status === 'processing') {
       Alert.alert(
@@ -137,6 +148,7 @@ export interface UseBringToLifeArgs {
   onUpgrade?: () => void;
   onVideoGenerated?: () => void;
   onAfterSuccess?: () => void;
+  showSuccessAlert?: boolean;
 }
 
 /** Thin React wrapper: owns progress/loading state, delegates to runBringToLife. */
@@ -170,6 +182,7 @@ export function useBringToLife(args: UseBringToLifeArgs = {}) {
               setProgressPercentage(pct);
             }
           },
+          showSuccessAlert: callbacksRef.current.showSuccessAlert,
         });
       } finally {
         if (activeRunIdRef.current === runId) setIsGeneratingVideo(false);

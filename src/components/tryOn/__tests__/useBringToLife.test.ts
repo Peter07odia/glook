@@ -78,6 +78,20 @@ describe('runBringToLife', () => {
     expect(onAfterSuccess).toHaveBeenCalled();
   });
 
+  it('completes inline without blocking autoplay with a success alert', async () => {
+    mockGenerate.mockResolvedValue({ success: true, message: 'ok' });
+    mockPoll.mockResolvedValue({ id: 'r1', result_video_url: 'https://v/clip.mp4' });
+    const onVideoGenerated = jest.fn();
+
+    await expect(runBringToLife(
+      { resultId: 'r1', imageUrl: 'https://i/img.png' },
+      { onVideoGenerated, showSuccessAlert: false },
+    )).resolves.toBe('completed');
+
+    expect(onVideoGenerated).toHaveBeenCalledTimes(1);
+    expect(Alert.alert).not.toHaveBeenCalledWith('Success!', expect.anything(), expect.anything());
+  });
+
   it('passes accepted-operation recovery data from start into polling', async () => {
     mockGenerate.mockResolvedValue({
       success: true,

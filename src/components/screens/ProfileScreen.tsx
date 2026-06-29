@@ -1516,25 +1516,15 @@ export default function ProfileScreen() {
   }, [loadTryOnResults, showToast]);
 
   // Navigate to chat with try-on context handler
-  const handleChatWithItem = useCallback((result: TryOnResult) => {
-    console.log('🗨️ Navigating to chat with try-on context:', {
-      id: result.id,
-      imageUrl: result.result_image_url?.substring(0, 50) + '...',
-      hasClothingData: !!result.clothing_item_data
-    });
-
-    // Close the modal first
+  const handleEditInCanvas = useCallback((result: TryOnResult) => {
+    // Close the result modal, then load the result onto the Try On canvas to
+    // keep editing it (composite mode). editNonce makes repeated taps re-fire.
     setShowTryOnModal(false);
     setSelectedTryOnResult(null);
-
-    // Navigate to the Search tab with try-on context
-    // The AIChatStylistScreen will receive this via route params
-    navigation.navigate('Main', { 
-      screen: 'Search', 
-      params: { tryOnContext: result } 
+    navigation.navigate('Main', {
+      screen: 'TryOn',
+      params: { editResult: result, editNonce: Date.now() },
     });
-
-    console.log('✅ Navigation triggered with try-on context');
   }, [navigation]);
 
   const renderTabButton = (tab: TabType, label: string, icon: React.ReactNode) => (
@@ -1765,7 +1755,7 @@ export default function ProfileScreen() {
         onShopLook={handleShopTheLook}
         onVideoGenerated={handleVideoGenerated} // Uses enhanced callback with deduplication
         onDelete={handleDeleteTryOnResult}
-        onNavigateToChat={handleChatWithItem}
+        onReturnToCanvas={handleEditInCanvas}
         onUpgrade={handleUpgradePress}
       />
 

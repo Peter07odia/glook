@@ -25,6 +25,12 @@ export interface VideoGenerationRecovery {
   operationPersisted: false;
 }
 
+export interface VideoGenerationStartMetadata {
+  operationName?: string;
+  recoveryToken?: string;
+  operationPersisted?: boolean;
+}
+
 export interface VideoCheckRequest {
   action: 'check';
   tryOnResultId: string;
@@ -32,19 +38,33 @@ export interface VideoCheckRequest {
   recoveryToken?: string;
 }
 
-export function parseVideoGenerationRecovery(input: unknown): VideoGenerationRecovery | undefined {
-  if (!input || typeof input !== 'object' || Array.isArray(input)) return undefined;
+export function parseVideoGenerationStartMetadata(input: unknown): VideoGenerationStartMetadata {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return {};
   const value = input as Record<string, unknown>;
+  const metadata: VideoGenerationStartMetadata = {};
+  if (typeof value.operationName === 'string' && value.operationName) {
+    metadata.operationName = value.operationName;
+  }
+  if (typeof value.recoveryToken === 'string' && value.recoveryToken) {
+    metadata.recoveryToken = value.recoveryToken;
+  }
+  if (typeof value.operationPersisted === 'boolean') {
+    metadata.operationPersisted = value.operationPersisted;
+  }
+  return metadata;
+}
+
+export function getVideoGenerationRecovery(
+  input: VideoGenerationStartMetadata,
+): VideoGenerationRecovery | undefined {
   if (
-    value.operationPersisted !== false
-    || typeof value.operationName !== 'string'
-    || !value.operationName
-    || typeof value.recoveryToken !== 'string'
-    || !value.recoveryToken
+    input.operationPersisted !== false
+    || !input.operationName
+    || !input.recoveryToken
   ) return undefined;
   return {
-    operationName: value.operationName,
-    recoveryToken: value.recoveryToken,
+    operationName: input.operationName,
+    recoveryToken: input.recoveryToken,
     operationPersisted: false,
   };
 }
@@ -104,4 +124,16 @@ export function hasPendingVeoOperation(input: unknown): boolean {
   return processingMetadata.video_generation_status === 'processing'
     && typeof processingMetadata.veo_operation_name === 'string'
     && processingMetadata.veo_operation_name.trim().length > 0;
+}
+
+export function shouldResumePendingVeoResult(
+  input: unknown,
+  resumedIds: ReadonlySet<string>,
+): boolean {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return false;
+  const id = (input as Record<string, unknown>).id;
+  return typeof id === 'string'
+    && id.length > 0
+    && !resumedIds.has(id)
+    && hasPendingVeoOperation(input);
 }

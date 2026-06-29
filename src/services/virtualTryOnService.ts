@@ -6,8 +6,9 @@ import {
   buildVideoCheckRequest,
   buildVideoStartRequest,
   hasPendingVeoOperation,
-  parseVideoGenerationRecovery,
+  parseVideoGenerationStartMetadata,
   type VideoGenerationRecovery,
+  type VideoGenerationStartMetadata,
   VIDEO_POLL_MAX_ATTEMPTS,
 } from './videoGenerationRequest';
 
@@ -154,11 +155,10 @@ interface VideoGenerationOptions {
   imageUrl?: string | null;
 }
 
-export interface VideoGenerationStartResult {
+export interface VideoGenerationStartResult extends VideoGenerationStartMetadata {
   success: boolean;
   message: string;
   error?: string;
-  recovery?: VideoGenerationRecovery;
 }
 
 export interface UserAvatar {
@@ -2297,12 +2297,12 @@ class VirtualTryOnService {
         throw new Error(fullMsg);
       }
 
-      const recovery = parseVideoGenerationRecovery(data?.data);
+      const startMetadata = parseVideoGenerationStartMetadata(data?.data);
 
       return {
         success: true,
         message: 'Video generation started — polling for completion',
-        recovery,
+        ...startMetadata,
       };
     } catch (error) {
       console.error('❌ Veo video generation failed:', error);

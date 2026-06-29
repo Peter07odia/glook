@@ -93,7 +93,7 @@ import {
 import PoseSelector, { FEMALE_DEFAULT_POSE, MALE_DEFAULT_POSE, POSE_PROMPT_DESCRIPTIONS } from '../tryOn/PoseSelector';
 import { useBringToLife } from '../tryOn/useBringToLife';
 import { rebuildOutfitFromClothingData } from '../tryOn/rebuildOutfitFromResult';
-import { hasPendingVeoOperation } from '../../services/videoGenerationRequest';
+import { shouldResumePendingVeoResult } from '../../services/videoGenerationRequest';
 import SceneSelector from '../tryOn/SceneSelector';
 import ColorPicker, { COLOR_SWATCHES, type LayerInfo } from '../tryOn/ColorPicker';
 // Removed DEFAULT_MODELS import to fix errors
@@ -2030,7 +2030,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
 
   useEffect(() => {
     const result = canvasTryOnResult;
-    if (!result || !hasPendingVeoOperation(result) || resumedVideoIdsRef.current.has(result.id)) return;
+    if (!result || !shouldResumePendingVeoResult(result, resumedVideoIdsRef.current)) return;
     resumedVideoIdsRef.current.add(result.id);
     void bringToLife({
       resultId: result.id,
@@ -2040,6 +2040,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
   }, [
     canvasTryOnResult?.id,
     canvasTryOnResult?.processing_metadata?.video_generation_status,
+    canvasTryOnResult?.processing_metadata?.veo_operation_name,
     bringToLife,
   ]);
 

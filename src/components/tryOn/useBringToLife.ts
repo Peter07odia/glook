@@ -2,9 +2,12 @@ import { useCallback, useState } from 'react';
 import { Alert } from 'react-native';
 import {
   TryOnVariation,
-  type VideoGenerationStartResult,
   virtualTryOnService,
 } from '../../services/virtualTryOnService';
+import {
+  getVideoGenerationRecovery,
+  type VideoGenerationRecovery,
+} from '../../services/videoGenerationRequest';
 
 export interface BringToLifeInput {
   resultId: string;
@@ -38,7 +41,7 @@ export async function runBringToLife(input: BringToLifeInput, deps: BringToLifeD
   setProgress?.('Starting video generation...', 10);
 
   try {
-    let recovery: VideoGenerationStartResult['recovery'];
+    let recovery: VideoGenerationRecovery | undefined;
     if (!input.resumeOnly) {
       const result = await virtualTryOnService.generateVideoForResult(input.resultId, {
         variationId: input.variationId ?? null,
@@ -55,7 +58,7 @@ export async function runBringToLife(input: BringToLifeInput, deps: BringToLifeD
         }
         throw new Error(result.message);
       }
-      recovery = result.recovery;
+      recovery = getVideoGenerationRecovery(result);
     }
 
     setProgress?.('Bringing your try-on to life...', 50);

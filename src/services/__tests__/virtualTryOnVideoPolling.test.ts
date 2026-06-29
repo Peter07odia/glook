@@ -1,5 +1,12 @@
 import { virtualTryOnService } from '../virtualTryOnService';
 
+jest.mock('../../lib/networkDebug', () => ({
+  NetworkDebugger: {
+    logRequest: jest.fn(),
+    checkNetworkHealth: jest.fn(),
+  },
+}));
+
 describe('pollVideoGeneration', () => {
   beforeEach(() => {
     jest.useFakeTimers();

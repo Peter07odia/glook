@@ -1,8 +1,10 @@
 import {
   buildVideoCheckRequest,
   buildVideoStartRequest,
+  getVideoGenerationRecovery,
   hasPendingVeoOperation,
-  parseVideoGenerationRecovery,
+  parseVideoGenerationStartMetadata,
+  shouldResumePendingVeoResult,
   VIDEO_POLL_MAX_ATTEMPTS,
 } from '../videoGenerationRequest';
 
@@ -45,9 +47,9 @@ describe('buildVideoCheckRequest', () => {
   });
 });
 
-describe('parseVideoGenerationRecovery', () => {
-  it('retains a complete signed recovery response', () => {
-    expect(parseVideoGenerationRecovery({
+describe('parseVideoGenerationStartMetadata', () => {
+  it('retains top-level fields when operation persistence failed', () => {
+    expect(parseVideoGenerationStartMetadata({
       operationName: 'operations/veo-123',
       recoveryToken: 'signed-token',
       operationPersisted: false,
@@ -58,13 +60,39 @@ describe('parseVideoGenerationRecovery', () => {
     });
   });
 
-  it.each([
-    ['persisted operation', { operationName: 'operations/veo-123', recoveryToken: 'token', operationPersisted: true }],
-    ['missing operation', { recoveryToken: 'token', operationPersisted: false }],
-    ['missing token', { operationName: 'operations/veo-123', operationPersisted: false }],
-    ['malformed response', null],
-  ])('does not manufacture recovery data for %s', (_label, input) => {
-    expect(parseVideoGenerationRecovery(input)).toBeUndefined();
+  it('retains the normal persisted operation contract without manufacturing a token', () => {
+    expect(parseVideoGenerationStartMetadata({
+      operationName: 'operations/veo-123',
+      operationPersisted: true,
+    })).toEqual({
+      operationName: 'operations/veo-123',
+      operationPersisted: true,
+    });
+  });
+
+  it('retains partial optional fields but does not authorize incomplete recovery', () => {
+    const metadata = parseVideoGenerationStartMetadata({
+      operationName: 'operations/veo-123',
+      operationPersisted: false,
+    });
+
+    expect(metadata).toEqual({
+      operationName: 'operations/veo-123',
+      operationPersisted: false,
+    });
+    expect(getVideoGenerationRecovery(metadata)).toBeUndefined();
+  });
+
+  it('constructs recovery only from a failed persistence response with both strings', () => {
+    expect(getVideoGenerationRecovery({
+      operationName: 'operations/veo-123',
+      recoveryToken: 'signed-token',
+      operationPersisted: false,
+    })).toEqual({
+      operationName: 'operations/veo-123',
+      recoveryToken: 'signed-token',
+      operationPersisted: false,
+    });
   });
 });
 
@@ -145,5 +173,34 @@ describe('hasPendingVeoOperation', () => {
     ['metadata is malformed', { result_video_url: null, processing_metadata: 'processing' }],
   ])('returns false when %s', (_label, input) => {
     expect(hasPendingVeoOperation(input)).toBe(false);
+  });
+});
+
+describe('shouldResumePendingVeoResult', () => {
+  it('becomes resumable when the same processing result gains an operation name', () => {
+    const resumedIds = new Set<string>();
+    const result: {
+      id: string;
+      result_video_url: string | null;
+      processing_metadata: {
+        video_generation_status: string;
+        veo_operation_name?: string;
+      };
+    } = {
+      id: 'result-1',
+      result_video_url: null,
+      processing_metadata: { video_generation_status: 'processing' },
+    };
+
+    expect(shouldResumePendingVeoResult(result, resumedIds)).toBe(false);
+
+    result.processing_metadata = {
+      video_generation_status: 'processing',
+      veo_operation_name: ' operations/veo-123 ',
+    };
+    expect(shouldResumePendingVeoResult(result, resumedIds)).toBe(true);
+
+    resumedIds.add(result.id);
+    expect(shouldResumePendingVeoResult(result, resumedIds)).toBe(false);
   });
 });

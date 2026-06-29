@@ -48,11 +48,9 @@ describe('runBringToLife', () => {
     mockGenerate.mockResolvedValue({
       success: true,
       message: 'ok',
-      recovery: {
-        operationName: 'operations/veo-123',
-        recoveryToken: 'signed-token',
-        operationPersisted: false,
-      },
+      operationName: 'operations/veo-123',
+      recoveryToken: 'signed-token',
+      operationPersisted: false,
     });
     mockPoll.mockResolvedValue({ id: 'r1', result_video_url: 'https://v/clip.mp4' });
 
@@ -63,6 +61,20 @@ describe('runBringToLife', () => {
       recoveryToken: 'signed-token',
       operationPersisted: false,
     });
+  });
+
+  it('does not send recovery polling fields for a normally persisted operation', async () => {
+    mockGenerate.mockResolvedValue({
+      success: true,
+      message: 'ok',
+      operationName: 'operations/veo-123',
+      operationPersisted: true,
+    });
+    mockPoll.mockResolvedValue({ id: 'r1', result_video_url: 'https://v/clip.mp4' });
+
+    await runBringToLife({ resultId: 'r1', imageUrl: 'https://i/img.png' });
+
+    expect(mockPoll).toHaveBeenCalledWith('r1');
   });
 
   it('treats the polling limit as still processing, not failure', async () => {

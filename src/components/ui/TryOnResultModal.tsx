@@ -19,7 +19,7 @@ import {
   Play,
   Save,
   Image as ImageIcon,
-  MessageCircle,
+  Wand2,
   Trash2
 } from 'lucide-react-native';
 import { Video as AVVideo } from 'expo-av';
@@ -29,7 +29,6 @@ import { colors } from '../../constants/colors';
 import { TryOnResult, TryOnVariation, virtualTryOnService } from '../../services/virtualTryOnService';
 import ModalSwipeBackHandler from '../shared/ModalSwipeBackHandler';
 import { AppText } from './Typography';
-import LottieLoader from '../common/LottieLoader';
 import ZoomableImage from './ZoomableImage';
 
 const { width, height } = Dimensions.get('window');
@@ -51,10 +50,12 @@ interface TryOnResultModalProps {
   isLoading?: boolean;
   onSave?: () => void;
   onShopLook?: () => void;
-  onVideoGenerated?: () => void; // Callback to refresh data when video is generated
+  // Retained as optional no-ops for callers; video generation moved to the
+  // Try On canvas, so the modal no longer triggers these.
+  onVideoGenerated?: () => void;
   onReturnToCanvas?: (result: TryOnResult) => void;
   onDelete?: (result: TryOnResult) => void; // NEW: Delete try-on result
-  onNavigateToChat?: (result: TryOnResult) => void; // NEW: Navigate to chat with item context
+  onUpgrade?: () => void;
 }
 
 export default function TryOnResultModal({
@@ -64,16 +65,11 @@ export default function TryOnResultModal({
   isLoading = false,
   onSave,
   onShopLook,
-  onVideoGenerated,
   onReturnToCanvas,
   onDelete,
-  onNavigateToChat
 }: TryOnResultModalProps) {
   const [isDownloading, setIsDownloading] = useState(false);
   const [showVideo, setShowVideo] = useState(false);
-  const [isGeneratingVideo, setIsGeneratingVideo] = useState(false);
-  const [videoGenerationProgress, setVideoGenerationProgress] = useState('');
-  const [progressPercentage, setProgressPercentage] = useState(0);
   const flatListRef = useRef<FlatList<GalleryItem>>(null);
   const [activeIndex, setActiveIndex] = useState(0);
   const [isZoomed, setIsZoomed] = useState(false);
@@ -193,7 +189,6 @@ export default function TryOnResultModal({
 
   const videoVariationId = videoMetadata.variationId;
   const canShowVideo = Boolean(tryOnResult?.result_video_url) && (!videoVariationId || activeVariationId === videoVariationId);
-  const shouldShowBringToLifeButton = !activeItemIsVideoSource;
 
   const getVariationLabel = (item?: GalleryItem) => {
     if (!item) return '';
@@ -326,95 +321,14 @@ export default function TryOnResultModal({
     onClose();
   };
 
-  const handleBringToLife = async () => {
-    if (!tryOnResult?.id) return;
-
-    if (!activeImageUrl) {
-      Alert.alert('Image Unavailable', 'Select a look to bring to life.');
-      return;
-    }
-
-    const variationLabel = getVariationLabel(activeItem);
-
-    if (activeItem && activeItem.variationType !== 'base') {
-      Alert.alert('Variation Selected', `Bringing "${variationLabel}" to life.`, [{ text: 'Nice!' }]);
-    }
-
-    const sourceResultId =
-      typeof activeItem?.metadata?.sourceResultId === 'string' && activeItem.metadata.sourceResultId.length > 0
-        ? activeItem.metadata.sourceResultId
-        : tryOnResult.id;
-
-    setIsGeneratingVideo(true);
-    setVideoGenerationProgress('Starting video generation...');
-    setProgressPercentage(10);
-
-    try {
-      const result = await virtualTryOnService.generateVideoForResult(sourceResultId, {
-        variationId: activeVariationId ?? null,
-        variationType: activeItem?.variationType,
-        variationValue: activeItem?.variationValue ?? null,
-        variationLabel,
-        imageUrl: activeImageUrl,
-      });
-
-      if (!result.success) {
-        if (result.error === 'VIDEO_ALREADY_EXISTS') {
-          Alert.alert('Video Already Exists', 'This try-on result already has a video!');
-          return;
-        }
-        throw new Error(result.message);
-      }
-
-      setVideoGenerationProgress('Bringing your try-on to life...');
-      setProgressPercentage(50);
-
-      // Poll for completion
-      const completedResult = await virtualTryOnService.pollVideoGeneration(tryOnResult.id);
-
-      if (completedResult?.result_video_url) {
-        setVideoGenerationProgress('Video ready!');
-        setProgressPercentage(100);
-
-        // Wait a moment to show completion
-        setTimeout(() => {
-          onVideoGenerated?.();
-          Alert.alert(
-            'Success!',
-            variationLabel
-              ? `Your "${variationLabel}" look has been brought to life!`
-              : 'Your try-on has been brought to life! You can now view the video.',
-            [{ text: 'Great!', onPress: () => onClose('dismiss') }]
-          );
-        }, 1000);
-      } else {
-        throw new Error('Video generation timed out or failed');
-      }
-    } catch (error) {
-      console.error('Video generation error:', error);
-      Alert.alert(
-        'Video Generation Failed',
-        'Sorry, we couldn\'t create a video for your try-on result. Please try again later.',
-        [{ text: 'OK' }]
-      );
-    } finally {
-      setIsGeneratingVideo(false);
-      setVideoGenerationProgress('');
-      setProgressPercentage(0);
-    }
-  };
 
   const handleVideoPress = () => {
-    if (!tryOnResult?.id) {
-      return;
-    }
-
+    if (!tryOnResult?.id) return;
+    // Playback only — video generation now lives in the Try On canvas's
+    // Avatar Settings panel (Bring to life), not on this modal.
     if (activeItemIsVideoSource && tryOnResult.result_video_url) {
       setShowVideo(prev => !prev);
-      return;
     }
-
-    handleBringToLife();
   };
 
   const handleMore = () => {
@@ -652,43 +566,22 @@ export default function TryOnResultModal({
               <Trash2 size={24} color="#EF4444" />
             </TouchableOpacity>
 
-            {/* Chat Icon */}
+            {/* Edit in canvas */}
             <TouchableOpacity
               onPress={() => {
-                if (tryOnResult && onNavigateToChat) {
-                  onNavigateToChat(tryOnResult);
+                if (tryOnResult && onReturnToCanvas) {
+                  onReturnToCanvas(tryOnResult);
                   onClose('dismiss');
                 }
               }}
               style={styles.sidebarButton}
-              disabled={!onNavigateToChat}
+              disabled={!onReturnToCanvas}
             >
-              <MessageCircle size={24} color="white" />
+              <Wand2 size={24} color="white" />
             </TouchableOpacity>
-
-            {/* Bring to Life Icon */}
-            {shouldShowBringToLifeButton && (
-              <TouchableOpacity
-                onPress={handleVideoPress}
-                style={styles.sidebarButton}
-                disabled={isGeneratingVideo}
-              >
-                <Play size={24} color="white" />
-              </TouchableOpacity>
-            )}
           </View>
         )}
 
-        {/* Video Generation Loading Overlay - Consistent with Try-On Animation */}
-        {isGeneratingVideo && (
-          <View style={styles.loadingOverlay}>
-            <LottieLoader
-              size={120}
-              text="Bringing to life..."
-              showProgress={false}
-            />
-          </View>
-        )}
       </View>
       </ModalSwipeBackHandler>
     </Modal>

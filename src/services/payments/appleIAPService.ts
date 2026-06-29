@@ -1,7 +1,7 @@
 import { Linking, NativeModules, Platform, TurboModuleRegistry } from 'react-native';
 import type { ProductOrSubscription, Purchase } from 'react-native-iap';
 
-import { IOS_PRODUCT_IDS } from '@/constants/stripeProducts';
+import { IOS_PRODUCT_IDS } from '@/constants/storeProducts';
 import type { BillingPeriod, SubscriptionTierKey } from '@/constants/subscriptions';
 import { supabase } from '@/lib/supabase';
 import {
@@ -37,6 +37,8 @@ const shouldLogStoreDiagnostics =
   __DEV__ && process.env.NODE_ENV !== 'test';
 
 let connectionInitialized = false;
+let initConnectionPromise: Promise<boolean> | null = null;
+let endConnectionPromise: Promise<void> | null = null;
 let iapModulePromise: Promise<LoadedIAPModule | null> | null = null;
 let didLogLoadFailure = false;
 
@@ -184,50 +186,106 @@ export async function addPurchaseListeners(callbacks: {
 
 export async function initializeIAP(): Promise<boolean> {
   if (!getStorePlatform()) return false;
-  if (connectionInitialized) return true;
 
-  try {
+  if (endConnectionPromise) {
+    try {
+      await endConnectionPromise;
+    } catch {
+      // cleanupIAP logs endConnection failures; initialization can retry after it settles.
+    }
+  }
+
+  if (connectionInitialized) return true;
+  if (initConnectionPromise) return initConnectionPromise;
+
+  initConnectionPromise = (async () => {
     const iap = await loadIAPModule();
     if (!iap) return false;
 
-    await iap.initConnection();
-    connectionInitialized = true;
-    return true;
+    const connected = await iap.initConnection();
+    connectionInitialized = Boolean(connected);
+    return connectionInitialized;
+  })();
+
+  try {
+    return await initConnectionPromise;
   } catch (error) {
     console.error('Failed to initialize IAP connection:', error);
+    connectionInitialized = false;
     return false;
+  } finally {
+    initConnectionPromise = null;
   }
 }
 
 export async function cleanupIAP(): Promise<void> {
+  if (initConnectionPromise) {
+    try {
+      await initConnectionPromise;
+    } catch {
+      connectionInitialized = false;
+    }
+  }
+
   if (!connectionInitialized) return;
+  if (endConnectionPromise) return endConnectionPromise;
+
   try {
     const iap = await loadIAPModule();
     if (!iap) return;
 
-    await iap.endConnection();
     connectionInitialized = false;
+    endConnectionPromise = iap.endConnection().then(() => undefined);
+    await endConnectionPromise;
   } catch (error) {
+    connectionInitialized = false;
     console.error('Failed to cleanup IAP connection:', error);
+  } finally {
+    endConnectionPromise = null;
+  }
+}
+
+async function fetchProductsWithActiveConnection({
+  skus,
+  type,
+}: {
+  skus: string[];
+  type: 'subs' | 'in-app';
+}): Promise<ProductOrSubscription[]> {
+  const connected = await initializeIAP();
+  if (!connected) return [];
+
+  const iap = await loadIAPModule();
+  if (!iap) return [];
+
+  const products = await iap.fetchProducts({ skus, type });
+  return products as ProductOrSubscription[];
+}
+
+function markIAPConnectionStale(error: unknown): void {
+  const message =
+    error instanceof Error
+      ? error.message
+      : error && typeof error === 'object' && 'message' in error
+        ? String((error as { message?: unknown }).message ?? '')
+        : String(error ?? '');
+
+  if (/init-connection|Connection not initialized/i.test(message)) {
+    connectionInitialized = false;
   }
 }
 
 export async function fetchSubscriptionProducts(): Promise<ProductOrSubscription[]> {
   try {
-    const connected = await initializeIAP();
-    if (!connected) return [];
-
-    const iap = await loadIAPModule();
-    if (!iap) return [];
     const platform = getStorePlatform();
     if (!platform) return [];
 
-    const products = await iap.fetchProducts({
+    return await fetchProductsWithActiveConnection({
       skus: getSubscriptionSkus(platform),
       type: 'subs',
     });
-    return products as ProductOrSubscription[];
   } catch (error) {
+    markIAPConnectionStale(error);
     console.error('Failed to fetch subscription products:', error);
     return [];
   }
@@ -235,20 +293,15 @@ export async function fetchSubscriptionProducts(): Promise<ProductOrSubscription
 
 export async function fetchAddOnProducts(): Promise<ProductOrSubscription[]> {
   try {
-    const connected = await initializeIAP();
-    if (!connected) return [];
-
-    const iap = await loadIAPModule();
-    if (!iap) return [];
     const platform = getStorePlatform();
     if (!platform) return [];
 
-    const products = await iap.fetchProducts({
+    return await fetchProductsWithActiveConnection({
       skus: getAddOnSkus(platform),
       type: 'in-app',
     });
-    return products as ProductOrSubscription[];
   } catch (error) {
+    markIAPConnectionStale(error);
     console.error('Failed to fetch add-on products:', error);
     return [];
   }
@@ -460,18 +513,19 @@ export async function checkActiveSubscriptions(): Promise<
 }
 
 export async function openSubscriptionManagement(): Promise<boolean> {
-  const iap = await loadIAPModule();
-
-  if (iap) {
-    try {
-      iap.deepLinkToSubscriptions(
-        Platform.OS === 'android'
-          ? { packageNameAndroid: GOOGLE_PLAY_PACKAGE_NAME }
-          : {},
-      );
-      return true;
-    } catch (error) {
-      console.error('Failed to deep-link to subscription settings:', error);
+  // On Android, the native deep-link reliably opens the Play subscription
+  // screen. On iOS the native deepLinkToSubscriptions can silently no-op
+  // (sandbox / no App Store session), so open the App Store subscriptions
+  // URL directly, which reliably launches the manager.
+  if (Platform.OS === 'android') {
+    const iap = await loadIAPModule();
+    if (iap) {
+      try {
+        iap.deepLinkToSubscriptions({ packageNameAndroid: GOOGLE_PLAY_PACKAGE_NAME });
+        return true;
+      } catch (error) {
+        console.error('Failed to deep-link to subscription settings:', error);
+      }
     }
   }
 

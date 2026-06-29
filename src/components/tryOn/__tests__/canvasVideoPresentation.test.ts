@@ -1,0 +1,49 @@
+import { getPlayableCanvasVideoUrl } from '../canvasVideoPresentation';
+
+const result = (overrides: Record<string, unknown> = {}) => ({
+  id: 'result-1',
+  result_image_url: 'https://images/base.png',
+  result_video_url: 'https://videos/look.mp4',
+  processing_metadata: {},
+  variations: [],
+  ...overrides,
+});
+
+describe('canvas video presentation', () => {
+  it('plays a video when its selected source URL is active on the canvas', () => {
+    expect(getPlayableCanvasVideoUrl(result({
+      result_image_url: 'https://images/pose.png',
+      processing_metadata: {
+        video_variation_id: 'variation-1',
+        video_variation_image_url: 'https://images/pose.png',
+      },
+    }))).toBe('https://videos/look.mp4');
+  });
+
+  it('plays a variation video when the active image resolves to its variation id', () => {
+    expect(getPlayableCanvasVideoUrl(result({
+      result_image_url: 'https://images/pose.png',
+      processing_metadata: { video_variation_id: 'variation-1' },
+      variations: [{ id: 'variation-1', image_url: 'https://images/pose.png' }],
+    }))).toBe('https://videos/look.mp4');
+  });
+
+  it('does not play a video generated for another variation', () => {
+    expect(getPlayableCanvasVideoUrl(result({
+      result_image_url: 'https://images/scene.png',
+      processing_metadata: {
+        video_variation_id: 'variation-1',
+        video_variation_image_url: 'https://images/pose.png',
+      },
+      variations: [{ id: 'variation-2', image_url: 'https://images/scene.png' }],
+    }))).toBeNull();
+  });
+
+  it('does not play without a usable video URL', () => {
+    expect(getPlayableCanvasVideoUrl(result({ result_video_url: null }))).toBeNull();
+  });
+
+  it('supports legacy base videos only when no variation source metadata exists', () => {
+    expect(getPlayableCanvasVideoUrl(result())).toBe('https://videos/look.mp4');
+  });
+});

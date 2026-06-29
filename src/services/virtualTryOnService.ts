@@ -1,8 +1,8 @@
 import { supabase } from '../lib/supabase';
 import { getCurrentUser } from '../lib/supabase';
-import { AIServiceConfig } from './ai/base';
 import { SUBSCRIPTION_TIERS, getTierIntroTryOnCredits, SubscriptionTierKey } from '../constants/subscriptions';
 import type { GarmentPreparationRequest, PreparedGarmentAsset } from './garmentPreparationModel';
+import { buildVideoStartRequest, hasPendingVeoOperation } from './videoGenerationRequest';
 
 /**
  * Custom error class for try-on service errors with HTTP status codes
@@ -145,10 +145,6 @@ interface VideoGenerationOptions {
   variationValue?: string | null;
   variationLabel?: string | null;
   imageUrl?: string | null;
-  originalImageUrl?: string | null;
-  prompt?: string | null;
-  sceneDescription?: string | null;
-  targetGender?: 'male' | 'female' | 'unisex' | null;
 }
 
 export interface UserAvatar {
@@ -2163,32 +2159,7 @@ class VirtualTryOnService {
         variationValue: options.variationValue ?? variationRecord?.variation_value ?? null,
         variationLabel: options.variationLabel ?? this.getVariationLabelFromRecord(variationRecord),
         imageUrl: resolvedImageUrl,
-        originalImageUrl,
       };
-
-      const targetGender = await this.deriveVideoTargetGender(user.id, tryOnResult);
-      const sceneDescription = this.deriveSceneDescription(generationOptions, variationRecord, tryOnResult);
-      const prompt = this.buildVideoPrompt({
-        basePrompt: AIServiceConfig.PROMPTS.VIDEO_GENERATION,
-        gender: targetGender,
-        scene: sceneDescription,
-        variationType: generationOptions.variationType ?? null,
-        variationValue: generationOptions.variationValue ?? null,
-      });
-
-      generationOptions.targetGender = targetGender;
-      generationOptions.sceneDescription = sceneDescription;
-      generationOptions.prompt = prompt;
-
-      console.log('🧠 Video prompt prepared:', {
-        tryOnResultId,
-        variationType: generationOptions.variationType ?? null,
-        sceneDescription,
-        targetGender,
-        promptPreview: prompt ? `${prompt.substring(0, 120)}${prompt.length > 120 ? '...' : ''}` : null,
-      });
-
-      await this.updateVideoVariationMetadata(tryOnResultId, user.id, generationOptions, originalImageUrl);
 
       const videoProvider = (process.env.EXPO_PUBLIC_VIDEO_GENERATION_PROVIDER || 'veo').toLowerCase();
       if (videoProvider !== 'veo') {
@@ -2213,377 +2184,6 @@ class VirtualTryOnService {
         error: error instanceof Error ? error.message : 'Unknown error'
       };
     }
-  }
-
-  private async updateVideoVariationMetadata(
-    tryOnResultId: string,
-    userId: string,
-    options: VideoGenerationOptions,
-    originalImageUrl?: string | null
-  ): Promise<void> {
-    try {
-      const { data, error } = await supabase
-        .from('virtual_tryon_results')
-        .select('processing_metadata')
-        .eq('id', tryOnResultId)
-        .eq('user_id', userId)
-        .single();
-
-      if (error) {
-        throw new Error(error.message);
-      }
-
-      const existingMetadata = ((data?.processing_metadata as Record<string, any>) ?? {}) as Record<string, any>;
-      const nextMetadata: Record<string, any> = {
-        ...existingMetadata,
-        video_variation_id: options.variationId ?? null,
-        video_variation_type: options.variationId ? options.variationType ?? null : null,
-        video_variation_value: options.variationId ? options.variationValue ?? null : null,
-        video_variation_label: options.variationLabel ?? null,
-        video_last_requested_at: new Date().toISOString(),
-        video_prompt_used: options.prompt ?? null,
-        video_scene_description: options.sceneDescription ?? null,
-        video_target_gender: options.targetGender ?? null,
-      };
-
-      if (originalImageUrl) {
-        nextMetadata.video_original_image_url = originalImageUrl;
-      }
-
-      if (options.imageUrl) {
-        nextMetadata.video_variation_image_url = options.imageUrl;
-      } else if (originalImageUrl) {
-        nextMetadata.video_variation_image_url = originalImageUrl;
-      }
-
-      const { error: updateError } = await supabase
-        .from('virtual_tryon_results')
-        .update({
-          processing_metadata: nextMetadata,
-          updated_at: new Date().toISOString()
-        })
-        .eq('id', tryOnResultId)
-        .eq('user_id', userId);
-
-      if (updateError) {
-        throw new Error(updateError.message);
-      }
-    } catch (error) {
-      console.error('Failed to update video variation metadata:', error);
-    }
-  }
-
-  private normalizeGender(gender: any): 'male' | 'female' | null {
-    if (!gender) {
-      return null;
-    }
-
-    const value = String(gender).trim().toLowerCase();
-
-    if (!value) {
-      return null;
-    }
-
-    if (value.includes('male') || value.includes('men')) {
-      return 'male';
-    }
-
-    if (value.includes('female') || value.includes('women')) {
-      return 'female';
-    }
-
-    return null;
-  }
-
-  private async deriveVideoTargetGender(userId: string, result: TryOnResult): Promise<'male' | 'female' | null> {
-    try {
-      const metadata = (result.processing_metadata ?? {}) as Record<string, any>;
-
-      const candidateValues: any[] = [
-        metadata?.avatarUsed?.gender,
-        metadata?.avatarUsed?.detectedGender,
-        metadata?.avatarUsed?.metadata?.gender,
-        metadata?.avatarUsed?.enhancement_metadata?.gender,
-        metadata?.avatarUsed?.enhancement_metadata?.detectedGender,
-        metadata?.avatar_gender,
-        metadata?.gender,
-        result.model_metadata?.gender,
-      ];
-
-      const clothingData = result.clothing_item_data as Record<string, any> | Record<string, any>[] | undefined;
-      const clothingItemsArray = Array.isArray(clothingData)
-        ? clothingData
-        : Array.isArray(clothingData?.items)
-          ? clothingData?.items
-          : [];
-
-      if (Array.isArray(clothingItemsArray)) {
-        clothingItemsArray.forEach((item) => {
-          if (!item) return;
-          candidateValues.push(item.gender, item.genderTarget, item.targetGender);
-        });
-      }
-
-      for (const candidate of candidateValues) {
-        const normalized = this.normalizeGender(candidate);
-        if (normalized) {
-          return normalized;
-        }
-      }
-
-      const { data: profile } = await supabase
-        .from('profiles')
-        .select('gender')
-        .eq('id', userId)
-        .single();
-
-      const normalizedProfileGender = this.normalizeGender(profile?.gender);
-      if (normalizedProfileGender) {
-        return normalizedProfileGender;
-      }
-    } catch (error) {
-      console.warn('⚠️ Unable to derive target gender for video prompt:', error);
-    }
-
-    return null;
-  }
-
-  private deriveSceneDescription(
-    options: VideoGenerationOptions,
-    variationRecord: TryOnVariation | null,
-    tryOnResult: TryOnResult
-  ): string | null {
-    if (options.variationType === 'scene') {
-      const variationMetadata = (variationRecord?.metadata ?? {}) as Record<string, any>;
-      const candidates = [
-        variationMetadata?.scene,
-        variationRecord?.variation_value,
-        options.variationValue,
-        options.variationLabel ? options.variationLabel.replace(/^Scene:\s*/i, '').trim() : null,
-      ];
-
-      for (const candidate of candidates) {
-        if (typeof candidate === 'string' && candidate.trim().length > 0) {
-          return candidate.trim();
-        }
-      }
-    }
-
-    const baseMetadata = (tryOnResult.processing_metadata ?? {}) as Record<string, any>;
-    const fallbackCandidates = [
-      baseMetadata?.scene,
-      baseMetadata?.scene_description,
-      baseMetadata?.sceneDescription,
-      baseMetadata?.selectedScene,
-    ];
-
-    for (const candidate of fallbackCandidates) {
-      if (typeof candidate === 'string' && candidate.trim().length > 0) {
-        return candidate.trim();
-      }
-    }
-
-    return null;
-  }
-
-  private buildVideoPrompt(params: {
-    basePrompt?: string;
-    gender?: 'male' | 'female' | 'unisex' | null;
-    scene?: string | null;
-    variationType?: TryOnVariation['variation_type'] | null;
-    variationValue?: string | null;
-  }): string {
-    const { basePrompt, gender, scene, variationType, variationValue } = params;
-
-    const normalizedBasePrompt = basePrompt?.replace(/\s+/g, ' ').trim() ?? '';
-
-    const sceneProfiles: Record<string, {
-      matchers: string[];
-      setting: string[];
-      motion: string[];
-      camera: string[];
-      lighting: string[];
-    }> = {
-      urban: {
-        matchers: ['street', 'city', 'urban', 'downtown', 'rooftop', 'alley'],
-        setting: [
-          'Scene: vibrant city street with architectural depth and reflective storefronts.',
-          'Scene: polished downtown block with textured concrete and urban furnishings.',
-          'Scene: cinematic rooftop skyline backdrop with night-time glow.'
-        ],
-        motion: [
-          'Movement direction: purposeful walk cycles, subtle turns, and 360 reveals that feel editorial.',
-          'Movement direction: confident striding with dynamic shoulder turns highlighting the outfit details.',
-          'Movement direction: elevated street-style pacing with controlled pivots and pauses to showcase tailoring.'
-        ],
-        camera: [
-          'Camera style: tracking shots with slow push-ins, low-angle accents, and parallax from passing lights.',
-          'Camera style: steady gimbal sweep with hero close-ups and midshots, gentle dolly-outs for reveals.',
-          'Camera style: high-contrast fashion film angles with selective focus and architectural framing.'
-        ],
-        lighting: [
-          'Lighting: neon skyline rim light balanced by soft key illumination keeping the model crisp.',
-          'Lighting: moody sodium streetlights with reflective highlights on fabric texture.',
-          'Lighting: golden-hour reflections across glass and steel while maintaining accurate outfit color.'
-        ]
-      },
-      studio: {
-        matchers: ['studio', 'set', 'backdrop', 'white cyclorama', 'soundstage'],
-        setting: [
-          'Scene: minimal editorial studio with seamless backdrop and refined staging blocks.',
-          'Scene: high-end fashion soundstage with layered backdrop panels and sculptural props.',
-          'Scene: monochrome cyclorama with art-directed set pieces matching the garment palette.'
-        ],
-        motion: [
-          'Movement direction: slow, deliberate rotations with stylized poses between beats.',
-          'Movement direction: controlled model turns, gentle walks, and pauses focused on drape.',
-          'Movement direction: fluid runway pacing with expressive arm and shoulder language.'
-        ],
-        camera: [
-          'Camera style: crisp tripod shots mixed with smooth slider reveals and macro fabric inserts.',
-          'Camera style: 50mm hero framing with alternating close, medium, and full-body coverage.',
-          'Camera style: editorial zooms and focus pulls that track key outfit details.'
-        ],
-        lighting: [
-          'Lighting: softbox key with edge rim lights to sculpt silhouette and garment texture.',
-          'Lighting: fashion light setup with beauty dish highlights and minimal shadow spill.',
-          'Lighting: balanced three-point lighting tuned for accurate color reproduction.'
-        ]
-      },
-      runway: {
-        matchers: ['runway', 'catwalk', 'fashion week', 'presentation'],
-        setting: [
-          'Scene: glossy runway catwalk with branding backdrop and audience light spill.',
-          'Scene: high-fashion presentation space with mirrored flooring and spotlight accents.',
-          'Scene: luxury runway set with elevated platform and LED wall ambience.'
-        ],
-        motion: [
-          'Movement direction: strong runway stride, decisive turns, and over-the-shoulder poses.',
-          'Movement direction: commanding walk cycle with half-turns and deliberate garment showcases.',
-          'Movement direction: couture presentation pacing with photo-call holds at end of runway.'
-        ],
-        camera: [
-          'Camera style: follow-cam tracking paired with elevated crane sweeps for dramatics.',
-          'Camera style: centerline dolly complemented by side-angle detail captures.',
-          'Camera style: alternating full-length tracking shots and tight detail cutaways.'
-        ],
-        lighting: [
-          'Lighting: runway spotlight grid with crisp highlights and dramatic shadow falloff.',
-          'Lighting: editorial catwalk lighting with glints on metallic surfaces.',
-          'Lighting: synchronized runway light cues that intensify on finale pose.'
-        ]
-      },
-      nature: {
-        matchers: ['beach', 'park', 'garden', 'forest', 'outdoor', 'nature', 'sunset', 'desert'],
-        setting: [
-          'Scene: cinematic outdoor location tuned to natural textures and horizon depth.',
-          'Scene: open-air landscape with organic elements complementing the outfit palette.',
-          'Scene: golden-hour environment with soft foliage bokeh and textured ground plane.'
-        ],
-        motion: [
-          'Movement direction: relaxed strolling with gentle turns that respond to the landscape.',
-          'Movement direction: breezy, fluid gestures with light pivots emphasizing fabric flow.',
-          'Movement direction: graceful walking arcs incorporating pauses to engage with scenery.'
-        ],
-        camera: [
-          'Camera style: handheld glide with wide-to-medium lensing and sun-kissed lens flare.',
-          'Camera style: stabilized gimbal tracking with sweeping horizon reveals.',
-          'Camera style: drone-inspired slow arcs mixed with intimate close fabric details.'
-        ],
-        lighting: [
-          'Lighting: natural sunlight balanced with subtle bounce to preserve skin tones.',
-          'Lighting: warm dusk glow with enhanced contrast on silhouette and garment texture.',
-          'Lighting: diffused daylight with soft fill that keeps the outfit color-accurate.'
-        ]
-      }
-    };
-
-    const genderDescriptors: Record<'male' | 'female' | 'unisex', string[]> = {
-      male: [
-        'Confident male fashion model showcasing tailored structure with deliberate, polished movement.',
-        'Modern male muse highlighting sharp tailoring with powerful, camera-aware posture.',
-        'Editorial male figure presenting refined styling through controlled, assertive motion.'
-      ],
-      female: [
-        'Elegant female fashion model moving with fluid confidence and couture poise.',
-        'Chic female muse delivering graceful, runway-inspired pacing with expressive presence.',
-        'High-fashion female figure exhibiting sculptural poses and flowing movement to celebrate the outfit.'
-      ],
-      unisex: [
-        'Stylish fashion model conveying elevated confidence with editorial movement and charisma.',
-        'Contemporary model figure showcasing the outfit through immersive, fashion-film motion.',
-        'Runway-ready model presenting the look with balanced strength and grace in every frame.'
-      ]
-    };
-
-    const hashString = (input: string): number => {
-      let hash = 0;
-      for (let i = 0; i < input.length; i += 1) {
-        hash = (hash << 5) - hash + input.charCodeAt(i);
-        hash |= 0;
-      }
-      return Math.abs(hash);
-    };
-
-    const pickDeterministic = <T>(items: T[], seed: string, fallbackIndex = 0): T | null => {
-      if (!items.length) {
-        return null;
-      }
-      const index = hashString(`${seed}:${items.length}`) % items.length;
-      return items[index ?? fallbackIndex] ?? items[fallbackIndex];
-    };
-
-    const normalizedScene = scene?.toLowerCase() ?? '';
-    const sceneKey = Object.keys(sceneProfiles).find((key) =>
-      sceneProfiles[key].matchers.some((matcher) => normalizedScene.includes(matcher))
-    ) ?? 'studio';
-
-    const sceneProfile = sceneProfiles[sceneKey];
-    const seed = `${normalizedScene}|${variationType ?? 'base'}|${variationValue ?? ''}|${gender ?? 'neutral'}`;
-
-    const resolvedGenderKey: 'male' | 'female' | 'unisex' = gender === 'male' || gender === 'female' ? gender : 'unisex';
-    const modelDescriptor = pickDeterministic(genderDescriptors[resolvedGenderKey], seed) ?? genderDescriptors.unisex[0];
-
-    const sceneDescriptor = scene
-      ? pickDeterministic(sceneProfile.setting, seed) ?? `Scene: ${scene}.`
-      : pickDeterministic(sceneProfiles.studio.setting, seed) ?? 'Scene: editorial studio environment.';
-
-    const motionDescriptor = pickDeterministic(sceneProfile.motion, `${seed}:motion`) ??
-      'Movement direction: confident runway pacing with controlled turns and reveals.';
-
-    const cameraDescriptor = pickDeterministic(sceneProfile.camera, `${seed}:camera`) ??
-      'Camera style: cinematic tracking shots with alternating close, medium, and full-body coverage.';
-
-    const lightingDescriptor = pickDeterministic(sceneProfile.lighting, `${seed}:lighting`) ??
-      'Lighting: balanced fashion lighting that preserves accurate color and texture.';
-
-    let variationDescriptor: string | null = null;
-    if (variationType === 'color' && variationValue) {
-      variationDescriptor = `Color direction: emphasize the ${variationValue} palette with lighting that keeps the hue saturated and true-to-life.`;
-    } else if (variationType === 'pose' && variationValue) {
-      variationDescriptor = `Pose direction: incorporate ${variationValue.toLowerCase()} inspired gestures while maintaining runway-ready control.`;
-    } else if (variationType === 'scene' && variationValue) {
-      variationDescriptor = `Scene nuance: weave in storytelling elements that align with "${variationValue}".`;
-    }
-
-    const fidelityDescriptor = 'Technical note: preserve the model\'s exact facial features, hairstyle, body proportions, and outfit tailoring with photoreal precision. Capture fabric detail, texture, and motion in native 4K.';
-
-    const creativeDescriptor = normalizedBasePrompt.length
-      ? `Creative direction: ${normalizedBasePrompt}`
-      : null;
-
-    return [
-      modelDescriptor,
-      sceneDescriptor,
-      motionDescriptor,
-      cameraDescriptor,
-      lightingDescriptor,
-      variationDescriptor,
-      creativeDescriptor,
-      fidelityDescriptor
-    ]
-      .filter(Boolean)
-      .join(' ');
   }
 
   private getVariationLabelFromRecord(variation?: TryOnVariation | null): string | null {
@@ -2643,15 +2243,20 @@ class VirtualTryOnService {
         };
       }
 
+      if (hasPendingVeoOperation(tryOnResult)) {
+        return {
+          success: true,
+          message: 'Video generation already in progress — polling for completion',
+        };
+      }
+
       const { data, error } = await supabase.functions.invoke('veo-video-generation', {
-        body: {
-          action: 'start',
-          tryOnResultId,
-          imageUrl: targetImageUrl,
-          prompt: options.prompt ?? AIServiceConfig.PROMPTS.VIDEO_GENERATION,
-          aspectRatio: '9:16',
-          durationSeconds: '8',
-        },
+        body: buildVideoStartRequest(tryOnResultId, targetImageUrl, {
+          variationId: options.variationId,
+          variationType: options.variationType,
+          variationValue: options.variationValue,
+          variationLabel: options.variationLabel,
+        }),
       });
 
       if (error) {

@@ -18,6 +18,7 @@ import {
 } from './video-director.ts';
 import { analyzeVideoSource } from './video-analysis-client.ts';
 import { buildVeoPayload, resolveVeoRuntimeConfig } from './veo-request.ts';
+import { canonicalizeVideoSource, normalizeOptionalString } from './video-source.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -180,19 +181,11 @@ const handleStart = async (
     VEO_VIDEO_ASPECT_RATIO: Deno.env.get('VEO_VIDEO_ASPECT_RATIO'),
     VEO_VIDEO_DURATION_SECONDS: Deno.env.get('VEO_VIDEO_DURATION_SECONDS'),
   });
-  const tryOnResultId = body.tryOnResultId?.trim();
-  const imageUrl = body.imageUrl?.trim();
-  const normalizeOptionalString = (value: unknown): string | null => {
-    if (typeof value !== 'string') return null;
-    const normalized = value.trim();
-    return normalized || null;
-  };
+  const tryOnResultId = normalizeOptionalString(body.tryOnResultId);
+  const requestedImageUrl = normalizeOptionalString(body.imageUrl);
   const variationId = normalizeOptionalString(body.variationId);
-  const variationType = normalizeOptionalString(body.variationType);
-  const variationValue = normalizeOptionalString(body.variationValue);
-  const variationLabel = normalizeOptionalString(body.variationLabel);
 
-  if (!tryOnResultId || !imageUrl) {
+  if (!tryOnResultId || !requestedImageUrl) {
     throw createJsonError('Missing required fields: tryOnResultId, imageUrl', 400, 'INVALID_REQUEST');
   }
 
@@ -205,6 +198,38 @@ const handleStart = async (
   if (rowError || !row) {
     throw createJsonError('Try-on result not found', 404, 'TRYON_RESULT_NOT_FOUND');
   }
+
+  let variation = null;
+  if (variationId) {
+    const { data: variationRow, error: variationError } = await supabaseAdmin
+      .from('virtual_tryon_variations')
+      .select('id, user_id, tryon_result_id, variation_type, variation_value, image_url, metadata')
+      .eq('id', variationId)
+      .eq('tryon_result_id', tryOnResultId)
+      .eq('user_id', userId)
+      .single();
+    if (variationError || !variationRow) {
+      throw createJsonError('Selected variation was not found', 404, 'VARIATION_NOT_FOUND');
+    }
+    variation = variationRow;
+  }
+
+  const canonicalSource = canonicalizeVideoSource({
+    requestedImageUrl,
+    parentImageUrl: row.result_image_url,
+    variation,
+  });
+  if (!canonicalSource.ok) {
+    throw createJsonError(canonicalSource.message, 400, canonicalSource.code);
+  }
+  const {
+    imageUrl,
+    originalImageUrl,
+    variationId: canonicalVariationId,
+    variationType,
+    variationValue,
+    variationLabel,
+  } = canonicalSource.source;
 
   const geminiApiKey = Deno.env.get('GEMINI_API_KEY') ?? '';
   if (!geminiApiKey) {
@@ -230,23 +255,30 @@ const handleStart = async (
   let operationName: string;
   try {
     const requestedAt = new Date().toISOString();
-    const originalImageUrl = normalizeOptionalString(row.result_image_url) ?? imageUrl;
     await patchMetadata(supabaseAdmin, tryOnResultId, userId, {
       video_generation_status: 'processing',
       video_requested_at: requestedAt,
       video_generation_error: null,
+      veo_operation_name: null,
+      video_completed_at: null,
+      video_generation_last_completed_at: null,
+      video_generation_last_failed_at: null,
       video_provider: 'google_veo',
       video_model_used: config.model,
       video_resolution: config.resolution,
       video_aspect_ratio: config.aspectRatio,
       video_duration_seconds: config.durationSeconds,
-      video_variation_id: variationId,
-      video_variation_type: variationId ? variationType : null,
-      video_variation_value: variationId ? variationValue : null,
-      video_variation_label: variationId ? variationLabel : null,
+      video_variation_id: canonicalVariationId,
+      video_variation_type: canonicalVariationId ? variationType : null,
+      video_variation_value: canonicalVariationId ? variationValue : null,
+      video_variation_label: canonicalVariationId ? variationLabel : null,
       video_original_image_url: originalImageUrl,
       video_variation_image_url: imageUrl,
       video_last_requested_at: requestedAt,
+      video_prompt_used: null,
+      video_scene_description: null,
+      video_target_gender: null,
+      video_generation_prompt: null,
     }, { processing_status: 'processing', error_message: null }, true);
 
     const imageData = await imageUrlToBase64(imageUrl);

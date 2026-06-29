@@ -296,6 +296,19 @@ const handleStart = async (
       throw createJsonError('Veo did not return an operation name', 502, 'VEO_OPERATION_NAME_MISSING');
     }
   } catch (error) {
+    const failureMessage = error instanceof Error && error.message.trim()
+      ? error.message
+      : 'Video generation could not be started';
+
+    try {
+      await patchMetadata(supabaseAdmin, tryOnResultId, userId, {
+        video_generation_status: 'failed',
+        video_generation_error: failureMessage,
+      }, { processing_status: 'failed', error_message: failureMessage });
+    } catch {
+      console.error('Failed to finalize pre-acceptance video metadata');
+    }
+
     if (videoReservation) {
       try {
         await refundVideoCredit(supabaseAdmin, videoReservation);

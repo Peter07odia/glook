@@ -1,7 +1,72 @@
 import {
+  buildVideoCheckRequest,
   buildVideoStartRequest,
   hasPendingVeoOperation,
+  parseVideoGenerationRecovery,
+  VIDEO_POLL_MAX_ATTEMPTS,
 } from '../videoGenerationRequest';
+
+describe('video polling configuration', () => {
+  it('allows ten minutes at the five-second polling cadence', () => {
+    expect(VIDEO_POLL_MAX_ATTEMPTS).toBe(120);
+  });
+});
+
+describe('buildVideoCheckRequest', () => {
+  const recovery = {
+    operationName: 'operations/veo-123',
+    recoveryToken: 'signed-token',
+    operationPersisted: false,
+  } as const;
+
+  it('includes signed recovery data while metadata lacks an operation', () => {
+    expect(buildVideoCheckRequest('result-1', {}, recovery)).toEqual({
+      action: 'check',
+      tryOnResultId: 'result-1',
+      operationName: 'operations/veo-123',
+      recoveryToken: 'signed-token',
+    });
+  });
+
+  it('never sends a client operation override after metadata has healed', () => {
+    expect(buildVideoCheckRequest('result-1', {
+      veo_operation_name: 'operations/persisted',
+    }, recovery)).toEqual({
+      action: 'check',
+      tryOnResultId: 'result-1',
+    });
+  });
+
+  it('uses the normal check body when no recovery data exists', () => {
+    expect(buildVideoCheckRequest('result-1', {}, undefined)).toEqual({
+      action: 'check',
+      tryOnResultId: 'result-1',
+    });
+  });
+});
+
+describe('parseVideoGenerationRecovery', () => {
+  it('retains a complete signed recovery response', () => {
+    expect(parseVideoGenerationRecovery({
+      operationName: 'operations/veo-123',
+      recoveryToken: 'signed-token',
+      operationPersisted: false,
+    })).toEqual({
+      operationName: 'operations/veo-123',
+      recoveryToken: 'signed-token',
+      operationPersisted: false,
+    });
+  });
+
+  it.each([
+    ['persisted operation', { operationName: 'operations/veo-123', recoveryToken: 'token', operationPersisted: true }],
+    ['missing operation', { recoveryToken: 'token', operationPersisted: false }],
+    ['missing token', { operationName: 'operations/veo-123', operationPersisted: false }],
+    ['malformed response', null],
+  ])('does not manufacture recovery data for %s', (_label, input) => {
+    expect(parseVideoGenerationRecovery(input)).toBeUndefined();
+  });
+});
 
 describe('buildVideoStartRequest', () => {
   it('builds the exact backend-owned start request', () => {

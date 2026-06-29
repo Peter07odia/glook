@@ -2,7 +2,14 @@ import { supabase } from '../lib/supabase';
 import { getCurrentUser } from '../lib/supabase';
 import { SUBSCRIPTION_TIERS, getTierIntroTryOnCredits, SubscriptionTierKey } from '../constants/subscriptions';
 import type { GarmentPreparationRequest, PreparedGarmentAsset } from './garmentPreparationModel';
-import { buildVideoStartRequest, hasPendingVeoOperation } from './videoGenerationRequest';
+import {
+  buildVideoCheckRequest,
+  buildVideoStartRequest,
+  hasPendingVeoOperation,
+  parseVideoGenerationRecovery,
+  type VideoGenerationRecovery,
+  VIDEO_POLL_MAX_ATTEMPTS,
+} from './videoGenerationRequest';
 
 /**
  * Custom error class for try-on service errors with HTTP status codes
@@ -145,6 +152,13 @@ interface VideoGenerationOptions {
   variationValue?: string | null;
   variationLabel?: string | null;
   imageUrl?: string | null;
+}
+
+export interface VideoGenerationStartResult {
+  success: boolean;
+  message: string;
+  error?: string;
+  recovery?: VideoGenerationRecovery;
 }
 
 export interface UserAvatar {
@@ -2127,7 +2141,7 @@ class VirtualTryOnService {
   async generateVideoForResult(
     tryOnResultId: string,
     options: VideoGenerationOptions = {}
-  ): Promise<{ success: boolean; message: string; error?: string }> {
+  ): Promise<VideoGenerationStartResult> {
     try {
       const user = await getCurrentUser();
       if (!user) {
@@ -2223,7 +2237,7 @@ class VirtualTryOnService {
     tryOnResultId: string,
     user: any,
     options: VideoGenerationOptions
-  ): Promise<{ success: boolean; message: string; error?: string }> {
+  ): Promise<VideoGenerationStartResult> {
     try {
       const tryOnResult = await this.getTryOnResult(tryOnResultId);
       if (!tryOnResult) {
@@ -2283,9 +2297,12 @@ class VirtualTryOnService {
         throw new Error(fullMsg);
       }
 
+      const recovery = parseVideoGenerationRecovery(data?.data);
+
       return {
         success: true,
         message: 'Video generation started — polling for completion',
+        recovery,
       };
     } catch (error) {
       console.error('❌ Veo video generation failed:', error);
@@ -2303,8 +2320,13 @@ class VirtualTryOnService {
    * tick so the server-side pipeline (download / upload / persist) is driven
    * by the client's poll cadence rather than a long-running request.
    */
-  async pollVideoGeneration(tryOnResultId: string, maxAttempts: number = 60): Promise<TryOnResult | null> {
+  async pollVideoGeneration(
+    tryOnResultId: string,
+    maxAttempts: number = VIDEO_POLL_MAX_ATTEMPTS,
+    recovery?: VideoGenerationRecovery,
+  ): Promise<TryOnResult | null> {
     let attempts = 0;
+    let lastResult: TryOnResult | null = null;
     
     console.log(`🔄 Starting video generation polling for ${tryOnResultId} (max ${maxAttempts} attempts)`);
     
@@ -2312,6 +2334,7 @@ class VirtualTryOnService {
       const result = await this.getTryOnResult(tryOnResultId);
       
       if (result) {
+        lastResult = result;
         const metadata = (result.processing_metadata ?? {}) as Record<string, any>;
         const originalImageUrl = metadata?.video_original_image_url ?? null;
         const videoVariationId = metadata?.video_variation_id ?? null;
@@ -2341,10 +2364,10 @@ class VirtualTryOnService {
         }
 
         // For Veo jobs, call the 'check' action to advance the pipeline server-side
-        if (isVeoJob && metadata?.veo_operation_name) {
+        if (isVeoJob && (metadata?.veo_operation_name || recovery)) {
           try {
             const { data } = await supabase.functions.invoke('veo-video-generation', {
-              body: { action: 'check', tryOnResultId },
+              body: buildVideoCheckRequest(tryOnResultId, metadata, recovery),
             });
             if (data?.data?.status === 'completed' || data?.data?.status === 'failed') {
               const freshResult = await this.getTryOnResult(tryOnResultId);
@@ -2363,7 +2386,7 @@ class VirtualTryOnService {
     }
     
     console.log('⏰ Video generation polling timed out after', maxAttempts, 'attempts');
-    return null;
+    return lastResult;
   }
 
   /**

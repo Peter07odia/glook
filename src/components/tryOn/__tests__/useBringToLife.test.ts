@@ -44,6 +44,88 @@ describe('runBringToLife', () => {
     expect(onAfterSuccess).toHaveBeenCalled();
   });
 
+  it('passes accepted-operation recovery data from start into polling', async () => {
+    mockGenerate.mockResolvedValue({
+      success: true,
+      message: 'ok',
+      recovery: {
+        operationName: 'operations/veo-123',
+        recoveryToken: 'signed-token',
+        operationPersisted: false,
+      },
+    });
+    mockPoll.mockResolvedValue({ id: 'r1', result_video_url: 'https://v/clip.mp4' });
+
+    await runBringToLife({ resultId: 'r1', imageUrl: 'https://i/img.png' });
+
+    expect(mockPoll).toHaveBeenCalledWith('r1', undefined, {
+      operationName: 'operations/veo-123',
+      recoveryToken: 'signed-token',
+      operationPersisted: false,
+    });
+  });
+
+  it('treats the polling limit as still processing, not failure', async () => {
+    mockGenerate.mockResolvedValue({ success: true, message: 'ok' });
+    mockPoll.mockResolvedValue({
+      id: 'r1',
+      result_video_url: null,
+      processing_status: 'processing',
+      processing_metadata: {
+        video_generation_status: 'processing',
+        veo_operation_name: 'operations/veo-123',
+      },
+    });
+
+    await runBringToLife({ resultId: 'r1', imageUrl: 'https://i/img.png' });
+
+    expect(Alert.alert).toHaveBeenCalledWith(
+      'Video Still Processing',
+      expect.stringMatching(/check back/i),
+      expect.any(Array),
+    );
+    expect(Alert.alert).not.toHaveBeenCalledWith(
+      'Video Generation Failed',
+      expect.any(String),
+      expect.any(Array),
+    );
+  });
+
+  it('resumes without submitting another generation', async () => {
+    mockPoll.mockResolvedValue({ id: 'r1', result_video_url: 'https://v/clip.mp4' });
+
+    await runBringToLife({
+      resultId: 'r1', imageUrl: 'https://i/img.png', resumeOnly: true,
+    });
+
+    expect(mockGenerate).not.toHaveBeenCalled();
+    expect(mockPoll).toHaveBeenCalledWith('r1');
+  });
+
+  it('does not require an image to resume an already accepted operation', async () => {
+    mockPoll.mockResolvedValue({ id: 'r1', result_video_url: 'https://v/clip.mp4' });
+
+    await runBringToLife({ resultId: 'r1', imageUrl: null, resumeOnly: true });
+
+    expect(mockGenerate).not.toHaveBeenCalled();
+    expect(mockPoll).toHaveBeenCalledWith('r1');
+  });
+
+  it('uses the failure path for a genuinely failed operation', async () => {
+    mockGenerate.mockResolvedValue({ success: true, message: 'ok' });
+    mockPoll.mockResolvedValue({
+      id: 'r1', result_video_url: null, processing_status: 'failed',
+    });
+
+    await runBringToLife({ resultId: 'r1', imageUrl: 'https://i/img.png' });
+
+    expect(Alert.alert).toHaveBeenCalledWith(
+      'Video Generation Failed',
+      expect.any(String),
+      expect.any(Array),
+    );
+  });
+
   it('short-circuits on VIDEO_ALREADY_EXISTS without polling', async () => {
     mockGenerate.mockResolvedValue({ success: false, error: 'VIDEO_ALREADY_EXISTS', message: 'exists' });
     await runBringToLife({ resultId: 'r1', imageUrl: 'https://i/img.png' });

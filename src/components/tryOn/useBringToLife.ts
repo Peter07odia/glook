@@ -1,6 +1,10 @@
 import { useCallback, useState } from 'react';
 import { Alert } from 'react-native';
-import { TryOnVariation, virtualTryOnService } from '../../services/virtualTryOnService';
+import {
+  TryOnVariation,
+  type VideoGenerationStartResult,
+  virtualTryOnService,
+} from '../../services/virtualTryOnService';
 
 export interface BringToLifeInput {
   resultId: string;
@@ -9,6 +13,7 @@ export interface BringToLifeInput {
   variationType?: TryOnVariation['variation_type'];
   variationValue?: string | null;
   variationLabel?: string | null;
+  resumeOnly?: boolean;
 }
 
 export interface BringToLifeDeps {
@@ -25,7 +30,7 @@ export interface BringToLifeDeps {
 export async function runBringToLife(input: BringToLifeInput, deps: BringToLifeDeps = {}): Promise<void> {
   const { onUpgrade, onVideoGenerated, onAfterSuccess, setProgress } = deps;
   if (!input.resultId) return;
-  if (!input.imageUrl) {
+  if (!input.imageUrl && !input.resumeOnly) {
     Alert.alert('Image Unavailable', 'Select a look to bring to life.');
     return;
   }
@@ -33,25 +38,31 @@ export async function runBringToLife(input: BringToLifeInput, deps: BringToLifeD
   setProgress?.('Starting video generation...', 10);
 
   try {
-    const result = await virtualTryOnService.generateVideoForResult(input.resultId, {
-      variationId: input.variationId ?? null,
-      variationType: input.variationType,
-      variationValue: input.variationValue ?? null,
-      variationLabel: input.variationLabel ?? null,
-      imageUrl: input.imageUrl,
-    });
+    let recovery: VideoGenerationStartResult['recovery'];
+    if (!input.resumeOnly) {
+      const result = await virtualTryOnService.generateVideoForResult(input.resultId, {
+        variationId: input.variationId ?? null,
+        variationType: input.variationType,
+        variationValue: input.variationValue ?? null,
+        variationLabel: input.variationLabel ?? null,
+        imageUrl: input.imageUrl,
+      });
 
-    if (!result.success) {
-      if (result.error === 'VIDEO_ALREADY_EXISTS') {
-        Alert.alert('Video Already Exists', 'This try-on result already has a video!');
-        return;
+      if (!result.success) {
+        if (result.error === 'VIDEO_ALREADY_EXISTS') {
+          Alert.alert('Video Already Exists', 'This try-on result already has a video!');
+          return;
+        }
+        throw new Error(result.message);
       }
-      throw new Error(result.message);
+      recovery = result.recovery;
     }
 
     setProgress?.('Bringing your try-on to life...', 50);
 
-    const completed = await virtualTryOnService.pollVideoGeneration(input.resultId);
+    const completed = recovery
+      ? await virtualTryOnService.pollVideoGeneration(input.resultId, undefined, recovery)
+      : await virtualTryOnService.pollVideoGeneration(input.resultId);
 
     if (completed?.result_video_url) {
       setProgress?.('Video ready!', 100);
@@ -62,6 +73,12 @@ export async function runBringToLife(input: BringToLifeInput, deps: BringToLifeD
           ? `Your "${input.variationLabel}" look has been brought to life!`
           : 'Your try-on has been brought to life! You can now view the video.',
         [{ text: 'Great!', onPress: () => onAfterSuccess?.() }],
+      );
+    } else if (completed?.processing_status === 'processing') {
+      Alert.alert(
+        'Video Still Processing',
+        'Your video is still being created. You can leave this screen and check back later.',
+        [{ text: 'OK' }],
       );
     } else {
       throw new Error('Video generation timed out or failed');

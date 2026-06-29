@@ -19,6 +19,11 @@ import {
 import { analyzeVideoSource } from './video-analysis-client.ts';
 import { buildVeoPayload, resolveVeoRuntimeConfig } from './veo-request.ts';
 import { canonicalizeVideoSource, normalizeOptionalString } from './video-source.ts';
+import {
+  isValidVeoOperationName,
+  signOperationRecoveryToken,
+  verifyOperationRecoveryToken,
+} from './operation-recovery.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -106,7 +111,7 @@ const patchMetadata = async (
     .single();
 
   if (readError) {
-    console.error('DB metadata read failed:', readError.message);
+    console.error('VIDEO_METADATA_READ_FAILED');
     if (throwOnError) {
       throw createJsonError('Failed to read video metadata', 500, 'VIDEO_METADATA_READ_FAILED');
     }
@@ -126,7 +131,7 @@ const patchMetadata = async (
     .eq('user_id', userId);
 
   if (error) {
-    console.error('DB patch failed:', error.message);
+    console.error('VIDEO_METADATA_UPDATE_FAILED');
     if (throwOnError) {
       throw createJsonError('Failed to update video metadata', 500, 'VIDEO_METADATA_UPDATE_FAILED');
     }
@@ -342,8 +347,8 @@ const handleStart = async (
 
     const startData = await startResp.json();
     operationName = String(startData?.name || '').trim();
-    if (!operationName) {
-      throw createJsonError('Veo did not return an operation name', 502, 'VEO_OPERATION_NAME_MISSING');
+    if (!isValidVeoOperationName(operationName)) {
+      throw createJsonError('Veo did not return a valid operation name', 502, 'VEO_OPERATION_NAME_INVALID');
     }
   } catch (error) {
     const failureMessage = error instanceof Error && error.message.trim()
@@ -371,15 +376,36 @@ const handleStart = async (
 
   // A non-empty operation name means Veo accepted the job. Later failures must
   // not refund a generation that is already running at the provider.
-  await patchMetadata(supabaseAdmin, tryOnResultId, userId, {
-    veo_operation_name: operationName,
-    video_generation_status: 'processing',
-  }, {}, true);
+  try {
+    await patchMetadata(supabaseAdmin, tryOnResultId, userId, {
+      veo_operation_name: operationName,
+      video_generation_status: 'processing',
+    }, {}, true);
+  } catch {
+    console.error('VEO_OPERATION_PERSIST_FAILED');
+    const recoverySecret = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
+    const recoveryToken = await signOperationRecoveryToken(recoverySecret, {
+      userId,
+      tryOnResultId,
+      operationName,
+    });
+    return jsonResponse({
+      success: true,
+      message: 'Veo video generation started; operation recovery required',
+      data: {
+        tryOnResultId,
+        operationName,
+        status: 'processing',
+        operationPersisted: false,
+        recoveryToken,
+      },
+    });
+  }
 
   return jsonResponse({
     success: true,
     message: 'Veo video generation started',
-    data: { tryOnResultId, operationName, status: 'processing' },
+    data: { tryOnResultId, operationName, status: 'processing', operationPersisted: true },
   });
 };
 
@@ -416,9 +442,31 @@ const handleCheck = async (
   }
 
   const metadata = (row.processing_metadata ?? {}) as Record<string, any>;
-  const operationName = metadata?.veo_operation_name;
+  const persistedOperationName = normalizeOptionalString(metadata?.veo_operation_name);
+  let operationName = persistedOperationName;
   if (!operationName) {
-    throw createJsonError('No Veo operation found for this result', 400, 'NO_VEO_OPERATION');
+    const recoveryOperationName = body.operationName;
+    const recoveryToken = body.recoveryToken;
+    if (!isValidVeoOperationName(recoveryOperationName)) {
+      throw createJsonError('A valid recovery operation is required', 400, 'INVALID_RECOVERY_OPERATION');
+    }
+    if (typeof recoveryToken !== 'string' || !recoveryToken) {
+      throw createJsonError('A recovery token is required', 400, 'RECOVERY_TOKEN_REQUIRED');
+    }
+    const recoverySecret = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
+    const isValidRecovery = await verifyOperationRecoveryToken(recoverySecret, {
+      userId,
+      tryOnResultId,
+      operationName: recoveryOperationName,
+    }, recoveryToken);
+    if (!isValidRecovery) {
+      throw createJsonError('Operation recovery authorization failed', 403, 'INVALID_RECOVERY_TOKEN');
+    }
+    await patchMetadata(supabaseAdmin, tryOnResultId, userId, {
+      veo_operation_name: recoveryOperationName,
+      video_generation_status: 'processing',
+    }, {}, true);
+    operationName = recoveryOperationName;
   }
 
   // Already failed

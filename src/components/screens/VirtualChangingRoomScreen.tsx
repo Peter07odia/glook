@@ -93,6 +93,7 @@ import {
 import PoseSelector, { FEMALE_DEFAULT_POSE, MALE_DEFAULT_POSE, POSE_PROMPT_DESCRIPTIONS } from '../tryOn/PoseSelector';
 import { useBringToLife } from '../tryOn/useBringToLife';
 import { rebuildOutfitFromClothingData } from '../tryOn/rebuildOutfitFromResult';
+import { hasPendingVeoOperation } from '../../services/videoGenerationRequest';
 import SceneSelector from '../tryOn/SceneSelector';
 import ColorPicker, { COLOR_SWATCHES, type LayerInfo } from '../tryOn/ColorPicker';
 // Removed DEFAULT_MODELS import to fix errors
@@ -2025,6 +2026,22 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
     onUpgrade: openUpgradePaywall,
     onVideoGenerated: refreshCanvasResultVideo,
   });
+  const resumedVideoIdsRef = useRef(new Set<string>());
+
+  useEffect(() => {
+    const result = canvasTryOnResult;
+    if (!result || !hasPendingVeoOperation(result) || resumedVideoIdsRef.current.has(result.id)) return;
+    resumedVideoIdsRef.current.add(result.id);
+    void bringToLife({
+      resultId: result.id,
+      imageUrl: result.result_image_url ?? null,
+      resumeOnly: true,
+    });
+  }, [
+    canvasTryOnResult?.id,
+    canvasTryOnResult?.processing_metadata?.video_generation_status,
+    bringToLife,
+  ]);
 
   // One-shot outfit apply: stage all categories first, then run a single generation
   const handleVirtualTryOn = async () => {

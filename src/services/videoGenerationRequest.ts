@@ -17,6 +17,58 @@ export interface VideoStartRequest {
   variationLabel: string | null;
 }
 
+export const VIDEO_POLL_MAX_ATTEMPTS = 120;
+
+export interface VideoGenerationRecovery {
+  operationName: string;
+  recoveryToken: string;
+  operationPersisted: false;
+}
+
+export interface VideoCheckRequest {
+  action: 'check';
+  tryOnResultId: string;
+  operationName?: string;
+  recoveryToken?: string;
+}
+
+export function parseVideoGenerationRecovery(input: unknown): VideoGenerationRecovery | undefined {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return undefined;
+  const value = input as Record<string, unknown>;
+  if (
+    value.operationPersisted !== false
+    || typeof value.operationName !== 'string'
+    || !value.operationName
+    || typeof value.recoveryToken !== 'string'
+    || !value.recoveryToken
+  ) return undefined;
+  return {
+    operationName: value.operationName,
+    recoveryToken: value.recoveryToken,
+    operationPersisted: false,
+  };
+}
+
+export function buildVideoCheckRequest(
+  tryOnResultId: string,
+  processingMetadata: Record<string, unknown>,
+  recovery?: VideoGenerationRecovery,
+): VideoCheckRequest {
+  const persistedOperation = processingMetadata.veo_operation_name;
+  if (
+    recovery
+    && !(typeof persistedOperation === 'string' && persistedOperation.trim())
+  ) {
+    return {
+      action: 'check',
+      tryOnResultId,
+      operationName: recovery.operationName,
+      recoveryToken: recovery.recoveryToken,
+    };
+  }
+  return { action: 'check', tryOnResultId };
+}
+
 export function buildVideoStartRequest(
   tryOnResultId: string,
   imageUrl: string,

@@ -16,9 +16,10 @@ export interface VideoImageAnalysis {
   framing: VideoFraming;
   stance: VideoStance;
   footwear: VideoFootwear;
-  garmentMotion: GarmentMotion;
-  motionRisk: RiskLevel;
-  movementSpace: MovementSpace;
+  garment_motion: GarmentMotion;
+  movement_space: MovementSpace;
+  hands_risk: RiskLevel;
+  motion_risk: RiskLevel;
   confidence: number;
 }
 
@@ -34,9 +35,10 @@ export const SAFE_VIDEO_ANALYSIS: VideoImageAnalysis = {
   framing: 'unknown',
   stance: 'unknown',
   footwear: 'unknown',
-  garmentMotion: 'unknown',
-  motionRisk: 'high',
-  movementSpace: 'unknown',
+  garment_motion: 'unknown',
+  movement_space: 'unknown',
+  hands_risk: 'high',
+  motion_risk: 'high',
   confidence: 0,
 };
 
@@ -65,13 +67,14 @@ export const normalizeVideoAnalysis = (input: unknown): VideoImageAnalysis => {
     framing: isAllowed(value.framing, VIDEO_FRAMINGS) ? value.framing : SAFE_VIDEO_ANALYSIS.framing,
     stance: isAllowed(value.stance, VIDEO_STANCES) ? value.stance : SAFE_VIDEO_ANALYSIS.stance,
     footwear: isAllowed(value.footwear, VIDEO_FOOTWEAR) ? value.footwear : SAFE_VIDEO_ANALYSIS.footwear,
-    garmentMotion: isAllowed(value.garmentMotion, GARMENT_MOTIONS)
-      ? value.garmentMotion
-      : SAFE_VIDEO_ANALYSIS.garmentMotion,
-    motionRisk: isAllowed(value.motionRisk, RISK_LEVELS) ? value.motionRisk : SAFE_VIDEO_ANALYSIS.motionRisk,
-    movementSpace: isAllowed(value.movementSpace, MOVEMENT_SPACES)
-      ? value.movementSpace
-      : SAFE_VIDEO_ANALYSIS.movementSpace,
+    garment_motion: isAllowed(value.garment_motion, GARMENT_MOTIONS)
+      ? value.garment_motion
+      : SAFE_VIDEO_ANALYSIS.garment_motion,
+    movement_space: isAllowed(value.movement_space, MOVEMENT_SPACES)
+      ? value.movement_space
+      : SAFE_VIDEO_ANALYSIS.movement_space,
+    hands_risk: isAllowed(value.hands_risk, RISK_LEVELS) ? value.hands_risk : SAFE_VIDEO_ANALYSIS.hands_risk,
+    motion_risk: isAllowed(value.motion_risk, RISK_LEVELS) ? value.motion_risk : SAFE_VIDEO_ANALYSIS.motion_risk,
     confidence: clampConfidence(value.confidence),
   };
 };
@@ -79,33 +82,33 @@ export const normalizeVideoAnalysis = (input: unknown): VideoImageAnalysis => {
 const VIDEO_PRESETS: Record<VideoPresetId, VideoPreset> = {
   pose_hold_push_in: {
     id: 'pose_hold_push_in',
-    subjectMotion: 'Preserve the stance. Use only a subtle weight and shoulder shift, one natural blink, a small chin turn, then settle.',
-    camera: 'Keep a stable eye-level full-body view with an extremely slow push-in, keeping the head and feet visible throughout.',
+    subjectMotion: 'Preserve the starting stance; add one subtle weight/shoulder shift, natural blink, slight chin turn, then settle.',
+    camera: 'Stable eye-level full-body frame with one extremely slow push-in; head and both feet remain visible.',
   },
   subtle_shift_locked: {
     id: 'subtle_shift_locked',
-    subjectMotion: 'Use a restrained weight shift while the shoulders and free hand settle naturally.',
-    camera: 'Lock the camera to the source framing for the entire shot.',
+    subjectMotion: 'Make one restrained weight shift, allow shoulders and free hand to settle, then hold.',
+    camera: 'Locked stabilized composition preserving the source framing.',
   },
   three_quarter_pivot: {
     id: 'three_quarter_pivot',
-    subjectMotion: 'Perform one balanced 20-30 degree pivot with both feet grounded, then settle.',
-    camera: 'Keep a locked, eye-level full-body view with the head and feet visible.',
+    subjectMotion: 'Make one balanced 20-to-30-degree pivot into a three-quarter pose, then hold with grounded feet.',
+    camera: 'Locked eye-level full-body framing.',
   },
   single_step_track: {
     id: 'single_step_track',
-    subjectMotion: 'Take one controlled step, then settle into a stable pose.',
-    camera: 'Use one slow backward track that maintains the full body, including head and feet, in frame.',
+    subjectMotion: 'Take one controlled natural step, transfer weight, then settle.',
+    camera: 'One slow backward tracking move maintaining full-body framing.',
   },
   fabric_response_locked: {
     id: 'fabric_response_locked',
-    subjectMotion: 'Make one small torso turn that creates subtle, realistic fabric response, then settle.',
-    camera: 'Keep a locked full-body camera with no orbit, pan, or zoom.',
+    subjectMotion: 'Make one small torso turn with subtle realistic fabric response, then hold.',
+    camera: 'Locked full-body framing without orbit, pan, or zoom.',
   },
   seated_upper_body: {
     id: 'seated_upper_body',
-    subjectMotion: 'Keep the lower body fixed and make only a slight shoulder and chin turn, then settle.',
-    camera: 'Use a minimal push-in that preserves the complete seated frame.',
+    subjectMotion: 'Keep lower body fixed; make one slight shoulder/chin turn, then settle.',
+    camera: 'One minimal push-in preserving the seated composition.',
   },
 };
 
@@ -117,24 +120,24 @@ export const getCompatibleVideoPresetIds = (input: unknown): VideoPresetId[] => 
   if (
     analysis.stance === 'crossed_legs'
     || analysis.footwear === 'heels'
-    || analysis.movementSpace === 'limited'
+    || analysis.movement_space === 'limited'
   ) {
     return ['pose_hold_push_in', 'subtle_shift_locked'];
   }
   if (analysis.framing !== 'full_body') return ['subtle_shift_locked'];
 
   const compatible: VideoPresetId[] = ['pose_hold_push_in', 'subtle_shift_locked'];
-  if (analysis.stance === 'stable_parallel' && analysis.motionRisk !== 'high') {
+  if (analysis.stance === 'stable_parallel' && analysis.motion_risk !== 'high') {
     compatible.push('three_quarter_pivot');
   }
   if (
     analysis.stance === 'walking'
-    && analysis.movementSpace === 'ample'
-    && analysis.motionRisk === 'low'
+    && analysis.movement_space === 'ample'
+    && analysis.motion_risk === 'low'
   ) {
     compatible.push('single_step_track');
   }
-  if (analysis.garmentMotion === 'flowy' || analysis.garmentMotion === 'layered') {
+  if (analysis.garment_motion === 'flowy' || analysis.garment_motion === 'layered') {
     compatible.push('fabric_response_locked');
   }
 
@@ -160,10 +163,10 @@ export const buildFashionVideoPrompt = (presetId: VideoPresetId): string => {
   const preset = VIDEO_PRESETS[presetId];
 
   return [
-    'Single continuous 8-second luxury fashion lookbook shot.',
+    'Shot contract: Single continuous 8-second luxury fashion lookbook shot.',
     `Subject motion: ${preset.subjectMotion}`,
     `Camera: ${preset.camera}`,
-    'Fidelity: Preserve the exact identity, face, expression, body proportions, hairstyle, skin tone, garment construction, fit, length, colors, patterns, footwear, source scene and lighting. Never replace or redesign the source scene or lighting.',
-    'Avoid: Walking unless the subject motion explicitly directs the controlled step; spinning or full-circle rotation; warped limbs or hands; extra fingers; sliding or floating feet; face or body deformation; garment changes; camera shake; rapid zoom; cuts, shot changes, reframing, or a cropped head or feet.',
+    'Fidelity: Preserve the exact identity, face, expression, body proportions, hairstyle, skin tone, garment construction, fit, length, colors, patterns, footwear, scene, and lighting from the source image.',
+    'Avoid: walking unless explicitly directed, spinning, 360-degree rotation, warped limbs or hands, extra fingers, sliding or floating feet, face morphing, body deformation, garment changes, camera shake, rapid zoom, cuts, shot changes, reframing, cropped head, or cropped feet.',
   ].join('\n\n');
 };

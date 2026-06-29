@@ -2,6 +2,7 @@ import {
   buildFashionVideoPrompt,
   getCompatibleVideoPresetIds,
   normalizeVideoAnalysis,
+  SAFE_VIDEO_ANALYSIS,
   selectVideoPreset,
   type VideoImageAnalysis,
   type VideoPresetId,
@@ -11,11 +12,42 @@ const balancedAnalysis: VideoImageAnalysis = {
   framing: 'full_body',
   stance: 'stable_parallel',
   footwear: 'flats',
-  garmentMotion: 'structured',
-  motionRisk: 'low',
-  movementSpace: 'ample',
+  garment_motion: 'structured',
+  movement_space: 'ample',
+  hands_risk: 'low',
+  motion_risk: 'low',
   confidence: 0.92,
 };
+
+const expectedPresetText: Record<VideoPresetId, { motion: string; camera: string }> = {
+  pose_hold_push_in: {
+    motion: 'Preserve the starting stance; add one subtle weight/shoulder shift, natural blink, slight chin turn, then settle.',
+    camera: 'Stable eye-level full-body frame with one extremely slow push-in; head and both feet remain visible.',
+  },
+  subtle_shift_locked: {
+    motion: 'Make one restrained weight shift, allow shoulders and free hand to settle, then hold.',
+    camera: 'Locked stabilized composition preserving the source framing.',
+  },
+  three_quarter_pivot: {
+    motion: 'Make one balanced 20-to-30-degree pivot into a three-quarter pose, then hold with grounded feet.',
+    camera: 'Locked eye-level full-body framing.',
+  },
+  single_step_track: {
+    motion: 'Take one controlled natural step, transfer weight, then settle.',
+    camera: 'One slow backward tracking move maintaining full-body framing.',
+  },
+  fabric_response_locked: {
+    motion: 'Make one small torso turn with subtle realistic fabric response, then hold.',
+    camera: 'Locked full-body framing without orbit, pan, or zoom.',
+  },
+  seated_upper_body: {
+    motion: 'Keep lower body fixed; make one slight shoulder/chin turn, then settle.',
+    camera: 'One minimal push-in preserving the seated composition.',
+  },
+};
+
+const fidelity = 'Preserve the exact identity, face, expression, body proportions, hairstyle, skin tone, garment construction, fit, length, colors, patterns, footwear, scene, and lighting from the source image.';
+const avoid = 'Avoid: walking unless explicitly directed, spinning, 360-degree rotation, warped limbs or hands, extra fingers, sliding or floating feet, face morphing, body deformation, garment changes, camera shake, rapid zoom, cuts, shot changes, reframing, cropped head, or cropped feet.';
 
 describe('image-aware fashion video director', () => {
   it('keeps crossed legs in heels pose-safe and never selects walking or pivot motion', () => {
@@ -46,20 +78,32 @@ describe('image-aware fashion video director', () => {
       framing: 'wide',
       stance: 'jumping',
       footwear: 'boots',
-      garmentMotion: 'billowing',
-      motionRisk: 'extreme',
-      movementSpace: 'crowded',
+      garment_motion: 'billowing',
+      movement_space: 'crowded',
+      hands_risk: 'extreme',
+      motion_risk: 'extreme',
       confidence: 3,
     })).toEqual({
       framing: 'unknown',
       stance: 'unknown',
       footwear: 'unknown',
-      garmentMotion: 'unknown',
-      motionRisk: 'high',
-      movementSpace: 'unknown',
+      garment_motion: 'unknown',
+      movement_space: 'unknown',
+      hands_risk: 'high',
+      motion_risk: 'high',
       confidence: 1,
     });
 
+    expect(SAFE_VIDEO_ANALYSIS).toEqual({
+      framing: 'unknown',
+      stance: 'unknown',
+      footwear: 'unknown',
+      garment_motion: 'unknown',
+      movement_space: 'unknown',
+      hands_risk: 'high',
+      motion_risk: 'high',
+      confidence: 0,
+    });
     expect(normalizeVideoAnalysis({ confidence: -2 }).confidence).toBe(0);
     expect(normalizeVideoAnalysis({ confidence: Number.NaN }).confidence).toBe(0);
   });
@@ -80,6 +124,51 @@ describe('image-aware fashion video director', () => {
     expect(selected.every((id) => compatible.includes(id))).toBe(true);
   });
 
+  it('returns the same compatible preset for the same seed', () => {
+    expect(selectVideoPreset(balancedAnalysis, 'stable-seed')).toEqual(
+      selectVideoPreset(balancedAnalysis, 'stable-seed'),
+    );
+  });
+
+  it('uses the seated preset for seated stance or framing', () => {
+    expect(getCompatibleVideoPresetIds({ ...balancedAnalysis, stance: 'seated' })).toEqual([
+      'seated_upper_body',
+    ]);
+    expect(getCompatibleVideoPresetIds({ ...balancedAnalysis, framing: 'seated' })).toEqual([
+      'seated_upper_body',
+    ]);
+  });
+
+  it('locks non-full-body images to a subtle shift', () => {
+    expect(getCompatibleVideoPresetIds({ ...balancedAnalysis, framing: 'portrait' })).toEqual([
+      'subtle_shift_locked',
+    ]);
+  });
+
+  it('allows a single tracked step only for walking with ample space and low motion risk', () => {
+    expect(getCompatibleVideoPresetIds({ ...balancedAnalysis, stance: 'walking' })).toEqual([
+      'pose_hold_push_in',
+      'subtle_shift_locked',
+      'single_step_track',
+    ]);
+    expect(getCompatibleVideoPresetIds({
+      ...balancedAnalysis,
+      stance: 'walking',
+      movement_space: 'limited',
+    })).not.toContain('single_step_track');
+    expect(getCompatibleVideoPresetIds({
+      ...balancedAnalysis,
+      stance: 'walking',
+      motion_risk: 'medium',
+    })).not.toContain('single_step_track');
+  });
+
+  it.each(['flowy', 'layered'] as const)('allows locked fabric response for %s garments', (garment_motion) => {
+    expect(getCompatibleVideoPresetIds({ ...balancedAnalysis, garment_motion })).toContain(
+      'fabric_response_locked',
+    );
+  });
+
   it.each<VideoPresetId>([
     'pose_hold_push_in',
     'subtle_shift_locked',
@@ -89,15 +178,16 @@ describe('image-aware fashion video director', () => {
     'seated_upper_body',
   ])('builds one continuous, source-faithful prompt for %s', (presetId) => {
     const prompt = buildFashionVideoPrompt(presetId);
+    const blocks = prompt.split('\n\n');
 
+    expect(blocks).toHaveLength(5);
+    expect(blocks[0]).toBe('Shot contract: Single continuous 8-second luxury fashion lookbook shot.');
+    expect(blocks[1]).toBe(`Subject motion: ${expectedPresetText[presetId].motion}`);
+    expect(blocks[2]).toBe(`Camera: ${expectedPresetText[presetId].camera}`);
+    expect(blocks[3]).toBe(`Fidelity: ${fidelity}`);
+    expect(blocks[4]).toBe(avoid);
     expect(prompt.match(/^Subject motion:/gm)).toHaveLength(1);
     expect(prompt.match(/^Camera:/gm)).toHaveLength(1);
-    expect(prompt.match(/^Fidelity:/gm)).toHaveLength(1);
-    expect(prompt.match(/^Avoid:/gm)).toHaveLength(1);
-    expect(prompt).toContain('Single continuous 8-second luxury fashion lookbook shot.');
-    expect(prompt).toContain('exact identity, face, expression, body proportions, hairstyle, skin tone');
-    expect(prompt).toContain('garment construction, fit, length, colors, patterns, footwear');
-    expect(prompt).toContain('source scene and lighting');
-    expect(prompt).not.toMatch(/\b360\b|macro insert|crane sweep|cutaway/i);
+    expect(prompt).not.toMatch(/macro insert|crane sweep|cutaway/i);
   });
 });

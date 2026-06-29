@@ -286,7 +286,7 @@ const handleStart = async (
         `Veo API error: ${msg}`,
         502,
         'VEO_START_FAILED',
-        { providerStatus: startResp.status },
+        errBody,
       );
     }
 

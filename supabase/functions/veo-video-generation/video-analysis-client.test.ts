@@ -159,6 +159,25 @@ describe('analyzeVideoSource', () => {
     })).rejects.toBeInstanceOf(VideoAnalysisMalformedJsonError);
   });
 
+  it('sanitizes failures while decoding a successful response body', async () => {
+    const fetchImpl = fetchReturning({
+      ok: true,
+      status: 200,
+      json: async () => {
+        throw new Error('provider-secret response details');
+      },
+    });
+
+    await expect(analyzeVideoSource({
+      apiKey: 'key',
+      image: { mimeType: 'image/png', data: 'image' },
+      fetchImpl,
+    })).rejects.toMatchObject({
+      name: 'VideoAnalysisMalformedJsonError',
+      message: 'Video analysis response contained malformed JSON',
+    });
+  });
+
   it('throws a distinct error when Gemini returns no text', async () => {
     const fetchImpl = fetchReturning({
       ok: true,

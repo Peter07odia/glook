@@ -1,7 +1,7 @@
 import {
   normalizeVideoAnalysis,
   type VideoImageAnalysis,
-} from './video-director';
+} from './video-director.ts';
 
 type VideoAnalysisFetchResponse = {
   ok: boolean;
@@ -165,7 +165,14 @@ export const analyzeVideoSource = async ({
     throw new VideoAnalysisHttpError(response.status);
   }
 
-  const text = extractText(await response.json());
+  let payload: unknown;
+  try {
+    payload = await response.json();
+  } catch {
+    throw new VideoAnalysisMalformedJsonError();
+  }
+
+  const text = extractText(payload);
   if (text.trim().length === 0) {
     throw new VideoAnalysisMissingTextError();
   }

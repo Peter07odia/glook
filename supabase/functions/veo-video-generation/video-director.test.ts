@@ -190,4 +190,25 @@ describe('image-aware fashion video director', () => {
     expect(prompt.match(/^Camera:/gm)).toHaveLength(1);
     expect(prompt).not.toMatch(/macro insert|crane sweep|cutaway/i);
   });
+
+  it('isolates later selections and prompts from caller mutation', () => {
+    const presetId: VideoPresetId = 'pose_hold_push_in';
+    const selected = selectVideoPreset({ ...balancedAnalysis, confidence: 0.1 }, 'mutation-seed');
+    const expectedPrompt = buildFashionVideoPrompt(presetId);
+
+    try {
+      selected.subjectMotion = 'corrupted motion';
+      selected.camera = 'corrupted camera';
+
+      expect(selectVideoPreset({ ...balancedAnalysis, confidence: 0.1 }, 'mutation-seed')).toEqual({
+        id: presetId,
+        subjectMotion: expectedPresetText[presetId].motion,
+        camera: expectedPresetText[presetId].camera,
+      });
+      expect(buildFashionVideoPrompt(presetId)).toBe(expectedPrompt);
+    } finally {
+      selected.subjectMotion = expectedPresetText[presetId].motion;
+      selected.camera = expectedPresetText[presetId].camera;
+    }
+  });
 });

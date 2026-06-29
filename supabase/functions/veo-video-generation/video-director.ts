@@ -156,7 +156,7 @@ const stableStringHash = (value: string): number => {
 export const selectVideoPreset = (analysis: unknown, seed: string): VideoPreset => {
   const compatible = getCompatibleVideoPresetIds(analysis);
   const selectedId = compatible[stableStringHash(String(seed)) % compatible.length];
-  return VIDEO_PRESETS[selectedId];
+  return { ...VIDEO_PRESETS[selectedId] };
 };
 
 export const buildFashionVideoPrompt = (presetId: VideoPresetId): string => {

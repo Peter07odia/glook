@@ -1,5 +1,6 @@
 import { serve } from 'https://deno.land/std@0.177.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { getAppleTransaction, type AppleEvaluation } from '../_shared/appleVerification.ts';
 
 /**
  * Apple IAP Receipt Validation Edge Function
@@ -160,24 +161,57 @@ serve(async (req: Request) => {
       );
     }
 
-    // For StoreKit 2, the purchaseToken is a JWS that can be verified.
-    // In sandbox/review, we trust the client-reported transaction and store it.
-    // Production hardening: validate JWS signature with Apple's public keys.
-    const environment = Deno.env.get('APP_STORE_ENVIRONMENT') || 'sandbox';
+    const environment =
+      (Deno.env.get('APP_STORE_ENVIRONMENT') as 'sandbox' | 'production') ||
+      'sandbox';
 
-    if (purchaseToken && environment === 'production') {
-      // TODO: Implement full JWS verification against Apple's keys
-      // https://developer.apple.com/documentation/appstoreserverapi
-      console.log('🔐 Production JWS verification would run here');
+    // --- STRICT verification with Apple's App Store Server API ---
+    // The transaction must verify against Apple before we record or activate.
+    // If Apple cannot confirm it, reject — never trust client-reported data.
+    let appleEval: AppleEvaluation;
+    try {
+      appleEval = await getAppleTransaction(transactionId, productId, environment);
+    } catch (verifyError) {
+      const msg = verifyError instanceof Error ? verifyError.message : 'verification error';
+      console.error('🔐 Apple verification failed:', msg);
+      return new Response(
+        JSON.stringify({ success: false, message: 'Apple verification failed' }),
+        { status: 402, headers: CORS_HEADERS },
+      );
     }
 
-    // Record the transaction
+    if (!appleEval.valid) {
+      console.error('🔐 Apple verification: product mismatch', {
+        claimed: productId,
+        appleProduct: appleEval.productId,
+      });
+      return new Response(
+        JSON.stringify({ success: false, message: 'Purchase could not be verified' }),
+        { status: 402, headers: CORS_HEADERS },
+      );
+    }
+
+    // Subscriptions must be active (not expired/revoked). Consumables have no
+    // expiry, so isTransactionActive() returns true for them.
+    const isSubscription = !!PRODUCT_TIER_MAP[productId];
+    if (isSubscription && !appleEval.active) {
+      console.error('🔐 Apple verification: subscription not active', { productId });
+      return new Response(
+        JSON.stringify({ success: false, message: 'Subscription is not active' }),
+        { status: 402, headers: CORS_HEADERS },
+      );
+    }
+
+    const validatedAt = new Date().toISOString();
+
+    // Record the transaction (stamped as Apple-verified)
     const { error: txInsertError } = await supabase
       .from('iap_transactions')
       .insert({
         user_id: userId,
         transaction_id: transactionId,
-        original_transaction_id: originalTransactionId ?? transactionId,
+        original_transaction_id:
+          appleEval.originalTransactionId ?? originalTransactionId ?? transactionId,
         product_id: productId,
         purchase_token: purchaseToken,
         transaction_date: transactionDate
@@ -186,6 +220,8 @@ serve(async (req: Request) => {
         platform: platform ?? 'ios',
         environment,
         status: 'completed',
+        validated_at: validatedAt,
+        validation_response: appleEval as unknown as Record<string, unknown>,
       });
 
     if (txInsertError) {

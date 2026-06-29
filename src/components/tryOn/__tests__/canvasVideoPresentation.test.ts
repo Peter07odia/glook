@@ -1,4 +1,7 @@
-import { getPlayableCanvasVideoUrl } from '../canvasVideoPresentation';
+import {
+  getPlayableCanvasVideoUrl,
+  mergeRefreshedCanvasVideoResult,
+} from '../canvasVideoPresentation';
 
 const result = (overrides: Record<string, unknown> = {}) => ({
   id: 'result-1',
@@ -45,5 +48,19 @@ describe('canvas video presentation', () => {
 
   it('supports legacy base videos only when no variation source metadata exists', () => {
     expect(getPlayableCanvasVideoUrl(result())).toBe('https://videos/look.mp4');
+  });
+
+  it('preserves the locally active source while applying refreshed video metadata', () => {
+    expect(mergeRefreshedCanvasVideoResult(
+      result({ result_image_url: 'https://images/pose.png' }),
+      result({
+        result_image_url: 'https://images/base.png',
+        result_video_url: 'https://videos/new.mp4',
+        processing_metadata: { video_variation_image_url: 'https://images/pose.png' },
+      }),
+    )).toEqual(expect.objectContaining({
+      result_image_url: 'https://images/pose.png',
+      result_video_url: 'https://videos/new.mp4',
+    }));
   });
 });

@@ -50,7 +50,7 @@ import * as FileSystem from 'expo-file-system';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Camera as ExpoCamera, useCameraPermissions } from 'expo-camera';
 import * as MediaLibrary from 'expo-media-library';
-import { Video } from 'expo-av';
+import { ResizeMode, Video } from 'expo-av';
 import { useFocusEffect, useNavigation, useRoute, RouteProp, type NavigationProp } from '@react-navigation/native';
 import type { RootTabParamList } from '../../types/navigation';
 import FeatureTip from '../tutorial/FeatureTip';
@@ -96,6 +96,10 @@ import {
   shouldReleaseAutoResume,
   useBringToLife,
 } from '../tryOn/useBringToLife';
+import {
+  getPlayableCanvasVideoUrl,
+  mergeRefreshedCanvasVideoResult,
+} from '../tryOn/canvasVideoPresentation';
 import { rebuildOutfitFromClothingData } from '../tryOn/rebuildOutfitFromResult';
 import { shouldResumePendingVeoResult } from '../../services/videoGenerationRequest';
 import SceneSelector from '../tryOn/SceneSelector';
@@ -392,6 +396,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
   const [showOutfitFloatingCard, setShowOutfitFloatingCard] = useState(false);
   const [avatarCreationStep, setAvatarCreationStep] = useState<'prompt' | 'capture' | 'processing' | 'complete'>('prompt');
   const [canvasTryOnResult, setCanvasTryOnResult] = useState<TryOnResult | null>(null);
+  const [failedCanvasVideoUrl, setFailedCanvasVideoUrl] = useState<string | null>(null);
   const [preparedResultInput, setPreparedResultInput] = useState<{
     asset: PreparedGarmentAsset;
     request: GarmentPreparationRequest;
@@ -483,6 +488,17 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
     canvasTryOnResult?.result_image_url
       ? { uri: canvasTryOnResult.result_image_url }
       : avatarSource;
+  const eligibleCanvasVideoUrl = useMemo(
+    () => getPlayableCanvasVideoUrl(canvasTryOnResult),
+    [canvasTryOnResult],
+  );
+  const canvasVideoUrl = eligibleCanvasVideoUrl === failedCanvasVideoUrl
+    ? null
+    : eligibleCanvasVideoUrl;
+
+  useEffect(() => {
+    setFailedCanvasVideoUrl(null);
+  }, [canvasTryOnResult?.id, canvasTryOnResult?.result_video_url]);
 
   // Helper function to infer category from item name (try-on focused)
   const inferCategoryFromName = (itemName: string): string => {
@@ -2021,17 +2037,37 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
     try {
       const refreshed = await virtualTryOnService.getTryOnResult(id);
       if (refreshed && canApplyCanvasVideoRefresh(id, canvasTryOnResultIdRef.current, refreshed.id)) {
-        setCanvasTryOnResult(refreshed);
+        setCanvasTryOnResult(current =>
+          current?.id === id
+            ? mergeRefreshedCanvasVideoResult(current, refreshed)
+            : current,
+        );
       }
     } catch (err) {
       console.warn('Bring-to-life refresh failed', err);
     }
   }, []);
 
-  const { bringToLife, isGeneratingVideo: isCanvasVideoLoading } = useBringToLife({
+  const {
+    bringToLife,
+    isGeneratingVideo: isCanvasVideoLoading,
+    progressLabel: canvasVideoProgressLabel,
+  } = useBringToLife({
     onUpgrade: openUpgradePaywall,
     onVideoGenerated: refreshCanvasResultVideo,
+    showSuccessAlert: false,
   });
+  const handleCanvasBringToLife = useCallback(() => {
+    const result = canvasTryOnResult;
+    if (!result?.result_image_url || isCanvasVideoLoading) return;
+    setIsLeftSidebarCollapsed(true);
+    setIsRightSidebarCollapsed(true);
+    setFailedCanvasVideoUrl(null);
+    void bringToLife({
+      resultId: result.id,
+      imageUrl: result.result_image_url,
+    });
+  }, [bringToLife, canvasTryOnResult, isCanvasVideoLoading]);
   const resumedVideoIdsRef = useRef(new Set<string>());
 
   useEffect(() => {
@@ -3172,7 +3208,21 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
               }}
               activeOpacity={0.9}
             >
-              {displayedAvatarSource ? (
+              {canvasVideoUrl ? (
+                <Video
+                  source={{ uri: canvasVideoUrl }}
+                  style={styles.avatarImage}
+                  resizeMode={ResizeMode.CONTAIN}
+                  useNativeControls
+                  shouldPlay
+                  isLooping
+                  isMuted
+                  onError={(error) => {
+                    console.error('Canvas video failed to load', error);
+                    setFailedCanvasVideoUrl(canvasVideoUrl);
+                  }}
+                />
+              ) : displayedAvatarSource ? (
                 <Image
                   source={displayedAvatarSource as ImageSourcePropType}
                   style={styles.avatarImage as ImageStyle}
@@ -3197,12 +3247,14 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
               ) : (
                 <View style={styles.emptyAvatarPlaceholder} />
               )}
-              {(isGeneratingVariation || variationStatus) && (
+              {(isGeneratingVariation || variationStatus || isCanvasVideoLoading) && (
                 <View style={styles.canvasLoadingOverlay}>
                   <BlurView intensity={85} style={styles.canvasLoadingBlur}>
                     <AppSpinner size={42} color={colors.primary} />
-                    {variationStatus && (
-                      <Text style={styles.canvasLoadingText}>{variationStatus}</Text>
+                    {(variationStatus || isCanvasVideoLoading) && (
+                      <Text style={styles.canvasLoadingText}>
+                        {variationStatus || canvasVideoProgressLabel || 'Bringing your look to life...'}
+                      </Text>
                     )}
                   </BlurView>
                 </View>
@@ -3577,12 +3629,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
                     style={styles.bringToLifeButton}
                     activeOpacity={0.85}
                     disabled={isCanvasVideoLoading}
-                    onPress={() =>
-                      bringToLife({
-                        resultId: canvasTryOnResult.id,
-                        imageUrl: canvasTryOnResult.result_image_url ?? null,
-                      })
-                    }
+                    onPress={handleCanvasBringToLife}
                   >
                     {isCanvasVideoLoading ? (
                       <AppSpinner size={18} color="#fff" />

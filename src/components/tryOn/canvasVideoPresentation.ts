@@ -36,3 +36,11 @@ export const getPlayableCanvasVideoUrl = (result: CanvasVideoResult | null | und
 
   return null;
 };
+
+export const mergeRefreshedCanvasVideoResult = <T extends CanvasVideoResult>(
+  current: T,
+  refreshed: T,
+): T => ({
+  ...refreshed,
+  result_image_url: current.result_image_url ?? refreshed.result_image_url,
+});

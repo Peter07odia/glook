@@ -92,6 +92,7 @@ import {
 // NEW: Gemini variation components
 import PoseSelector, { FEMALE_DEFAULT_POSE, MALE_DEFAULT_POSE, POSE_PROMPT_DESCRIPTIONS } from '../tryOn/PoseSelector';
 import { useBringToLife } from '../tryOn/useBringToLife';
+import { rebuildOutfitFromClothingData } from '../tryOn/rebuildOutfitFromResult';
 import SceneSelector from '../tryOn/SceneSelector';
 import ColorPicker, { COLOR_SWATCHES, type LayerInfo } from '../tryOn/ColorPicker';
 // Removed DEFAULT_MODELS import to fix errors
@@ -803,6 +804,14 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
     consumedEditNonceRef.current = nonce;
     // Existing loader: sets canvasTryOnResult + tryOnResults, marks step complete.
     handleTryOnResult(params.editResult);
+    // Rebuild the garment slots from the saved result so Pose (gated on
+    // hasClothesForTryOn) and Color (needs committedOutfit layers) work — not
+    // just Scene. Set both committed + draft equal so no spurious Apply button.
+    const rebuiltOutfit = rebuildOutfitFromClothingData(
+      (params.editResult as any)?.clothing_item_data,
+    );
+    setCommittedOutfit(rebuiltOutfit);
+    setDraftOutfit(rebuiltOutfit);
     // Clear so a re-focus doesn't re-trigger.
     (tryOnNavigation as any).setParams({ editResult: undefined, editNonce: undefined });
   }, [tryOnRoute.params?.editNonce]);

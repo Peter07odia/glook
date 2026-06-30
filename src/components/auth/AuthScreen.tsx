@@ -23,7 +23,6 @@ import { SvgXml } from 'react-native-svg';
 import Constants from 'expo-constants';
 
 import { useAuth } from '../../contexts/AuthContext';
-import { supabase } from '../../lib/supabase';
 import { useEntryTheme } from '../../contexts/EntryThemeContext';
 
 type AuthMode = 'signin' | 'signup';
@@ -46,7 +45,26 @@ const AuthScreen: React.FC = () => {
   const [isGoogleSignInAvailable, setIsGoogleSignInAvailable] = useState(false);
   const [isOAuthAvailable, setIsOAuthAvailable] = useState(true);
 
-  const { signIn, signUp, signInWithGoogle, signInWithApple } = useAuth();
+  const [view, setView] = useState<'auth' | 'otp' | 'newPassword'>('auth');
+  const [otpPurpose, setOtpPurpose] = useState<'signup' | 'recovery'>('signup');
+  const [pendingEmail, setPendingEmail] = useState('');
+  const [otpCode, setOtpCode] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [resendCooldown, setResendCooldown] = useState(0);
+  const [formError, setFormError] = useState<string | null>(null);
+
+  const {
+    signIn,
+    signUp,
+    signInWithGoogle,
+    signInWithApple,
+    verifySignupOtp,
+    verifyRecoveryOtp,
+    resendSignupOtp,
+    requestRecoveryOtp,
+    updatePassword,
+  } = useAuth();
 
   useEffect(() => {
     const checkGoogleSignInAvailability = () => {
@@ -79,6 +97,12 @@ const AuthScreen: React.FC = () => {
     checkGoogleSignInAvailability();
   }, []);
 
+  useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const id = setTimeout(() => setResendCooldown((c) => c - 1), 1000);
+    return () => clearTimeout(id);
+  }, [resendCooldown]);
+
   const handleEmailAuth = async () => {
     if (!email || !password) {
       Alert.alert('Error', 'Please fill in all fields');
@@ -99,10 +123,12 @@ const AuthScreen: React.FC = () => {
       if (result.error) {
         Alert.alert('Error', result.error.message);
       } else if (mode === 'signup') {
-        Alert.alert(
-          'Check your email',
-          'We sent you a confirmation link to complete your registration.'
-        );
+        setPendingEmail(email.trim().toLowerCase());
+        setOtpPurpose('signup');
+        setOtpCode('');
+        setFormError(null);
+        setResendCooldown(60);
+        setView('otp');
       }
     } catch (error: any) {
       Alert.alert('Error', error.message || 'An unexpected error occurred');
@@ -147,23 +173,93 @@ const AuthScreen: React.FC = () => {
 
     setLoading(true);
     try {
-      const { error } = await supabase.auth.resetPasswordForEmail(email, {
-        redirectTo: 'colorsoflife://reset-password',
-      });
-
+      const { error } = await requestRecoveryOtp(email);
       if (error) {
         Alert.alert('Error', error.message);
-      } else {
-        Alert.alert(
-          'Check your email',
-          'We sent you a password reset link. Please check your email and follow the instructions to reset your password.'
-        );
+        return;
       }
+      setPendingEmail(email.trim().toLowerCase());
+      setOtpPurpose('recovery');
+      setOtpCode('');
+      setFormError(null);
+      setResendCooldown(60);
+      setView('otp');
     } catch (error: any) {
-      Alert.alert('Error', error.message || 'Failed to send password reset email');
+      Alert.alert('Error', error.message || 'Failed to send reset code');
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleVerifyOtp = async () => {
+    if (otpCode.length !== 6) {
+      setFormError('Enter the 6-digit code');
+      return;
+    }
+    setLoading(true);
+    setFormError(null);
+    try {
+      const verify = otpPurpose === 'signup' ? verifySignupOtp : verifyRecoveryOtp;
+      const { error } = await verify(pendingEmail, otpCode);
+      if (error) {
+        setFormError('Invalid or expired code. Please try again.');
+        setOtpCode('');
+        return;
+      }
+      if (otpPurpose === 'recovery') {
+        setNewPassword('');
+        setConfirmPassword('');
+        setView('newPassword');
+      }
+      // signup: session is now active; onAuthStateChange routes into the app.
+    } catch (error: any) {
+      setFormError(error.message || 'Verification failed');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleResendOtp = async () => {
+    if (resendCooldown > 0) return;
+    setFormError(null);
+    const resend = otpPurpose === 'signup' ? resendSignupOtp : requestRecoveryOtp;
+    const { error } = await resend(pendingEmail);
+    if (error) {
+      setFormError(error.message);
+      return;
+    }
+    setResendCooldown(60);
+  };
+
+  const handleSetNewPassword = async () => {
+    if (newPassword.length < 6) {
+      setFormError('Password must be at least 6 characters');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setFormError('Passwords do not match');
+      return;
+    }
+    setLoading(true);
+    setFormError(null);
+    try {
+      const { error } = await updatePassword(newPassword);
+      if (error) {
+        setFormError(error.message);
+        return;
+      }
+      // Recovery session is active; user is now signed in with the new password.
+    } catch (error: any) {
+      setFormError(error.message || 'Failed to set password');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleBackToAuth = () => {
+    setView('auth');
+    setFormError(null);
+    setOtpCode('');
   };
 
   const toggleMode = () => {
@@ -230,12 +326,20 @@ const AuthScreen: React.FC = () => {
                 resizeMode="contain"
               />
               <Text style={[styles.title, { color: palette.text, fontFamily: fonts.displayStrong }]}>
-                {mode === 'signin' ? 'Welcome back.' : 'Create your account.'}
+                {view === 'otp'
+                  ? 'Enter your code.'
+                  : view === 'newPassword'
+                    ? 'Set a new password.'
+                    : mode === 'signin'
+                      ? 'Welcome back.'
+                      : 'Create your account.'}
               </Text>
             </View>
 
             <BlurView intensity={20} tint="light" style={styles.formContainer}>
               <View style={[styles.formInner, { borderColor: palette.border }]}>
+                {view === 'auth' && (
+                <>
                 {mode === 'signup' ? (
                   <View style={[styles.inputContainer, { backgroundColor: 'rgba(255,255,255,0.72)', borderColor: palette.border }]}>
                     <User size={18} color={palette.textMuted} style={styles.inputIcon} />
@@ -403,6 +507,124 @@ const AuthScreen: React.FC = () => {
                   </Text>
                   .
                 </Text>
+                </>
+                )}
+
+                {view === 'otp' && (
+                  <>
+                    <Text style={[styles.otpSubtitle, { color: palette.textMuted, fontFamily: fonts.body }]}>
+                      We sent a 6-digit code to {pendingEmail}. It expires in 10 minutes.
+                    </Text>
+
+                    <View style={[styles.inputContainer, { backgroundColor: 'rgba(255,255,255,0.72)', borderColor: palette.border }]}>
+                      <TextInput
+                        style={[styles.input, styles.otpInput, { color: palette.text, fontFamily: fonts.bodyStrong }]}
+                        placeholder="123456"
+                        placeholderTextColor={palette.textSoft}
+                        value={otpCode}
+                        onChangeText={(t) => setOtpCode(t.replace(/[^0-9]/g, '').slice(0, 6))}
+                        keyboardType="number-pad"
+                        maxLength={6}
+                        textContentType="oneTimeCode"
+                        autoFocus
+                        returnKeyType="done"
+                        onSubmitEditing={handleVerifyOtp}
+                      />
+                    </View>
+
+                    {formError ? (
+                      <Text style={[styles.formError, { fontFamily: fonts.body }]}>{formError}</Text>
+                    ) : null}
+
+                    <TouchableOpacity
+                      style={[styles.submitButton, { backgroundColor: palette.ink }, loading && styles.buttonDisabled]}
+                      onPress={handleVerifyOtp}
+                      disabled={loading}
+                      activeOpacity={0.9}
+                    >
+                      {loading ? (
+                        <ActivityIndicator color={palette.white} />
+                      ) : (
+                        <Text style={[styles.submitButtonText, { color: palette.white, fontFamily: fonts.bodyStrong }]}>
+                          Verify
+                        </Text>
+                      )}
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      style={styles.linkButton}
+                      onPress={handleResendOtp}
+                      disabled={resendCooldown > 0}
+                    >
+                      <Text
+                        style={[
+                          styles.linkButtonText,
+                          { color: resendCooldown > 0 ? palette.textSoft : palette.ink, fontFamily: fonts.bodyMedium },
+                        ]}
+                      >
+                        {resendCooldown > 0 ? `Resend code in ${resendCooldown}s` : 'Resend code'}
+                      </Text>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity style={styles.linkButton} onPress={handleBackToAuth}>
+                      <Text style={[styles.linkButtonText, { color: palette.textMuted, fontFamily: fonts.bodyMedium }]}>
+                        Back
+                      </Text>
+                    </TouchableOpacity>
+                  </>
+                )}
+
+                {view === 'newPassword' && (
+                  <>
+                    <View style={[styles.inputContainer, { backgroundColor: 'rgba(255,255,255,0.72)', borderColor: palette.border }]}>
+                      <Lock size={18} color={palette.textMuted} style={styles.inputIcon} />
+                      <TextInput
+                        style={[styles.input, { color: palette.text, fontFamily: fonts.body }]}
+                        placeholder="New password"
+                        placeholderTextColor={palette.textSoft}
+                        value={newPassword}
+                        onChangeText={setNewPassword}
+                        secureTextEntry
+                        textContentType="newPassword"
+                        returnKeyType="next"
+                      />
+                    </View>
+
+                    <View style={[styles.inputContainer, { backgroundColor: 'rgba(255,255,255,0.72)', borderColor: palette.border }]}>
+                      <Lock size={18} color={palette.textMuted} style={styles.inputIcon} />
+                      <TextInput
+                        style={[styles.input, { color: palette.text, fontFamily: fonts.body }]}
+                        placeholder="Confirm password"
+                        placeholderTextColor={palette.textSoft}
+                        value={confirmPassword}
+                        onChangeText={setConfirmPassword}
+                        secureTextEntry
+                        textContentType="newPassword"
+                        returnKeyType="done"
+                        onSubmitEditing={handleSetNewPassword}
+                      />
+                    </View>
+
+                    {formError ? (
+                      <Text style={[styles.formError, { fontFamily: fonts.body }]}>{formError}</Text>
+                    ) : null}
+
+                    <TouchableOpacity
+                      style={[styles.submitButton, { backgroundColor: palette.ink }, loading && styles.buttonDisabled]}
+                      onPress={handleSetNewPassword}
+                      disabled={loading}
+                      activeOpacity={0.9}
+                    >
+                      {loading ? (
+                        <ActivityIndicator color={palette.white} />
+                      ) : (
+                        <Text style={[styles.submitButtonText, { color: palette.white, fontFamily: fonts.bodyStrong }]}>
+                          Set password
+                        </Text>
+                      )}
+                    </TouchableOpacity>
+                  </>
+                )}
               </View>
             </BlurView>
           </ScrollView>
@@ -446,6 +668,31 @@ const styles = StyleSheet.create({
     fontSize: 32,
     lineHeight: 36,
     textAlign: 'center',
+  },
+  otpSubtitle: {
+    fontSize: 14,
+    lineHeight: 20,
+    textAlign: 'center',
+    marginBottom: 16,
+  },
+  otpInput: {
+    textAlign: 'center',
+    letterSpacing: 8,
+    fontSize: 22,
+  },
+  formError: {
+    fontSize: 13,
+    lineHeight: 18,
+    color: '#DC2626',
+    textAlign: 'center',
+    marginBottom: 4,
+  },
+  linkButton: {
+    alignItems: 'center',
+    paddingVertical: 10,
+  },
+  linkButtonText: {
+    fontSize: 14,
   },
   formContainer: {
     borderRadius: 28,

@@ -50,7 +50,6 @@ import * as FileSystem from 'expo-file-system';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Camera as ExpoCamera, useCameraPermissions } from 'expo-camera';
 import * as MediaLibrary from 'expo-media-library';
-import { ResizeMode, Video } from 'expo-av';
 import { useFocusEffect, useNavigation, useRoute, RouteProp, type NavigationProp } from '@react-navigation/native';
 import type { RootTabParamList } from '../../types/navigation';
 import FeatureTip from '../tutorial/FeatureTip';
@@ -97,11 +96,10 @@ import {
   useBringToLife,
 } from '../tryOn/useBringToLife';
 import {
-  CANVAS_VIDEO_CONTENT_SCALE,
-  CANVAS_VIDEO_RESIZE_MODE,
   getPlayableCanvasVideoUrl,
   mergeRefreshedCanvasVideoResult,
 } from '../tryOn/canvasVideoPresentation';
+import { InlineCanvasVideo } from '../tryOn/InlineCanvasVideo';
 import { rebuildOutfitFromClothingData } from '../tryOn/rebuildOutfitFromResult';
 import { shouldResumePendingVeoResult } from '../../services/videoGenerationRequest';
 import SceneSelector from '../tryOn/SceneSelector';
@@ -825,8 +823,17 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
     if (typeof nonce !== 'number' || !params?.editResult) return;
     if (consumedEditNonceRef.current === nonce) return;
     consumedEditNonceRef.current = nonce;
+    // Activate the variation the user was viewing in the result modal. The
+    // canvas renders result_image_url, and getPlayableCanvasVideoUrl shows the
+    // video only when that URL matches the video's source — so overriding it
+    // here makes Edit open on the exact pose/scene/color/video the user picked.
+    const selectedImageUrl = params.editVariationImageUrl;
+    const resultToLoad =
+      selectedImageUrl && selectedImageUrl !== params.editResult.result_image_url
+        ? { ...params.editResult, result_image_url: selectedImageUrl }
+        : params.editResult;
     // Existing loader: sets canvasTryOnResult + tryOnResults, marks step complete.
-    handleTryOnResult(params.editResult);
+    handleTryOnResult(resultToLoad);
     // Rebuild the garment slots from the saved result so Pose (gated on
     // hasClothesForTryOn) and Color (needs committedOutfit layers) work — not
     // just Scene. Set both committed + draft equal so no spurious Apply button.
@@ -3211,24 +3218,13 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
               activeOpacity={0.9}
             >
               {canvasVideoUrl ? (
-                <View style={styles.canvasVideoFrame}>
-                  <Video
-                    source={{ uri: canvasVideoUrl }}
-                    style={[
-                      styles.canvasVideo,
-                      { transform: [{ scale: CANVAS_VIDEO_CONTENT_SCALE }] },
-                    ]}
-                    resizeMode={CANVAS_VIDEO_RESIZE_MODE as ResizeMode}
-                    useNativeControls
-                    shouldPlay
-                    isLooping
-                    isMuted
-                    onError={(error) => {
-                      console.error('Canvas video failed to load', error);
-                      setFailedCanvasVideoUrl(canvasVideoUrl);
-                    }}
-                  />
-                </View>
+                <InlineCanvasVideo
+                  uri={canvasVideoUrl}
+                  onError={(error) => {
+                    console.error('Canvas video failed to load', error);
+                    setFailedCanvasVideoUrl(canvasVideoUrl);
+                  }}
+                />
               ) : displayedAvatarSource ? (
                 <Image
                   source={displayedAvatarSource as ImageSourcePropType}
@@ -4166,19 +4162,6 @@ const styles = StyleSheet.create({
     height: '85%',
     borderRadius: 28,
   } as ImageStyle,
-
-  canvasVideoFrame: {
-    width: '90%',
-    height: '85%',
-    borderRadius: 28,
-    overflow: 'hidden',
-    backgroundColor: '#FFFFFF',
-  },
-
-  canvasVideo: {
-    width: '100%',
-    height: '100%',
-  },
 
   emptyAvatarPlaceholder: {
     width: '90%',

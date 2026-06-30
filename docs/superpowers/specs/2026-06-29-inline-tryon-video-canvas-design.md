@@ -9,7 +9,9 @@ Make Bring to Life behave like pose and scene changes: return focus to the try-o
 - Pressing **Bring to life** collapses the settings sidebars before generation starts.
 - The existing canvas loading treatment displays `Bringing your look to life...` for the full active start-and-poll cycle.
 - When generation completes, the refreshed result replaces the canvas image with its matching video.
-- The video autoplays, loops, starts muted, fills the rounded canvas with cover sizing, and exposes native playback controls. A modest content zoom crops provider-encoded letterbox bands; edge cropping is preferred over visible borders.
+- The video autoplays, loops, starts muted, and fills the rounded canvas with cover sizing. A modest content zoom crops provider-encoded letterbox bands; edge cropping is preferred over visible borders.
+- Playback controls are rendered as an unscaled overlay inside the rounded frame so cropping never hides them: progress/timestamp, rewind 10 seconds, play/pause, forward 10 seconds, mute/unmute, and fullscreen.
+- Tapping the video surface hides the control overlay; tapping again restores it.
 - Video playback is allowed only when the stored video belongs to the active base or variation image. Changing to another variation returns the canvas to its image.
 - A failed generation keeps the source image visible and clears loading. A job that remains processing after the active polling window keeps existing resume/check-back behavior.
 
@@ -30,7 +32,7 @@ Make Bring to Life behave like pose and scene changes: return focus to the try-o
 
 - Test that Bring to Life collapses controls and activates canvas loading.
 - Test loading remains visible while generation/polling is active and clears at terminal completion/failure.
-- Test a matching completed video selects inline playback with autoplay, loop, muted, controls, and contain sizing.
+- Test a matching completed video selects inline playback with autoplay, loop, muted, cropped cover sizing, and complete unscaled controls.
 - Test a video for another variation does not replace the active image.
 - Re-run the existing Bring to Life, polling, request, and Edge video suites.
 

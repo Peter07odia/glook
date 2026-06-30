@@ -238,6 +238,8 @@ export type Database = {
           period_end: string
           tryon_credits_total: number
           tryon_credits_used: number
+          variation_credits_total: number
+          variation_credits_used: number
           video_credits_total: number
           video_credits_used: number
           hourly_tryon_counters: Json
@@ -253,6 +255,8 @@ export type Database = {
           period_end?: string
           tryon_credits_total?: number
           tryon_credits_used?: number
+          variation_credits_total?: number
+          variation_credits_used?: number
           video_credits_total?: number
           video_credits_used?: number
           hourly_tryon_counters?: Json
@@ -268,6 +272,8 @@ export type Database = {
           period_end?: string
           tryon_credits_total?: number
           tryon_credits_used?: number
+          variation_credits_total?: number
+          variation_credits_used?: number
           video_credits_total?: number
           video_credits_used?: number
           hourly_tryon_counters?: Json

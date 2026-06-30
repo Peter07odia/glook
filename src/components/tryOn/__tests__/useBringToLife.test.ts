@@ -207,6 +207,22 @@ describe('runBringToLife', () => {
     expect(onUpgrade).toHaveBeenCalled();
   });
 
+  it('shows an "out of credits" dialog (no Upgrade button) when a Pro allotment is depleted', async () => {
+    const edgeMessage =
+      "You've used all your AI videos this month. They reset on your renewal date, or grab a Video Pack to keep going.";
+    mockGenerate.mockResolvedValue({ success: false, message: edgeMessage, error: edgeMessage });
+    const onUpgrade = jest.fn();
+    await runBringToLife({ resultId: 'r1', imageUrl: 'https://i/img.png' }, { onUpgrade });
+    const lastCall = (Alert.alert as jest.Mock).mock.calls.at(-1);
+    expect(lastCall?.[0]).toBe("You're out of video credits");
+    expect(lastCall?.[1]).toBe(edgeMessage);
+    const buttons = lastCall![2] as Array<{ text: string; onPress?: () => void }>;
+    // No "Upgrade" affordance — the user is already Pro.
+    expect(buttons.find((b) => b.text === 'Upgrade')).toBeUndefined();
+    buttons.find((b) => b.text === 'Get Pack')?.onPress?.();
+    expect(onUpgrade).toHaveBeenCalled();
+  });
+
   it('returns cancelled without alerts or callbacks when polling is aborted', async () => {
     const controller = new AbortController();
     mockPoll.mockImplementation((_id, options) => new Promise((resolve) => {

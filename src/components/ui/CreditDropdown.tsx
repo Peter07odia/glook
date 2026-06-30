@@ -13,14 +13,21 @@ import { SubscriptionTierKey } from '../../constants/subscriptions';
 
 const { width: screenWidth } = Dimensions.get('window');
 
+interface CreditPool {
+  remaining: number;
+  total: number;
+}
+
 interface CreditDropdownProps {
   visible: boolean;
   onClose: () => void;
   onViewDetails: () => void;
   tier: SubscriptionTierKey;
   tierName: string;
-  creditsRemaining: number;
-  creditsTotal: number;
+  tryOns: CreditPool;
+  /** Omit (or pass total 0) to hide the row, e.g. tiers without variation/video credits. */
+  variations?: CreditPool;
+  videos?: CreditPool;
   resetDate?: string | null;
   position: { top: number; left: number };
 }
@@ -41,8 +48,9 @@ export const CreditDropdown: React.FC<CreditDropdownProps> = ({
   onViewDetails,
   tier,
   tierName,
-  creditsRemaining,
-  creditsTotal,
+  tryOns,
+  variations,
+  videos,
   resetDate,
   position,
 }) => {
@@ -74,15 +82,23 @@ export const CreditDropdown: React.FC<CreditDropdownProps> = ({
 
   if (!visible) return null;
 
-  // Calculate credit percentage for color coding
-  const creditPercentage = creditsTotal > 0 ? creditsRemaining / creditsTotal : 0;
-
-  // Get credit status color
-  const getCreditColor = (): string => {
-    if (creditsRemaining === 0) return colors.error; // Red
-    if (creditPercentage < 0.2) return '#FF6F61'; // Orange-red
-    if (creditPercentage < 0.5) return '#FFD700'; // Gold/yellow
+  // Color-code a pool by how much is left (green → gold → orange-red → red).
+  const getCreditColor = ({ remaining, total }: CreditPool): string => {
+    if (remaining === 0) return colors.error; // Red
+    const percentage = total > 0 ? remaining / total : 0;
+    if (percentage < 0.2) return '#FF6F61'; // Orange-red
+    if (percentage < 0.5) return '#FFD700'; // Gold/yellow
     return colors.success; // Green
+  };
+
+  // Render one labeled credit row; pools with no allotment (total === 0) are hidden.
+  const renderRow = (pool: CreditPool | undefined, label: string) => {
+    if (!pool || pool.total <= 0) return null;
+    return (
+      <Text style={[styles.creditsText, { color: getCreditColor(pool) }]}>
+        {pool.remaining} / {pool.total} {label}
+      </Text>
+    );
   };
 
   // Get tier icon
@@ -123,10 +139,10 @@ export const CreditDropdown: React.FC<CreditDropdownProps> = ({
           <Text style={styles.tierName}>{tierName}</Text>
         </View>
 
-        {/* Credits Status */}
-        <Text style={[styles.creditsText, { color: getCreditColor() }]}>
-          {creditsRemaining} / {creditsTotal} try-ons left
-        </Text>
+        {/* Credits Status — one row per credit pool */}
+        {renderRow(tryOns, 'try-ons')}
+        {renderRow(variations, 'variations')}
+        {renderRow(videos, 'AI videos')}
 
         {/* Reset Date */}
         {resetDate && (

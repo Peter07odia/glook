@@ -23,15 +23,19 @@
 
 ---
 
+
+
 ### Task 1: OTP auth helper module (pure, testable)
 
 Extract the four new Supabase auth operations into a standalone module so they can be unit-tested with a mocked `supabase` client, without mounting `AuthProvider`.
 
 **Files:**
+
 - Create: `src/lib/auth/otpAuth.ts`
 - Test: `src/lib/auth/__tests__/otpAuth.test.ts`
 
 **Interfaces:**
+
 - Consumes: `supabase` from `src/lib/supabase` (mocked in tests).
 - Produces (later tasks rely on these exact signatures):
   ```ts
@@ -199,14 +203,18 @@ Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>"
 
 ---
 
+
+
 ### Task 2: Expose OTP methods on AuthContext
 
 Wire the helper into `AuthContext` so screens consume them through `useAuth()`, consistent with `signIn`/`signUp`. Each method wraps the helper with the existing `setLoading` + try/catch pattern.
 
 **Files:**
+
 - Modify: `src/contexts/AuthContext.tsx` (interface ~lines 39–44; method definitions near `signUp` ~line 257; context value object ~lines 619–632)
 
 **Interfaces:**
+
 - Consumes: `verifySignupOtp`, `verifyRecoveryOtp`, `resendSignupOtp`, `requestRecoveryOtp`, `updatePassword` from `../lib/auth/otpAuth` (Task 1).
 - Produces (AuthScreen, Task 3, relies on these on the `useAuth()` value):
   ```ts
@@ -231,7 +239,7 @@ import {
 } from '../lib/auth/otpAuth';
 ```
 
-- [ ] **Step 2: Extend the `AuthContextType` interface**
+- [ ] **Step 2: Extend the** `AuthContextType` **interface**
 
 In the `// Auth Methods` block (after the `signUp` line ~40), add:
 
@@ -336,14 +344,18 @@ Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>"
 
 ---
 
+
+
 ### Task 3: AuthScreen — OTP and new-password view states
 
 Extend `AuthScreen`'s local state machine to route signup and forgot-password through an OTP step, and the recovery path into a new-password step. No React Navigation changes — all views render inside `AuthScreen`.
 
 **Files:**
+
 - Modify: `src/components/auth/AuthScreen.tsx` (state ~lines 39–48; `handleEmailAuth` ~82–112; `handleForgotPassword` ~142–167; render body ~239+; styles)
 
 **Interfaces:**
+
 - Consumes from `useAuth()` (Task 2): `verifySignupOtp`, `verifyRecoveryOtp`, `resendSignupOtp`, `requestRecoveryOtp`, `updatePassword`, plus existing `signIn`, `signUp`.
 
 - [ ] **Step 1: Add view + flow state**
@@ -587,6 +599,8 @@ Wrap the existing form body so it only renders when `view === 'auth'`, and add t
 )}
 ```
 
+
+
 NOTE: reuse existing style names where they already exist in this file (the auth form already defines an input style, primary button, etc.). For any name above that does not already exist (`otpContainer`, `otpInput`, `title`, `subtitle`, `errorText`, `linkText`, `primaryButton`, `primaryButtonText`, `buttonDisabled`), add a minimal `StyleSheet.create` entry consistent with the surrounding styles. Before adding, grep the file's `styles` object and prefer existing equivalents (e.g. the screen likely already has a primary button and input style — use those and only add what's genuinely missing).
 
 - [ ] **Step 6: Typecheck and lint the screen**
@@ -605,26 +619,28 @@ Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>"
 
 ---
 
+
+
 ### Task 4: Supabase + Resend + DNS configuration (manual, dashboard)
 
 This is operator configuration, not repo code, but it is REQUIRED for the feature to function — the in-app screens are untestable until a real code arrives by email. Record completion in this task's checkboxes. No commit (no repo changes), but document the final sender/expiry values back into the design spec if they differ.
 
 **Files:** none (external dashboards). Reference only.
 
-- [ ] **Step 1: Add and verify glook.store in Resend**
+- [x] **Step 1: Add and verify glook.store in Resend**
   - Resend → Domains → Add Domain → `glook.store`.
   - Copy the generated SPF, DKIM (and DMARC if shown) records.
   - Add them at glook.store's DNS host; wait for propagation; confirm "Verified" in Resend.
 
-- [ ] **Step 2: Create Resend SMTP credentials**
+- [x] **Step 2: Create Resend SMTP credentials**
   - Resend → SMTP (or API → SMTP) → obtain host (`smtp.resend.com`), port (`465` SSL or `587` STARTTLS), username, and password/API key.
 
-- [ ] **Step 3: Configure Supabase custom SMTP**
+- [x] **Step 3: Configure Supabase custom SMTP**
   - Supabase Dashboard → Authentication → Emails / SMTP Settings → Enable Custom SMTP.
   - Host/port/user/pass from Step 2. Sender email `no-reply@glook.store`, sender name `Glook`.
   - Send the dashboard test email; confirm it arrives.
 
-- [ ] **Step 4: Enable email confirmation**
+- [x] **Step 4: Enable email confirmation**
   - Supabase → Authentication → Providers → Email → enable "Confirm email".
 
 - [ ] **Step 5: Switch email templates to OTP token**
@@ -641,9 +657,12 @@ This is operator configuration, not repo code, but it is REQUIRED for the featur
 
 ---
 
+
+
 ## Notes for the implementer
 
 - Tasks 1–3 are pure code and can be implemented and unit-tested without the dashboard work. Task 4 gates real end-to-end behavior.
 - Do not add React Navigation routes; `AuthScreen` owns the OTP/new-password views via local `view` state.
 - Preserve the existing OAuth deep-link handler in `AuthContext` — it is unrelated and must not be touched.
 - The recovery flow relies on `verifyOtp({ type: 'recovery' })` returning a session; `updatePassword` then operates on that session. Do not require email/token again on the new-password view.
+

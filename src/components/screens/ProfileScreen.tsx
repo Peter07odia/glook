@@ -214,6 +214,14 @@ export default function ProfileScreen() {
   const videoCreditsUsed = usageSummary?.video_credits_used ?? 0;
   const videoCreditsRemaining = Math.max(videoCreditsTotal - videoCreditsUsed, 0);
 
+  // Variation credits: trust the persisted total when present (0 is a valid Pro-less
+  // value), otherwise fall back to the tier's monthly allotment.
+  const variationCreditsTotal = typeof usageSummary?.variation_credits_total === 'number'
+    ? usageSummary.variation_credits_total
+    : tierConfig.monthlyVariationCredits;
+  const variationCreditsUsed = usageSummary?.variation_credits_used ?? 0;
+  const variationCreditsRemaining = Math.max(variationCreditsTotal - variationCreditsUsed, 0);
+
   const usageResetDate = useMemo(() => {
     if (!usageSummary?.period_end) {
       return null;
@@ -1516,14 +1524,20 @@ export default function ProfileScreen() {
   }, [loadTryOnResults, showToast]);
 
   // Navigate to chat with try-on context handler
-  const handleEditInCanvas = useCallback((result: TryOnResult) => {
+  const handleEditInCanvas = useCallback((result: TryOnResult, selectedImageUrl?: string | null) => {
     // Close the result modal, then load the result onto the Try On canvas to
     // keep editing it (composite mode). editNonce makes repeated taps re-fire.
+    // editVariationImageUrl carries the variation the user was viewing so the
+    // canvas opens on that exact look (pose/scene/color/video) not the base.
     setShowTryOnModal(false);
     setSelectedTryOnResult(null);
     navigation.navigate('Main', {
       screen: 'TryOn',
-      params: { editResult: result, editNonce: Date.now() },
+      params: {
+        editResult: result,
+        editNonce: Date.now(),
+        editVariationImageUrl: selectedImageUrl ?? undefined,
+      },
     });
   }, [navigation]);
 
@@ -1583,8 +1597,9 @@ export default function ProfileScreen() {
             onViewDetails={handleUpgradePress}
             tier={subscriptionTier}
             tierName={tierConfig.name}
-            creditsRemaining={tryOnCreditsRemaining}
-            creditsTotal={tryOnCreditsTotal}
+            tryOns={{ remaining: tryOnCreditsRemaining, total: tryOnCreditsTotal }}
+            variations={{ remaining: variationCreditsRemaining, total: variationCreditsTotal }}
+            videos={{ remaining: videoCreditsRemaining, total: videoCreditsTotal }}
             resetDate={usageResetLabel}
             position={{ top: 60, left: 20 }}
           />

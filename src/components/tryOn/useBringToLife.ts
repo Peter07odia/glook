@@ -121,8 +121,24 @@ export async function runBringToLife(
   } catch (error) {
     if (input.signal?.aborted) return 'cancelled';
     const message = error instanceof Error ? error.message : '';
-    const isProGated = /pro feature|video pack|upgrade/i.test(message);
-    if (isProGated) {
+    // A Pro user who has spent their monthly allotment: the backend phrases this
+    // as "used all your AI videos this month" (no "Pro feature"/"Upgrade"). Show a
+    // distinct dialog without an "Upgrade to Pro" button — they're already Pro.
+    const isCreditsDepleted = /used all your ai videos|this month/i.test(message);
+    const isProGated = !isCreditsDepleted && /pro feature|video pack|upgrade/i.test(message);
+    if (isCreditsDepleted) {
+      Alert.alert(
+        "You're out of video credits",
+        message ||
+          "You've used all your AI videos this month. They reset on your renewal date, or grab a Video Pack to keep going.",
+        onUpgrade
+          ? [
+              { text: 'Not now', style: 'cancel' },
+              { text: 'Get Pack', onPress: () => onUpgrade() },
+            ]
+          : [{ text: 'OK' }],
+      );
+    } else if (isProGated) {
       Alert.alert(
         'Bring looks to life with Pro',
         message || 'AI videos are a Pro feature. Upgrade or grab a Video Pack to continue.',

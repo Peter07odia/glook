@@ -176,7 +176,18 @@ async function consumeCredit(
 
   // total === 0 means zero credits for this field (e.g. free tier variations/videos) → blocked.
   if (used >= total) {
-    throw new Error(columns.errorCode);
+    // Surface tier + allotment on the thrown error so callers can distinguish
+    // "tier has no access" (total === 0) from "paid allotment exhausted"
+    // (total > 0) and tailor the upsell message accordingly.
+    const limitError = new Error(columns.errorCode) as Error & {
+      tier?: string;
+      creditsTotal?: number;
+      hasAllotment?: boolean;
+    };
+    limitError.tier = subscriptionTier;
+    limitError.creditsTotal = total;
+    limitError.hasAllotment = total > 0;
+    throw limitError;
   }
 
   const { error: updateError } = await supabaseClient

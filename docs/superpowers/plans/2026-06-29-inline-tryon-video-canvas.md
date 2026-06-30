@@ -16,6 +16,8 @@
 |---|---|
 | `src/components/tryOn/canvasVideoPresentation.ts` | Pure matching rules for displaying a result video on the active canvas source |
 | `src/components/tryOn/__tests__/canvasVideoPresentation.test.ts` | Base, variation, mismatch, and legacy matching tests |
+| `src/components/tryOn/InlineCanvasVideo.tsx` | Cropped video surface and unscaled playback controls |
+| `src/components/tryOn/__tests__/InlineCanvasVideo.test.tsx` | Control visibility and playback math tests |
 | `src/components/tryOn/useBringToLife.ts` | Optional inline-success mode that avoids blocking autoplay with a success alert |
 | `src/components/tryOn/__tests__/useBringToLife.test.ts` | Inline-success callback and alert behavior |
 | `src/components/screens/VirtualChangingRoomScreen.tsx` | Collapse controls, canvas loading, selected-image-preserving refresh, and inline `Video` rendering |
@@ -39,7 +41,7 @@
 - [ ] Replace the Bring to Life inline callback with `handleCanvasBringToLife`: collapse both sidebars, preserve the active source, and call `bringToLife`.
 - [ ] Extend the existing canvas loading overlay condition with `isCanvasVideoLoading`; show the hook progress label or `Bringing your look to life...`.
 - [ ] During completion refresh, merge the refreshed server result while preserving the current local `result_image_url`, so variation identity remains active on canvas.
-- [ ] Render `expo-av` `Video` instead of `Image` when `canPlayVideoOnCanvas` is true. Set `shouldPlay`, `isLooping`, `isMuted`, `useNativeControls`, and contain sizing. On playback error, fall back to the image.
+- [ ] Render `InlineCanvasVideo` instead of `Image` when `canPlayVideoOnCanvas` is true. Keep the video cropped and expose unscaled progress, rewind, play/pause, forward, mute, and fullscreen controls. On playback error, fall back to the image.
 - [ ] Hide inline video when pose, scene, color, or result selection changes to a nonmatching source.
 - [ ] Run the canvas helper, Bring to Life, polling, request, and Edge focused suites with `--detectOpenHandles`; run TypeScript and record only the known unrelated baseline; run `git diff --check`.
 - [ ] Stage only task hunks in the dirty screen file and commit `feat(video): play completed video on try-on canvas`.

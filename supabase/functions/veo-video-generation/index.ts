@@ -283,10 +283,23 @@ const handleStart = async (
     } catch (creditError) {
       const msg = creditError instanceof Error ? creditError.message : 'VIDEO_CREDIT_ERROR';
       const status = (msg === 'VIDEO_LIMIT_EXCEEDED' || msg === 'NO_USAGE_BALANCE') ? 402 : 500;
-      const userMsg = status === 402
-        ? 'AI videos are a Pro feature. Upgrade or grab a Video Pack to continue.'
-        : 'Unable to reserve a video credit. Please try again later.';
-      throw createJsonError(userMsg, status, msg);
+      // `hasAllotment` is true when the user's tier grants video credits but the
+      // monthly allotment is spent (e.g. a Pro user past their 2/month). In that
+      // case telling them to "Upgrade to Pro" is wrong — they already are Pro.
+      const hasAllotment =
+        (creditError as { hasAllotment?: boolean })?.hasAllotment === true;
+      let userMsg: string;
+      let code = msg;
+      if (status !== 402) {
+        userMsg = 'Unable to reserve a video credit. Please try again later.';
+      } else if (hasAllotment) {
+        userMsg =
+          "You've used all your AI videos this month. They reset on your renewal date, or grab a Video Pack to keep going.";
+        code = 'VIDEO_CREDITS_DEPLETED';
+      } else {
+        userMsg = 'AI videos are a Pro feature. Upgrade or grab a Video Pack to continue.';
+      }
+      throw createJsonError(userMsg, status, code);
     }
   }
 

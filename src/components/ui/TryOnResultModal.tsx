@@ -53,7 +53,9 @@ interface TryOnResultModalProps {
   // Retained as optional no-ops for callers; video generation moved to the
   // Try On canvas, so the modal no longer triggers these.
   onVideoGenerated?: () => void;
-  onReturnToCanvas?: (result: TryOnResult) => void;
+  // selectedImageUrl is the variation the user is currently viewing in the
+  // carousel, so the canvas can open on that exact look instead of the base.
+  onReturnToCanvas?: (result: TryOnResult, selectedImageUrl?: string | null) => void;
   onDelete?: (result: TryOnResult) => void; // NEW: Delete try-on result
   onUpgrade?: () => void;
 }
@@ -570,7 +572,9 @@ export default function TryOnResultModal({
             <TouchableOpacity
               onPress={() => {
                 if (tryOnResult && onReturnToCanvas) {
-                  onReturnToCanvas(tryOnResult);
+                  // Pass the variation currently shown in the carousel so the
+                  // canvas opens on that exact pose/scene/color/video source.
+                  onReturnToCanvas(tryOnResult, activeImageUrl);
                   onClose('dismiss');
                 }
               }}

@@ -32,6 +32,9 @@ export type RootTabParamList = {
     // editNonce is a one-shot trigger so repeated "Edit in canvas" taps re-fire.
     editResult?: TryOnResult;
     editNonce?: number;
+    // The specific variation image the user was viewing when they tapped Edit,
+    // so the canvas opens on that exact pose/scene/color/video — not the base.
+    editVariationImageUrl?: string;
   } | undefined;
   Search: {
     tryOnContext?: TryOnResult;

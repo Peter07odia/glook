@@ -11,6 +11,7 @@ type CanvasVideoResult = {
 };
 
 export const CANVAS_VIDEO_RESIZE_MODE = 'cover' as const;
+export const CANVAS_VIDEO_CONTENT_SCALE = 1.13;
 
 const nonEmptyString = (value: unknown): string | null =>
   typeof value === 'string' && value.trim() ? value.trim() : null;

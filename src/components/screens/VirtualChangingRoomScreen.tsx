@@ -97,6 +97,7 @@ import {
   useBringToLife,
 } from '../tryOn/useBringToLife';
 import {
+  CANVAS_VIDEO_CONTENT_SCALE,
   CANVAS_VIDEO_RESIZE_MODE,
   getPlayableCanvasVideoUrl,
   mergeRefreshedCanvasVideoResult,
@@ -3210,19 +3211,24 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
               activeOpacity={0.9}
             >
               {canvasVideoUrl ? (
-                <Video
-                  source={{ uri: canvasVideoUrl }}
-                  style={styles.avatarImage}
-                  resizeMode={CANVAS_VIDEO_RESIZE_MODE as ResizeMode}
-                  useNativeControls
-                  shouldPlay
-                  isLooping
-                  isMuted
-                  onError={(error) => {
-                    console.error('Canvas video failed to load', error);
-                    setFailedCanvasVideoUrl(canvasVideoUrl);
-                  }}
-                />
+                <View style={styles.canvasVideoFrame}>
+                  <Video
+                    source={{ uri: canvasVideoUrl }}
+                    style={[
+                      styles.canvasVideo,
+                      { transform: [{ scale: CANVAS_VIDEO_CONTENT_SCALE }] },
+                    ]}
+                    resizeMode={CANVAS_VIDEO_RESIZE_MODE as ResizeMode}
+                    useNativeControls
+                    shouldPlay
+                    isLooping
+                    isMuted
+                    onError={(error) => {
+                      console.error('Canvas video failed to load', error);
+                      setFailedCanvasVideoUrl(canvasVideoUrl);
+                    }}
+                  />
+                </View>
               ) : displayedAvatarSource ? (
                 <Image
                   source={displayedAvatarSource as ImageSourcePropType}
@@ -4160,6 +4166,19 @@ const styles = StyleSheet.create({
     height: '85%',
     borderRadius: 28,
   } as ImageStyle,
+
+  canvasVideoFrame: {
+    width: '90%',
+    height: '85%',
+    borderRadius: 28,
+    overflow: 'hidden',
+    backgroundColor: '#FFFFFF',
+  },
+
+  canvasVideo: {
+    width: '100%',
+    height: '100%',
+  },
 
   emptyAvatarPlaceholder: {
     width: '90%',

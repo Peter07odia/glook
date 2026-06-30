@@ -9,7 +9,7 @@ Make Bring to Life behave like pose and scene changes: return focus to the try-o
 - Pressing **Bring to life** collapses the settings sidebars before generation starts.
 - The existing canvas loading treatment displays `Bringing your look to life...` for the full active start-and-poll cycle.
 - When generation completes, the refreshed result replaces the canvas image with its matching video.
-- The video autoplays, loops, starts muted, fills the rounded canvas with cover sizing, and exposes native playback controls. Minor cropping at the outer edges is preferred over letterbox borders.
+- The video autoplays, loops, starts muted, fills the rounded canvas with cover sizing, and exposes native playback controls. A modest content zoom crops provider-encoded letterbox bands; edge cropping is preferred over visible borders.
 - Video playback is allowed only when the stored video belongs to the active base or variation image. Changing to another variation returns the canvas to its image.
 - A failed generation keeps the source image visible and clears loading. A job that remains processing after the active polling window keeps existing resume/check-back behavior.
 

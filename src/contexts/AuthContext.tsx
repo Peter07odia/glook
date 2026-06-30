@@ -2,6 +2,13 @@ import React, { createContext, useContext, useEffect, useState, ReactNode } from
 import { Session, User, AuthError } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabase';
 import {
+  verifySignupOtp as verifySignupOtpFn,
+  verifyRecoveryOtp as verifyRecoveryOtpFn,
+  resendSignupOtp as resendSignupOtpFn,
+  requestRecoveryOtp as requestRecoveryOtpFn,
+  updatePassword as updatePasswordFn,
+} from '../lib/auth/otpAuth';
+import {
   fetchProfile as fetchProfileRecord,
   upsertProfile,
   ProfilePartialUpdate,
@@ -38,6 +45,11 @@ interface AuthContextType {
   // Auth Methods
   signIn: (email: string, password: string) => Promise<{ error?: AuthError }>;
   signUp: (email: string, password: string, fullName?: string) => Promise<{ error?: AuthError }>;
+  verifySignupOtp: (email: string, token: string) => Promise<{ error?: AuthError }>;
+  verifyRecoveryOtp: (email: string, token: string) => Promise<{ error?: AuthError }>;
+  resendSignupOtp: (email: string) => Promise<{ error?: AuthError }>;
+  requestRecoveryOtp: (email: string) => Promise<{ error?: AuthError }>;
+  updatePassword: (newPassword: string) => Promise<{ error?: AuthError }>;
   signOut: () => Promise<{ error?: AuthError }>;
   signInWithGoogle: () => Promise<{ error?: AuthError }>;
   signInWithApple: () => Promise<{ error?: AuthError }>;
@@ -250,6 +262,65 @@ export function AuthProvider({ children }: AuthProviderProps) {
       return {};
     } catch (error) {
       console.error('Sign up network error:', error);
+      return { error: error as AuthError };
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // OTP: verify signup
+  const verifySignupOtp = async (email: string, token: string) => {
+    try {
+      setLoading(true);
+      return await verifySignupOtpFn(email, token);
+    } catch (error) {
+      console.error('Verify signup OTP error:', error);
+      return { error: error as AuthError };
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // OTP: verify recovery
+  const verifyRecoveryOtp = async (email: string, token: string) => {
+    try {
+      setLoading(true);
+      return await verifyRecoveryOtpFn(email, token);
+    } catch (error) {
+      console.error('Verify recovery OTP error:', error);
+      return { error: error as AuthError };
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // OTP: resend signup code
+  const resendSignupOtp = async (email: string) => {
+    try {
+      return await resendSignupOtpFn(email);
+    } catch (error) {
+      console.error('Resend signup OTP error:', error);
+      return { error: error as AuthError };
+    }
+  };
+
+  // OTP: request recovery code (forgot password)
+  const requestRecoveryOtp = async (email: string) => {
+    try {
+      return await requestRecoveryOtpFn(email);
+    } catch (error) {
+      console.error('Request recovery OTP error:', error);
+      return { error: error as AuthError };
+    }
+  };
+
+  // Update password (used after recovery OTP verification)
+  const updatePassword = async (newPassword: string) => {
+    try {
+      setLoading(true);
+      return await updatePasswordFn(newPassword);
+    } catch (error) {
+      console.error('Update password error:', error);
       return { error: error as AuthError };
     } finally {
       setLoading(false);
@@ -622,6 +693,11 @@ export function AuthProvider({ children }: AuthProviderProps) {
     loading,
     signIn,
     signUp,
+    verifySignupOtp,
+    verifyRecoveryOtp,
+    resendSignupOtp,
+    requestRecoveryOtp,
+    updatePassword,
     signOut,
     signInWithGoogle,
     signInWithApple,

@@ -1,4 +1,5 @@
 import {
+  CANVAS_VIDEO_RESIZE_MODE,
   getPlayableCanvasVideoUrl,
   mergeRefreshedCanvasVideoResult,
 } from '../canvasVideoPresentation';
@@ -13,6 +14,10 @@ const result = (overrides: Record<string, unknown> = {}) => ({
 });
 
 describe('canvas video presentation', () => {
+  it('fills the canvas instead of letterboxing the video', () => {
+    expect(CANVAS_VIDEO_RESIZE_MODE).toBe('cover');
+  });
+
   it('plays a video when its selected source URL is active on the canvas', () => {
     expect(getPlayableCanvasVideoUrl(result({
       result_image_url: 'https://images/pose.png',

@@ -97,6 +97,7 @@ import {
   useBringToLife,
 } from '../tryOn/useBringToLife';
 import {
+  CANVAS_VIDEO_RESIZE_MODE,
   getPlayableCanvasVideoUrl,
   mergeRefreshedCanvasVideoResult,
 } from '../tryOn/canvasVideoPresentation';
@@ -3212,7 +3213,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
                 <Video
                   source={{ uri: canvasVideoUrl }}
                   style={styles.avatarImage}
-                  resizeMode={ResizeMode.CONTAIN}
+                  resizeMode={CANVAS_VIDEO_RESIZE_MODE as ResizeMode}
                   useNativeControls
                   shouldPlay
                   isLooping

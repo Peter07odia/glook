@@ -97,9 +97,24 @@ serve(async (req) => {
         .eq('id', job.tryon_result_id)
         .eq('user_id', device.user_id)
         .maybeSingle();
-      resultImageUrl = result?.result_image_url || null;
+      resultImageUrl = widgetImageUrl(result?.result_image_url || null, 640);
       resultStatus = result?.processing_status || null;
     }
+
+    // Widget extensions have a ~30MB memory cap on physical devices; a
+    // full-size try-on PNG (5-7MB, 2-3K pixels) kills the widget process
+    // during decode. Serve storage images through the resize endpoint so the
+    // widget only ever downloads widget-sized derivatives.
+    const outfitSnapshot = planned.outfit_snapshot && Array.isArray(planned.outfit_snapshot.items)
+      ? {
+          ...planned.outfit_snapshot,
+          items: planned.outfit_snapshot.items.map((item: Record<string, unknown>) => ({
+            ...item,
+            image: widgetImageUrl(item.image as string | null, 256),
+            imageUrl: widgetImageUrl(item.imageUrl as string | null, 256),
+          })),
+        }
+      : planned.outfit_snapshot;
 
     const status = resultImageUrl && resultStatus === 'completed'
       ? 'ready'
@@ -111,7 +126,7 @@ serve(async (req) => {
         status,
         date: planned.date,
         timezone: planned.timezone,
-        outfit: planned.outfit_snapshot,
+        outfit: outfitSnapshot,
         outfitVersion: planned.outfit_version,
         scheduledGenerationAt: planned.scheduled_generation_at,
         revealAt: planned.reveal_at,
@@ -146,6 +161,18 @@ function requiredEnv(name: string): string {
   const value = Deno.env.get(name);
   if (!value) throw new Error(`${name} is not configured`);
   return value;
+}
+
+const STORAGE_PUBLIC_PREFIX = '/storage/v1/object/public/';
+
+/** Rewrite our public storage URLs through the image resize endpoint;
+ *  external (web search) image URLs pass through unchanged. */
+function widgetImageUrl(url: string | null | undefined, width: number): string | null {
+  if (!url || typeof url !== 'string') return url ?? null;
+  if (!url.includes(STORAGE_PUBLIC_PREFIX)) return url;
+  const transformed = url.replace(STORAGE_PUBLIC_PREFIX, '/storage/v1/render/image/public/');
+  const separator = transformed.includes('?') ? '&' : '?';
+  return `${transformed}${separator}width=${width}&quality=80`;
 }
 
 async function sha256Hex(value: string): Promise<string> {

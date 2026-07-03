@@ -141,7 +141,7 @@ struct DailyFitProvider: TimelineProvider {
       let outfit = look.outfit
       let items = outfit?.items ?? []
       let displayItems = tryOnDisplayItems(items)
-      let resultImageData = await downloadImageData(look.resultImageUrl, maxPixelSize: 1024)
+      let resultImageData = await downloadImageData(look.resultImageUrl, maxPixelSize: 640)
       let widgetItems = await downloadDisplayItems(displayItems)
       let weather = outfit?.weather ?? cachedWeather(defaults: defaults, dateKey: dateKey)
 
@@ -290,6 +290,10 @@ struct DailyFitProvider: TimelineProvider {
     return weather
   }
 
+  // Widget extensions have a hard ~30MB memory cap on physical devices.
+  // Download to a temp file and let ImageIO thumbnail from disk so a large
+  // source image never has to sit fully decoded (or even fully buffered)
+  // in memory.
   private func downloadImageData(_ urlString: String?, maxPixelSize: Int) async -> Data? {
     guard
       let urlString,
@@ -299,22 +303,23 @@ struct DailyFitProvider: TimelineProvider {
     }
 
     do {
-      let (data, response) = try await URLSession.shared.data(from: url)
+      let (fileUrl, response) = try await URLSession.shared.download(from: url)
+      defer { try? FileManager.default.removeItem(at: fileUrl) }
       guard
         let httpResponse = response as? HTTPURLResponse,
         (200..<300).contains(httpResponse.statusCode)
       else {
         return nil
       }
-      return downsampleImageData(data, maxPixelSize: maxPixelSize)
+      return downsampleImageFile(fileUrl, maxPixelSize: maxPixelSize)
     } catch {
       return nil
     }
   }
 
-  private func downsampleImageData(_ data: Data, maxPixelSize: Int) -> Data? {
+  private func downsampleImageFile(_ fileUrl: URL, maxPixelSize: Int) -> Data? {
     let sourceOptions = [kCGImageSourceShouldCache: false] as CFDictionary
-    guard let source = CGImageSourceCreateWithData(data as CFData, sourceOptions) else {
+    guard let source = CGImageSourceCreateWithURL(fileUrl as CFURL, sourceOptions) else {
       return nil
     }
     let thumbnailOptions = [

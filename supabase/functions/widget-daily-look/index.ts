@@ -97,7 +97,7 @@ serve(async (req) => {
         .eq('id', job.tryon_result_id)
         .eq('user_id', device.user_id)
         .maybeSingle();
-      resultImageUrl = widgetImageUrl(result?.result_image_url || null, 640);
+      resultImageUrl = widgetImageUrl(result?.result_image_url || null, 640, 960);
       resultStatus = result?.processing_status || null;
     }
 
@@ -110,8 +110,8 @@ serve(async (req) => {
           ...planned.outfit_snapshot,
           items: planned.outfit_snapshot.items.map((item: Record<string, unknown>) => ({
             ...item,
-            image: widgetImageUrl(item.image as string | null, 256),
-            imageUrl: widgetImageUrl(item.imageUrl as string | null, 256),
+            image: widgetImageUrl(item.image as string | null, 256, 256),
+            imageUrl: widgetImageUrl(item.imageUrl as string | null, 256, 256),
           })),
         }
       : planned.outfit_snapshot;
@@ -166,13 +166,15 @@ function requiredEnv(name: string): string {
 const STORAGE_PUBLIC_PREFIX = '/storage/v1/object/public/';
 
 /** Rewrite our public storage URLs through the image resize endpoint;
- *  external (web search) image URLs pass through unchanged. */
-function widgetImageUrl(url: string | null | undefined, width: number): string | null {
+ *  external (web search) image URLs pass through unchanged. resize=contain
+ *  is required: a single dimension keeps the other at ORIGINAL size and
+ *  center-crops, which visibly chopped the sides off try-on heroes. */
+function widgetImageUrl(url: string | null | undefined, width: number, height: number): string | null {
   if (!url || typeof url !== 'string') return url ?? null;
   if (!url.includes(STORAGE_PUBLIC_PREFIX)) return url;
   const transformed = url.replace(STORAGE_PUBLIC_PREFIX, '/storage/v1/render/image/public/');
   const separator = transformed.includes('?') ? '&' : '?';
-  return `${transformed}${separator}width=${width}&quality=80`;
+  return `${transformed}${separator}width=${width}&height=${height}&resize=contain&quality=80`;
 }
 
 async function sha256Hex(value: string): Promise<string> {

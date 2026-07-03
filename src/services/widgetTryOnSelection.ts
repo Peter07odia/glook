@@ -24,3 +24,21 @@ export function selectWidgetTryOnItems(outfit: PlannedOutfit): WidgetTryOnSelect
     missingSlots: validation.missingSlots,
   };
 }
+
+export function buildWidgetTryOnFingerprint(outfit: PlannedOutfit): string {
+  const selected = selectWidgetTryOnItems(outfit).items.map(item => ({
+    category: item.category || null,
+    id: item.wardrobeItemId || item.id,
+    image: item.image || null,
+    source: item.source,
+    acceptedSuggestion: item.acceptedSuggestion === true,
+  }));
+
+  selected.sort((left, right) => {
+    const leftKey = `${left.category || ''}:${left.id || ''}`;
+    const rightKey = `${right.category || ''}:${right.id || ''}`;
+    return leftKey.localeCompare(rightKey);
+  });
+
+  return JSON.stringify(selected);
+}

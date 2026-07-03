@@ -1,4 +1,4 @@
-import { selectWidgetTryOnItems } from '../widgetTryOnSelection';
+import { buildWidgetTryOnFingerprint, selectWidgetTryOnItems } from '../widgetTryOnSelection';
 
 describe('widget try-on selection', () => {
   it('includes owned and accepted core garments but excludes accessories and unaccepted suggestions', () => {
@@ -40,5 +40,44 @@ describe('widget try-on selection', () => {
 
     expect(result.canGenerate).toBe(false);
     expect(result.missingSlots).toEqual(['bottoms', 'shoes']);
+  });
+
+  it('does not change the try-on fingerprint when only accessories change', () => {
+    const base = {
+      name: 'Work look',
+      createdAt: 1,
+      items: [
+        { id: 'top', name: 'Top', source: 'wardrobe', wardrobeItemId: 'top', category: 'tops', image: 'top.png' },
+        { id: 'bottom', name: 'Trousers', source: 'wardrobe', wardrobeItemId: 'bottom', category: 'bottoms', image: 'bottom.png' },
+        { id: 'shoe', name: 'Shoe', source: 'wardrobe', wardrobeItemId: 'shoe', category: 'footwear', image: 'shoe.png' },
+      ],
+    } as any;
+
+    const withBag = {
+      ...base,
+      items: [...base.items, { id: 'bag', name: 'Bag', source: 'wardrobe', wardrobeItemId: 'bag', category: 'accessories', image: 'bag.png' }],
+    } as any;
+
+    expect(buildWidgetTryOnFingerprint(withBag)).toBe(buildWidgetTryOnFingerprint(base));
+  });
+
+  it('changes the try-on fingerprint when a core item changes', () => {
+    const outfit = {
+      name: 'Work look',
+      createdAt: 1,
+      items: [
+        { id: 'top', name: 'Top', source: 'wardrobe', wardrobeItemId: 'top', category: 'tops', image: 'top.png' },
+        { id: 'bottom', name: 'Trousers', source: 'wardrobe', wardrobeItemId: 'bottom', category: 'bottoms', image: 'bottom.png' },
+        { id: 'shoe', name: 'Shoe', source: 'wardrobe', wardrobeItemId: 'shoe', category: 'footwear', image: 'shoe.png' },
+      ],
+    } as any;
+    const changed = {
+      ...outfit,
+      items: outfit.items.map((item: any) => item.id === 'shoe'
+        ? { ...item, id: 'shoe-2', wardrobeItemId: 'shoe-2', image: 'shoe-2.png' }
+        : item),
+    };
+
+    expect(buildWidgetTryOnFingerprint(changed)).not.toBe(buildWidgetTryOnFingerprint(outfit));
   });
 });

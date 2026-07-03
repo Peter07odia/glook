@@ -25,9 +25,29 @@ class WidgetBridge: NSObject {
     defaults.set(config["widgetToken"] as? String, forKey: "widgetToken")
     defaults.set(config["widgetEndpoint"] as? String, forKey: "widgetEndpoint")
     defaults.set(config["supabaseUrl"] as? String, forKey: "supabaseUrl")
+    defaults.set(config["userId"] as? String, forKey: "userId")
     defaults.synchronize()
     reloadTimelines()
     resolve(nil)
+  }
+
+  @objc(getWidgetConfiguration:rejecter:)
+  func getWidgetConfiguration(
+    resolver resolve: RCTPromiseResolveBlock,
+    rejecter reject: RCTPromiseRejectBlock
+  ) {
+    guard let defaults = UserDefaults(suiteName: suiteName) else {
+      reject("widget_defaults_unavailable", "App Group defaults are unavailable.", nil)
+      return
+    }
+
+    let widgetToken = defaults.string(forKey: "widgetToken")
+    let widgetEndpoint = defaults.string(forKey: "widgetEndpoint")
+    let userId: Any = defaults.string(forKey: "userId") ?? NSNull()
+    resolve([
+      "isConfigured": widgetToken != nil && widgetEndpoint != nil,
+      "userId": userId,
+    ])
   }
 
   @objc(setWidgetSnapshot:resolver:rejecter:)

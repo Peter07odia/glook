@@ -108,6 +108,7 @@ import {
 } from '../../services/widgetWeather';
 import { AppSpinner } from '../../components/ui/FashionLoader';
 import {
+  applyWeeklyContextText,
   createWeeklyContextSession,
   getWeeklyContextSelections,
   getWeeklyContextView,
@@ -2421,11 +2422,31 @@ const GeminiChatScreen: React.FC = () => {
 
     setInputText('');
 
+    const activeWeeklyContextMessage = [...messagesRef.current]
+      .reverse()
+      .find(message => Boolean(message.weeklyContextSession));
+    if (activeWeeklyContextMessage?.weeklyContextSession) {
+      const userMessage: ChatMessage = {
+        id: Date.now().toString(),
+        text,
+        isUser: true,
+        timestamp: new Date(),
+      };
+      appendMessage(userMessage);
+      void persistSessionMessage(userMessage);
+      const result = applyWeeklyContextText(activeWeeklyContextMessage.weeklyContextSession, text);
+      const nextView = getWeeklyContextView(result.session);
+      setMessages(previous => previous.map(message => message.id === activeWeeklyContextMessage.id
+        ? { ...message, text: nextView.question, weeklyContextSession: result.session }
+        : message));
+      return;
+    }
+
     void sendChatMessage(text, {
       attachment: attachmentRef,
       visionAnalysis: visionRef
     });
-  }, [attachment, inputText, isAnalyzingImage, isTyping, sendChatMessage, visionAnalysis]);
+  }, [appendMessage, attachment, inputText, isAnalyzingImage, isTyping, persistSessionMessage, sendChatMessage, visionAnalysis]);
 
   const formatProductPrice = useCallback((price?: number, currency?: string) => {
     if (price === undefined || price === null) return undefined;

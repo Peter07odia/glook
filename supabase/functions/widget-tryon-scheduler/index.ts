@@ -5,6 +5,7 @@ import {
   classifyTryOnStartFailure,
   hasValidInternalSecret,
   isEligibleWidgetAvatar,
+  isReadyNotificationDue,
   validateWidgetOutfitItems,
 } from './schedulerModel.ts';
 
@@ -38,6 +39,7 @@ serve(async (req) => {
     const body = await req.json().catch(() => ({}));
     const batchSize = Math.max(1, Math.min(Number(body.batchSize || Deno.env.get('WIDGET_TRYON_BATCH_SIZE') || 5), 20));
     const nowIso = new Date().toISOString();
+    const notifications = await sendDueReadyNotifications(serviceClient, nowIso, batchSize);
 
     const { data: dueJobs, error: dueError } = await serviceClient
       .from('widget_tryon_jobs')
@@ -66,6 +68,7 @@ serve(async (req) => {
       data: {
         claimed: results.filter((result) => result.claimed).length,
         processed: results,
+        notifications,
       },
     });
   } catch (error) {
@@ -260,6 +263,70 @@ async function sendActionRequiredPush(serviceClient: any, userId: string, errorC
   });
 }
 
+async function sendDueReadyNotifications(serviceClient: any, nowIso: string, batchSize: number) {
+  const { data: candidates, error } = await serviceClient
+    .from('widget_tryon_jobs')
+    .select('id,user_id,planned_outfit_id,status,tryon_result_id,notification_due_at,notification_sent_at')
+    .eq('status', 'ready')
+    .is('notification_sent_at', null)
+    .lte('notification_due_at', nowIso)
+    .order('notification_due_at', { ascending: true })
+    .limit(batchSize);
+
+  if (error) {
+    throw new Error(`Failed to load due widget notifications: ${error.message}`);
+  }
+
+  const results = [];
+  for (const candidate of candidates || []) {
+    if (!isReadyNotificationDue({
+      status: candidate.status,
+      notificationDueAt: candidate.notification_due_at,
+      notificationSentAt: candidate.notification_sent_at,
+    }, new Date(nowIso))) continue;
+
+    const { data: claimed } = await serviceClient
+      .from('widget_tryon_jobs')
+      .update({ notification_sent_at: nowIso, updated_at: nowIso })
+      .eq('id', candidate.id)
+      .eq('status', 'ready')
+      .is('notification_sent_at', null)
+      .select('id')
+      .maybeSingle();
+    if (!claimed) continue;
+
+    const { data: planned } = await serviceClient
+      .from('planned_outfits')
+      .select('date')
+      .eq('id', candidate.planned_outfit_id)
+      .maybeSingle();
+    const date = planned?.date || null;
+    const tryonResultId = candidate.tryon_result_id || null;
+    const delivered = await sendExpoPushToUser(serviceClient, candidate.user_id, {
+      title: "Today's look is ready",
+      body: 'Your daily try-on is ready to view.',
+      data: {
+        source: 'daily_widget',
+        tryonResultId,
+        date,
+        url: tryonResultId
+          ? `colorsoflife://tryon-result/${tryonResultId}${date ? `?date=${date}` : ''}`
+          : 'colorsoflife://try-on',
+      },
+    });
+
+    if (!delivered) {
+      await serviceClient
+        .from('widget_tryon_jobs')
+        .update({ notification_sent_at: null, updated_at: new Date().toISOString() })
+        .eq('id', candidate.id);
+    }
+    results.push({ jobId: candidate.id, delivered });
+  }
+
+  return results;
+}
+
 async function sendExpoPushToUser(serviceClient: any, userId: string, message: {
   title: string;
   body: string;
@@ -275,23 +342,28 @@ async function sendExpoPushToUser(serviceClient: any, userId: string, message: {
     .map((row: { expo_push_token?: string }) => row.expo_push_token)
     .filter(Boolean);
 
-  if (pushTokens.length === 0) return;
+  if (pushTokens.length === 0) return true;
 
-  await fetch('https://exp.host/--/api/v2/push/send', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Accept: 'application/json',
-    },
-    body: JSON.stringify(pushTokens.map((to: string) => ({
-      to,
-      title: message.title,
-      body: message.body,
-      data: message.data || {},
-    }))),
-  }).catch((error) => {
+  try {
+    const response = await fetch('https://exp.host/--/api/v2/push/send', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify(pushTokens.map((to: string) => ({
+        to,
+        title: message.title,
+        body: message.body,
+        data: message.data || {},
+      }))),
+    });
+    if (!response.ok) throw new Error(`Expo push returned HTTP ${response.status}`);
+    return true;
+  } catch (error) {
     console.error('Failed to send Expo push:', error);
-  });
+    return false;
+  }
 }
 
 function json(payload: unknown, status = 200) {

@@ -216,7 +216,7 @@ const waitForVideoPollInterval = (signal?: AbortSignal): Promise<boolean> =>
 
 class VirtualTryOnService {
   /**
-   * Create a user avatar using the Gemini image generation edge function
+   * Create a user avatar using the server-managed avatar provider
    */
   async createAvatar(request: AvatarCreationRequest): Promise<AvatarCreationResponse> {
     try {
@@ -225,8 +225,8 @@ class VirtualTryOnService {
         throw new Error('User not authenticated');
       }
 
-      console.log('🎨 Using Gemini image generation for avatar creation');
-      return this.createGeminiAvatar(request, user);
+      console.log('🎨 Using server-managed image generation for avatar creation');
+      return this.createServerAvatar(request, user);
     } catch (error) {
       console.error('Avatar creation failed:', error);
       return {
@@ -238,12 +238,11 @@ class VirtualTryOnService {
   }
 
   /**
-   * Create avatar using the Gemini image generation edge function
-   * Single-API approach with server-managed model selection
+   * Create avatar using the existing Edge Function and server-managed model selection
    */
-  private async createGeminiAvatar(request: AvatarCreationRequest, user: any): Promise<AvatarCreationResponse> {
+  private async createServerAvatar(request: AvatarCreationRequest, user: any): Promise<AvatarCreationResponse> {
     try {
-      console.log('🎨 Starting Gemini avatar creation');
+      console.log('🎨 Starting avatar creation');
 
       let photoUrl = request.userPhotoUrl;
 
@@ -360,20 +359,20 @@ class VirtualTryOnService {
         }
       );
 
-      console.log('📊 Gemini Response Status:', response.status);
+      console.log('📊 Avatar response status:', response.status);
 
       if (!response.ok) {
         const errorText = await response.text();
-        console.error('❌ Gemini Edge Function Error Response:', errorText);
-        throw new Error(`Gemini avatar creation failed: ${response.status} ${response.statusText} - ${errorText}`);
+        console.error('❌ Avatar Edge Function error response:', errorText);
+        throw new Error(`Avatar creation failed: ${response.status} ${response.statusText} - ${errorText}`);
       }
 
       const data = await response.json();
       const resultData = data?.data ?? {};
 
       if (!data.success) {
-        const errorMessage = data.error || resultData.error || 'Gemini avatar creation failed';
-        console.error('❌ Gemini returned success=false:', errorMessage);
+        const errorMessage = data.error || resultData.error || 'Avatar creation failed';
+        console.error('❌ Avatar provider returned success=false:', errorMessage);
         throw new Error(errorMessage);
       }
 
@@ -381,18 +380,18 @@ class VirtualTryOnService {
       const avatarUrl = resultData.avatarUrl || data.avatarUrl;
       const processingTime = resultData.processingTime || data.processingTime || 0;
 
-      console.log('✅ Gemini avatar creation completed:', avatarId);
+      console.log('✅ Avatar creation completed:', avatarId);
 
       return {
         success: true,
-        message: 'Avatar created successfully with Gemini',
+        message: 'Avatar created successfully',
         avatarId,
         avatarUrl,
         processingTime
       };
 
     } catch (error) {
-      console.error('❌ Gemini avatar creation failed:', error);
+      console.error('❌ Avatar creation failed:', error);
       throw error;
     }
   }

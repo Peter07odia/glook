@@ -138,7 +138,7 @@ export interface WeeklyPlanningContext {
   workdays?: WeekdayKey[];
   noWork?: boolean;
   dressCode?: WeeklyDressCode;
-  events: Array<{ type: WeeklyEventType; days: WeekdayKey[] }>;
+  events: Array<{ type: string; days: WeekdayKey[]; lookPreference?: string }>;
   travel: Array<{ type: WeeklyTravelType; days: WeekdayKey[] }>;
   special: WeeklySpecialPreference[];
   surpriseMe?: boolean;

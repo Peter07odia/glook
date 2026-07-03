@@ -18,6 +18,7 @@ export interface StreamCallbacks {
 }
 
 import { AIServiceConfig } from './ServiceConfig';
+import { supabase } from '../../../lib/supabase';
 
 export interface ChatMessage {
   role: 'system' | 'user' | 'assistant';
@@ -54,6 +55,10 @@ export interface SearchAnalysis {
   queries: string[];
   searchType: 'products' | 'styles' | 'brands' | 'general';
   confidence: number;
+  // Extended fields attached by LocalEmmaService.analyzeForSearchRequirements
+  requiresSearch?: boolean;
+  searchQuery?: string;
+  reasoning?: string;
 }
 
 export class GeminiServiceError extends Error {
@@ -410,6 +415,13 @@ export class GeminiService {
     contents: Content[],
     config?: GenerateContentConfig,
   ): Promise<GeminiCallResult> {
+    // Route through the authenticated gemini-chat edge function first: the
+    // API key stays server-side and the backend enforces a per-user daily
+    // cap. Any infrastructure failure falls back to the direct SDK call so
+    // chat keeps working; a 429 limit is surfaced to the user instead.
+    const proxied = await this.tryProxy(contents, config);
+    if (proxied) return proxied;
+
     const models = [this.model, ...this.fallbackModels];
     let lastError: GeminiServiceError | null = null;
 
@@ -444,6 +456,66 @@ export class GeminiService {
     }
 
     throw lastError || new GeminiServiceError('Unknown Gemini error');
+  }
+
+  /** Session-level circuit breaker: after one proxy infrastructure failure,
+   *  use direct SDK calls for the rest of the session instead of paying the
+   *  failed round-trip on every message. */
+  private proxyDisabled = false;
+
+  private async tryProxy(
+    contents: Content[],
+    config?: GenerateContentConfig,
+  ): Promise<GeminiCallResult | null> {
+    if (this.proxyDisabled) return null;
+
+    try {
+      // The proxy requires an authenticated user; skip the guaranteed-401
+      // round trip when signed out and use the direct call instead.
+      const { data: sessionData } = await supabase.auth.getSession();
+      if (!sessionData?.session) return null;
+
+      const { data, error } = await supabase.functions.invoke('gemini-chat', {
+        body: { model: this.model, contents, config },
+      });
+
+      if (error) {
+        const status = (error as { context?: { status?: number } })?.context?.status;
+        if (status === 429) {
+          throw new GeminiServiceError(
+            "You've reached today's chat limit. Come back tomorrow to keep styling.",
+            error,
+            429,
+          );
+        }
+        // 401 (signed out), 5xx, network — fall back to the direct call.
+        this.proxyDisabled = true;
+        return null;
+      }
+
+      if (!data || data.success === false || !Array.isArray(data.candidates)) {
+        if (data?.code === 'CHAT_LIMIT_EXCEEDED') {
+          throw new GeminiServiceError(
+            "You've reached today's chat limit. Come back tomorrow to keep styling.",
+            undefined,
+            429,
+          );
+        }
+        this.proxyDisabled = true;
+        return null;
+      }
+
+      return {
+        response: data as unknown as GenerateContentResponse,
+        model: this.model,
+      };
+    } catch (error) {
+      if (error instanceof GeminiServiceError && error.statusCode === 429) {
+        throw error;
+      }
+      this.proxyDisabled = true;
+      return null;
+    }
   }
 
   private isTransientCapacityError(error: GeminiServiceError): boolean {

@@ -1,23 +1,26 @@
 import {
+  computeWidgetTryOnSchedule,
   computeWidgetTryOnDueAt,
   formatWidgetDateKey,
 } from '../dailyWidgetTryOnScheduling';
 
 describe('daily widget try-on scheduling', () => {
-  it('schedules a future outfit for 6:00 AM in the user timezone', () => {
+  it('generates tomorrow at 10:30 PM today and reveals it at midnight', () => {
     const now = new Date('2026-06-25T15:00:00.000Z');
 
-    const dueAt = computeWidgetTryOnDueAt({
+    const schedule = computeWidgetTryOnSchedule({
       dateKey: '2026-06-26',
       timezone: 'America/Toronto',
       now,
     });
 
-    expect(dueAt.toISOString()).toBe('2026-06-26T10:00:00.000Z');
+    expect(schedule.generationAt.toISOString()).toBe('2026-06-26T02:30:00.000Z');
+    expect(schedule.revealAt.toISOString()).toBe('2026-06-26T04:00:00.000Z');
+    expect(schedule.notificationAt.toISOString()).toBe('2026-06-26T11:00:00.000Z');
   });
 
-  it('queues today immediately when the local 6:00 AM time has already passed', () => {
-    const now = new Date('2026-06-26T13:30:00.000Z');
+  it('queues immediately when tomorrow is approved after 10:30 PM local time', () => {
+    const now = new Date('2026-06-26T03:15:00.000Z');
 
     const dueAt = computeWidgetTryOnDueAt({
       dateKey: '2026-06-26',
@@ -28,8 +31,8 @@ describe('daily widget try-on scheduling', () => {
     expect(dueAt).toBe(now);
   });
 
-  it('keeps today scheduled for local 6:00 AM when approval happens before then', () => {
-    const now = new Date('2026-06-26T08:30:00.000Z');
+  it('queues a same-day approval immediately after midnight', () => {
+    const now = new Date('2026-06-26T04:15:00.000Z');
 
     const dueAt = computeWidgetTryOnDueAt({
       dateKey: '2026-06-26',
@@ -37,7 +40,19 @@ describe('daily widget try-on scheduling', () => {
       now,
     });
 
-    expect(dueAt.toISOString()).toBe('2026-06-26T10:00:00.000Z');
+    expect(dueAt).toBe(now);
+  });
+
+  it('keeps generation on the previous local calendar day across daylight saving changes', () => {
+    const schedule = computeWidgetTryOnSchedule({
+      dateKey: '2026-03-09',
+      timezone: 'America/Toronto',
+      now: new Date('2026-03-07T12:00:00.000Z'),
+    });
+
+    expect(schedule.generationAt.toISOString()).toBe('2026-03-09T02:30:00.000Z');
+    expect(schedule.revealAt.toISOString()).toBe('2026-03-09T04:00:00.000Z');
+    expect(schedule.notificationAt.toISOString()).toBe('2026-03-09T11:00:00.000Z');
   });
 
   it('formats local date keys in the requested timezone', () => {
@@ -61,7 +76,7 @@ describe('daily widget try-on scheduling', () => {
       dateKey: '2026-06-26',
       timezone: 'America/Toronto',
       now: new Date('2026-06-25T15:00:00.000Z'),
-    }).toISOString()).toBe('2026-06-26T10:00:00.000Z');
+    }).toISOString()).toBe('2026-06-26T02:30:00.000Z');
 
     dateTimeFormatSpy.mockRestore();
   });

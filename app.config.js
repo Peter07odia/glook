@@ -29,7 +29,7 @@ module.exports = ({ config }) => {
     expo: {
       name: "Glook",
       slug: "colorsoflife-mobile",
-      version: "1.0.0",
+      version: "8.0.2",
       orientation: "portrait",
       icon: "./assets/icon.png",
       userInterfaceStyle: "light",

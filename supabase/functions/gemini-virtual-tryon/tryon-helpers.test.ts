@@ -422,7 +422,7 @@ describe('try-on helpers', () => {
     expect(completionBlock).toContain('image_url: publicUrl');
   });
 
-  it('defaults active Gemini image routes to quality models and variations to the fast image model', () => {
+  it('uses OpenAI for avatar generation while retaining Gemini for try-on and variations', () => {
     const indexSource = fs.readFileSync(path.join(__dirname, 'index.ts'), 'utf8');
 
     expect(indexSource).toContain("Deno.env.get('GEMINI_IMAGE_MODEL') || 'gemini-3-pro-image'");
@@ -431,8 +431,20 @@ describe('try-on helpers', () => {
     expect(indexSource).toContain("Deno.env.get('GEMINI_HIGH_QUALITY_TRYON_MODEL') || 'gemini-3-pro-image'");
     expect(indexSource).toContain("Deno.env.get('GEMINI_MULTI_ITEM_TRYON_MODEL') || 'gemini-3-pro-image'");
     expect(indexSource).toContain("Deno.env.get('GEMINI_HIGH_QUALITY_IMAGE_SIZE') || '4K'");
-    expect(indexSource).toContain("Deno.env.get('GEMINI_AVATAR_MODEL') || 'gemini-3-pro-image'");
     expect(indexSource).toContain("Deno.env.get('GEMINI_VARIATION_MODEL') || 'gemini-2.5-flash-image'");
+    expect(indexSource).toContain("from './openai-avatar.ts'");
+    expect(indexSource).toContain('fetchOpenAICompatibleImageDataUrl');
+    expect(indexSource).toContain("Deno.env.get('OPENAI_AVATAR_MODEL') || 'gpt-image-2'");
+    expect(indexSource).toContain("Deno.env.get('OPENAI_AVATAR_SIZE') || '1024x1536'");
+    expect(indexSource).toContain("Deno.env.get('OPENAI_AVATAR_QUALITY') || 'medium'");
+    expect(indexSource).toContain('await generateOpenAIAvatar({');
+    expect(indexSource).toContain('await fetchOpenAICompatibleImageDataUrl(userPhotoUrl)');
+
+    const avatarBlock = indexSource.slice(
+      indexSource.indexOf("if (operation === 'create_avatar')"),
+      indexSource.indexOf("} else if (operation === 'virtual_tryon')"),
+    );
+    expect(avatarBlock).not.toContain('scoreAvatarAgainstSource({');
   });
 
   it('keeps the live-probed imageConfig shape for Gemini image options', () => {

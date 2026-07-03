@@ -1,9 +1,9 @@
 import type { PlannedDay, PlannedOutfit } from '../features/planner/types';
 import { supabase } from '../lib/supabase';
-import { computeWidgetTryOnDueAt } from './dailyWidgetTryOnScheduling';
+import { computeWidgetTryOnSchedule } from './dailyWidgetTryOnScheduling';
 import { reloadDailyFitWidget, setDailyFitWidgetSnapshot } from './widgetBridge';
 import { normalizePlannedOutfit } from '../features/planner/plannerSnapshot';
-import { selectWidgetTryOnItems } from './widgetTryOnSelection';
+import { buildWidgetTryOnFingerprint, selectWidgetTryOnItems } from './widgetTryOnSelection';
 
 export interface UpsertApprovedOutfitInput {
   userId: string;
@@ -35,7 +35,7 @@ class PlannedOutfitService {
     if (normalizedOutfit.widgetTryOnEnabled !== effectiveWidgetTryOnEnabled) {
       normalizedOutfit.widgetTryOnEnabled = effectiveWidgetTryOnEnabled;
     }
-    const dueAt = computeWidgetTryOnDueAt({
+    const schedule = computeWidgetTryOnSchedule({
       dateKey,
       timezone: resolvedTimezone,
       now,
@@ -46,8 +46,11 @@ class PlannedOutfitService {
       date: dateKey,
       timezone: resolvedTimezone,
       outfit_snapshot: normalizedOutfit,
+      tryon_input_fingerprint: buildWidgetTryOnFingerprint(normalizedOutfit),
       widget_tryon_enabled: effectiveWidgetTryOnEnabled,
-      scheduled_generation_at: dueAt.toISOString(),
+      scheduled_generation_at: schedule.generationAt.toISOString(),
+      reveal_at: schedule.revealAt.toISOString(),
+      notification_at: schedule.notificationAt.toISOString(),
       approved_at: (now ?? new Date()).toISOString(),
       updated_at: new Date().toISOString(),
     };
@@ -66,7 +69,8 @@ class PlannedOutfitService {
       date: dateKey,
       status: effectiveWidgetTryOnEnabled ? 'scheduled' : 'needs_action',
       outfit: normalizedOutfit,
-      scheduledGenerationAt: dueAt.toISOString(),
+      scheduledGenerationAt: schedule.generationAt.toISOString(),
+      revealAt: schedule.revealAt.toISOString(),
     });
     await reloadDailyFitWidget();
 
@@ -98,6 +102,49 @@ class PlannedOutfitService {
       };
       return acc;
     }, {});
+  }
+
+  async getWidgetTryOnState(input: { userId: string; dateKey: string }): Promise<{
+    status: string | null;
+    errorCode: string | null;
+  }> {
+    const { data: planned, error: plannedError } = await (supabase as any)
+      .from('planned_outfits')
+      .select('id,outfit_version')
+      .eq('user_id', input.userId)
+      .eq('date', input.dateKey)
+      .maybeSingle();
+    if (plannedError || !planned) return { status: null, errorCode: null };
+
+    const { data: job, error: jobError } = await (supabase as any)
+      .from('widget_tryon_jobs')
+      .select('status,error_code')
+      .eq('planned_outfit_id', planned.id)
+      .eq('outfit_version', planned.outfit_version)
+      .maybeSingle();
+    if (jobError || !job) return { status: null, errorCode: null };
+
+    return {
+      status: job.status || null,
+      errorCode: job.error_code || null,
+    };
+  }
+
+  async requestWidgetTryOnRegeneration(input: { userId: string; dateKey: string }) {
+    const { error } = await (supabase as any)
+      .from('planned_outfits')
+      .update({ tryon_regeneration_requested_at: new Date().toISOString() })
+      .eq('user_id', input.userId)
+      .eq('date', input.dateKey);
+    if (error) {
+      throw new Error(`Failed to request an updated widget try-on: ${error.message}`);
+    }
+
+    await setDailyFitWidgetSnapshot({
+      date: input.dateKey,
+      status: 'scheduled',
+    });
+    await reloadDailyFitWidget();
   }
 
   async deleteApprovedOutfit(input: { userId: string; dateKey: string }) {

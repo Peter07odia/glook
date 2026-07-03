@@ -1,12 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  Image,
   LayoutChangeEvent,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from 'react-native';
+import { Image } from 'expo-image';
 import {
   GestureDetector,
   Gesture,
@@ -528,7 +528,8 @@ function HoneycombItem({
             <Image
               source={{ uri: brand.imageUrl as string }}
               style={styles.logo}
-              resizeMode="contain"
+              contentFit="contain"
+              cachePolicy="disk"
               onError={() => onImageError(brand.imageUrl as string)}
             />
           ) : (

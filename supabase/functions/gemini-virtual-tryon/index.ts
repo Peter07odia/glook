@@ -7,7 +7,7 @@
  * - Dynamic variations (pose, scene, angle)
  * - Color customization
  *
- * Powered by Google Gemini image generation models
+ * Powered by OpenAI for avatar creation and Google Gemini for try-on workflows
  */
 import { serve } from 'https://deno.land/std@0.177.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
@@ -36,10 +36,13 @@ import {
   buildAvatarMultiReferenceInstruction,
   buildAvatarSourceAnalysisPrompt,
   getAvatarBaseClothingInstruction,
-  normalizeAvatarImageSize,
   normalizeAvatarSourceAnalysis,
   resolveAvatarPromptGender,
 } from './avatar-analysis.ts';
+import {
+  fetchOpenAICompatibleImageDataUrl,
+  generateOpenAIAvatar,
+} from './openai-avatar.ts';
 // =====================================
 // Helper Functions
 // =====================================
@@ -136,6 +139,11 @@ import {
       data: base64Data
     }
   };
+}
+function ensureImageDataUrl(base64OrDataUrl, mimeType = 'image/jpeg') {
+  return base64OrDataUrl.startsWith('data:')
+    ? base64OrDataUrl
+    : `data:${mimeType};base64,${base64OrDataUrl}`;
 }
 function base64ToBytes(base64Data) {
   const binary = atob(base64Data);
@@ -413,7 +421,7 @@ function parseJsonFromGeminiText(text) {
 - Aspect Ratio:** The final image MUST have a 2:3 portrait aspect ratio. This is the most important rule`;
   const requirements = `MANDATORY REQUIREMENTS:
 1. FULL BODY - The output image must show the complete full body from head to feet within the 2:3 aspect ratio.
-2. CAMERA DISTANCE - Use a realistic fashion-photo full-body composition with the camera positioned 10-15 feet away. The person should occupy roughly 55-65% of the image height with visible space above the head, below the feet, and around both sides.
+2. CAMERA DISTANCE - Use a realistic fashion-photo full-body composition. The person should occupy roughly 80-90% of the image height with small but visible margins above the head and below the feet. Keep the complete body and both feet inside the frame without excessive empty space.
 3. BACKGROUND - ${AVATAR_WHITE_BACKGROUND_INSTRUCTION}
 4. OUTFIT - ${clothingInstruction}
 5. IDENTITY - Preserve the person's exact face, hair, body shape, skin tone, and visual gender presentation from the source photo. Do not feminize or masculinize the person.
@@ -510,22 +518,6 @@ Rules:
     reason,
     raw: parsed
   };
-}
-
-async function scoreAvatarAgainstSource({ apiKey, validatorModel, sourceBase64, generatedDataUrl }) {
-  try {
-    const verdict = await performIdentityValidation({
-      apiKey,
-      validatorModel,
-      baseAvatarBase64: sourceBase64,
-      generatedImageDataUrl: generatedDataUrl,
-      threshold: 1,
-    });
-    return { confidence: verdict.confidence, samePerson: verdict.samePerson, reason: verdict.reason, scoringFailed: false };
-  } catch (e) {
-    console.warn('⚠️ Avatar identity scoring failed, treating as 0:', e?.message);
-    return { confidence: 0, samePerson: false, reason: 'scoring_failed', scoringFailed: true };
-  }
 }
 
 function createTryOnError(message, code, status, details = null) {
@@ -704,17 +696,6 @@ async function markWidgetJobReady({ supabase, userId, tryonResultId, requestMeta
     console.error('⚠️ Failed to mark widget job ready:', error.message);
     return;
   }
-
-  await sendExpoPushToUser(supabase, userId, {
-    title: "Today's look is ready",
-    body: 'Your daily try-on is ready to view.',
-    data: {
-      source: 'daily_widget',
-      tryonResultId,
-      date: requestMetadata?.date || null,
-      url: `colorsoflife://tryon-result/${tryonResultId}${requestMetadata?.date ? `?date=${requestMetadata.date}` : ''}`
-    }
-  });
 }
 
 async function markWidgetJobFailure({ supabase, userId, normalized, requestMetadata }) {
@@ -1208,17 +1189,10 @@ serve(async (req)=>{
   const SET_TRYON_MODEL = (Deno.env.get('GEMINI_SET_TRYON_MODEL') || HIGH_QUALITY_TRYON_MODEL).trim();
   const MULTI_ITEM_TRYON_MODEL = (Deno.env.get('GEMINI_MULTI_ITEM_TRYON_MODEL') || 'gemini-3-pro-image').trim();
   const HIGH_QUALITY_IMAGE_SIZE = (Deno.env.get('GEMINI_HIGH_QUALITY_IMAGE_SIZE') || '4K').trim();
-  const DEFAULT_AVATAR_MODEL = (Deno.env.get('GEMINI_AVATAR_MODEL') || 'gemini-3-pro-image').trim();
-  const AVATAR_IMAGE_SIZE = normalizeAvatarImageSize(Deno.env.get('GEMINI_AVATAR_IMAGE_SIZE'));
+  const OPENAI_AVATAR_MODEL = (Deno.env.get('OPENAI_AVATAR_MODEL') || 'gpt-image-2').trim();
+  const OPENAI_AVATAR_SIZE = (Deno.env.get('OPENAI_AVATAR_SIZE') || '1024x1536').trim();
+  const OPENAI_AVATAR_QUALITY = (Deno.env.get('OPENAI_AVATAR_QUALITY') || 'medium').trim();
   const AVATAR_ANALYSIS_MODEL = (Deno.env.get('GEMINI_AVATAR_ANALYSIS_MODEL') || Deno.env.get('GEMINI_IDENTITY_VALIDATOR_MODEL') || 'gemini-2.5-flash').trim();
-  const AVATAR_IDENTITY_THRESHOLD = (() => {
-    const raw = Number(Deno.env.get('GEMINI_AVATAR_IDENTITY_THRESHOLD'));
-    return Number.isFinite(raw) ? Math.max(0, Math.min(1, raw)) : 0.85;
-  })();
-  const AVATAR_MAX_RETRIES = (() => {
-    const raw = Number(Deno.env.get('GEMINI_AVATAR_MAX_RETRIES'));
-    return Number.isFinite(raw) ? Math.max(0, Math.min(3, Math.round(raw))) : 1;
-  })();
   const DEFAULT_VARIATION_MODEL = (Deno.env.get('GEMINI_VARIATION_MODEL') || 'gemini-2.5-flash-image').trim();
   // CORS headers
   if (req.method === 'OPTIONS') {
@@ -1363,13 +1337,14 @@ serve(async (req)=>{
       } else {
         photoBase64 = userPhotoBase64;
       }
-      const userImagePart = createImagePart(photoBase64);
       const { sidePhotoUrl, backPhotoUrl, facePhotoUrl } = body;
-      const additionalParts = [];
+      const openAIReferenceImages = [userPhotoUrl
+        ? await fetchOpenAICompatibleImageDataUrl(userPhotoUrl)
+        : ensureImageDataUrl(photoBase64)];
       let hasFaceReference = false;
       if (facePhotoUrl) {
         try {
-          additionalParts.push(createImagePart(await urlToBase64(facePhotoUrl)));
+          openAIReferenceImages.push(await fetchOpenAICompatibleImageDataUrl(facePhotoUrl));
           hasFaceReference = true;
         } catch (e) {
           console.warn('⚠️ Optional face reference fetch failed, skipping:', e?.message);
@@ -1378,12 +1353,12 @@ serve(async (req)=>{
       for (const [label, url] of [['side', sidePhotoUrl], ['back', backPhotoUrl]]) {
         if (!url) continue;
         try {
-          additionalParts.push(createImagePart(await urlToBase64(url)));
+          openAIReferenceImages.push(await fetchOpenAICompatibleImageDataUrl(url));
         } catch (e) {
           console.warn(`⚠️ Optional ${label} reference fetch failed, skipping:`, e?.message);
         }
       }
-      const hasAdditionalViews = additionalParts.length > 0;
+      const hasAdditionalViews = openAIReferenceImages.length > 1;
       const { data: profile } = await supabase
         .from('profiles')
         .select('gender')
@@ -1414,54 +1389,14 @@ serve(async (req)=>{
       const prompt = buildAvatarPrompt(gender, body.modelPrompt, avatarSourceAnalysis, hasAdditionalViews, hasFaceReference);
       console.log('🧾 Final avatar prompt preview:', prompt.substring(0, 120) + '...');
 
-      const validatorModel = (Deno.env.get('GEMINI_IDENTITY_VALIDATOR_MODEL') || 'gemini-2.5-flash').trim();
-      let bestImageData = null;
-      let bestScore = -1;
-      let bestScoringMeta = null;
-      let attemptCount = 0;
-      let lastAttemptError = null;
-      for (let attempt = 0; attempt <= AVATAR_MAX_RETRIES; attempt++) {
-        attemptCount = attempt + 1;
-        try {
-          const geminiResp = await callGeminiAPI([
-            userImagePart,
-            ...additionalParts,
-            { text: prompt }
-          ], geminiApiKey, DEFAULT_AVATAR_MODEL, {
-            responseModalities: ['IMAGE'],
-            candidateCount: 1,
-            temperature: 0.1,
-            aspectRatio: '2:3',
-            imageSize: AVATAR_IMAGE_SIZE
-          });
-          const candidateImageData = extractFinalImageFromResponse(geminiResp);
-          const score = await scoreAvatarAgainstSource({
-            apiKey: geminiApiKey,
-            validatorModel,
-            sourceBase64: photoBase64,
-            generatedDataUrl: candidateImageData
-          });
-          console.log(`🧮 Avatar attempt ${attemptCount} score:`, score.confidence, 'failed:', score.scoringFailed);
-          if (score.confidence > bestScore) {
-            bestScore = score.confidence;
-            bestImageData = candidateImageData;
-            bestScoringMeta = score;
-          }
-          if (score.confidence >= AVATAR_IDENTITY_THRESHOLD) break;
-        } catch (attemptError) {
-          // A thrown attempt (e.g. transient GEMINI_HIGH_DEMAND) must not discard an
-          // earlier usable image. End the loop; the best-so-far (if any) is used below.
-          lastAttemptError = attemptError;
-          console.warn(`⚠️ Avatar attempt ${attemptCount} failed:`, attemptError?.message);
-          break;
-        }
-      }
-      const avatarImageData = bestImageData;
-      if (!avatarImageData) {
-        // No attempt produced a usable image — surface the underlying cause if we have it.
-        if (lastAttemptError) throw lastAttemptError;
-        throw new Error('Avatar generation produced no usable image');
-      }
+      const avatarImageData = await generateOpenAIAvatar({
+        apiKey: Deno.env.get('OPENAI_API_KEY') || '',
+        prompt,
+        imageDataUrls: openAIReferenceImages,
+        model: OPENAI_AVATAR_MODEL,
+        size: OPENAI_AVATAR_SIZE,
+        quality: OPENAI_AVATAR_QUALITY,
+      });
       // Upload avatar to Supabase Storage
       const timestamp = Date.now();
       const filename = `${userId}/avatar_${timestamp}.png`;
@@ -1485,18 +1420,21 @@ serve(async (req)=>{
         avatar_type: 'ai_generated',
         is_primary: false,
         processing_status: 'completed',
-        gemini_model_used: DEFAULT_AVATAR_MODEL,
+        gemini_model_used: OPENAI_AVATAR_MODEL,
         enhancement_metadata: {
+          generation_provider: 'openai',
+          generation_model: OPENAI_AVATAR_MODEL,
+          generation_quality: OPENAI_AVATAR_QUALITY,
           avatar_source_analysis: avatarSourceAnalysis,
           profile_gender: profile?.gender ?? null,
           resolved_prompt_gender: gender,
           avatar_analysis_model: AVATAR_ANALYSIS_MODEL,
-          avatar_image_size: AVATAR_IMAGE_SIZE,
+          avatar_image_size: OPENAI_AVATAR_SIZE,
           prompt_version: AVATAR_PROMPT_VERSION,
-          identity_score: bestScore >= 0 ? bestScore : null,
-          identity_threshold: AVATAR_IDENTITY_THRESHOLD,
-          identity_scoring_failed: bestScoringMeta?.scoringFailed ?? false,
-          attempt_count: attemptCount,
+          identity_score: null,
+          identity_threshold: null,
+          identity_scoring_failed: false,
+          attempt_count: 1,
           side_photo_url: body.sidePhotoUrl || null,
           back_photo_url: body.backPhotoUrl || null,
         }
@@ -1519,7 +1457,7 @@ serve(async (req)=>{
           avatarUrl: publicUrl,
           avatarSourceAnalysis,
           resolvedPromptGender: gender,
-          avatarImageSize: AVATAR_IMAGE_SIZE
+          avatarImageSize: OPENAI_AVATAR_SIZE
         }
       }), {
         status: 200,

@@ -8,11 +8,12 @@ import {
   FlatList,
   Dimensions,
   Alert,
-  Image,
   InteractionManager,
   RefreshControl,
-  Linking
+  Linking,
+  Image as RNImage
 } from 'react-native';
+import { Image } from 'expo-image';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   User,
@@ -39,6 +40,7 @@ import { useTryOnContext } from '../../contexts/TryOnContext';
 import { useUserStore } from '../../lib/store/userStore';
 import { virtualTryOnService, TryOnResult } from '../../services/virtualTryOnService';
 import { supabase } from '../../lib/supabase';
+import { toThumbnailUrl } from '../../lib/imageThumbnail';
 import { TryOnResultModal } from '../ui/TryOnResultModal';
 import { SettingsModal } from '../ui/SettingsModal';
 import { AuthModal } from '../ui/AuthModal';
@@ -1197,9 +1199,11 @@ export default function ProfileScreen() {
       <View style={styles.tryOnImageContainer}>
         {item.result_image_url ? (
           <Image
-            source={{ uri: item.result_image_url }}
+            source={{ uri: toThumbnailUrl(item.result_image_url, 300, 400) ?? item.result_image_url }}
             style={styles.tryOnImage}
-            resizeMode="cover"
+            contentFit="cover"
+            cachePolicy="disk"
+            transition={150}
           />
         ) : (
           <ImagePlaceholder
@@ -1222,7 +1226,7 @@ export default function ProfileScreen() {
 
   const handleTryOnItemPress = useCallback(async (item: TryOnResult) => {
     if (item.result_image_url) {
-      Image.prefetch(item.result_image_url).catch((error) => {
+      RNImage.prefetch(item.result_image_url).catch((error) => {
         console.warn('Unable to prefetch selected try-on image:', error);
       });
     }
@@ -1288,9 +1292,11 @@ export default function ProfileScreen() {
         <View style={styles.tryOnImageContainer}>
           {item.image ? (
             <Image
-              source={{ uri: item.image }}
+              source={{ uri: toThumbnailUrl(item.image, 300, 400) ?? item.image }}
               style={styles.tryOnImage}
-              resizeMode="cover"
+              contentFit="cover"
+              cachePolicy="disk"
+              transition={150}
             />
           ) : (
             <ImagePlaceholder
@@ -1614,9 +1620,10 @@ export default function ProfileScreen() {
           <View style={styles.profileImageContainer}>
             {user.profileImage ? (
               <Image
-                source={{ uri: user.profileImage }}
+                source={{ uri: toThumbnailUrl(user.profileImage, 300, 300) ?? user.profileImage }}
                 style={styles.profileImage}
-                resizeMode="cover"
+                contentFit="cover"
+                cachePolicy="disk"
               />
             ) : (
               <View style={styles.profileImagePlaceholder}>

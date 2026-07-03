@@ -34,6 +34,9 @@ describe('Glook daily widget layout contract', () => {
     expect(widgetSource).toContain('.contentMarginsDisabled()');
     expect(widgetSource).not.toContain('.foregroundStyle(.primary)');
     expect(widgetSource).not.toContain('.foregroundStyle(.secondary)');
+    expect(widgetSource).toContain('static let canvas = Color.white');
+    expect(widgetSource).toContain('static let hero = Color.white');
+    expect(widgetSource).toContain('static let card = Color.white');
   });
 
   it('keeps the narrow weather panel readable', () => {
@@ -53,12 +56,12 @@ describe('Glook daily widget layout contract', () => {
   });
 
   it('uses larger image-first item cards and a readable two-line summary', () => {
-    expect(widgetSource).toContain('.font(.system(size: 10.5, weight: .medium))');
-    expect(widgetSource).toContain('.lineLimit(2)');
     expect(widgetSource).toContain('.frame(height: 46)');
     expect(widgetSource).toContain('.frame(width: 38, height: 38)');
     expect(widgetSource).not.toContain('Text(item.name)');
     expect(widgetSource).not.toContain('Text(item.detail)');
+    expect(widgetSource).not.toContain('Text(outfitSummary)');
+    expect(widgetSource).not.toContain('private var outfitSummary');
   });
 
   it('uses a tightly cropped horizontal wordmark asset', () => {

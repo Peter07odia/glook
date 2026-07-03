@@ -52,7 +52,7 @@ serve(async (req) => {
 
     const { data: planned, error: plannedError } = await serviceClient
       .from('planned_outfits')
-      .select('id,user_id,date,timezone,outfit_snapshot,outfit_version,widget_tryon_enabled,scheduled_generation_at,approved_at,updated_at')
+      .select('id,user_id,date,timezone,outfit_snapshot,outfit_version,widget_tryon_enabled,scheduled_generation_at,reveal_at,notification_at,approved_at,updated_at')
       .eq('user_id', device.user_id)
       .eq('date', date)
       .maybeSingle();
@@ -77,7 +77,7 @@ serve(async (req) => {
 
     const { data: job, error: jobError } = await serviceClient
       .from('widget_tryon_jobs')
-      .select('id,status,due_at,tryon_result_id,retry_count,error_code,error_message,updated_at,completed_at')
+      .select('id,status,due_at,reveal_at,notification_due_at,notification_sent_at,tryon_result_id,retry_count,error_code,error_message,updated_at,completed_at')
       .eq('planned_outfit_id', planned.id)
       .eq('outfit_version', planned.outfit_version)
       .order('created_at', { ascending: false })
@@ -114,6 +114,8 @@ serve(async (req) => {
         outfit: planned.outfit_snapshot,
         outfitVersion: planned.outfit_version,
         scheduledGenerationAt: planned.scheduled_generation_at,
+        revealAt: planned.reveal_at,
+        notificationAt: planned.notification_at,
         widgetTryOnEnabled: planned.widget_tryon_enabled,
         job,
         resultImageUrl,

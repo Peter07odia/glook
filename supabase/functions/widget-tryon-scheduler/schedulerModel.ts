@@ -57,6 +57,16 @@ export function isEligibleWidgetAvatar(avatar: WidgetAvatarCandidate | null | un
   );
 }
 
+export function isReadyNotificationDue(job: {
+  status?: string | null;
+  notificationDueAt?: string | null;
+  notificationSentAt?: string | null;
+}, now = new Date()): boolean {
+  if (job.status !== 'ready' || job.notificationSentAt || !job.notificationDueAt) return false;
+  const dueAt = Date.parse(job.notificationDueAt);
+  return Number.isFinite(dueAt) && dueAt <= now.getTime();
+}
+
 export function validateWidgetOutfitItems(outfitSnapshot: OutfitSnapshot | null | undefined): {
   valid: boolean;
   errorCode?: string;

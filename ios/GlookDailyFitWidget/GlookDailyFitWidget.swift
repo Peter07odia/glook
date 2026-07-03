@@ -22,6 +22,7 @@ struct DailyFitEntry: TimelineEntry {
   let resultImageData: Data?
   let tryonResultId: String?
   let planDate: String
+  let scheduledGenerationAt: Date?
 }
 
 struct WidgetLookResponse: Decodable {
@@ -35,6 +36,7 @@ struct WidgetLookData: Decodable {
   let outfit: WidgetOutfit?
   let resultImageUrl: String?
   let tryonResultId: String?
+  let scheduledGenerationAt: String?
 }
 
 struct WidgetOutfit: Decodable {
@@ -79,35 +81,45 @@ struct DailyFitProvider: TimelineProvider {
       weather: nil,
       resultImageData: nil,
       tryonResultId: nil,
-      planDate: Self.dateKey(for: Date())
+      planDate: Self.dateKey(for: Date()),
+      scheduledGenerationAt: nil
     )
   }
 
   func getSnapshot(in context: Context, completion: @escaping (DailyFitEntry) -> Void) {
     Task {
-      completion(await loadEntry())
+      completion(await loadEntry(for: Date(), timelineDate: Date()))
     }
   }
 
   func getTimeline(in context: Context, completion: @escaping (Timeline<DailyFitEntry>) -> Void) {
     Task {
-      let entry = await loadEntry()
-      let refreshMinutes = entry.status == "scheduled" || entry.status == "processing" ? 1 : 15
-      let refreshDate = Calendar.current.date(byAdding: .minute, value: refreshMinutes, to: Date())
-        ?? Date().addingTimeInterval(TimeInterval(refreshMinutes * 60))
-      completion(Timeline(entries: [entry], policy: .after(refreshDate)))
+      let now = Date()
+      let calendar = Calendar.autoupdatingCurrent
+      let tomorrow = calendar.date(byAdding: .day, value: 1, to: now)
+        ?? now.addingTimeInterval(24 * 60 * 60)
+      let nextMidnight = calendar.startOfDay(for: tomorrow)
+      let todayEntry = await loadEntry(for: now, timelineDate: now)
+      let tomorrowEntry = await loadEntry(for: tomorrow, timelineDate: nextMidnight)
+      let refreshDate = nextRefreshDate(
+        now: now,
+        nextMidnight: nextMidnight,
+        todayEntry: todayEntry,
+        tomorrowEntry: tomorrowEntry
+      )
+      completion(Timeline(entries: [todayEntry, tomorrowEntry], policy: .after(refreshDate)))
     }
   }
 
-  private func loadEntry() async -> DailyFitEntry {
+  private func loadEntry(for planDay: Date, timelineDate: Date) async -> DailyFitEntry {
     let defaults = UserDefaults(suiteName: appGroupSuite)
-    let dateKey = Self.dateKey(for: Date())
+    let dateKey = Self.dateKey(for: planDay)
     guard
       let token = defaults?.string(forKey: "widgetToken"),
       let endpoint = defaults?.string(forKey: "widgetEndpoint"),
       var components = URLComponents(string: endpoint)
     else {
-      return snapshotFallback(defaults: defaults, dateKey: dateKey, status: "no_plan")
+      return snapshotFallback(defaults: defaults, dateKey: dateKey, timelineDate: timelineDate, status: "no_plan")
     }
 
     components.queryItems = [
@@ -116,14 +128,14 @@ struct DailyFitProvider: TimelineProvider {
     ]
 
     guard let url = components.url else {
-      return snapshotFallback(defaults: defaults, dateKey: dateKey, status: "no_plan")
+      return snapshotFallback(defaults: defaults, dateKey: dateKey, timelineDate: timelineDate, status: "no_plan")
     }
 
     do {
       let (data, _) = try await URLSession.shared.data(from: url)
       let response = try JSONDecoder().decode(WidgetLookResponse.self, from: data)
       guard response.success, let look = response.data else {
-        return snapshotFallback(defaults: defaults, dateKey: dateKey, status: "failed")
+        return snapshotFallback(defaults: defaults, dateKey: dateKey, timelineDate: timelineDate, status: "failed")
       }
 
       let outfit = look.outfit
@@ -134,35 +146,43 @@ struct DailyFitProvider: TimelineProvider {
       let weather = outfit?.weather ?? cachedWeather(defaults: defaults, dateKey: dateKey)
 
       return DailyFitEntry(
-        date: Date(),
+        date: timelineDate,
         status: look.status,
         outfitName: outfit?.name ?? "Today",
         items: widgetItems,
         weather: weather,
         resultImageData: resultImageData,
         tryonResultId: look.tryonResultId,
-        planDate: look.date ?? dateKey
+        planDate: look.date ?? dateKey,
+        scheduledGenerationAt: parseIsoDate(look.scheduledGenerationAt)
       )
     } catch {
-      return snapshotFallback(defaults: defaults, dateKey: dateKey, status: "failed")
+      return snapshotFallback(defaults: defaults, dateKey: dateKey, timelineDate: timelineDate, status: "failed")
     }
   }
 
-  private func snapshotFallback(defaults: UserDefaults?, dateKey: String, status: String) -> DailyFitEntry {
+  private func snapshotFallback(
+    defaults: UserDefaults?,
+    dateKey: String,
+    timelineDate: Date,
+    status: String
+  ) -> DailyFitEntry {
     guard
       let data = defaults?.data(forKey: "latestSnapshot"),
       let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+      object["date"] as? String == dateKey,
       let outfit = object["outfit"] as? [String: Any]
     else {
       return DailyFitEntry(
-        date: Date(),
+        date: timelineDate,
         status: status,
         outfitName: "No plan yet",
         items: [],
         weather: cachedWeather(defaults: defaults, dateKey: dateKey),
         resultImageData: nil,
         tryonResultId: nil,
-        planDate: dateKey
+        planDate: dateKey,
+        scheduledGenerationAt: nil
       )
     }
 
@@ -173,15 +193,44 @@ struct DailyFitProvider: TimelineProvider {
       return WidgetDisplayItem(name: name, detail: categoryLabel(category), imageData: nil)
     }
     return DailyFitEntry(
-      date: Date(),
+      date: timelineDate,
       status: object["status"] as? String ?? status,
       outfitName: outfit["name"] as? String ?? "Today",
       items: widgetItems,
       weather: cachedWeather(defaults: defaults, dateKey: dateKey),
       resultImageData: nil,
       tryonResultId: nil,
-      planDate: object["date"] as? String ?? dateKey
+      planDate: object["date"] as? String ?? dateKey,
+      scheduledGenerationAt: parseIsoDate(object["scheduledGenerationAt"] as? String)
     )
+  }
+
+  private func nextRefreshDate(
+    now: Date,
+    nextMidnight: Date,
+    todayEntry: DailyFitEntry,
+    tomorrowEntry: DailyFitEntry
+  ) -> Date {
+    var candidates = [nextMidnight.addingTimeInterval(15 * 60)]
+    if todayEntry.status == "scheduled" || todayEntry.status == "processing" {
+      // Physical devices enforce a WidgetKit refresh budget; sub-5-minute
+      // policies get deferred and starve later refreshes. The app also
+      // reloads timelines on foreground, which covers the immediate case.
+      candidates.append(now.addingTimeInterval(5 * 60))
+    }
+    if tomorrowEntry.status == "scheduled" || tomorrowEntry.status == "processing" {
+      if let dueAt = tomorrowEntry.scheduledGenerationAt, dueAt > now {
+        candidates.append(dueAt)
+      } else {
+        candidates.append(now.addingTimeInterval(5 * 60))
+      }
+    }
+    return candidates.min() ?? now.addingTimeInterval(15 * 60)
+  }
+
+  private func parseIsoDate(_ value: String?) -> Date? {
+    guard let value else { return nil }
+    return ISO8601DateFormatter().date(from: value)
   }
 
   private func downloadDisplayItems(_ items: [WidgetOutfitItem]) async -> [WidgetDisplayItem] {
@@ -290,10 +339,10 @@ struct DailyFitProvider: TimelineProvider {
 }
 
 private enum WidgetPalette {
-  static let canvas = Color(red: 0.988, green: 0.976, blue: 0.949)
-  static let hero = Color(red: 0.955, green: 0.956, blue: 0.945)
-  static let card = Color(red: 0.965, green: 0.937, blue: 0.882)
-  static let cardBorder = Color(red: 0.895, green: 0.846, blue: 0.760)
+  static let canvas = Color.white
+  static let hero = Color.white
+  static let card = Color.white
+  static let cardBorder = Color(red: 0.86, green: 0.86, blue: 0.86)
   static let ink = Color(red: 0.125, green: 0.115, blue: 0.105)
   static let muted = Color(red: 0.420, green: 0.385, blue: 0.340)
   static let soft = Color(red: 0.635, green: 0.570, blue: 0.475)
@@ -384,15 +433,10 @@ struct DailyFitWidgetView: View {
         .lineLimit(1)
         .minimumScaleFactor(0.72)
 
-      Text(outfitSummary)
-        .font(.system(size: 10.5, weight: .medium))
-        .foregroundStyle(WidgetPalette.muted)
-        .lineLimit(2)
-        .minimumScaleFactor(0.82)
-
-      Spacer(minLength: 2)
+      Spacer(minLength: 5)
 
       responsiveItemGrid
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
     .padding(.horizontal, 8)
     .padding(.vertical, 6)
@@ -425,7 +469,7 @@ struct DailyFitWidgetView: View {
       if items.count == 1 { Spacer(minLength: 0) }
       ForEach(Array(items.enumerated()), id: \.offset) { _, item in
         itemCard(item)
-          .frame(maxWidth: items.count == 1 ? 80 : .infinity)
+          .frame(maxWidth: items.count == 1 ? 96 : .infinity)
       }
       if items.count == 1 { Spacer(minLength: 0) }
     }
@@ -442,17 +486,16 @@ struct DailyFitWidgetView: View {
           Image(uiImage: image)
             .resizable()
             .scaledToFit()
-            .padding(2)
+            .padding(3)
         } else {
           Image(systemName: "tshirt.fill")
-            .font(.system(size: 15, weight: .medium))
+            .font(.system(size: 18, weight: .medium))
             .foregroundStyle(WidgetPalette.soft)
         }
       }
-      .frame(width: 38, height: 38)
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
-    .frame(maxWidth: .infinity)
-    .frame(height: 46)
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
     .overlay {
       RoundedRectangle(cornerRadius: 7, style: .continuous)
         .stroke(WidgetPalette.cardBorder.opacity(0.65), lineWidth: 0.7)
@@ -508,7 +551,7 @@ struct DailyFitWidgetView: View {
     .padding(.horizontal, 4)
     .frame(height: 30)
     .frame(maxWidth: .infinity)
-    .background(WidgetPalette.white.opacity(0.76), in: Capsule())
+      .background(WidgetPalette.white, in: Capsule())
     .overlay {
       Capsule()
         .stroke(WidgetPalette.cardBorder.opacity(0.8), lineWidth: 0.7)
@@ -570,7 +613,7 @@ struct DailyFitWidgetView: View {
   private func fallbackItemTile(_ item: WidgetDisplayItem) -> some View {
     ZStack {
       RoundedRectangle(cornerRadius: 7, style: .continuous)
-        .fill(WidgetPalette.white.opacity(0.8))
+          .fill(WidgetPalette.white)
       if let data = item.imageData, let image = UIImage(data: data) {
         Image(uiImage: image)
           .resizable()
@@ -582,36 +625,6 @@ struct DailyFitWidgetView: View {
       }
     }
     .frame(width: 48, height: 48)
-  }
-
-  private var outfitSummary: String {
-    let names = entry.items.prefix(4).map(conciseItemDescription)
-    switch names.count {
-    case 4: return "\(names[0]), \(names[1]), \(names[2]) & \(names[3])."
-    case 3: return "\(names[0]), \(names[1]) & \(names[2])."
-    case 2: return "\(names[0]) & \(names[1])."
-    case 1: return "\(names[0])."
-    default: return "Your approved look, ready to wear."
-    }
-  }
-
-  private func conciseItemDescription(_ item: WidgetDisplayItem) -> String {
-    let lowerName = item.name.lowercased()
-    let garmentTerms: [(match: String, label: String)] = [
-      ("slingback", "slingbacks"), ("sneaker", "sneakers"), ("trouser", "trousers"),
-      ("blouse", "blouse"), ("sweater", "sweater"), ("jacket", "jacket"),
-      ("blazer", "blazer"), ("trench", "trench"), ("dress", "dress"),
-      ("jean", "jeans"), ("skirt", "skirt"), ("short", "shorts"),
-      ("tank", "tank"), ("shirt", "shirt"), ("loafer", "loafers"),
-      ("pump", "pumps"), ("flat", "flats"), ("heel", "heels"),
-      ("boot", "boots"), ("shoe", "shoes"), ("pant", "pants"), ("top", "top"),
-    ]
-    let garment = garmentTerms.first(where: { lowerName.contains($0.match) })?.label
-    let detail = item.detail.trimmingCharacters(in: .whitespacesAndNewlines)
-
-    guard let garment else { return detail.isEmpty ? "Wardrobe piece" : detail }
-    if detail.isEmpty || detail.lowercased() == garment { return garment.capitalized }
-    return "\(detail) \(garment)"
   }
 
   private func weatherTemperature(_ weather: WidgetWeather) -> String {

@@ -1,7 +1,7 @@
 import React, { useCallback, useMemo, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Modal, View, StyleSheet, ScrollView, Text, TouchableOpacity, Switch } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Trash2 } from 'lucide-react-native';
+import { RefreshCw, Trash2 } from 'lucide-react-native';
 
 import { usePlannerStore, plannerDateUtils } from '../../lib/store/plannerStore';
 import { useAuth } from '../../contexts/AuthContext';
@@ -54,6 +54,10 @@ const PlannerSheet = () => {
   const [widgetAutomationEnabled, setWidgetAutomationEnabled] = useState(false);
   const [selectedWidgetTryOnEnabled, setSelectedWidgetTryOnEnabled] = useState(false);
   const [widgetToggleBusy, setWidgetToggleBusy] = useState(false);
+  const [widgetTryOnState, setWidgetTryOnState] = useState<{
+    status: string | null;
+    errorCode: string | null;
+  }>({ status: null, errorCode: null });
   const [isEditingOutfit, setIsEditingOutfit] = useState(false);
   const enrichedDates = useRef<Set<string>>(new Set());
 
@@ -121,6 +125,22 @@ const PlannerSheet = () => {
 
   const selectedOutfit = days[selectedDate]?.outfit;
   const dateLabel = useMemo(() => formatReadableDate(selectedDate), [selectedDate]);
+
+  const refreshWidgetTryOnState = useCallback(async () => {
+    if (!isOpen || !user?.id || !selectedOutfit) {
+      setWidgetTryOnState({ status: null, errorCode: null });
+      return;
+    }
+    const state = await plannedOutfitService.getWidgetTryOnState({
+      userId: user.id,
+      dateKey: selectedDate,
+    });
+    setWidgetTryOnState(state);
+  }, [isOpen, selectedDate, selectedOutfit, user?.id]);
+
+  useEffect(() => {
+    void refreshWidgetTryOnState();
+  }, [refreshWidgetTryOnState]);
 
   useEffect(() => {
     if (!selectedOutfit) {
@@ -214,11 +234,43 @@ const PlannerSheet = () => {
         dateKey: selectedDate,
         outfit,
         widgetTryOnEnabled: Boolean(outfit.widgetTryOnEnabled),
-      }).catch(error => {
-        console.warn('Failed to sync edited planner outfit:', error);
-      });
+      })
+        .then(() => refreshWidgetTryOnState())
+        .catch(error => {
+          console.warn('Failed to sync edited planner outfit:', error);
+        });
     }
-  }, [selectedDate, setOutfitForDate, user?.id]);
+  }, [refreshWidgetTryOnState, selectedDate, setOutfitForDate, user?.id]);
+
+  const requestUpdatedTryOn = useCallback(async () => {
+    if (!user?.id) return;
+    setWidgetToggleBusy(true);
+    try {
+      await plannedOutfitService.requestWidgetTryOnRegeneration({
+        userId: user.id,
+        dateKey: selectedDate,
+      });
+      await refreshWidgetTryOnState();
+    } catch (error) {
+      Alert.alert(
+        'Try-on update unavailable',
+        error instanceof Error ? error.message : 'We could not request an updated try-on.',
+      );
+    } finally {
+      setWidgetToggleBusy(false);
+    }
+  }, [refreshWidgetTryOnState, selectedDate, user?.id]);
+
+  const handleRequestUpdatedTryOn = useCallback(() => {
+    Alert.alert(
+      'Update try-on?',
+      'The core outfit changed after processing started. Updating it uses one try-on credit.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Update try-on', onPress: () => void requestUpdatedTryOn() },
+      ],
+    );
+  }, [requestUpdatedTryOn]);
 
   const handleEditItem = useCallback((itemIndex: number, newItem: OutfitItem) => {
     if (!selectedOutfit) return;
@@ -312,6 +364,16 @@ const PlannerSheet = () => {
                     />
                   )}
                 </View>
+                {widgetTryOnState.errorCode === 'OUTFIT_CHANGED_AFTER_GENERATION' ? (
+                  <TouchableOpacity
+                    style={styles.updateTryOnButton}
+                    onPress={handleRequestUpdatedTryOn}
+                    disabled={widgetToggleBusy}
+                  >
+                    <RefreshCw size={16} color="#fff" />
+                    <Text style={styles.updateTryOnButtonText}>Update try-on</Text>
+                  </TouchableOpacity>
+                ) : null}
                 <TouchableOpacity style={styles.clearButton} onPress={handleClearDay}>
                   <Trash2 size={16} color={colors.text.secondary} />
                   <Text style={styles.clearButtonText}>Remove outfit</Text>
@@ -450,6 +512,22 @@ const styles = StyleSheet.create({
     fontSize: 12,
     lineHeight: 17,
     color: colors.text.secondary
+  },
+  updateTryOnButton: {
+    marginHorizontal: 16,
+    marginTop: 8,
+    minHeight: 44,
+    borderRadius: 8,
+    backgroundColor: colors.primary,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8
+  },
+  updateTryOnButtonText: {
+    color: '#fff',
+    fontSize: 14,
+    fontWeight: '700'
   }
 });
 

@@ -55,6 +55,28 @@ serve(async (req) => {
       auth: { persistSession: false, autoRefreshToken: false },
     });
 
+    const { error: revokeDeviceError } = await serviceClient
+      .from('widget_devices')
+      .update({ revoked_at: now, updated_at: now })
+      .eq('device_id', deviceId)
+      .neq('user_id', user.id)
+      .is('revoked_at', null);
+
+    if (revokeDeviceError) {
+      throw new Error(`Failed to revoke previous widget device owner: ${revokeDeviceError.message}`);
+    }
+
+    const { error: revokePushError } = await serviceClient
+      .from('user_push_tokens')
+      .update({ enabled: false, updated_at: now })
+      .eq('device_id', deviceId)
+      .neq('user_id', user.id)
+      .eq('enabled', true);
+
+    if (revokePushError) {
+      throw new Error(`Failed to disable previous widget push token: ${revokePushError.message}`);
+    }
+
     const { error: deviceError } = await serviceClient
       .from('widget_devices')
       .upsert({
@@ -91,6 +113,7 @@ serve(async (req) => {
     return json({
       success: true,
       data: {
+        userId: user.id,
         widgetToken,
         widgetEndpoint: `${supabaseUrl}/functions/v1/widget-daily-look`,
       },

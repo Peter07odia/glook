@@ -6,8 +6,10 @@ import { Platform } from 'react-native';
 
 import { supabase } from '../lib/supabase';
 import {
+  getDailyFitWidgetConfiguration,
   reloadDailyFitWidget,
   setDailyFitWidgetConfiguration,
+  setDailyFitWidgetSnapshot,
   setDailyFitWidgetWeather,
 } from './widgetBridge';
 import { weatherService } from './weatherService';
@@ -17,6 +19,7 @@ const WIDGET_AUTOMATION_ENABLED_KEY = 'daily-widget-automation-enabled';
 const WIDGET_DEVICE_ID_KEY = 'daily-widget-device-id';
 const WIDGET_TOKEN_KEY = 'daily-widget-token';
 const WIDGET_ENDPOINT_KEY = 'daily-widget-endpoint';
+const WIDGET_USER_ID_KEY = 'daily-widget-user-id';
 
 type WidgetRegistrationResult = {
   widgetToken: string;
@@ -34,7 +37,7 @@ class WidgetAutomationService {
     return Platform.OS === 'ios' && await this.isAutomationEnabled();
   }
 
-  async enableForUser(): Promise<WidgetRegistrationResult> {
+  async enableForUser(userId?: string): Promise<WidgetRegistrationResult> {
     if (Platform.OS !== 'ios') {
       throw new Error('Daily widget automation is only available on iOS.');
     }
@@ -55,15 +58,19 @@ class WidgetAutomationService {
 
     const widgetToken = data.data.widgetToken as string;
     const widgetEndpoint = data.data.widgetEndpoint as string;
-    await AsyncStorage.multiSet([
+    const registeredUserId = data.data.userId as string | undefined || userId;
+    const storedValues: [string, string][] = [
       [WIDGET_AUTOMATION_ENABLED_KEY, 'true'],
       [WIDGET_TOKEN_KEY, widgetToken],
       [WIDGET_ENDPOINT_KEY, widgetEndpoint],
-    ]);
+    ];
+    if (registeredUserId) storedValues.push([WIDGET_USER_ID_KEY, registeredUserId]);
+    await AsyncStorage.multiSet(storedValues);
     await setDailyFitWidgetConfiguration({
       widgetToken,
       widgetEndpoint,
       supabaseUrl: process.env.EXPO_PUBLIC_SUPABASE_URL || null,
+      userId: registeredUserId || null,
     });
     await this.refreshWidget();
 
@@ -76,7 +83,63 @@ class WidgetAutomationService {
 
   async disable(): Promise<void> {
     await AsyncStorage.setItem(WIDGET_AUTOMATION_ENABLED_KEY, 'false');
+    await this.clearForSignedOutUser();
+  }
+
+  async syncForAuthenticatedUser(userId: string): Promise<void> {
+    if (Platform.OS !== 'ios') return;
+
+    const appGroupConfig = await getDailyFitWidgetConfiguration();
+    const locallyEnabled = await this.isAutomationEnabled();
+    if (!locallyEnabled && !appGroupConfig.isConfigured) return;
+    if (!locallyEnabled) {
+      await AsyncStorage.setItem(WIDGET_AUTOMATION_ENABLED_KEY, 'true');
+    }
+
+    const values = await AsyncStorage.multiGet([
+      WIDGET_USER_ID_KEY,
+      WIDGET_TOKEN_KEY,
+      WIDGET_ENDPOINT_KEY,
+    ]);
+    const stored = Object.fromEntries(values);
+    const needsRegistration =
+      stored[WIDGET_USER_ID_KEY] !== userId
+      || !stored[WIDGET_TOKEN_KEY]
+      || !stored[WIDGET_ENDPOINT_KEY]
+      || !appGroupConfig.isConfigured
+      || (appGroupConfig.userId !== null && appGroupConfig.userId !== userId);
+
+    if (needsRegistration) {
+      await this.clearCachedSnapshot();
+      await this.enableForUser(userId);
+      return;
+    }
+
+    await this.refreshWidget();
+  }
+
+  async clearForSignedOutUser(): Promise<void> {
+    await AsyncStorage.multiRemove([
+      WIDGET_USER_ID_KEY,
+      WIDGET_TOKEN_KEY,
+      WIDGET_ENDPOINT_KEY,
+    ]);
+    await setDailyFitWidgetConfiguration({
+      widgetToken: null,
+      widgetEndpoint: null,
+      supabaseUrl: null,
+      userId: null,
+    });
+    await this.clearCachedSnapshot();
     await reloadDailyFitWidget();
+  }
+
+  private async clearCachedSnapshot(): Promise<void> {
+    await setDailyFitWidgetSnapshot({
+      date: localDateKey(new Date()),
+      status: 'no_plan',
+      outfit: null,
+    });
   }
 
   async refreshWidget(): Promise<void> {
@@ -84,7 +147,7 @@ class WidgetAutomationService {
       try {
         const forecast = await weatherService.getWeeklyForecast();
         const weather = buildDailyWeatherSnapshot(forecast, localDateKey(new Date()));
-        if (weather) await setDailyFitWidgetWeather(weather);
+        if (weather) await setDailyFitWidgetWeather({ ...weather });
       } catch (error) {
         console.warn('Widget weather refresh failed; keeping the last forecast.', {
           message: error instanceof Error ? error.message : String(error),

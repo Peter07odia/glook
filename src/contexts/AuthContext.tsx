@@ -15,13 +15,14 @@ import {
 } from '../services/profileService';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as FileSystem from 'expo-file-system/legacy';
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import Constants from 'expo-constants';
 import * as Linking from 'expo-linking';
 import { OAuthService, OAuthProvider } from '../services/oauthService';
 import { validateEnvironment, logValidationResults } from '../lib/validateEnvironment';
 import { AccountDeletionService, AccountDeletionResult } from '../services/accountDeletionService';
 import { usePlannerStore } from '../lib/store/plannerStore';
+import { widgetAutomationService } from '../services/widgetAutomationService';
 
 const AVATAR_MIME_TYPES: Record<string, string> = {
   jpg: 'image/jpeg',
@@ -211,6 +212,37 @@ export function AuthProvider({ children }: AuthProviderProps) {
       subscription.unsubscribe();
     };
   }, []);
+
+  useEffect(() => {
+    if (loading) return;
+
+    const widgetSync = user?.id
+      ? widgetAutomationService.syncForAuthenticatedUser(user.id)
+      : widgetAutomationService.clearForSignedOutUser();
+    void widgetSync.catch((error) => {
+      console.warn('Widget account synchronization failed.', {
+        message: error instanceof Error ? error.message : String(error),
+      });
+    });
+  }, [loading, user?.id]);
+
+  // WidgetKit throttles timeline refreshes on physical devices, so the widget
+  // can keep rendering a stale "Scheduled" state long after the try-on is
+  // ready. App-initiated reloads bypass that budget; refresh every foreground.
+  useEffect(() => {
+    if (Platform.OS !== 'ios' || !user?.id) return;
+
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state !== 'active') return;
+      void widgetAutomationService.refreshWidget().catch((error) => {
+        console.warn('Widget foreground refresh failed.', {
+          message: error instanceof Error ? error.message : String(error),
+        });
+      });
+    });
+
+    return () => subscription.remove();
+  }, [user?.id]);
 
   // Sign In
   const signIn = async (email: string, password: string) => {

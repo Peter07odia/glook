@@ -6,9 +6,19 @@ const mockSelect = jest.fn();
 const mockSingle = jest.fn();
 const mockFetchSelect = jest.fn();
 const mockFetchEq = jest.fn();
+const mockUpdate = jest.fn();
+const mockUpdateEqUser = jest.fn();
+const mockUpdateEqDate = jest.fn();
+const mockStatePlannedEqUser = jest.fn();
+const mockStatePlannedEqDate = jest.fn();
+const mockStatePlannedSingle = jest.fn();
+const mockStateJobEqPlanned = jest.fn();
+const mockStateJobEqVersion = jest.fn();
+const mockStateJobSingle = jest.fn();
 const mockFrom = jest.fn((_table: string) => ({
   upsert: mockUpsert,
   select: mockFetchSelect,
+  update: mockUpdate,
 }));
 
 jest.mock('../../lib/supabase', () => ({
@@ -58,6 +68,9 @@ describe('plannedOutfitService', () => {
     mockUpsert.mockReturnValue({ select: mockSelect });
     mockSelect.mockReturnValue({ single: mockSingle });
     mockSingle.mockResolvedValue({ data: { id: 'planned-1' }, error: null });
+    mockUpdate.mockReturnValue({ eq: mockUpdateEqUser });
+    mockUpdateEqUser.mockReturnValue({ eq: mockUpdateEqDate });
+    mockUpdateEqDate.mockResolvedValue({ error: null });
   });
 
   it('upserts an approved outfit with a computed widget generation time', async () => {
@@ -77,7 +90,10 @@ describe('plannedOutfitService', () => {
         date: '2026-06-26',
         timezone: 'America/Toronto',
         widget_tryon_enabled: true,
-        scheduled_generation_at: '2026-06-26T10:00:00.000Z',
+        scheduled_generation_at: '2026-06-26T02:30:00.000Z',
+        reveal_at: '2026-06-26T04:00:00.000Z',
+        notification_at: '2026-06-26T11:00:00.000Z',
+        tryon_input_fingerprint: expect.any(String),
         outfit_snapshot: expect.objectContaining({ name: outfit.name }),
       }),
       { onConflict: 'user_id,date' }
@@ -153,5 +169,44 @@ describe('plannedOutfitService', () => {
         now: new Date('2026-06-25T15:00:00.000Z'),
       })
     ).rejects.toThrow('Failed to save planned outfit: row denied');
+  });
+
+  it('requests a fresh try-on only after the user confirms regeneration', async () => {
+    await plannedOutfitService.requestWidgetTryOnRegeneration({
+      userId: 'user-1',
+      dateKey: '2026-06-26',
+    });
+
+    expect(mockUpdate).toHaveBeenCalledWith({
+      tryon_regeneration_requested_at: expect.any(String),
+    });
+    expect(mockUpdateEqUser).toHaveBeenCalledWith('user_id', 'user-1');
+    expect(mockUpdateEqDate).toHaveBeenCalledWith('date', '2026-06-26');
+  });
+
+  it('loads the current outfit version widget state for the planner action', async () => {
+    mockFetchSelect
+      .mockReturnValueOnce({ eq: mockStatePlannedEqUser })
+      .mockReturnValueOnce({ eq: mockStateJobEqPlanned });
+    mockStatePlannedEqUser.mockReturnValue({ eq: mockStatePlannedEqDate });
+    mockStatePlannedEqDate.mockReturnValue({ maybeSingle: mockStatePlannedSingle });
+    mockStatePlannedSingle.mockResolvedValue({
+      data: { id: 'planned-1', outfit_version: 3 },
+      error: null,
+    });
+    mockStateJobEqPlanned.mockReturnValue({ eq: mockStateJobEqVersion });
+    mockStateJobEqVersion.mockReturnValue({ maybeSingle: mockStateJobSingle });
+    mockStateJobSingle.mockResolvedValue({
+      data: { status: 'needs_action', error_code: 'OUTFIT_CHANGED_AFTER_GENERATION' },
+      error: null,
+    });
+
+    await expect(plannedOutfitService.getWidgetTryOnState({
+      userId: 'user-1',
+      dateKey: '2026-06-26',
+    })).resolves.toEqual({
+      status: 'needs_action',
+      errorCode: 'OUTFIT_CHANGED_AFTER_GENERATION',
+    });
   });
 });

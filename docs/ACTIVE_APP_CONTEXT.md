@@ -15,7 +15,7 @@ Active user-facing surfaces:
 | Chat / Gem stylist | `AIChatStylistScreen`, `aiStylistService`, `LocalEmmaService` | Google Gemini, wardrobe context, weather, search services | `EXPO_PUBLIC_GOOGLE_GEMINI_API_KEY` or supported Gemini alias | Chat smoke test | active | Keep |
 | Search | `SearchScreen`, `src/services/search/*`, `fashion-search` Edge Function | Google Custom Search, SerpAPI, Brave fallback | `EXPO_PUBLIC_GOOGLE_SHOPPING_API_KEY`, `EXPO_PUBLIC_GOOGLE_SEARCH_ENGINE_ID`, `EXPO_PUBLIC_GOOGLE_SHOPPING_ENABLED`, `SERP_API_KEY`, `EXPO_PUBLIC_BRAVE_API_KEY` | `tests/test-fashion-search.js` | active | Keep |
 | Try On | `VirtualChangingRoomScreen`, `virtualTryOnService` | Supabase, `gemini-virtual-tryon` Edge Function | Supabase vars, Gemini Edge Function secret | Try-on smoke test | active | Keep |
-| Avatar creation | `AvatarCreationFlow`, `virtualTryOnService`, `supabaseEdgeFunctionService` | Supabase Storage, `gemini-virtual-tryon` Edge Function | Supabase vars, Gemini Edge Function secret | Avatar creation smoke test | active | Keep |
+| Avatar creation | `AvatarCreationFlow`, `virtualTryOnService`, `supabaseEdgeFunctionService` | OpenAI GPT Image 2 generation and Gemini source analysis through the `gemini-virtual-tryon` Edge Function; Supabase Storage | Supabase vars, `OPENAI_API_KEY`, Gemini Edge Function secret | Avatar creation smoke test | active | Keep |
 | Flat-lay conversion | `searchItemToWardrobeService`, `item-flat-lay-conversion` Edge Function | Supabase, Gemini | Supabase vars, Gemini Edge Function secret | `tests/test-flat-lay-preview.js` | active | Keep |
 | Wardrobe | `WardrobeScreen`, wardrobe/search/favorites services | Supabase tables/storage | Supabase vars | Wardrobe save/load smoke test | active | Keep |
 | Profile and settings | `ProfileScreen`, settings/subscription modals | Supabase, payments, account deletion | Supabase vars, payment vars | Profile smoke test | active | Keep |
@@ -45,7 +45,8 @@ Historical functions and schema fields can remain for compatibility, but they ar
 
 Current providers:
 
-- Google Gemini for chat, vision, avatar generation, try-on generation, and flat-lay conversion.
+- OpenAI GPT Image 2 for custom avatar image generation.
+- Google Gemini for chat, vision, avatar source analysis, try-on generation, and flat-lay conversion.
 - Google Veo for video generation through the `veo-video-generation` Edge Function.
 - Google Custom Search, SerpAPI, and Brave Search for product discovery.
 - Supabase for auth, database, storage, realtime-compatible data access, and Edge Functions.

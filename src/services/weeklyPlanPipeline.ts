@@ -135,7 +135,7 @@ export class WeeklyPlanPipeline {
    */
   private async stepStrategy(fullContext: string, startDate?: Date): Promise<string> {
     const dayNames = getOrderedPlanDayNames(startDate);
-    const prompt = `${fullContext}\n\nCreate a day-by-day styling strategy for the upcoming week. Today is ${dayNames[0]}. Cover the 7 days in this exact order: ${dayNames.join(', ')}. Focus on approach, not specific items.`;
+    const prompt = `${fullContext}\n\nCreate a day-by-day styling strategy for the upcoming week. The plan starts on ${dayNames[0]}. Cover the 7 days in this exact order: ${dayNames.join(', ')}. Weather data is listed per day — match each day by name and ignore forecast days outside the plan. Focus on approach, not specific items.`;
     return this.gemini.generateSingleTurn(prompt, STRATEGY_SYSTEM, 800);
   }
 
@@ -144,7 +144,7 @@ export class WeeklyPlanPipeline {
    */
   private async stepSelection(fullContext: string, strategy: string, userMessage: string, startDate?: Date): Promise<string> {
     const dayNames = getOrderedPlanDayNames(startDate);
-    const prompt = `${fullContext}\n\n[Styling Strategy]\n${strategy}\n\nNow select specific items for ALL 7 DAYS following this strategy. ${userMessage}\n\nToday is ${dayNames[0]}. You MUST provide outfits for all 7 days in this exact order: ${dayNames.join(', ')}. Each day MUST follow this structure: exactly ONE top (or ONE dress instead of top+bottom), exactly ONE bottom, exactly ONE pair of footwear, at most ONE outerwear piece, and at most ONE bag. Never two bags, never two bottoms, never mix menswear and womenswear in the same outfit. Use [w:Item Name] for wardrobe items and [s:Item Description] for new suggestions. Include "Why it works:" after each day.`;
+    const prompt = `${fullContext}\n\n[Styling Strategy]\n${strategy}\n\nNow select specific items for ALL 7 DAYS following this strategy. ${userMessage}\n\nThe plan starts on ${dayNames[0]}. You MUST provide outfits for all 7 days in this exact order: ${dayNames.join(', ')}. Each day MUST follow this structure: exactly ONE top (or ONE dress instead of top+bottom), exactly ONE bottom, exactly ONE pair of footwear, at most ONE outerwear piece, and at most ONE bag. Never two bags, never two bottoms, never mix menswear and womenswear in the same outfit. Use [w:Item Name] for wardrobe items and [s:Item Description] for new suggestions. Include "Why it works:" after each day.`;
     return this.gemini.generateSingleTurn(prompt, SELECTION_SYSTEM, 6000);
   }
 

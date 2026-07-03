@@ -36,23 +36,6 @@ export interface EmmaConversationResponse {
   error?: string;
 }
 
-export interface EmmaSearchCoordinationRequest {
-  userId: string;
-  conversationId: string;
-  emmaResponse: string;
-  userMessage: string;
-  searchResults?: any[];
-}
-
-export interface EmmaSearchCoordinationResponse {
-  success: boolean;
-  analysis: SearchAnalysis;
-  enhancedResponse: string;
-  searchSummary?: string;
-  productRecommendations?: any[];
-  followUpQuestions?: string[];
-}
-
 export class LocalEmmaServiceError extends Error {
   constructor(
     message: string,
@@ -274,63 +257,6 @@ export class LocalEmmaService {
   }
 
   /**
-   * Coordinate search results with Emma's response
-   */
-  async coordinateSearchResults(request: EmmaSearchCoordinationRequest): Promise<EmmaSearchCoordinationResponse> {
-    try {
-
-      // Analyze search results with Emma's context
-      // Note: Simplified analysis since Gemini service doesn't have analyzeSearchResults method
-      const analysis = {
-        shouldSearch: false,
-        queries: [],
-        searchType: 'products' as const,
-        confidence: 0.8,
-        requiresSearch: false,
-        searchQuery: request.userMessage,
-        reasoning: 'Search coordination completed',
-        searchSummary: `Found ${request.searchResults?.length || 0} results`,
-        productRecommendations: request.searchResults || [],
-        followUpQuestions: ['Would you like to see more options?', 'Need help with sizing?']
-      };
-
-      // Build enhanced response incorporating search insights
-      const enhancedResponse = await this.buildEnhancedEmmaResponse(
-        request.emmaResponse,
-        analysis,
-        request.searchResults || []
-      );
-
-      // Save search coordination metadata
-      await this.saveSearchCoordination(
-        request.userId,
-        request.conversationId,
-        analysis,
-        request.searchResults || []
-      );
-
-      const response: EmmaSearchCoordinationResponse = {
-        success: true,
-        analysis,
-        enhancedResponse,
-        searchSummary: analysis.searchSummary,
-        productRecommendations: analysis.productRecommendations,
-        followUpQuestions: analysis.followUpQuestions
-      };
-
-      return response;
-
-    } catch (error) {
-      console.error('❌ Emma Search Coordination Failed:', error);
-      throw new LocalEmmaServiceError(
-        `Search coordination failed: ${error.message}`,
-        error,
-        'search_analysis'
-      );
-    }
-  }
-
-  /**
    * Get or create conversation history
    */
   private async getOrCreateConversation(
@@ -447,45 +373,6 @@ export class LocalEmmaService {
   }
 
   /**
-   * Build enhanced Emma response with search results
-   */
-  private async buildEnhancedEmmaResponse(
-    originalResponse: string,
-    searchAnalysis: SearchAnalysis,
-    searchResults: any[]
-  ): Promise<string> {
-    if (!searchResults.length) {
-      return originalResponse;
-    }
-
-    try {
-      const enhancementRequest: ChatRequest = {
-        messages: [
-          {
-            role: 'system',
-            content: 'You are Emma, enhancing your fashion advice with specific product recommendations. Integrate the search results naturally into your response while maintaining your personality.'
-          },
-          {
-            role: 'user',
-            content: `Original response: ${originalResponse}\n\nSearch results: ${JSON.stringify(searchResults.slice(0, 5))}\n\nEnhance the response with specific product recommendations while keeping Emma's personality.`
-          }
-        ],
-        userId: 'emma_enhancement',
-        model: 'gpt-4',
-        temperature: 0.7,
-        maxTokens: 1200
-      };
-
-      const enhancedResponse = await this.geminiService.chat(enhancementRequest);
-      return enhancedResponse.response;
-
-    } catch (error) {
-      // Response enhancement failed - use original
-      return originalResponse;
-    }
-  }
-
-  /**
    * Save conversation turn to database
    */
   private async saveConversationTurn(
@@ -510,23 +397,6 @@ export class LocalEmmaService {
       return conversationId === 'new'
         ? `emma_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`
         : conversationId;
-    }
-  }
-
-  /**
-   * Save search coordination metadata
-   */
-  private async saveSearchCoordination(
-    userId: string,
-    conversationId: string,
-    analysis: SearchAnalysis,
-    searchResults: any[]
-  ): Promise<void> {
-    try {
-      // For now, skip database storage to avoid schema issues
-      // TODO: Implement proper search coordination storage
-    } catch (error) {
-      // Don't throw - this is non-critical
     }
   }
 
@@ -623,10 +493,7 @@ export class LocalEmmaService {
    */
   async healthCheck(): Promise<boolean> {
     try {
-      const geminiHealthy = await this.geminiService.healthCheck();
-      const dataHealthy = await this.dataService.healthCheck();
-
-      return geminiHealthy && dataHealthy;
+      return await this.dataService.healthCheck();
     } catch (error) {
       console.warn('⚠️ Emma service health check failed:', error.message);
       return false;

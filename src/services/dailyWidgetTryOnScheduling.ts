@@ -1,5 +1,7 @@
-export const DEFAULT_WIDGET_GENERATION_HOUR = 6;
-export const DEFAULT_WIDGET_GENERATION_MINUTE = 0;
+export const DEFAULT_WIDGET_GENERATION_HOUR = 22;
+export const DEFAULT_WIDGET_GENERATION_MINUTE = 30;
+export const DEFAULT_WIDGET_NOTIFICATION_HOUR = 7;
+export const DEFAULT_WIDGET_NOTIFICATION_MINUTE = 0;
 
 interface ComputeWidgetTryOnDueAtOptions {
   dateKey: string;
@@ -15,6 +17,16 @@ const parseDateKey = (dateKey: string) => {
     throw new Error(`Invalid widget date key: ${dateKey}`);
   }
   return { year, month, day };
+};
+
+const shiftDateKey = (dateKey: string, dayOffset: number) => {
+  const { year, month, day } = parseDateKey(dateKey);
+  const shifted = new Date(Date.UTC(year, month - 1, day + dayOffset));
+  return [
+    shifted.getUTCFullYear(),
+    String(shifted.getUTCMonth() + 1).padStart(2, '0'),
+    String(shifted.getUTCDate()).padStart(2, '0'),
+  ].join('-');
 };
 
 const getTimeZoneOffsetMs = (timeZone: string, date: Date) => {
@@ -84,12 +96,33 @@ export const computeWidgetTryOnDueAt = ({
   hour = DEFAULT_WIDGET_GENERATION_HOUR,
   minute = DEFAULT_WIDGET_GENERATION_MINUTE,
 }: ComputeWidgetTryOnDueAtOptions) => {
-  const scheduled = localDateTimeToUtc(dateKey, timezone, hour, minute);
-  const todayKey = formatWidgetDateKey(now, timezone);
+  return computeWidgetTryOnSchedule({ dateKey, timezone, now, hour, minute }).generationAt;
+};
 
-  if (dateKey === todayKey && scheduled.getTime() <= now.getTime()) {
-    return now;
-  }
+export const computeWidgetTryOnSchedule = ({
+  dateKey,
+  timezone,
+  now = new Date(),
+  hour = DEFAULT_WIDGET_GENERATION_HOUR,
+  minute = DEFAULT_WIDGET_GENERATION_MINUTE,
+}: ComputeWidgetTryOnDueAtOptions) => {
+  const generationCandidate = localDateTimeToUtc(
+    shiftDateKey(dateKey, -1),
+    timezone,
+    hour,
+    minute,
+  );
+  const revealAt = localDateTimeToUtc(dateKey, timezone, 0, 0);
+  const notificationAt = localDateTimeToUtc(
+    dateKey,
+    timezone,
+    DEFAULT_WIDGET_NOTIFICATION_HOUR,
+    DEFAULT_WIDGET_NOTIFICATION_MINUTE,
+  );
 
-  return scheduled;
+  return {
+    generationAt: generationCandidate.getTime() <= now.getTime() ? now : generationCandidate,
+    revealAt,
+    notificationAt,
+  };
 };

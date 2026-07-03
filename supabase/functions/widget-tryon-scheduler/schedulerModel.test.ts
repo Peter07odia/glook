@@ -3,6 +3,7 @@ import {
   classifyTryOnStartFailure,
   hasValidInternalSecret,
   isEligibleWidgetAvatar,
+  isReadyNotificationDue,
   validateWidgetOutfitItems,
 } from './schedulerModel';
 
@@ -142,5 +143,20 @@ describe('widget try-on scheduler model', () => {
       errorCode: 'GEMINI_HIGH_DEMAND',
       retry: false,
     });
+  });
+
+  it('sends a ready notification only after its local-morning due time', () => {
+    const job = {
+      status: 'ready',
+      notificationDueAt: '2026-06-26T11:00:00.000Z',
+      notificationSentAt: null,
+    };
+
+    expect(isReadyNotificationDue(job, new Date('2026-06-26T10:59:59.000Z'))).toBe(false);
+    expect(isReadyNotificationDue(job, new Date('2026-06-26T11:00:00.000Z'))).toBe(true);
+    expect(isReadyNotificationDue(
+      { ...job, notificationSentAt: '2026-06-26T11:00:01.000Z' },
+      new Date('2026-06-26T11:05:00.000Z'),
+    )).toBe(false);
   });
 });

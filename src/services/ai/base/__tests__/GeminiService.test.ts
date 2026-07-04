@@ -1,13 +1,12 @@
-const mockGenerateContent = jest.fn();
+const mockInvoke = jest.fn();
 
 jest.mock('expo/fetch', () => ({ fetch: jest.fn(() => Promise.reject(new Error('no network in tests'))) }));
 
-jest.mock('@google/genai', () => ({
-  GoogleGenAI: jest.fn().mockImplementation(() => ({
-    models: {
-      generateContent: mockGenerateContent
-    }
-  }))
+jest.mock('../../../../lib/supabase', () => ({
+  supabase: {
+    auth: { getSession: jest.fn(async () => ({ data: { session: { access_token: 't' } } })) },
+    functions: { invoke: (...args: unknown[]) => mockInvoke(...args) },
+  },
 }));
 
 describe('GeminiService transient capacity handling', () => {
@@ -15,21 +14,20 @@ describe('GeminiService transient capacity handling', () => {
     jest.resetModules();
     process.env.EXPO_PUBLIC_GOOGLE_GEMINI_API_KEY = 'AIza-test-key-for-jest';
     process.env.EXPO_PUBLIC_GEMINI_RETRY_DELAY_MS = '0';
-    mockGenerateContent.mockReset();
+    mockInvoke.mockReset();
   });
 
-  it('falls back to Flash-Lite when Flash returns a transient 503', async () => {
-    const overloaded = new Error(
-      '{"error":{"code":503,"message":"This model is currently experiencing high demand.","status":"UNAVAILABLE"}}'
-    ) as Error & { status?: number };
-    overloaded.status = 503;
-
-    mockGenerateContent
-      .mockRejectedValueOnce(overloaded)
+  it('falls back to Flash-Lite when Flash returns a transient failure', async () => {
+    mockInvoke
+      .mockResolvedValueOnce({ data: null, error: { context: { status: 502 } } })
       .mockResolvedValueOnce({
-        text: 'Try a clean navy suit with polished loafers.',
-        candidates: [{ finishReason: 'STOP' }],
-        usageMetadata: { totalTokenCount: 12 }
+        data: {
+          candidates: [
+            { content: { parts: [{ text: 'Try a clean navy suit with polished loafers.' }] }, finishReason: 'STOP' },
+          ],
+          usageMetadata: { totalTokenCount: 12 },
+        },
+        error: null,
       });
 
     const { GeminiService } = require('../GeminiService');
@@ -37,26 +35,30 @@ describe('GeminiService transient capacity handling', () => {
 
     const response = await service.processMessage({
       message: 'I need an outfit for a wedding.',
-      userId: 'test-user'
+      userId: 'test-user',
     });
 
     expect(response.message).toBe('Try a clean navy suit with polished loafers.');
     expect(response.metadata.model).toBe('gemini-2.5-flash-lite');
-    expect(mockGenerateContent).toHaveBeenCalledTimes(2);
-    expect(mockGenerateContent).toHaveBeenNthCalledWith(
+    expect(mockInvoke).toHaveBeenCalledTimes(2);
+    expect(mockInvoke).toHaveBeenNthCalledWith(
       1,
-      expect.objectContaining({ model: 'gemini-2.5-flash' })
+      'gemini-chat',
+      expect.objectContaining({ body: expect.objectContaining({ model: 'gemini-2.5-flash' }) }),
     );
-    expect(mockGenerateContent).toHaveBeenNthCalledWith(
+    expect(mockInvoke).toHaveBeenNthCalledWith(
       2,
-      expect.objectContaining({ model: 'gemini-2.5-flash-lite' })
+      'gemini-chat',
+      expect.objectContaining({ body: expect.objectContaining({ model: 'gemini-2.5-flash-lite' }) }),
     );
   });
 
   it('requests and parses schema-constrained JSON output', async () => {
-    mockGenerateContent.mockResolvedValueOnce({
-      text: '{"days":[]}',
-      candidates: [{ finishReason: 'STOP' }],
+    mockInvoke.mockResolvedValueOnce({
+      data: {
+        candidates: [{ content: { parts: [{ text: '{"days":[]}' }] }, finishReason: 'STOP' }],
+      },
+      error: null,
     });
 
     const { GeminiService } = require('../GeminiService');
@@ -68,16 +70,24 @@ describe('GeminiService transient capacity handling', () => {
     };
 
     await expect(service.generateStructuredSingleTurn('Plan it', schema)).resolves.toEqual({ days: [] });
-    expect(mockGenerateContent).toHaveBeenCalledWith(expect.objectContaining({
-      config: expect.objectContaining({
-        responseMimeType: 'application/json',
-        responseSchema: schema,
+    expect(mockInvoke).toHaveBeenCalledWith(
+      'gemini-chat',
+      expect.objectContaining({
+        body: expect.objectContaining({
+          config: expect.objectContaining({
+            responseMimeType: 'application/json',
+            responseSchema: schema,
+          }),
+        }),
       }),
-    }));
+    );
   });
 
   it('rejects malformed structured output', async () => {
-    mockGenerateContent.mockResolvedValueOnce({ text: 'not json' });
+    mockInvoke.mockResolvedValueOnce({
+      data: { candidates: [{ content: { parts: [{ text: 'not json' }] } }] },
+      error: null,
+    });
     const { GeminiService } = require('../GeminiService');
     const service = new GeminiService();
 
@@ -86,14 +96,20 @@ describe('GeminiService transient capacity handling', () => {
   });
 
   it('retries truncated structured output once with a larger output budget', async () => {
-    mockGenerateContent
+    mockInvoke
       .mockResolvedValueOnce({
-        text: '{"days":[{"date":"2026-06-27"',
-        candidates: [{ finishReason: 'MAX_TOKENS' }],
+        data: {
+          candidates: [
+            { content: { parts: [{ text: '{"days":[{"date":"2026-06-27"' }] }, finishReason: 'MAX_TOKENS' },
+          ],
+        },
+        error: null,
       })
       .mockResolvedValueOnce({
-        text: '{"days":[]}',
-        candidates: [{ finishReason: 'STOP' }],
+        data: {
+          candidates: [{ content: { parts: [{ text: '{"days":[]}' }] }, finishReason: 'STOP' }],
+        },
+        error: null,
       });
 
     const { GeminiService } = require('../GeminiService');
@@ -105,11 +121,14 @@ describe('GeminiService transient capacity handling', () => {
       undefined,
       6000,
     )).resolves.toEqual({ days: [] });
-    expect(mockGenerateContent).toHaveBeenCalledTimes(2);
-    expect(mockGenerateContent).toHaveBeenNthCalledWith(
+    expect(mockInvoke).toHaveBeenCalledTimes(2);
+    expect(mockInvoke).toHaveBeenNthCalledWith(
       2,
+      'gemini-chat',
       expect.objectContaining({
-        config: expect.objectContaining({ maxOutputTokens: 12000 }),
+        body: expect.objectContaining({
+          config: expect.objectContaining({ maxOutputTokens: 12000 }),
+        }),
       }),
     );
   });

@@ -3,12 +3,11 @@
  * Google Generative AI integration for the Glook stylist experience
  */
 
-import {
-  GoogleGenAI,
-  type Content,
-  type GenerateContentConfig,
-  type GenerateContentResponse,
-  type Part
+import type {
+  Content,
+  GenerateContentConfig,
+  GenerateContentResponse,
+  Part
 } from '@google/genai';
 
 export interface StreamCallbacks {
@@ -86,22 +85,10 @@ interface GeminiCallResult {
 }
 
 export class GeminiService {
-  private readonly apiKey: string;
-  private readonly client: GoogleGenAI;
   private readonly model = 'gemini-2.5-flash';
   private readonly fallbackModels = ['gemini-2.5-flash-lite'];
   private readonly retryDelayMs = Number(process.env.EXPO_PUBLIC_GEMINI_RETRY_DELAY_MS ?? 350);
   private readonly systemInstruction = AIServiceConfig.PROMPTS.GEMINI_STYLIST;
-
-  constructor() {
-    this.apiKey = AIServiceConfig.GEMINI_API_KEY;
-
-    if (!this.apiKey) {
-      throw new GeminiServiceError('EXPO_PUBLIC_GEMINI_API_KEY not configured');
-    }
-
-    this.client = new GoogleGenAI({ apiKey: this.apiKey });
-  }
 
   /**
    * Process chat message with the Gemini stylist personality
@@ -433,53 +420,64 @@ export class GeminiService {
     contents: Content[],
     config?: GenerateContentConfig,
   ): Promise<GeminiCallResult> {
-    // Route through the authenticated gemini-chat edge function first: the
-    // API key stays server-side and the backend enforces a per-user daily
-    // cap. Any infrastructure failure falls back to the direct SDK call so
-    // chat keeps working; a 429 limit is surfaced to the user instead.
-    const proxied = await this.tryProxy(contents, config);
-    if (proxied) return proxied;
-
     const models = [this.model, ...this.fallbackModels];
     let lastError: GeminiServiceError | null = null;
 
     for (let index = 0; index < models.length; index += 1) {
-      const model = models[index];
-
       try {
-        const request: {
-          model: string;
-          contents: Content[];
-          config?: GenerateContentConfig;
-        } = {
-          model,
-          contents
-        };
-        if (config) {
-          request.config = config;
-        }
-
-        const response = await this.client.models.generateContent(request);
-        return { response, model };
-      } catch (error: any) {
-        const message = error?.message || 'Unknown Gemini error';
-        lastError = new GeminiServiceError(message, error, error?.status);
-
-        if (!this.isTransientCapacityError(lastError) || index === models.length - 1) {
-          throw lastError;
-        }
-
+        return await this.callProxy(models[index], contents, config);
+      } catch (error) {
+        lastError = error instanceof GeminiServiceError
+          ? error
+          : new GeminiServiceError((error as Error)?.message || 'Unknown Gemini error', error);
+        // Auth and quota problems won't improve on a smaller model.
+        if (lastError.statusCode === 401 || lastError.statusCode === 429) throw lastError;
+        if (index === models.length - 1) throw lastError;
         await this.delay(this.retryDelayMs * (index + 1));
       }
     }
-
     throw lastError || new GeminiServiceError('Unknown Gemini error');
   }
 
-  /** Session-level circuit breaker: after one proxy infrastructure failure,
-   *  use direct SDK calls for the rest of the session instead of paying the
-   *  failed round-trip on every message. */
-  private proxyDisabled = false;
+  private async callProxy(
+    model: string,
+    contents: Content[],
+    config?: GenerateContentConfig,
+  ): Promise<GeminiCallResult> {
+    const { data: sessionData } = await supabase.auth.getSession();
+    if (!sessionData?.session) {
+      throw new GeminiServiceError('Sign in to chat with Gem.', undefined, 401);
+    }
+
+    const { data, error } = await supabase.functions.invoke('gemini-chat', {
+      body: { model, contents, config },
+    });
+
+    if (error) {
+      const status = (error as { context?: { status?: number } })?.context?.status;
+      if (status === 429) {
+        throw new GeminiServiceError(
+          "You've reached today's chat limit. Come back tomorrow to keep styling.",
+          error,
+          429,
+        );
+      }
+      throw new GeminiServiceError(`Chat request failed (HTTP ${status ?? 'network'})`, error, status ?? 502);
+    }
+
+    if (!data || data.success === false || !Array.isArray(data.candidates)) {
+      if (data?.code === 'CHAT_LIMIT_EXCEEDED') {
+        throw new GeminiServiceError(
+          "You've reached today's chat limit. Come back tomorrow to keep styling.",
+          undefined,
+          429,
+        );
+      }
+      throw new GeminiServiceError(data?.error || 'Chat request failed', undefined, 502);
+    }
+
+    return { response: data as unknown as GenerateContentResponse, model };
+  }
 
   /**
    * Real token streaming through the gemini-chat proxy using expo/fetch,
@@ -538,69 +536,6 @@ export class GeminiService {
       if (error instanceof GeminiServiceError && error.statusCode === 429) throw error;
       return null;
     }
-  }
-
-  private async tryProxy(
-    contents: Content[],
-    config?: GenerateContentConfig,
-  ): Promise<GeminiCallResult | null> {
-    if (this.proxyDisabled) return null;
-
-    try {
-      // The proxy requires an authenticated user; skip the guaranteed-401
-      // round trip when signed out and use the direct call instead.
-      const { data: sessionData } = await supabase.auth.getSession();
-      if (!sessionData?.session) return null;
-
-      const { data, error } = await supabase.functions.invoke('gemini-chat', {
-        body: { model: this.model, contents, config },
-      });
-
-      if (error) {
-        const status = (error as { context?: { status?: number } })?.context?.status;
-        if (status === 429) {
-          throw new GeminiServiceError(
-            "You've reached today's chat limit. Come back tomorrow to keep styling.",
-            error,
-            429,
-          );
-        }
-        // 401 (signed out), 5xx, network — fall back to the direct call.
-        this.proxyDisabled = true;
-        return null;
-      }
-
-      if (!data || data.success === false || !Array.isArray(data.candidates)) {
-        if (data?.code === 'CHAT_LIMIT_EXCEEDED') {
-          throw new GeminiServiceError(
-            "You've reached today's chat limit. Come back tomorrow to keep styling.",
-            undefined,
-            429,
-          );
-        }
-        this.proxyDisabled = true;
-        return null;
-      }
-
-      return {
-        response: data as unknown as GenerateContentResponse,
-        model: this.model,
-      };
-    } catch (error) {
-      if (error instanceof GeminiServiceError && error.statusCode === 429) {
-        throw error;
-      }
-      this.proxyDisabled = true;
-      return null;
-    }
-  }
-
-  private isTransientCapacityError(error: GeminiServiceError): boolean {
-    const message = `${error.message} ${error.originalError?.message || ''}`;
-    return (
-      error.statusCode === 503 ||
-      /503|UNAVAILABLE|high demand|overloaded|temporarily unavailable/i.test(message)
-    );
   }
 
   private delay(ms: number): Promise<void> {

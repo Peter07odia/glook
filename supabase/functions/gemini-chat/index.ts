@@ -10,8 +10,8 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
 
-const ALLOWED_MODELS = new Set(['gemini-2.5-flash', 'gemini-2.5-flash-lite']);
-const MAX_BODY_BYTES = 400_000;
+const ALLOWED_MODELS = new Set(['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-3-pro-image-preview']);
+const MAX_BODY_BYTES = 8_000_000; // vision requests carry base64 images
 
 serve(async (req) => {
   if (req.method === 'OPTIONS') {
@@ -64,17 +64,38 @@ serve(async (req) => {
       }, 429);
     }
 
-    const geminiResponse = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${geminiApiKey}`,
-      {
+    const geminiBase = `https://generativelanguage.googleapis.com/v1beta/models/${model}`;
+    const geminiPayload = JSON.stringify({
+      contents: body.contents,
+      ...(body.config ? { generationConfig: body.config } : {}),
+    });
+
+    if (body.stream === true) {
+      const upstream = await fetch(`${geminiBase}:streamGenerateContent?alt=sse&key=${geminiApiKey}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: body.contents,
-          ...(body.config ? { generationConfig: body.config } : {}),
-        }),
-      },
-    );
+        body: geminiPayload,
+      });
+      if (!upstream.ok || !upstream.body) {
+        const detail = await upstream.text().catch(() => '');
+        console.error('Gemini stream upstream error:', upstream.status, detail.slice(0, 500));
+        return json({
+          success: false,
+          code: 'UPSTREAM_ERROR',
+          error: `Gemini returned HTTP ${upstream.status}`,
+        }, 502);
+      }
+      return new Response(upstream.body, {
+        status: 200,
+        headers: { ...corsHeaders, 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' },
+      });
+    }
+
+    const geminiResponse = await fetch(`${geminiBase}:generateContent?key=${geminiApiKey}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: geminiPayload,
+    });
 
     const geminiBody = await geminiResponse.text();
     if (!geminiResponse.ok) {

@@ -18,6 +18,24 @@ import {
 import type { OutfitItem, VisionReviewResult } from '../features/planner/types';
 
 /**
+ * Builds a human/log-readable message for a failed gemini-chat proxy call.
+ *
+ * `supabase.functions.invoke` throws a FunctionsHttpError for ANY non-2xx
+ * response, with the real detail (e.g. `{ code, error }`) only in the unread
+ * response body. The retry classifier (`isTemporaryCapacityError`) keys off
+ * message text like "503"/"overloaded", so the upstream detail MUST be surfaced
+ * here for capacity retries and model fallback to trigger.
+ *
+ * Exported as a pure function so it can be unit-tested independently.
+ */
+export function describeVisionProxyFailure(status: number | undefined, body: unknown): string {
+  const detail = body && typeof body === 'object'
+    ? [(body as { code?: string }).code, (body as { error?: string }).error].filter(Boolean).join(' ')
+    : '';
+  return `Vision request failed (HTTP ${status ?? 'network'})${detail ? `: ${detail}` : ''}`;
+}
+
+/**
  * Vision Analysis Service Configuration
  */
 const VISION_CONFIG = {
@@ -162,11 +180,24 @@ class VisionAnalysisService {
       },
     });
     if (error) {
-      const status = (error as { context?: { status?: number } })?.context?.status;
-      throw new Error(`Vision request failed (HTTP ${status ?? 'network'})`);
+      const context = (error as { context?: Response }).context;
+      const status = context?.status;
+      let body: unknown = null;
+      if (context) {
+        try {
+          body = await context.json();
+        } catch {
+          try {
+            body = { error: await context.text() };
+          } catch {
+            body = null;
+          }
+        }
+      }
+      throw new Error(describeVisionProxyFailure(status, body));
     }
-    if (!data || data.success === false) {
-      throw new Error(data?.error || 'Vision request failed');
+    if (!data) {
+      throw new Error('Vision request failed: empty response');
     }
     const parts: Array<{ text?: string }> = data?.candidates?.[0]?.content?.parts ?? [];
     const text = parts.map(part => part?.text ?? '').join('');

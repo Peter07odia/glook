@@ -19,6 +19,8 @@ export interface StreamCallbacks {
 
 import { AIServiceConfig } from './ServiceConfig';
 import { supabase } from '../../../lib/supabase';
+import { fetch as expoFetch } from 'expo/fetch';
+import { createSseAccumulator } from './sseParser';
 
 export interface ChatMessage {
   role: 'system' | 'user' | 'assistant';
@@ -157,8 +159,24 @@ export class GeminiService {
     const startTime = Date.now();
 
     try {
-      // Get the full response first (standard Gemini call)
       const contents = this.buildGeminiContents(request);
+
+      // Real token streaming; falls back to fetch-then-reveal below.
+      const streamedText = await this.streamViaProxy(contents, callbacks);
+      if (streamedText) {
+        callbacks.onComplete(streamedText);
+        const searchAnalysis = this.analyzeForSearchTriggers(streamedText);
+        return {
+          message: streamedText,
+          confidence: this.calculateConfidence(searchAnalysis),
+          responseType: this.determineResponseType(request.message, streamedText),
+          searchTriggers: searchAnalysis.shouldSearch ? searchAnalysis.queries : undefined,
+          processingTime: Date.now() - startTime,
+          metadata: { model: this.model },
+        };
+      }
+
+      // Get the full response first (standard Gemini call)
       const { response, model } = await this.callGemini(contents);
       const fullText = this.extractText(response);
       const usage = this.extractUsageMetadata(response);
@@ -462,6 +480,65 @@ export class GeminiService {
    *  use direct SDK calls for the rest of the session instead of paying the
    *  failed round-trip on every message. */
   private proxyDisabled = false;
+
+  /**
+   * Real token streaming through the gemini-chat proxy using expo/fetch,
+   * which supports streaming response bodies (RN's built-in fetch does not).
+   * Returns the full text on success, or null to signal the caller to fall
+   * back to the non-streaming path. Throws only for the daily-limit case.
+   */
+  private async streamViaProxy(
+    contents: Content[],
+    callbacks: StreamCallbacks,
+  ): Promise<string | null> {
+    const { data: sessionData } = await supabase.auth.getSession();
+    const session = sessionData?.session;
+    if (!session) return null;
+
+    const baseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL;
+    const anonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
+    if (!baseUrl || !anonKey) return null;
+
+    try {
+      const response = await expoFetch(`${baseUrl}/functions/v1/gemini-chat`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${session.access_token}`,
+          apikey: anonKey,
+        },
+        body: JSON.stringify({ model: this.model, contents, stream: true }),
+      });
+
+      if (response.status === 429) {
+        throw new GeminiServiceError(
+          "You've reached today's chat limit. Come back tomorrow to keep styling.",
+          undefined,
+          429,
+        );
+      }
+      if (!response.ok || !response.body) return null;
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      const accumulator = createSseAccumulator();
+      let fullText = '';
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        for (const delta of accumulator.push(decoder.decode(value, { stream: true }))) {
+          fullText += delta;
+          callbacks.onChunk(delta, fullText);
+        }
+      }
+
+      return fullText.length > 0 ? fullText : null;
+    } catch (error) {
+      if (error instanceof GeminiServiceError && error.statusCode === 429) throw error;
+      return null;
+    }
+  }
 
   private async tryProxy(
     contents: Content[],

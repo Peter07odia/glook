@@ -4,12 +4,6 @@
  */
 
 export class AIServiceConfig {
-  static readonly GEMINI_API_KEY =
-    process.env.EXPO_PUBLIC_GEMINI_API_KEY ||
-    process.env.EXPO_PUBLIC_GOOGLE_GENAI_API_KEY ||
-    process.env.EXPO_PUBLIC_GOOGLE_GEMINI_API_KEY ||
-    '';
-
   // Optimized Prompts
   static readonly PROMPTS = {
     // Unified Gem system prompt: persona + Glook feature awareness + the
@@ -121,21 +115,6 @@ EXCEPTION — multiple alternative looks: when presenting 2 or more alternative 
   };
 
   /**
-   * Validate all required configuration
-   */
-  static validate(): void {
-    const missingKeys: string[] = [];
-
-    if (!this.GEMINI_API_KEY) {
-      missingKeys.push('EXPO_PUBLIC_GEMINI_API_KEY (or EXPO_PUBLIC_GOOGLE_GENAI_API_KEY / EXPO_PUBLIC_GOOGLE_GEMINI_API_KEY)');
-    }
-
-    if (missingKeys.length > 0) {
-      throw new Error(`Missing required API keys: ${missingKeys.join(', ')}`);
-    }
-  }
-
-  /**
    * Get random seed for AI generation
    */
   static getRandomSeed(): number {
@@ -149,6 +128,3 @@ EXCEPTION — multiple alternative looks: when presenting 2 or more alternative 
     return `${prefix}_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`;
   }
 }
-
-// Validate configuration on import
-AIServiceConfig.validate();

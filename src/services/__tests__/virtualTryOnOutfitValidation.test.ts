@@ -1,6 +1,3 @@
-process.env.EXPO_PUBLIC_GEMINI_API_KEY =
-  process.env.EXPO_PUBLIC_GEMINI_API_KEY || 'test-gemini-api-key';
-
 const { virtualTryOnService } = require('../virtualTryOnService');
 
 describe('virtualTryOnService outfit validation', () => {

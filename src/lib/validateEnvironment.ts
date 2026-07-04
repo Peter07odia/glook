@@ -6,9 +6,6 @@ export interface EnvironmentConfig {
     url: string;
     anonKey: string;
   };
-  gemini: {
-    apiKey: string;
-  };
   google: {
     apiKey: string;
     searchEngineId: string;
@@ -52,20 +49,6 @@ export function validateEnvironment(): ValidationResult {
     errors.push('Missing EXPO_PUBLIC_SUPABASE_ANON_KEY');
   } else if (!supabaseAnonKey.startsWith('eyJ')) {
     errors.push('EXPO_PUBLIC_SUPABASE_ANON_KEY appears to be invalid');
-  }
-
-  const geminiKey =
-    process.env.EXPO_PUBLIC_GEMINI_API_KEY ||
-    process.env.EXPO_PUBLIC_GOOGLE_GENAI_API_KEY ||
-    process.env.EXPO_PUBLIC_GOOGLE_GEMINI_API_KEY ||
-    '';
-
-  if (!geminiKey) {
-    errors.push('Missing Gemini API key (set EXPO_PUBLIC_GOOGLE_GEMINI_API_KEY)');
-  } else if (isPlaceholder(geminiKey) || geminiKey.length < 30) {
-    errors.push('Gemini API key appears to be a placeholder');
-  } else if (!geminiKey.startsWith('AI') && !geminiKey.startsWith('AIza')) {
-    warnings.push('Gemini API key format is unusual; expected to start with AI... or AIza...');
   }
 
   const googleApiKey = process.env.EXPO_PUBLIC_GOOGLE_SHOPPING_API_KEY || '';
@@ -128,9 +111,6 @@ export function validateEnvironment(): ValidationResult {
       url: supabaseUrl,
       anonKey: supabaseAnonKey,
     },
-    gemini: {
-      apiKey: geminiKey,
-    },
     google: {
       apiKey: googleApiKey,
       searchEngineId: googleEngineId,
@@ -172,7 +152,6 @@ export function logValidationResults(result: ValidationResult): void {
 
   console.log('\n📊 Configuration Summary:');
   console.log(`  Supabase: ${result.config.supabase?.url ? '✅' : '❌'}`);
-  console.log(`  Gemini: ${result.config.gemini?.apiKey ? '✅' : '❌'}`);
   console.log(`  Google Search: ${result.config.google?.apiKey ? '✅' : '❌'}`);
   console.log(`  Google OAuth: ${result.config.google?.webClientId ? '✅' : '❌'}`);
   console.log(`  Brave Search: ${result.config.brave?.apiKey ? '✅' : '⚠️'}`);
@@ -197,8 +176,6 @@ export function validateService(service: keyof EnvironmentConfig): boolean {
   const serviceConfig = result.config[service];
 
   switch (service) {
-    case 'gemini':
-      return !!(serviceConfig as EnvironmentConfig['gemini'])?.apiKey;
     case 'google':
       return !!(serviceConfig as EnvironmentConfig['google'])?.apiKey?.startsWith('AIza') &&
         !!(serviceConfig as EnvironmentConfig['google'])?.searchEngineId;

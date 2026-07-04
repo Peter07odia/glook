@@ -12,7 +12,6 @@ jest.mock('../../../../lib/supabase', () => ({
 describe('GeminiService transient capacity handling', () => {
   beforeEach(() => {
     jest.resetModules();
-    process.env.EXPO_PUBLIC_GOOGLE_GEMINI_API_KEY = 'AIza-test-key-for-jest';
     process.env.EXPO_PUBLIC_GEMINI_RETRY_DELAY_MS = '0';
     mockInvoke.mockReset();
   });

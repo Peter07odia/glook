@@ -10,8 +10,22 @@ import {
   ActivityIndicator,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import {
+  CoatHanger,
+  Dress,
+  Handbag,
+  Pants,
+  Sneaker,
+  Stack,
+  TShirt,
+  type Icon,
+} from 'phosphor-react-native';
 import { itemCategorizationService, type CategoryType } from '../../services/itemCategorizationService';
 import { logger } from '../../lib/logger';
+import {
+  WARDROBE_CATEGORY_OPTIONS,
+  type WardrobeCategoryIcon,
+} from '../../constants/wardrobeCategories';
 
 interface CategoryEditModalProps {
   visible: boolean;
@@ -23,57 +37,15 @@ interface CategoryEditModalProps {
   onDelete?: () => void;
 }
 
-interface CategoryOption {
-  type: CategoryType;
-  label: string;
-  icon: keyof typeof Ionicons.glyphMap;
-  description: string;
-}
-
-const CATEGORY_OPTIONS: CategoryOption[] = [
-  {
-    type: 'outfit_set',
-    label: 'Sets',
-    icon: 'cube-outline',
-    description: 'Coordinated tops and bottoms sold together',
-  },
-  {
-    type: 'tops',
-    label: 'Tops',
-    icon: 'shirt-outline',
-    description: 'Shirts, t-shirts, blouses, sweaters',
-  },
-  {
-    type: 'bottoms',
-    label: 'Bottoms',
-    icon: 'square-outline',
-    description: 'Pants, jeans, skirts, shorts',
-  },
-  {
-    type: 'dresses',
-    label: 'Dresses',
-    icon: 'woman-outline',
-    description: 'One-piece dresses and gowns',
-  },
-  {
-    type: 'outerwear',
-    label: 'Outerwear',
-    icon: 'fitness-outline',
-    description: 'Jackets, coats, blazers, cardigans',
-  },
-  {
-    type: 'footwear',
-    label: 'Footwear',
-    icon: 'footsteps-outline',
-    description: 'Shoes, boots, sneakers, sandals',
-  },
-  {
-    type: 'accessories',
-    label: 'Accessories',
-    icon: 'glasses-outline',
-    description: 'Bags, belts, jewelry, hats, scarves',
-  },
-];
+const CATEGORY_ICONS: Record<WardrobeCategoryIcon, Icon> = {
+  stack: Stack,
+  't-shirt': TShirt,
+  pants: Pants,
+  dress: Dress,
+  'coat-hanger': CoatHanger,
+  sneaker: Sneaker,
+  handbag: Handbag,
+};
 
 export const CategoryEditModal: React.FC<CategoryEditModalProps> = ({
   visible,
@@ -156,9 +128,10 @@ export const CategoryEditModal: React.FC<CategoryEditModalProps> = ({
 
           {/* Category Options */}
           <ScrollView style={styles.content} showsVerticalScrollIndicator={false}>
-            {CATEGORY_OPTIONS.map((option) => {
+            {WARDROBE_CATEGORY_OPTIONS.map((option) => {
               const isSelected = selectedCategory === option.type;
               const isCurrent = currentCategory === option.type;
+              const CategoryIcon = CATEGORY_ICONS[option.icon];
 
               return (
                 <TouchableOpacity
@@ -171,10 +144,10 @@ export const CategoryEditModal: React.FC<CategoryEditModalProps> = ({
                   activeOpacity={0.7}
                 >
                   <View style={styles.categoryIcon}>
-                    <Ionicons
-                      name={option.icon}
+                    <CategoryIcon
                       size={28}
                       color={isSelected ? '#FF6B9D' : '#666'}
+                      weight="regular"
                     />
                   </View>
                   <View style={styles.categoryInfo}>

@@ -62,6 +62,10 @@ export const WARDROBE_CATEGORY_OPTIONS: WardrobeCategoryOption[] = [
 ];
 
 export const WARDROBE_FILTERS = [
-  { id: 'all', label: 'All Items' },
-  ...WARDROBE_CATEGORY_OPTIONS.map(({ type, label }) => ({ id: type, label })),
+  { id: 'all', label: 'All Items', categoryType: undefined },
+  ...WARDROBE_CATEGORY_OPTIONS.map(({ type, label }) => ({
+    id: type === 'footwear' ? 'shoes' : type,
+    label: type === 'footwear' ? 'Shoes' : label,
+    categoryType: type,
+  })),
 ];

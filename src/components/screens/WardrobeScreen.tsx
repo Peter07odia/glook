@@ -25,6 +25,7 @@ import {
 } from 'lucide-react-native';
 
 import { colors } from '../../constants/colors';
+import { WARDROBE_FILTERS } from '../../constants/wardrobeCategories';
 import { searchItemToWardrobeService } from '../../services/searchItemToWardrobeService';
 import { useAuth } from '../../contexts/AuthContext';
 import ProductPreviewModal from '../ui/ProductPreviewModal';
@@ -38,17 +39,6 @@ import { looksLikeJunkName } from '../../services/wardrobeNameUtils';
 import { RootTabParamList } from '../../types/navigation';
 
 const { width } = Dimensions.get('window');
-
-// Try-on focused categories
-const defaultCategories = [
-  { id: 'all', label: 'All Items' },
-  { id: 'tops', label: 'Tops' },
-  { id: 'bottoms', label: 'Bottoms' },
-  { id: 'dresses', label: 'Dresses' },
-  { id: 'outerwear', label: 'Outerwear' },
-  { id: 'shoes', label: 'Shoes' },
-  { id: 'accessories', label: 'Accessories' }
-];
 
 const enableVerboseLogging = __DEV__ && process.env.EXPO_PUBLIC_ENABLE_VERBOSE_LOGS === 'true';
 const verboseLog = (...args: unknown[]) => {
@@ -369,7 +359,7 @@ export default function WardrobeScreen() {
   };
 
   // Use simplified categories focused on try-on
-  const categoryOptions = defaultCategories;
+  const categoryOptions = WARDROBE_FILTERS;
 
   const displayItems = wardrobeItems;
   

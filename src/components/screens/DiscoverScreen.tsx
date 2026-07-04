@@ -45,12 +45,17 @@ import {
 import { useUserStore } from '../../lib/store/userStore';
 import { searchItemToWardrobeService } from '../../services/searchItemToWardrobeService';
 import { savedItemsService } from '../../services/savedItemsService';
+import { trendingItemsService } from '../../services/trendingItemsService';
 import type { SearchResult } from '../../services/search';
 import {
   DEFAULT_MASONRY_ASPECT_RATIO,
   resolveMasonryAspectRatio,
   splitMasonryColumns,
 } from './discoverMasonryLayout';
+import {
+  applySharedTrendingSelection,
+  usesSharedTrendingSelection,
+} from './discoverTrendingSelection';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const COLUMN_GAP = 10;
@@ -116,13 +121,18 @@ export default function DiscoverScreen() {
 
   const loadFeed = useCallback(async (force = false) => {
     try {
-      const map = force
-        ? await discoverFeedService.refreshFeed()
-        : await discoverFeedService.getFeed();
-      setFeed(map as Record<DiscoverCategory, FeedItem[]>);
-      // Note: hotspot pre-warm runs inside discoverFeedService.fetchAndCache
-      // (fire-and-forget). The modal reads from that warm cache on tap; the
-      // feed grid itself never renders dots.
+      const [discoverResult, trendingResult] = await Promise.allSettled([
+        force ? discoverFeedService.refreshFeed() : discoverFeedService.getFeed(),
+        force
+          ? trendingItemsService.refreshTrendingItems()
+          : trendingItemsService.getTrendingItems(),
+      ]);
+
+      if (discoverResult.status === 'rejected') throw discoverResult.reason;
+
+      const sharedTrending =
+        trendingResult.status === 'fulfilled' ? trendingResult.value : [];
+      setFeed(applySharedTrendingSelection(discoverResult.value, sharedTrending));
     } catch (err) {
       console.warn('DiscoverScreen: feed load failed', err);
     }
@@ -143,16 +153,22 @@ export default function DiscoverScreen() {
   const handleRefresh = useCallback(async () => {
     setRefreshing(true);
     try {
-      const items = await discoverFeedService.refreshCategory(activeCategory);
-      setFeed((current) => ({
-        ...current,
-        [activeCategory]: items as FeedItem[],
-      }));
+      if (usesSharedTrendingSelection(activeCategory)) {
+        const items = await trendingItemsService.refreshTrendingItems();
+        setFeed((current) => applySharedTrendingSelection(current, items));
+      } else {
+        const items = await discoverFeedService.refreshCategory(activeCategory);
+        setFeed((current) => ({
+          ...current,
+          [activeCategory]: items as FeedItem[],
+        }));
+      }
       setVisibleCount(PAGE_SIZE);
     } catch (err) {
       console.warn('DiscoverScreen: category refresh failed', err);
+    } finally {
+      setRefreshing(false);
     }
-    setRefreshing(false);
   }, [activeCategory]);
 
   const activeItems = useMemo(() => feed[activeCategory] ?? [], [feed, activeCategory]);

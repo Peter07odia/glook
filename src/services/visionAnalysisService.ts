@@ -1,8 +1,8 @@
 // Vision Analysis Service - Google Gemini Vision Integration
 // Analyzes fashion items from images using Google's Gemini multimodal AI
 
-import { GoogleGenerativeAI } from '@google/generative-ai';
 import { logger } from '../lib/logger';
+import { supabase } from '../lib/supabase';
 import {
   VisionAnalysisResult,
   VisionAnalysisRequest,
@@ -21,7 +21,6 @@ import type { OutfitItem, VisionReviewResult } from '../features/planner/types';
  * Vision Analysis Service Configuration
  */
 const VISION_CONFIG = {
-  API_KEY: process.env.EXPO_PUBLIC_GOOGLE_GEMINI_API_KEY || '',
   MODEL: 'gemini-3-pro-image-preview', // Gemini Nano Banana Pro
   FALLBACK_MODELS: ['gemini-2.5-flash'],
   TEMPERATURE: 0.7,
@@ -141,59 +140,38 @@ Consider color theory, style matching, and current fashion trends. Be specific w
 };
 
 class VisionAnalysisService {
-  private genAI: GoogleGenerativeAI | null = null;
-  private model: any = null;
-  private modelCache: Map<string, any> = new Map();
-  private isInitialized = false;
+  private static readonly GENERATION_CONFIG = {
+    temperature: VISION_CONFIG.TEMPERATURE,
+    topP: 0.95,
+    topK: 40,
+    maxOutputTokens: 2048,
+  };
 
-  /**
-   * Initialize the Gemini AI service
-   */
-  private initialize(): void {
-    if (this.isInitialized) return;
-
-    if (!VISION_CONFIG.API_KEY || VISION_CONFIG.API_KEY === 'your_gemini_api_key_here') {
-      logger.error('Google Gemini API key not configured', {}, 'vision');
-      throw new Error('Gemini API key not configured. Set EXPO_PUBLIC_GOOGLE_GEMINI_API_KEY in .env');
-    }
-
-    try {
-      this.genAI = new GoogleGenerativeAI(VISION_CONFIG.API_KEY);
-      this.model = this.createModel(VISION_CONFIG.MODEL);
-      this.modelCache.set(VISION_CONFIG.MODEL, this.model);
-      this.isInitialized = true;
-      logger.info('Vision analysis service initialized', { model: VISION_CONFIG.MODEL }, 'vision');
-    } catch (error) {
-      logger.error('Failed to initialize vision service', error, 'vision');
-      throw error;
-    }
-  }
-
-  private createModel(modelName: string): any {
-    if (!this.genAI) {
-      throw new Error('Vision service is not initialized');
-    }
-
-    return this.genAI.getGenerativeModel({
-      model: modelName,
-      generationConfig: {
-        temperature: VISION_CONFIG.TEMPERATURE,
-        topP: 0.95,
-        topK: 40,
-        maxOutputTokens: 2048,
+  /** Calls Gemini through the authenticated gemini-chat proxy (the client
+   *  no longer holds a Gemini API key). */
+  private async generateViaProxy(
+    modelName: string,
+    prompt: string,
+    imageParts: Array<{ inlineData: { data: string; mimeType: string } }>,
+  ): Promise<string> {
+    const { data, error } = await supabase.functions.invoke('gemini-chat', {
+      body: {
+        model: modelName,
+        contents: [{ role: 'user', parts: [{ text: prompt }, ...imageParts] }],
+        config: VisionAnalysisService.GENERATION_CONFIG,
       },
     });
-  }
-
-  private getModel(modelName: string): any {
-    const cachedModel = this.modelCache.get(modelName);
-    if (cachedModel) {
-      return cachedModel;
+    if (error) {
+      const status = (error as { context?: { status?: number } })?.context?.status;
+      throw new Error(`Vision request failed (HTTP ${status ?? 'network'})`);
     }
-
-    const model = this.createModel(modelName);
-    this.modelCache.set(modelName, model);
-    return model;
+    if (!data || data.success === false) {
+      throw new Error(data?.error || 'Vision request failed');
+    }
+    const parts: Array<{ text?: string }> = data?.candidates?.[0]?.content?.parts ?? [];
+    const text = parts.map(part => part?.text ?? '').join('');
+    if (!text) throw new Error('Vision model returned no text');
+    return text;
   }
 
   private isTemporaryCapacityError(error: any): boolean {
@@ -268,7 +246,6 @@ class VisionAnalysisService {
     for (let modelIndex = 0; modelIndex < modelNames.length; modelIndex += 1) {
       const modelName = modelNames[modelIndex];
       const isLastModel = modelIndex === modelNames.length - 1;
-      const model = this.getModel(modelName);
 
       for (let attempt = 0; attempt <= VISION_CONFIG.MAX_RETRIES; attempt += 1) {
         try {
@@ -278,17 +255,15 @@ class VisionAnalysisService {
             attempt: attempt + 1,
           }, 'vision');
 
-          const result: any = await this.withTimeout(
-            model.generateContent([prompt, ...(Array.isArray(imagePart) ? imagePart : [imagePart])]),
-            VISION_CONFIG.TIMEOUT_MS,
-            {
-              analysisType,
+          const text: string = await this.withTimeout(
+            this.generateViaProxy(
               modelName,
-              attempt: attempt + 1,
-            }
+              prompt,
+              Array.isArray(imagePart) ? imagePart : [imagePart],
+            ),
+            VISION_CONFIG.TIMEOUT_MS,
+            { analysisType, modelName, attempt: attempt + 1 },
           );
-          const response = await result.response;
-          const text = response.text();
 
           if (modelName !== VISION_CONFIG.MODEL) {
             logger.warn('Gemini fallback model used', {
@@ -410,8 +385,6 @@ class VisionAnalysisService {
     const startTime = Date.now();
 
     try {
-      this.initialize();
-
       logger.info('Starting fashion item analysis', { imageUri: imageUri.substring(0, 100) }, 'vision');
 
       // Convert image to base64
@@ -474,8 +447,6 @@ class VisionAnalysisService {
    */
   async analyzeOutfit(imageUri: string): Promise<{ success: boolean; result?: OutfitAnalysis; error?: any }> {
     try {
-      this.initialize();
-
       logger.info('Starting outfit analysis', { imageUri: imageUri.substring(0, 100) }, 'vision');
 
       const { data: base64Data, mimeType } = await this.imageToBase64(imageUri);
@@ -526,7 +497,6 @@ class VisionAnalysisService {
     }
 
     try {
-      this.initialize();
       const imageParts = await Promise.all(imageItems.map(async item => {
         const converted = await this.imageToBase64(item.image!);
         return { inlineData: converted };
@@ -568,8 +538,6 @@ Evaluate visual compatibility, proportions, color harmony, dress-code suitabilit
    */
   async getComplementarySuggestions(imageUri: string): Promise<ComplementarySuggestion[]> {
     try {
-      this.initialize();
-
       logger.info('Generating complementary suggestions', { imageUri: imageUri.substring(0, 100) }, 'vision');
 
       const { data: base64Data, mimeType } = await this.imageToBase64(imageUri);
@@ -674,8 +642,10 @@ Evaluate visual compatibility, proportions, color harmony, dress-code suitabilit
    */
   async healthCheck(): Promise<boolean> {
     try {
-      this.initialize();
-      return this.isInitialized && !!this.model;
+      // Vision now runs through the authenticated gemini-chat proxy, so the
+      // service is healthy when a signed-in Supabase session is available.
+      const { data, error } = await supabase.auth.getSession();
+      return !error && !!data.session;
     } catch {
       return false;
     }

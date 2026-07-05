@@ -42,6 +42,9 @@ Active tabs and screens:
 - `item-flat-lay-conversion`
 - `fashion-search`
 - `validate-apple-receipt`
+- `gemini-chat` (authenticated Gemini proxy for Gem chat + vision; per-user daily cap; SSE streaming mode)
+- `lens-image-search` (reverse image search via SerpAPI Google Lens)
+- `widget-daily-look`, `widget-register-device`, `widget-tryon-scheduler` (Daily Fit home-screen widget)
 
 Historical functions or generated schema fields may remain for compatibility. Do not infer active behavior from legacy names alone.
 

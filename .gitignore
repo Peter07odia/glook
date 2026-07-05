@@ -110,5 +110,6 @@ e2e/*.log
 # Local tool/CLI artifacts (machine-specific, not app code)
 /supabase/.temp/
 /.superpowers/
+/.worktrees/
 /use for intro/
 assets/ChatGPT Image*.png

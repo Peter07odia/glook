@@ -1,6 +1,8 @@
 // Vision Analysis Service - Google Gemini Vision Integration
 // Analyzes fashion items from images using Google's Gemini multimodal AI
 
+import { manipulateAsync, SaveFormat } from 'expo-image-manipulator';
+
 import { logger } from '../lib/logger';
 import { supabase } from '../lib/supabase';
 import {
@@ -346,8 +348,31 @@ class VisionAnalysisService {
   /**
    * Convert image URI to base64 data for Gemini
    * React Native compatible implementation
+   *
+   * Local (file:// or content://) images are downscaled first: the gemini-chat
+   * proxy caps request bodies at 8MB, and raw camera photos base64-encode well
+   * past that. Remote http(s) product images are small and pass through as-is.
    */
   private async imageToBase64(imageUri: string): Promise<{ data: string; mimeType: string }> {
+    if (/^(file|content):\/\//.test(imageUri)) {
+      try {
+        // Resizing by width preserves aspect ratio without needing to read
+        // the source dimensions first; 1536px is plenty for vision analysis.
+        const manipulated = await manipulateAsync(
+          imageUri,
+          [{ resize: { width: 1536 } }],
+          { compress: 0.8, format: SaveFormat.JPEG, base64: true },
+        );
+        if (manipulated.base64) {
+          return { data: manipulated.base64, mimeType: 'image/jpeg' };
+        }
+      } catch (error) {
+        // A manipulator failure must never break vision; fall back to the
+        // original full-size read below.
+        logger.warn('Image downscale failed; using original image', { error }, 'vision');
+      }
+    }
+
     try {
       // For React Native, we use FileReader approach
       const response = await fetch(imageUri);

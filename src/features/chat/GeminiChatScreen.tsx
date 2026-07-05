@@ -61,6 +61,10 @@ import { chatSessionService, ChatSessionMessage } from '../../services/chatSessi
 import { RootStackParamList, RootTabParamList } from '../../types/navigation';
 
 import { ChatMessage, ClarificationChip, ShoppingClarificationState } from './types';
+import type { ExpectedResponseKind } from './types';
+import type { WeeklyStage } from './loadingCopy';
+import GemStatusIndicator from './components/GemStatusIndicator';
+import SkeletonOutfitCard from './components/SkeletonOutfitCard';
 import {
   CHAT_OCCASIONS,
   OCCASION_DETAIL_QUESTIONS,
@@ -545,172 +549,9 @@ const TypingIndicator: React.FC = () => {
 };
 
 const { width: CHAT_SCREEN_WIDTH } = Dimensions.get('window');
-const SKEL_ITEM_SIZE = CHAT_SCREEN_WIDTH * 0.32;
 const CHAT_RESULT_CARD_GAP = 10;
 const CHAT_RESULT_CARD_WIDTH = Math.floor((CHAT_SCREEN_WIDTH - 40 - CHAT_RESULT_CARD_GAP - 16) / 2);
 const CHAT_RESULT_CARD_HEIGHT = CHAT_RESULT_CARD_WIDTH;
-
-/** Skeleton that mirrors the OutfitCollage clean card layout */
-const ChatCollageSkeleton: React.FC = () => {
-  const pulse = React.useRef(new Animated.Value(0)).current;
-
-  React.useEffect(() => {
-    const anim = Animated.loop(
-      Animated.sequence([
-        Animated.timing(pulse, { toValue: 1, duration: 1000, useNativeDriver: true }),
-        Animated.timing(pulse, { toValue: 0, duration: 1000, useNativeDriver: true }),
-      ])
-    );
-    anim.start();
-    return () => anim.stop();
-  }, [pulse]);
-
-  return (
-    <View style={chatSkeletonStyles.wrapper}>
-      {/* Header: title + circle */}
-      <View style={chatSkeletonStyles.headerRow}>
-        <View style={{ flex: 1, gap: 5 }}>
-          <Animated.View style={[chatSkeletonStyles.titleLine, { opacity: pulse.interpolate({ inputRange: [0, 1], outputRange: [0.3, 0.55] }) }]} />
-          <Animated.View style={[chatSkeletonStyles.subtitleLine, { opacity: pulse.interpolate({ inputRange: [0, 1], outputRange: [0.2, 0.4] }) }]} />
-        </View>
-        <Animated.View style={[chatSkeletonStyles.checkCircle, { opacity: pulse.interpolate({ inputRange: [0, 1], outputRange: [0.15, 0.3] }) }]} />
-      </View>
-
-      {/* Items row */}
-      <View style={chatSkeletonStyles.itemRow}>
-        {Array.from({ length: 3 }).map((_, i) => (
-          <View key={i} style={chatSkeletonStyles.itemCol}>
-            <Animated.View
-              style={[
-                chatSkeletonStyles.itemSquare,
-                { opacity: pulse.interpolate({ inputRange: [0, 1], outputRange: [0.35 + i * 0.06, 0.65 + i * 0.06] }) },
-              ]}
-            />
-            <Animated.View
-              style={[chatSkeletonStyles.itemLabel, { opacity: pulse.interpolate({ inputRange: [0, 1], outputRange: [0.2, 0.4] }) }]}
-            />
-          </View>
-        ))}
-      </View>
-
-      {/* Dots */}
-      <View style={chatSkeletonStyles.dotsRow}>
-        {Array.from({ length: 3 }).map((_, i) => (
-          <Animated.View
-            key={i}
-            style={[
-              chatSkeletonStyles.dot,
-              i === 0 && chatSkeletonStyles.dotActive,
-              { opacity: pulse.interpolate({ inputRange: [0, 1], outputRange: [0.2, 0.5] }) },
-            ]}
-          />
-        ))}
-      </View>
-    </View>
-  );
-};
-
-const chatSkeletonStyles = StyleSheet.create({
-  wrapper: {
-    marginHorizontal: 16,
-    backgroundColor: '#fff',
-    borderRadius: 20,
-    paddingVertical: 16,
-    paddingHorizontal: 14,
-  },
-  headerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 14,
-    paddingHorizontal: 2,
-  },
-  titleLine: {
-    width: 130,
-    height: 13,
-    borderRadius: 7,
-    backgroundColor: 'rgba(200, 200, 200, 0.5)',
-  },
-  subtitleLine: {
-    width: 55,
-    height: 9,
-    borderRadius: 5,
-    backgroundColor: 'rgba(200, 200, 200, 0.4)',
-  },
-  checkCircle: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    backgroundColor: 'rgba(200, 200, 200, 0.5)',
-  },
-  itemRow: {
-    flexDirection: 'row',
-    gap: 12,
-    paddingHorizontal: 2,
-  },
-  itemCol: {
-    alignItems: 'center',
-    gap: 6,
-  },
-  itemSquare: {
-    width: SKEL_ITEM_SIZE,
-    height: SKEL_ITEM_SIZE,
-    borderRadius: 14,
-    backgroundColor: 'rgba(220, 220, 220, 0.5)',
-  },
-  itemLabel: {
-    width: SKEL_ITEM_SIZE * 0.65,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: 'rgba(200, 200, 200, 0.35)',
-  },
-  dotsRow: {
-    flexDirection: 'row',
-    justifyContent: 'center',
-    gap: 5,
-    marginTop: 12,
-  },
-  dot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: 'rgba(0,0,0,0.12)',
-  },
-  dotActive: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: 'rgba(0,0,0,0.25)',
-  },
-});
-
-const StreamingStatusFooter: React.FC<{ text: string; showCollageSkeleton?: boolean }> = ({ text, showCollageSkeleton = false }) => {
-  const pulse = React.useRef(new Animated.Value(0.4)).current;
-
-  React.useEffect(() => {
-    const anim = Animated.loop(
-      Animated.sequence([
-        Animated.timing(pulse, { toValue: 1, duration: 800, easing: Easing.inOut(Easing.ease), useNativeDriver: true }),
-        Animated.timing(pulse, { toValue: 0.4, duration: 800, easing: Easing.inOut(Easing.ease), useNativeDriver: true })
-      ])
-    );
-    anim.start();
-    return () => anim.stop();
-  }, [pulse]);
-
-  return (
-    <View>
-      <View style={styles.streamingStatusWrapper}>
-        <View style={styles.typingDotsRow}>
-          <Animated.View style={[styles.typingDot, { opacity: pulse }]} />
-          <Animated.View style={[styles.typingDot, { opacity: pulse }]} />
-          <Animated.View style={[styles.typingDot, { opacity: pulse }]} />
-        </View>
-        <Text style={styles.streamingStatusText}>{text}</Text>
-      </View>
-      {showCollageSkeleton ? <ChatCollageSkeleton /> : null}
-    </View>
-  );
-};
 
 const GeminiChatScreen: React.FC = () => {
   const insets = useSafeAreaInsets();
@@ -778,7 +619,10 @@ const GeminiChatScreen: React.FC = () => {
   const lastHandledProductIdRef = useRef<string | null>(null);
   const attachmentAnalysisRequestRef = useRef(0);
 
-  const [streamingStatus, setStreamingStatus] = useState<string | null>(null);
+  const [loadingState, setLoadingState] = useState<{
+    kind: ExpectedResponseKind;
+    stage?: WeeklyStage | null;
+  } | null>(null);
   const [showOccasionPicker, setShowOccasionPicker] = useState(false);
   const [occasionStep, setOccasionStep] = useState<typeof OCCASIONS[number] | null>(null);
   const streamingMessageIdRef = useRef<string | null>(null);
@@ -1031,23 +875,20 @@ const GeminiChatScreen: React.FC = () => {
   );
 
   const listFooterComponent = useMemo(() => {
-    if (streamingStatus) {
-      const streamingMessage = messages.find(msg => msg.id === streamingMessageIdRef.current);
-      const showCollageSkeleton =
-        streamingMessage?.expectedResponseKind === 'outfit' ||
-        streamingMessage?.expectedResponseKind === 'weekly_plan';
+    if (loadingState) {
       return () => (
-        <StreamingStatusFooter
-          text={streamingStatus}
-          showCollageSkeleton={showCollageSkeleton}
-        />
+        <View>
+          <GemStatusIndicator kind={loadingState.kind} stage={loadingState.stage} />
+          {(loadingState.kind === 'outfit' || loadingState.kind === 'weekly_plan') && <SkeletonOutfitCard />}
+          {loadingState.kind === 'weekly_plan' && <SkeletonOutfitCard />}
+        </View>
       );
     }
     if (isTyping) {
       return () => <TypingIndicator />;
     }
     return undefined;
-  }, [isTyping, messages, streamingStatus]);
+  }, [isTyping, messages, loadingState]);
 
   const handleAddPhoto = useCallback(async () => {
     let requestId: number | null = null;
@@ -2033,11 +1874,7 @@ const GeminiChatScreen: React.FC = () => {
       // Create a placeholder message for streaming
       const assistantMessageId = `${Date.now()}-assistant`;
       streamingMessageIdRef.current = assistantMessageId;
-      setStreamingStatus(
-        expectedResponseKind === 'outfit' || expectedResponseKind === 'weekly_plan'
-          ? 'Gem is styling your look...'
-          : null
-      );
+      setLoadingState({ kind: expectedResponseKind });
 
       const streamingPlaceholder: ChatMessage = {
         id: assistantMessageId,
@@ -2090,6 +1927,11 @@ const GeminiChatScreen: React.FC = () => {
           userPreferences: aiUserPreferences,
         },
         (_chunk, accumulated) => {
+          // Card-bound kinds render their result as a card, not streamed bubble
+          // text — keep the skeleton/status up and suppress raw text flashes.
+          if (expectedResponseKind === 'outfit' || expectedResponseKind === 'weekly_plan') return;
+          // First real token: swap the status indicator for streaming text.
+          setLoadingState(null);
           // Update the streaming message in-place with accumulated text
           setMessages(prev =>
             prev.map(msg =>
@@ -2103,7 +1945,7 @@ const GeminiChatScreen: React.FC = () => {
       );
 
       streamingMessageIdRef.current = null;
-      setStreamingStatus(null);
+      setLoadingState(null);
 
       if (!response.success) {
         throw new Error(getChatFailureMessage(response));
@@ -2320,10 +2162,12 @@ const GeminiChatScreen: React.FC = () => {
       }
 
       if (followUpSearchTerm) {
-        setStreamingStatus('Finding matching pieces…');
+        // Post-response secondary search: the send flow's finally clears
+        // loadingState synchronously, so drive this via the message's own
+        // isSearching flag inside refreshSearchResults rather than the footer.
         void refreshSearchResults(assistantMessageId, followUpSearchTerm, {
           markFeedbackGiven: false
-        }).finally(() => setStreamingStatus(null));
+        });
       }
 
       if (assistantSummary) {
@@ -2332,7 +2176,7 @@ const GeminiChatScreen: React.FC = () => {
     } catch (error: any) {
       console.error('Chat error', error);
       streamingMessageIdRef.current = null;
-      setStreamingStatus(null);
+      setLoadingState(null);
       appendMessage({
         id: `${Date.now()}-error`,
         text: getChatFailureMessage(error),
@@ -2342,6 +2186,8 @@ const GeminiChatScreen: React.FC = () => {
       });
     } finally {
       setIsTyping(false);
+      // Guaranteed clear: no exit path may leave a stuck status/skeleton.
+      setLoadingState(null);
       setMessages(prev => prev.map(msg => msg.id === messageId ? { ...msg, isSearching: false } : msg));
     }
   }, [aiUserPreferences, appendMessage, applyClarificationStep, buildSessionUserContext, conversationId, filterWardrobeByGender, handleShowCommand, ingestAssistantMessage, ingestUserMessage, isTyping, personalizationProfile.summary, persistSessionMessage, refreshSearchResults, runSearch, scrollToBottom, selectedStyleContext, shoppingClarification, updateOutfitItem, user?.id]);
@@ -2820,6 +2666,7 @@ const GeminiChatScreen: React.FC = () => {
     };
     appendMessage(assistantMessage);
     setIsTyping(true);
+    setLoadingState({ kind: 'weekly_plan', stage: 'strategy' });
 
     // Plan from the first unplanned date so re-planning never overwrites
     // already-saved days.
@@ -2881,6 +2728,10 @@ const GeminiChatScreen: React.FC = () => {
             },
             {
               onStageChange: (stage) => {
+                setLoadingState({
+                  kind: 'weekly_plan',
+                  stage: stage === 'selection' || stage === 'critique' ? stage : 'strategy',
+                });
                 const label = stageLabels[stage];
                 if (label) {
                   setMessages(prev => prev.map(msg =>
@@ -2945,6 +2796,7 @@ const GeminiChatScreen: React.FC = () => {
           }
 
           setIsTyping(false);
+          setLoadingState(null);
 
           void persistSessionMessage({
             id: assistantMessageId,
@@ -2965,6 +2817,8 @@ const GeminiChatScreen: React.FC = () => {
       // Fallback: single-pass generation via sendChatMessage
       setMessages(prev => prev.filter(msg => msg.id !== assistantMessageId));
       setIsTyping(false);
+      // sendChatMessage below sets its own loadingState; clear ours first.
+      setLoadingState(null);
 
       const contextParts: string[] = [];
       if (weatherSummary) contextParts.push(`[Weather]\n${weatherSummary}`);
@@ -2988,8 +2842,11 @@ const GeminiChatScreen: React.FC = () => {
           : msg
       ));
       setIsTyping(false);
+      setLoadingState(null);
     } finally {
       weeklyPlanLaunchRef.current = false;
+      // Guaranteed clear: no exit path may leave a stuck status/skeleton.
+      setLoadingState(null);
     }
   }, [sendChatMessage, user?.id, appendMessage, persistSessionMessage, isTyping, allowedGenders, genderLine, filterWardrobeByGender]);
 
@@ -3262,7 +3119,7 @@ const GeminiChatScreen: React.FC = () => {
 
     // Hide the raw streaming text while the skeleton loader is showing
     // (prevents the raw plan markdown from flashing before cards render)
-    if (streamingMessageIdRef.current === item.id && streamingStatus) return null;
+    if (streamingMessageIdRef.current === item.id && loadingState) return null;
 
     // Weekly plan cards render outside the message bubble
     if (item.isWeeklyPlan && item.weeklyPlanData && !item.isUser) {
@@ -3825,7 +3682,7 @@ const GeminiChatScreen: React.FC = () => {
         ) : null}
       </View>
     );
-  }, [applyStyleSuggestionReplacement, clearStyleSuggestionResults, formatProductPrice, handleAddToWardrobe, handleAdviceOptionPress, handleClarificationChipPress, handleComplementaryChoice, handleProductPreview, handleQuickPromptPress, handleSearchFeedback, handleSearchResultLike, handleShowMoreInline, handleStyleSuggestionSearch, handleSwapStyleItem, handleTryOn, handleWardrobeChipPress, handleSuggestionChipPress, handleSaveDayToPlanner, handleSaveOutfitToPlanner, handleWeeklyContextPillPress, handleWeeklyContextRemove, mapGroupedResultsToOutfit, openGroupedResultProduct, savedSearchItemIds, selectedStyleContext, selectStyleSuggestion, sendQuickMessage]);
+  }, [applyStyleSuggestionReplacement, clearStyleSuggestionResults, formatProductPrice, handleAddToWardrobe, handleAdviceOptionPress, handleClarificationChipPress, handleComplementaryChoice, handleProductPreview, handleQuickPromptPress, handleSearchFeedback, handleSearchResultLike, handleShowMoreInline, handleStyleSuggestionSearch, handleSwapStyleItem, handleTryOn, handleWardrobeChipPress, handleSuggestionChipPress, handleSaveDayToPlanner, handleSaveOutfitToPlanner, handleWeeklyContextPillPress, handleWeeklyContextRemove, mapGroupedResultsToOutfit, openGroupedResultProduct, savedSearchItemIds, selectedStyleContext, selectStyleSuggestion, sendQuickMessage, loadingState]);
 
   return (
     <SafeAreaView style={styles.container} edges={['left', 'right']}>
@@ -4177,18 +4034,6 @@ const styles = StyleSheet.create({
     borderRadius: 4,
     backgroundColor: colors.primary,
     opacity: 0.3
-  },
-  streamingStatusWrapper: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    paddingHorizontal: 20,
-    paddingVertical: 12
-  },
-  streamingStatusText: {
-    fontSize: 13,
-    color: colors.text.secondary,
-    fontStyle: 'italic'
   },
   headerTitle: {
     fontSize: 18,

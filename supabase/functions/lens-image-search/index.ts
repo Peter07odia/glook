@@ -27,19 +27,22 @@ serve(async (req) => {
       matches = [...matches, ...broader.filter((m) => m.link && !seen.has(m.link))];
     }
 
-    const items = matches.slice(0, limit).map((match) => ({
-      title: match.title || '',
-      price: match.price?.value || null,
-      priceNumeric: typeof match.price?.extracted_value === 'number' ? match.price.extracted_value : null,
-      image: match.thumbnail || match.image?.link || match.image || null,
-      url: match.link || '',
-      merchant: match.source || '',
-      source: 'google_lens',
-      provider: 'serpapi',
-      rating: typeof match.rating === 'number' ? match.rating : null,
-      reviewCount: typeof match.reviews === 'number' ? match.reviews : null,
-      inStock: typeof match.in_stock === 'boolean' ? match.in_stock : null,
-    })).filter((item) => item.url && item.image);
+    const items = matches
+      .map((match) => ({
+        title: match.title || '',
+        price: match.price?.value || null,
+        priceNumeric: typeof match.price?.extracted_value === 'number' ? match.price.extracted_value : null,
+        image: match.thumbnail || match.image?.link || match.image || null,
+        url: match.link || '',
+        merchant: match.source || '',
+        source: 'google_lens',
+        provider: 'serpapi',
+        rating: typeof match.rating === 'number' ? match.rating : null,
+        reviewCount: typeof match.reviews === 'number' ? match.reviews : null,
+        inStock: typeof match.in_stock === 'boolean' ? match.in_stock : null,
+      }))
+      .filter((item) => item.url && item.image)
+      .slice(0, limit);
 
     return json({ success: true, data: { items } });
   } catch (error) {
@@ -54,7 +57,7 @@ async function lensSearch(apiKey: string, imageUrl: string, type: 'products' | '
   url.searchParams.set('url', imageUrl);
   url.searchParams.set('type', type);
   url.searchParams.set('api_key', apiKey);
-  const response = await fetch(url.toString());
+  const response = await fetch(url.toString(), { signal: AbortSignal.timeout(15_000) });
   if (!response.ok) {
     const detail = await response.text().catch(() => '');
     console.error('SerpAPI lens error:', response.status, detail.slice(0, 300));

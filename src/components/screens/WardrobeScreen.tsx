@@ -26,7 +26,7 @@ import {
 import { BlurView } from 'expo-blur';
 import { AlertTriangle, RotateCcw, Sparkles, X } from 'lucide-react-native';
 
-import { colors } from '../../constants/colors';
+import { wardrobePalette } from '../../constants/wardrobePalette';
 import { useAuth } from '../../contexts/AuthContext';
 import {
   countWardrobeFilters,
@@ -102,7 +102,7 @@ function PendingItemCard({
 
   const borderColor = glowOpacity.interpolate({
     inputRange: [0, 1],
-    outputRange: ['rgba(126, 62, 40, 0.12)', 'rgba(126, 62, 40, 0.68)'],
+    outputRange: [wardrobePalette.border, wardrobePalette.ink],
   });
 
   return (
@@ -112,17 +112,17 @@ function PendingItemCard({
         <BlurView intensity={76} tint="dark" style={StyleSheet.absoluteFill} />
         {item.status === 'processing' ? (
           <View style={styles.pendingContent}>
-            <ActivityIndicator color={colors.white} />
+            <ActivityIndicator color={wardrobePalette.white} />
             <Text style={styles.pendingText}>Adding to wardrobe</Text>
           </View>
         ) : null}
         {item.status === 'failed' ? (
           <View style={styles.pendingContent}>
-            <AlertTriangle color="#FF9A94" size={20} />
+            <AlertTriangle color={wardrobePalette.danger} size={20} />
             <Text style={styles.pendingText}>Could not add item</Text>
             <View style={styles.pendingActions}>
               <TouchableOpacity style={styles.retryButton} onPress={() => onRetry(item.tempId)}>
-                <RotateCcw color={colors.white} size={13} />
+                <RotateCcw color={wardrobePalette.white} size={13} />
                 <Text style={styles.retryText}>Retry</Text>
               </TouchableOpacity>
               <TouchableOpacity
@@ -130,7 +130,7 @@ function PendingItemCard({
                 onPress={() => onDismiss(item.tempId)}
                 accessibilityLabel="Dismiss failed wardrobe item"
               >
-                <X color={colors.white} size={15} />
+                <X color={wardrobePalette.white} size={15} />
               </TouchableOpacity>
             </View>
           </View>
@@ -489,7 +489,7 @@ export default function WardrobeScreen() {
     <>
       {loadError ? (
         <View style={styles.loadErrorBanner}>
-          <AlertTriangle size={16} color="#8C2F2C" />
+          <AlertTriangle size={16} color={wardrobePalette.danger} />
           <Text style={styles.loadErrorText}>{loadError}</Text>
           <TouchableOpacity style={styles.loadErrorRetry} onPress={onRefresh}>
             <Text style={styles.loadErrorRetryText}>Retry</Text>
@@ -512,7 +512,7 @@ export default function WardrobeScreen() {
                 accessibilityLabel={`Remove ${chip.label} filter`}
               >
                 <Text style={styles.appliedFilterLabel}>{chip.label}</Text>
-                <X size={12} color="#6F4B3E" />
+                <X size={12} color={wardrobePalette.muted} />
               </TouchableOpacity>
             )}
           />
@@ -530,7 +530,7 @@ export default function WardrobeScreen() {
         </View>
       ) : showCleanup ? (
         <TouchableOpacity style={styles.cleanupBanner} onPress={handleCleanupWardrobe}>
-          <Sparkles size={15} color="#7E3E28" />
+          <Sparkles size={15} color={wardrobePalette.ink} />
           <Text style={styles.cleanupText}>Some items need names or categories cleaned up</Text>
         </TouchableOpacity>
       ) : null}
@@ -625,8 +625,8 @@ export default function WardrobeScreen() {
           <RefreshControl
             refreshing={refreshing}
             onRefresh={onRefresh}
-            tintColor="#7E3E28"
-            colors={['#7E3E28']}
+            tintColor={wardrobePalette.ink}
+            colors={[wardrobePalette.ink]}
           />
         )}
         renderItem={({ item }) => (
@@ -744,45 +744,45 @@ export default function WardrobeScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: { backgroundColor: '#FCFBF9', flex: 1 },
+  container: { backgroundColor: wardrobePalette.canvas, flex: 1 },
   gridContent: { paddingHorizontal: 14, paddingTop: 12 },
   gridRow: { gap: 10, marginBottom: 10 },
   pendingGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginBottom: 10 },
-  pendingCard: { aspectRatio: 0.88, backgroundColor: '#F1ECE7', borderRadius: 14, borderWidth: 2, maxWidth: '49%', overflow: 'hidden', width: '48.5%' },
+  pendingCard: { aspectRatio: 0.88, backgroundColor: wardrobePalette.surface, borderRadius: 14, borderWidth: 2, maxWidth: '49%', overflow: 'hidden', width: '48.5%' },
   pendingImage: { height: '100%', width: '100%' },
   pendingOverlay: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center' },
   pendingContent: { alignItems: 'center', gap: 8, padding: 10 },
-  pendingText: { color: colors.white, fontSize: 11, fontWeight: '700', textAlign: 'center' },
+  pendingText: { color: wardrobePalette.white, fontSize: 11, fontWeight: '700', textAlign: 'center' },
   pendingActions: { alignItems: 'center', flexDirection: 'row', gap: 8 },
-  retryButton: { alignItems: 'center', backgroundColor: '#7E3E28', borderRadius: 14, flexDirection: 'row', gap: 4, minHeight: 32, paddingHorizontal: 11 },
-  retryText: { color: colors.white, fontSize: 10, fontWeight: '800' },
-  dismissButton: { alignItems: 'center', borderColor: 'rgba(255,255,255,0.5)', borderRadius: 14, borderWidth: 1, height: 32, justifyContent: 'center', width: 32 },
-  cleanupBanner: { alignItems: 'center', backgroundColor: '#F1E8E2', borderRadius: 13, flexDirection: 'row', gap: 7, justifyContent: 'center', marginBottom: 10, minHeight: 44, paddingHorizontal: 12 },
-  cleanupText: { color: '#704433', fontSize: 11, fontWeight: '700', textAlign: 'center' },
-  loadErrorBanner: { alignItems: 'center', backgroundColor: '#FCE9E7', borderColor: '#F2C6C2', borderRadius: 13, borderWidth: 1, flexDirection: 'row', gap: 7, marginBottom: 10, minHeight: 46, paddingHorizontal: 11 },
-  loadErrorText: { color: '#7D302D', flex: 1, fontSize: 10, fontWeight: '600' },
+  retryButton: { alignItems: 'center', backgroundColor: wardrobePalette.ink, borderRadius: 14, flexDirection: 'row', gap: 4, minHeight: 32, paddingHorizontal: 11 },
+  retryText: { color: wardrobePalette.white, fontSize: 10, fontWeight: '800' },
+  dismissButton: { alignItems: 'center', borderColor: wardrobePalette.silver, borderRadius: 14, borderWidth: 1, height: 32, justifyContent: 'center', width: 32 },
+  cleanupBanner: { alignItems: 'center', backgroundColor: wardrobePalette.surface, borderRadius: 13, flexDirection: 'row', gap: 7, justifyContent: 'center', marginBottom: 10, minHeight: 44, paddingHorizontal: 12 },
+  cleanupText: { color: wardrobePalette.muted, fontSize: 11, fontWeight: '700', textAlign: 'center' },
+  loadErrorBanner: { alignItems: 'center', backgroundColor: wardrobePalette.dangerSurface, borderColor: wardrobePalette.dangerBorder, borderRadius: 13, borderWidth: 1, flexDirection: 'row', gap: 7, marginBottom: 10, minHeight: 46, paddingHorizontal: 11 },
+  loadErrorText: { color: wardrobePalette.dangerDark, flex: 1, fontSize: 10, fontWeight: '600' },
   loadErrorRetry: { alignItems: 'center', justifyContent: 'center', minHeight: 44, paddingHorizontal: 5 },
-  loadErrorRetryText: { color: '#7D302D', fontSize: 11, fontWeight: '800' },
+  loadErrorRetryText: { color: wardrobePalette.dangerDark, fontSize: 11, fontWeight: '800' },
   appliedFilters: { alignItems: 'center', flexDirection: 'row', marginBottom: 10, marginHorizontal: -14 },
   appliedFiltersContent: { gap: 7, paddingLeft: 14 },
-  appliedFilterChip: { alignItems: 'center', backgroundColor: '#F0E5DF', borderRadius: 15, flexDirection: 'row', gap: 5, minHeight: 32, paddingHorizontal: 11 },
-  appliedFilterLabel: { color: '#6F4B3E', fontSize: 10, fontWeight: '700', textTransform: 'capitalize' },
+  appliedFilterChip: { alignItems: 'center', backgroundColor: wardrobePalette.surfaceMuted, borderRadius: 15, flexDirection: 'row', gap: 5, minHeight: 32, paddingHorizontal: 11 },
+  appliedFilterLabel: { color: wardrobePalette.muted, fontSize: 10, fontWeight: '700', textTransform: 'capitalize' },
   clearFiltersButton: { justifyContent: 'center', minHeight: 36, paddingHorizontal: 14 },
-  clearFiltersText: { color: '#7E3E28', fontSize: 11, fontWeight: '800' },
+  clearFiltersText: { color: wardrobePalette.ink, fontSize: 11, fontWeight: '800' },
   loadingGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
-  skeletonCard: { backgroundColor: colors.white, borderRadius: 14, minHeight: 255, paddingBottom: 12, width: '48.5%' },
-  skeletonImage: { backgroundColor: '#ECE7E2', borderTopLeftRadius: 14, borderTopRightRadius: 14, height: 178 },
-  skeletonLine: { backgroundColor: '#ECE7E2', borderRadius: 4, height: 10, marginLeft: 11, marginTop: 12, width: '68%' },
-  skeletonLineShort: { backgroundColor: '#F1EDEA', borderRadius: 4, height: 8, marginLeft: 11, marginTop: 7, width: '45%' },
+  skeletonCard: { backgroundColor: wardrobePalette.white, borderRadius: 14, minHeight: 255, paddingBottom: 12, width: '48.5%' },
+  skeletonImage: { backgroundColor: wardrobePalette.surfaceMuted, borderTopLeftRadius: 14, borderTopRightRadius: 14, height: 178 },
+  skeletonLine: { backgroundColor: wardrobePalette.surfaceMuted, borderRadius: 4, height: 10, marginLeft: 11, marginTop: 12, width: '68%' },
+  skeletonLineShort: { backgroundColor: wardrobePalette.surfaceMuted, borderRadius: 4, height: 8, marginLeft: 11, marginTop: 7, width: '45%' },
   emptyState: { alignItems: 'center', paddingHorizontal: 30, paddingTop: 64 },
-  emptyEyebrow: { color: '#9A8E86', fontSize: 9, fontWeight: '800', letterSpacing: 1.3 },
-  emptyTitle: { color: '#1F1B18', fontSize: 24, fontWeight: '700', letterSpacing: -0.6, lineHeight: 29, marginTop: 8, textAlign: 'center' },
-  emptyBody: { color: '#776F69', fontSize: 13, lineHeight: 19, marginTop: 9, textAlign: 'center' },
+  emptyEyebrow: { color: wardrobePalette.subtle, fontSize: 9, fontWeight: '800', letterSpacing: 1.3 },
+  emptyTitle: { color: wardrobePalette.ink, fontSize: 24, fontWeight: '700', letterSpacing: -0.6, lineHeight: 29, marginTop: 8, textAlign: 'center' },
+  emptyBody: { color: wardrobePalette.muted, fontSize: 13, lineHeight: 19, marginTop: 9, textAlign: 'center' },
   emptyActions: { flexDirection: 'row', gap: 9, marginTop: 20 },
-  emptyButton: { alignItems: 'center', backgroundColor: '#1F1B18', borderRadius: 15, justifyContent: 'center', marginTop: 20, minHeight: 48, paddingHorizontal: 18 },
-  emptyButtonText: { color: colors.white, fontSize: 13, fontWeight: '800' },
-  secondaryEmptyButton: { alignItems: 'center', borderColor: '#CFC7C0', borderRadius: 15, borderWidth: 1, justifyContent: 'center', marginTop: 20, minHeight: 48, paddingHorizontal: 18 },
-  secondaryEmptyText: { color: '#514943', fontSize: 13, fontWeight: '700' },
+  emptyButton: { alignItems: 'center', backgroundColor: wardrobePalette.ink, borderRadius: 15, justifyContent: 'center', marginTop: 20, minHeight: 48, paddingHorizontal: 18 },
+  emptyButtonText: { color: wardrobePalette.white, fontSize: 13, fontWeight: '800' },
+  secondaryEmptyButton: { alignItems: 'center', borderColor: wardrobePalette.border, borderRadius: 15, borderWidth: 1, justifyContent: 'center', marginTop: 20, minHeight: 48, paddingHorizontal: 18 },
+  secondaryEmptyText: { color: wardrobePalette.muted, fontSize: 13, fontWeight: '700' },
   pipelineHostContainer: { height: 1, left: -100, opacity: 0, position: 'absolute', top: -100, width: 1 },
   pipelineHost: { height: 1, marginBottom: 0, minHeight: 1, padding: 0, width: 1 },
 });

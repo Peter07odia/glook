@@ -17,7 +17,7 @@ import {
   Shirt,
 } from 'lucide-react-native';
 
-import { colors } from '../../constants/colors';
+import { wardrobePalette } from '../../constants/wardrobePalette';
 import type { WardrobeItemViewModel } from '../../features/wardrobe/wardrobeLibrary';
 
 export interface WardrobeItemCardProps {
@@ -75,39 +75,39 @@ export function WardrobeItemCard({
           <Image source={{ uri: item.imageUri }} style={styles.image} resizeMode="contain" />
         ) : (
           <View style={styles.imageFallback}>
-            <Shirt size={42} color="#AAA098" strokeWidth={1.4} />
+            <Shirt size={42} color={wardrobePalette.subtle} strokeWidth={1.4} />
           </View>
         )}
 
         {item.sourceType === 'search' ? (
           <View style={styles.sourceBadge}>
-            <Globe2 size={11} color={colors.white} />
+            <Globe2 size={11} color={wardrobePalette.white} />
             <Text style={styles.sourceBadgeText}>Saved</Text>
           </View>
         ) : null}
 
         {item.isFavorite ? (
           <View style={styles.favoriteBadge} accessibilityLabel="Favorite item">
-            <Heart size={14} color="#A54946" fill="#A54946" />
+            <Heart size={14} color={wardrobePalette.ink} fill={wardrobePalette.ink} />
           </View>
         ) : null}
 
         {selecting ? (
           <View style={[styles.selectionCircle, selected && styles.selectionCircleSelected]}>
-            {selected ? <Check size={15} color={colors.white} strokeWidth={3} /> : null}
+            {selected ? <Check size={15} color={wardrobePalette.white} strokeWidth={3} /> : null}
           </View>
         ) : null}
 
         {preparing ? (
           <View style={styles.stateOverlay}>
-            <ActivityIndicator color="#7E3E28" />
+            <ActivityIndicator color={wardrobePalette.ink} />
             <Text style={styles.stateText}>Preparing</Text>
           </View>
         ) : null}
 
         {failed ? (
           <View style={styles.stateOverlay}>
-            <AlertTriangle size={18} color={colors.error} />
+            <AlertTriangle size={18} color={wardrobePalette.danger} />
             <Text style={styles.stateText}>Preparation failed</Text>
             <TouchableOpacity
               style={styles.retryButton}
@@ -118,7 +118,7 @@ export function WardrobeItemCard({
               accessibilityRole="button"
               accessibilityLabel={`Retry preparing ${item.name}`}
             >
-              <RotateCcw size={13} color={colors.white} />
+              <RotateCcw size={13} color={wardrobePalette.white} />
               <Text style={styles.retryButtonText}>Retry</Text>
             </TouchableOpacity>
           </View>
@@ -136,7 +136,7 @@ export function WardrobeItemCard({
             accessibilityRole="button"
             accessibilityLabel="Open item organization options"
           >
-            <MoreHorizontal size={18} color={colors.text.secondary} />
+            <MoreHorizontal size={18} color={wardrobePalette.muted} />
           </TouchableOpacity>
         ) : null}
         <Text style={styles.name} numberOfLines={1}>{item.name}</Text>
@@ -157,8 +157,8 @@ export function WardrobeItemCard({
 
 const styles = StyleSheet.create({
   card: {
-    backgroundColor: colors.white,
-    borderColor: '#E8E2DC',
+    backgroundColor: wardrobePalette.white,
+    borderColor: wardrobePalette.border,
     borderRadius: 14,
     borderWidth: 1,
     flex: 1,
@@ -166,12 +166,12 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   cardSelected: {
-    borderColor: '#7E3E28',
+    borderColor: wardrobePalette.ink,
     borderWidth: 2,
   },
   visualRegion: {
     aspectRatio: 0.88,
-    backgroundColor: '#F1ECE7',
+    backgroundColor: wardrobePalette.surface,
     overflow: 'hidden',
     position: 'relative',
   },
@@ -179,7 +179,7 @@ const styles = StyleSheet.create({
   imageFallback: { alignItems: 'center', flex: 1, justifyContent: 'center' },
   sourceBadge: {
     alignItems: 'center',
-    backgroundColor: 'rgba(31, 27, 24, 0.72)',
+    backgroundColor: wardrobePalette.inkOverlay,
     borderRadius: 10,
     flexDirection: 'row',
     gap: 3,
@@ -189,10 +189,10 @@ const styles = StyleSheet.create({
     position: 'absolute',
     top: 8,
   },
-  sourceBadgeText: { color: colors.white, fontSize: 9, fontWeight: '700' },
+  sourceBadgeText: { color: wardrobePalette.white, fontSize: 9, fontWeight: '700' },
   favoriteBadge: {
     alignItems: 'center',
-    backgroundColor: 'rgba(255, 255, 255, 0.92)',
+    backgroundColor: wardrobePalette.whiteOverlay,
     borderRadius: 14,
     bottom: 8,
     height: 28,
@@ -203,8 +203,8 @@ const styles = StyleSheet.create({
   },
   selectionCircle: {
     alignItems: 'center',
-    backgroundColor: 'rgba(255, 255, 255, 0.94)',
-    borderColor: '#817872',
+    backgroundColor: wardrobePalette.whiteOverlayStrong,
+    borderColor: wardrobePalette.borderStrong,
     borderRadius: 14,
     borderWidth: 1.5,
     height: 28,
@@ -214,10 +214,10 @@ const styles = StyleSheet.create({
     top: 8,
     width: 28,
   },
-  selectionCircleSelected: { backgroundColor: '#7E3E28', borderColor: '#7E3E28' },
+  selectionCircleSelected: { backgroundColor: wardrobePalette.ink, borderColor: wardrobePalette.ink },
   stateOverlay: {
     alignItems: 'center',
-    backgroundColor: 'rgba(252, 251, 249, 0.90)',
+    backgroundColor: wardrobePalette.surfaceOverlay,
     bottom: 0,
     gap: 5,
     justifyContent: 'center',
@@ -226,22 +226,22 @@ const styles = StyleSheet.create({
     right: 0,
     top: 0,
   },
-  stateText: { color: '#514943', fontSize: 11, fontWeight: '700' },
+  stateText: { color: wardrobePalette.muted, fontSize: 11, fontWeight: '700' },
   retryButton: {
     alignItems: 'center',
-    backgroundColor: '#1F1B18',
+    backgroundColor: wardrobePalette.ink,
     borderRadius: 14,
     flexDirection: 'row',
     gap: 4,
     minHeight: 30,
     paddingHorizontal: 10,
   },
-  retryButtonText: { color: colors.white, fontSize: 10, fontWeight: '800' },
+  retryButtonText: { color: wardrobePalette.white, fontSize: 10, fontWeight: '800' },
   copyRegion: { minHeight: 92, paddingHorizontal: 11, paddingVertical: 10, position: 'relative' },
   optionsButton: { alignItems: 'center', height: 36, justifyContent: 'center', position: 'absolute', right: 2, top: 0, width: 36, zIndex: 2 },
-  name: { color: '#1F1B18', fontSize: 13, fontWeight: '700', letterSpacing: -0.2, paddingRight: 27 },
-  metadata: { color: '#827A74', fontSize: 10, marginTop: 4 },
+  name: { color: wardrobePalette.ink, fontSize: 13, fontWeight: '700', letterSpacing: -0.2, paddingRight: 27 },
+  metadata: { color: wardrobePalette.muted, fontSize: 10, marginTop: 4 },
   tagRow: { flexDirection: 'row', gap: 5, marginTop: 8 },
-  tag: { backgroundColor: '#F2EDE9', borderRadius: 9, paddingHorizontal: 7, paddingVertical: 3 },
-  tagText: { color: '#705F55', fontSize: 8, fontWeight: '700' },
+  tag: { backgroundColor: wardrobePalette.surfaceMuted, borderRadius: 9, paddingHorizontal: 7, paddingVertical: 3 },
+  tagText: { color: wardrobePalette.muted, fontSize: 8, fontWeight: '700' },
 });

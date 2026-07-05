@@ -18,8 +18,8 @@ import {
   X,
 } from 'lucide-react-native';
 
-import { colors } from '../../constants/colors';
 import { WARDROBE_FILTERS } from '../../constants/wardrobeCategories';
+import { wardrobePalette } from '../../constants/wardrobePalette';
 import type { WardrobeSort } from '../../features/wardrobe/wardrobeLibrary';
 
 export interface WardrobeControlsProps {
@@ -81,7 +81,7 @@ export function WardrobeControls({
             accessibilityRole="button"
             accessibilityLabel="Cancel wardrobe selection"
           >
-            <X size={18} color={colors.text.primary} />
+            <X size={18} color={wardrobePalette.ink} />
             <Text style={styles.headerTextButtonLabel}>Cancel</Text>
           </TouchableOpacity>
         ) : (
@@ -91,19 +91,19 @@ export function WardrobeControls({
             accessibilityRole="button"
             accessibilityLabel="Add item"
           >
-            <Plus size={18} color={colors.white} strokeWidth={2.5} />
+            <Plus size={18} color={wardrobePalette.white} strokeWidth={2.5} />
             <Text style={styles.addButtonLabel}>Add</Text>
           </TouchableOpacity>
         )}
       </View>
 
       <View style={styles.searchBox}>
-        <Search size={18} color={colors.text.tertiary} />
+        <Search size={18} color={wardrobePalette.subtle} />
         <TextInput
           value={query}
           onChangeText={onQueryChange}
           placeholder="Search item, color, brand, or style"
-          placeholderTextColor={colors.text.tertiary}
+          placeholderTextColor={wardrobePalette.subtle}
           style={styles.searchInput}
           returnKeyType="search"
           accessibilityLabel="Search wardrobe"
@@ -115,7 +115,7 @@ export function WardrobeControls({
             accessibilityRole="button"
             accessibilityLabel="Clear wardrobe search"
           >
-            <X size={15} color={colors.text.secondary} />
+            <X size={15} color={wardrobePalette.muted} />
           </TouchableOpacity>
         ) : null}
       </View>
@@ -152,7 +152,7 @@ export function WardrobeControls({
           accessibilityLabel={`Sort wardrobe. Current sort: ${activeSort.label}`}
         >
           <Text style={styles.toolbarButtonLabel}>{activeSort.label}</Text>
-          <ChevronDown size={15} color={colors.text.secondary} />
+          <ChevronDown size={15} color={wardrobePalette.muted} />
         </TouchableOpacity>
 
         <View style={styles.toolbarRight}>
@@ -162,7 +162,7 @@ export function WardrobeControls({
             accessibilityRole="button"
             accessibilityLabel="Open wardrobe filters"
           >
-            <SlidersHorizontal size={18} color={colors.text.primary} />
+            <SlidersHorizontal size={18} color={wardrobePalette.ink} />
             {activeFilterCount > 0 ? (
               <View style={styles.filterBadge}>
                 <Text style={styles.filterBadgeText}>{activeFilterCount}</Text>
@@ -210,7 +210,7 @@ export function WardrobeControls({
                 accessibilityState={{ selected: sort === option.value }}
               >
                 <Text style={styles.sortOptionLabel}>{option.label}</Text>
-                {sort === option.value ? <Check size={18} color={colors.text.primary} /> : null}
+                {sort === option.value ? <Check size={18} color={wardrobePalette.ink} /> : null}
               </TouchableOpacity>
             ))}
           </Pressable>
@@ -222,8 +222,8 @@ export function WardrobeControls({
 
 const styles = StyleSheet.create({
   container: {
-    backgroundColor: '#FCFBF9',
-    borderBottomColor: '#EAE5DF',
+    backgroundColor: wardrobePalette.canvas,
+    borderBottomColor: wardrobePalette.border,
     borderBottomWidth: StyleSheet.hairlineWidth,
     paddingBottom: 10,
   },
@@ -235,28 +235,28 @@ const styles = StyleSheet.create({
     paddingTop: 14,
   },
   eyebrow: {
-    color: '#8A817B',
+    color: wardrobePalette.subtle,
     fontSize: 10,
     fontWeight: '700',
     letterSpacing: 1.4,
     marginBottom: 3,
   },
   title: {
-    color: '#1F1B18',
+    color: wardrobePalette.ink,
     fontSize: 29,
     fontWeight: '700',
     letterSpacing: -0.8,
   },
   addButton: {
     alignItems: 'center',
-    backgroundColor: '#1F1B18',
+    backgroundColor: wardrobePalette.ink,
     borderRadius: 22,
     flexDirection: 'row',
     gap: 5,
     minHeight: 44,
     paddingHorizontal: 16,
   },
-  addButtonLabel: { color: colors.white, fontSize: 14, fontWeight: '700' },
+  addButtonLabel: { color: wardrobePalette.white, fontSize: 14, fontWeight: '700' },
   headerTextButton: {
     alignItems: 'center',
     flexDirection: 'row',
@@ -264,11 +264,11 @@ const styles = StyleSheet.create({
     minHeight: 44,
     paddingHorizontal: 8,
   },
-  headerTextButtonLabel: { color: colors.text.primary, fontSize: 14, fontWeight: '700' },
+  headerTextButtonLabel: { color: wardrobePalette.ink, fontSize: 14, fontWeight: '700' },
   searchBox: {
     alignItems: 'center',
-    backgroundColor: colors.white,
-    borderColor: '#E7E1DB',
+    backgroundColor: wardrobePalette.white,
+    borderColor: wardrobePalette.border,
     borderRadius: 15,
     borderWidth: 1,
     flexDirection: 'row',
@@ -277,20 +277,20 @@ const styles = StyleSheet.create({
     minHeight: 48,
     paddingHorizontal: 14,
   },
-  searchInput: { color: colors.text.primary, flex: 1, fontSize: 15, paddingHorizontal: 10, paddingVertical: 10 },
+  searchInput: { color: wardrobePalette.ink, flex: 1, fontSize: 15, paddingHorizontal: 10, paddingVertical: 10 },
   clearSearch: { alignItems: 'center', height: 44, justifyContent: 'center', width: 32 },
   categoryRow: { gap: 8, paddingHorizontal: 20, paddingTop: 13 },
   categoryChip: {
     alignItems: 'center',
-    backgroundColor: '#F0ECE8',
+    backgroundColor: wardrobePalette.surfaceMuted,
     borderRadius: 18,
     justifyContent: 'center',
     minHeight: 36,
     paddingHorizontal: 14,
   },
-  categoryChipActive: { backgroundColor: '#1F1B18' },
-  categoryLabel: { color: '#716A65', fontSize: 13, fontWeight: '600' },
-  categoryLabelActive: { color: colors.white },
+  categoryChipActive: { backgroundColor: wardrobePalette.ink },
+  categoryLabel: { color: wardrobePalette.muted, fontSize: 13, fontWeight: '600' },
+  categoryLabelActive: { color: wardrobePalette.white },
   toolbar: {
     alignItems: 'center',
     flexDirection: 'row',
@@ -299,12 +299,12 @@ const styles = StyleSheet.create({
     paddingTop: 10,
   },
   toolbarButton: { alignItems: 'center', flexDirection: 'row', gap: 4, minHeight: 44 },
-  toolbarButtonLabel: { color: colors.text.secondary, fontSize: 13, fontWeight: '600' },
+  toolbarButtonLabel: { color: wardrobePalette.muted, fontSize: 13, fontWeight: '600' },
   toolbarRight: { alignItems: 'center', flexDirection: 'row', gap: 6 },
   filterButton: { alignItems: 'center', height: 44, justifyContent: 'center', position: 'relative', width: 44 },
   filterBadge: {
     alignItems: 'center',
-    backgroundColor: '#A45C40',
+    backgroundColor: wardrobePalette.ink,
     borderRadius: 9,
     height: 18,
     justifyContent: 'center',
@@ -313,26 +313,26 @@ const styles = StyleSheet.create({
     top: 2,
     minWidth: 18,
   },
-  filterBadgeText: { color: colors.white, fontSize: 10, fontWeight: '800' },
+  filterBadgeText: { color: wardrobePalette.white, fontSize: 10, fontWeight: '800' },
   selectButton: { alignItems: 'center', justifyContent: 'center', minHeight: 44, paddingHorizontal: 7 },
-  selectButtonLabel: { color: '#7E3E28', fontSize: 13, fontWeight: '800' },
-  modalBackdrop: { backgroundColor: 'rgba(20, 17, 15, 0.35)', flex: 1, justifyContent: 'flex-end' },
+  selectButtonLabel: { color: wardrobePalette.ink, fontSize: 13, fontWeight: '800' },
+  modalBackdrop: { backgroundColor: wardrobePalette.backdropSoft, flex: 1, justifyContent: 'flex-end' },
   sortSheet: {
-    backgroundColor: '#FCFBF9',
+    backgroundColor: wardrobePalette.canvas,
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
     paddingBottom: 28,
     paddingHorizontal: 20,
     paddingTop: 18,
   },
-  sortTitle: { color: '#1F1B18', fontSize: 19, fontWeight: '700', marginBottom: 8 },
+  sortTitle: { color: wardrobePalette.ink, fontSize: 19, fontWeight: '700', marginBottom: 8 },
   sortOption: {
     alignItems: 'center',
-    borderBottomColor: '#EAE5DF',
+    borderBottomColor: wardrobePalette.border,
     borderBottomWidth: StyleSheet.hairlineWidth,
     flexDirection: 'row',
     justifyContent: 'space-between',
     minHeight: 52,
   },
-  sortOptionLabel: { color: colors.text.primary, fontSize: 15, fontWeight: '600' },
+  sortOptionLabel: { color: wardrobePalette.ink, fontSize: 15, fontWeight: '600' },
 });

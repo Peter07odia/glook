@@ -18,8 +18,8 @@ import {
 } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { colors } from '../../constants/colors';
 import { WARDROBE_CATEGORY_OPTIONS } from '../../constants/wardrobeCategories';
+import { wardrobePalette } from '../../constants/wardrobePalette';
 import type { CategoryType } from '../../services/itemCategorizationService';
 
 export type BulkFavoriteMode = 'favorite' | 'unfavorite' | 'mixed';
@@ -67,14 +67,14 @@ export function WardrobeBulkActions({
       <View style={[styles.host, { bottom: Math.max(insets.bottom, 8) + 66 }]} pointerEvents="box-none">
         {error ? (
           <View style={styles.errorBanner}>
-            <AlertCircle size={16} color="#8C2F2C" />
+            <AlertCircle size={16} color={wardrobePalette.danger} />
             <Text style={styles.errorText} numberOfLines={2}>{error}</Text>
             <TouchableOpacity
               onPress={onDismissError}
               accessibilityRole="button"
               accessibilityLabel="Dismiss wardrobe action error"
             >
-              <X size={17} color="#8C2F2C" />
+              <X size={17} color={wardrobePalette.danger} />
             </TouchableOpacity>
           </View>
         ) : null}
@@ -93,7 +93,7 @@ export function WardrobeBulkActions({
               accessibilityRole="button"
               accessibilityLabel="Move Category"
             >
-              <Tags size={18} color={colors.white} />
+              <Tags size={18} color={wardrobePalette.white} />
               <Text style={styles.actionLabel}>Category</Text>
             </TouchableOpacity>
 
@@ -104,7 +104,7 @@ export function WardrobeBulkActions({
               accessibilityRole="button"
               accessibilityLabel={favoriteLabel}
             >
-              <Heart size={18} color={colors.white} fill={favoriteMode === 'unfavorite' ? colors.white : 'transparent'} />
+              <Heart size={18} color={wardrobePalette.white} fill={favoriteMode === 'unfavorite' ? wardrobePalette.white : 'transparent'} />
               <Text style={styles.actionLabel}>{favoriteLabel}</Text>
             </TouchableOpacity>
 
@@ -116,9 +116,9 @@ export function WardrobeBulkActions({
               accessibilityLabel={`Delete ${selectedCount} selected items`}
             >
               {busyAction === 'delete' ? (
-                <ActivityIndicator size="small" color="#FFB9B5" />
+                <ActivityIndicator size="small" color={wardrobePalette.danger} />
               ) : (
-                <Trash2 size={18} color="#FFB9B5" />
+                <Trash2 size={18} color={wardrobePalette.danger} />
               )}
               <Text style={[styles.actionLabel, styles.deleteLabel]}>Delete</Text>
             </TouchableOpacity>
@@ -173,7 +173,7 @@ export function WardrobeBulkActions({
         <View style={styles.confirmBackdrop}>
           <View style={styles.confirmCard}>
             <View style={styles.dangerIcon}>
-              <Trash2 size={24} color="#9D3834" />
+              <Trash2 size={24} color={wardrobePalette.danger} />
             </View>
             <Text style={styles.confirmTitle}>{`Remove ${selectedCount} items?`}</Text>
             <Text style={styles.confirmBody}>
@@ -222,7 +222,7 @@ function ActionSheet({
           <View style={styles.sheetHeader}>
             <Text style={styles.sheetTitle}>{title}</Text>
             <TouchableOpacity style={styles.sheetClose} onPress={onClose} accessibilityLabel={`Close ${title}`}>
-              <X size={20} color={colors.text.primary} />
+              <X size={20} color={wardrobePalette.ink} />
             </TouchableOpacity>
           </View>
           {children}
@@ -236,8 +236,8 @@ const styles = StyleSheet.create({
   host: { left: 14, position: 'absolute', right: 14, zIndex: 20 },
   errorBanner: {
     alignItems: 'center',
-    backgroundColor: '#FCE9E7',
-    borderColor: '#F2C6C2',
+    backgroundColor: wardrobePalette.dangerSurface,
+    borderColor: wardrobePalette.dangerBorder,
     borderRadius: 13,
     borderWidth: 1,
     flexDirection: 'row',
@@ -246,44 +246,44 @@ const styles = StyleSheet.create({
     minHeight: 44,
     paddingHorizontal: 12,
   },
-  errorText: { color: '#7D302D', flex: 1, fontSize: 11, fontWeight: '600' },
+  errorText: { color: wardrobePalette.dangerDark, flex: 1, fontSize: 11, fontWeight: '600' },
   bar: {
     alignItems: 'center',
-    backgroundColor: '#1F1B18',
+    backgroundColor: wardrobePalette.ink,
     borderRadius: 18,
     flexDirection: 'row',
     minHeight: 68,
     paddingHorizontal: 13,
-    shadowColor: '#1F1B18',
+    shadowColor: wardrobePalette.ink,
     shadowOffset: { width: 0, height: 8 },
     shadowOpacity: 0.24,
     shadowRadius: 18,
     elevation: 10,
   },
-  countBlock: { alignItems: 'center', borderRightColor: '#49413C', borderRightWidth: 1, minWidth: 52, paddingRight: 11 },
-  count: { color: colors.white, fontSize: 18, fontWeight: '800' },
-  countLabel: { color: '#BFB6B0', fontSize: 8, fontWeight: '700', textTransform: 'uppercase' },
+  countBlock: { alignItems: 'center', borderRightColor: wardrobePalette.borderStrong, borderRightWidth: 1, minWidth: 52, paddingRight: 11 },
+  count: { color: wardrobePalette.white, fontSize: 18, fontWeight: '800' },
+  countLabel: { color: wardrobePalette.silver, fontSize: 8, fontWeight: '700', textTransform: 'uppercase' },
   actions: { flex: 1, flexDirection: 'row', justifyContent: 'space-around', paddingLeft: 6 },
   action: { alignItems: 'center', gap: 4, justifyContent: 'center', minHeight: 52, minWidth: 62 },
-  actionLabel: { color: colors.white, fontSize: 9, fontWeight: '700' },
-  deleteAction: { borderLeftColor: '#49413C', borderLeftWidth: StyleSheet.hairlineWidth },
-  deleteLabel: { color: '#FFB9B5' },
-  sheetBackdrop: { backgroundColor: 'rgba(20, 17, 15, 0.42)', flex: 1, justifyContent: 'flex-end' },
-  sheet: { backgroundColor: '#FCFBF9', borderTopLeftRadius: 24, borderTopRightRadius: 24, maxHeight: '82%', paddingHorizontal: 20, paddingTop: 16 },
+  actionLabel: { color: wardrobePalette.white, fontSize: 9, fontWeight: '700' },
+  deleteAction: { borderLeftColor: wardrobePalette.borderStrong, borderLeftWidth: StyleSheet.hairlineWidth },
+  deleteLabel: { color: wardrobePalette.danger },
+  sheetBackdrop: { backgroundColor: wardrobePalette.backdropSoft, flex: 1, justifyContent: 'flex-end' },
+  sheet: { backgroundColor: wardrobePalette.canvas, borderTopLeftRadius: 24, borderTopRightRadius: 24, maxHeight: '82%', paddingHorizontal: 20, paddingTop: 16 },
   sheetHeader: { alignItems: 'center', flexDirection: 'row', justifyContent: 'space-between', marginBottom: 7 },
-  sheetTitle: { color: '#1F1B18', fontSize: 20, fontWeight: '700' },
+  sheetTitle: { color: wardrobePalette.ink, fontSize: 20, fontWeight: '700' },
   sheetClose: { alignItems: 'center', height: 44, justifyContent: 'center', width: 44 },
-  sheetOption: { borderBottomColor: '#EAE5DF', borderBottomWidth: StyleSheet.hairlineWidth, justifyContent: 'center', minHeight: 62, paddingVertical: 9 },
-  sheetOptionTitle: { color: '#29231F', fontSize: 14, fontWeight: '700' },
-  sheetOptionDescription: { color: '#827A74', fontSize: 10, marginTop: 3 },
-  confirmBackdrop: { alignItems: 'center', backgroundColor: 'rgba(20, 17, 15, 0.48)', flex: 1, justifyContent: 'center', padding: 24 },
-  confirmCard: { alignItems: 'center', backgroundColor: '#FCFBF9', borderRadius: 22, padding: 22, width: '100%' },
-  dangerIcon: { alignItems: 'center', backgroundColor: '#F6E2E0', borderRadius: 24, height: 48, justifyContent: 'center', width: 48 },
-  confirmTitle: { color: '#1F1B18', fontSize: 20, fontWeight: '700', marginTop: 14 },
-  confirmBody: { color: '#746C66', fontSize: 13, lineHeight: 19, marginTop: 8, textAlign: 'center' },
+  sheetOption: { borderBottomColor: wardrobePalette.border, borderBottomWidth: StyleSheet.hairlineWidth, justifyContent: 'center', minHeight: 62, paddingVertical: 9 },
+  sheetOptionTitle: { color: wardrobePalette.ink, fontSize: 14, fontWeight: '700' },
+  sheetOptionDescription: { color: wardrobePalette.muted, fontSize: 10, marginTop: 3 },
+  confirmBackdrop: { alignItems: 'center', backgroundColor: wardrobePalette.backdrop, flex: 1, justifyContent: 'center', padding: 24 },
+  confirmCard: { alignItems: 'center', backgroundColor: wardrobePalette.canvas, borderRadius: 22, padding: 22, width: '100%' },
+  dangerIcon: { alignItems: 'center', backgroundColor: wardrobePalette.dangerSurface, borderRadius: 24, height: 48, justifyContent: 'center', width: 48 },
+  confirmTitle: { color: wardrobePalette.ink, fontSize: 20, fontWeight: '700', marginTop: 14 },
+  confirmBody: { color: wardrobePalette.muted, fontSize: 13, lineHeight: 19, marginTop: 8, textAlign: 'center' },
   confirmActions: { flexDirection: 'row', gap: 10, marginTop: 20, width: '100%' },
-  cancelButton: { alignItems: 'center', borderColor: '#D1CAC4', borderRadius: 14, borderWidth: 1, flex: 1, justifyContent: 'center', minHeight: 48 },
-  cancelButtonText: { color: '#514943', fontSize: 13, fontWeight: '700' },
-  confirmDeleteButton: { alignItems: 'center', backgroundColor: '#9D3834', borderRadius: 14, flex: 1.35, justifyContent: 'center', minHeight: 48 },
-  confirmDeleteText: { color: colors.white, fontSize: 13, fontWeight: '800' },
+  cancelButton: { alignItems: 'center', borderColor: wardrobePalette.border, borderRadius: 14, borderWidth: 1, flex: 1, justifyContent: 'center', minHeight: 48 },
+  cancelButtonText: { color: wardrobePalette.muted, fontSize: 13, fontWeight: '700' },
+  confirmDeleteButton: { alignItems: 'center', backgroundColor: wardrobePalette.danger, borderRadius: 14, flex: 1.35, justifyContent: 'center', minHeight: 48 },
+  confirmDeleteText: { color: wardrobePalette.white, fontSize: 13, fontWeight: '800' },
 });

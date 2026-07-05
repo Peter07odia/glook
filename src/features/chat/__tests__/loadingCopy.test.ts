@@ -21,4 +21,13 @@ describe('statusCopyFor', () => {
   it('covers search', () => {
     expect(statusCopyFor('search', 0)).toBe('Finding real products...');
   });
+
+  it('switches exactly at the >= boundaries', () => {
+    expect(statusCopyFor('outfit', 4499)).toBe('Styling your look...');
+    expect(statusCopyFor('outfit', 4500)).toBe('Choosing pieces that work together...');
+    expect(statusCopyFor('outfit', 8999)).toBe('Choosing pieces that work together...');
+    expect(statusCopyFor('outfit', 9000)).toBe('Almost there — finishing your look...');
+    expect(statusCopyFor('regular', 4999)).toBe('Gem is thinking...');
+    expect(statusCopyFor('regular', 5000)).toBe('Still thinking — good style takes a second...');
+  });
 });

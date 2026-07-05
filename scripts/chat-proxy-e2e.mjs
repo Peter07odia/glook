@@ -77,7 +77,7 @@ try {
   const lensBody = await lens.json();
   const items = lensBody?.data?.items ?? [];
   check('lens returns items', lens.status === 200 && items.length >= 3, `${items.length} items`);
-  check('lens items have url+image+title', items.slice(0, 3).every(i => i.url && i.image && i.title));
+  check('lens items have url+image+title', items.length >= 3 && items.slice(0, 3).every(i => i.url && i.image && i.title));
 } finally {
   await admin.auth.admin.deleteUser(created.user.id);
 }

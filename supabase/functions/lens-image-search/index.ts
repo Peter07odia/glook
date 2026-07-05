@@ -17,7 +17,7 @@ serve(async (req) => {
   if (req.method !== 'POST') return json({ success: false, error: 'Method not allowed' }, 405);
 
   try {
-    const apiKey = pickSerpApiKey();
+    const apiKeys = serpApiKeys();
     const body = await req.json().catch(() => ({}));
     const imageUrl = typeof body.imageUrl === 'string' ? body.imageUrl.trim() : '';
     const limit = Math.max(1, Math.min(Number(body.limit) || 24, 40));
@@ -52,9 +52,9 @@ serve(async (req) => {
       }, 429);
     }
 
-    let matches = await lensSearch(apiKey, imageUrl, 'products');
+    let matches = await lensSearchWithFailover(apiKeys, imageUrl, 'products');
     if (matches.length < 4) {
-      const broader = await lensSearch(apiKey, imageUrl, 'visual_matches');
+      const broader = await lensSearchWithFailover(apiKeys, imageUrl, 'visual_matches');
       const seen = new Set(matches.map((m) => m.link));
       matches = [...matches, ...broader.filter((m) => m.link && !seen.has(m.link))];
     }
@@ -83,27 +83,47 @@ serve(async (req) => {
   }
 });
 
+// Some keys in the shared pool can be exhausted accounts that SerpAPI
+// black-holes instead of failing fast. Mirror fashion-search: try keys in
+// pool order with a short per-key timeout and take the first success.
+async function lensSearchWithFailover(
+  apiKeys: string[],
+  imageUrl: string,
+  type: 'products' | 'visual_matches',
+) {
+  for (const apiKey of apiKeys) {
+    const matches = await lensSearch(apiKey, imageUrl, type);
+    if (matches !== null) return matches;
+  }
+  return [];
+}
+
 async function lensSearch(apiKey: string, imageUrl: string, type: 'products' | 'visual_matches') {
   const url = new URL('https://serpapi.com/search.json');
   url.searchParams.set('engine', 'google_lens');
   url.searchParams.set('url', imageUrl);
   url.searchParams.set('type', type);
   url.searchParams.set('api_key', apiKey);
-  const response = await fetch(url.toString(), { signal: AbortSignal.timeout(15_000) });
-  if (!response.ok) {
-    const detail = await response.text().catch(() => '');
-    console.error('SerpAPI lens error:', response.status, detail.slice(0, 300));
-    return [];
+  try {
+    const response = await fetch(url.toString(), { signal: AbortSignal.timeout(12_000) });
+    if (!response.ok) {
+      const detail = await response.text().catch(() => '');
+      console.error('SerpAPI lens error:', response.status, detail.slice(0, 300));
+      return null;
+    }
+    const payload = await response.json();
+    return Array.isArray(payload?.visual_matches) ? payload.visual_matches : [];
+  } catch (error) {
+    console.error('SerpAPI lens request failed:', error instanceof Error ? error.message : error);
+    return null;
   }
-  const payload = await response.json();
-  return Array.isArray(payload?.visual_matches) ? payload.visual_matches : [];
 }
 
-function pickSerpApiKey(): string {
+function serpApiKeys(): string[] {
   const pool = (Deno.env.get('SERP_API_KEYS') || Deno.env.get('SERP_API_KEY') || Deno.env.get('SERPAPI_KEY') || '')
     .split(',').map((key) => key.trim()).filter(Boolean);
   if (!pool.length) throw new Error('SERP_API_KEYS is not configured');
-  return pool[Math.floor(Math.random() * pool.length)];
+  return pool;
 }
 
 function requiredEnv(name: string): string {

@@ -113,9 +113,10 @@ serve(async (req) => {
     });
   } catch (error) {
     console.error('gemini-chat failed:', error);
+    // Never relay raw error messages (they can name missing env vars).
     return json({
       success: false,
-      error: error instanceof Error ? error.message : 'Unknown error',
+      error: 'Chat is temporarily unavailable. Please try again.',
     }, 500);
   }
 });

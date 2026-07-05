@@ -1,5 +1,10 @@
 // supabase/functions/lens-image-search/index.ts
+// Reverse image search via SerpAPI Google Lens. Requires a signed-in user and
+// meters each search through increment_chat_usage, so lens searches share the
+// same daily AI-actions budget as gemini-chat (CHAT_DAILY_MESSAGE_LIMIT,
+// default 300).
 import { serve } from 'https://deno.land/std@0.177.0/http/server.ts';
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -18,6 +23,33 @@ serve(async (req) => {
     const limit = Math.max(1, Math.min(Number(body.limit) || 24, 40));
     if (!/^https:\/\//.test(imageUrl)) {
       return json({ success: false, error: 'imageUrl must be a public https URL' }, 400);
+    }
+
+    const serviceClient = createClient(requiredEnv('SUPABASE_URL'), requiredEnv('SUPABASE_SERVICE_ROLE_KEY'), {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+
+    const authHeader = req.headers.get('Authorization') || '';
+    const token = authHeader.replace(/^Bearer\s+/i, '');
+    const { data: userData, error: userError } = await serviceClient.auth.getUser(token);
+    if (userError || !userData?.user?.id) {
+      return json({ success: false, code: 'UNAUTHENTICATED', error: 'Sign in to search with a photo.' }, 401);
+    }
+    const userId = userData.user.id;
+
+    const dailyLimit = Number(Deno.env.get('CHAT_DAILY_MESSAGE_LIMIT') || 300);
+    const today = new Date().toISOString().slice(0, 10);
+    const { data: count, error: usageError } = await serviceClient
+      .rpc('increment_chat_usage', { p_user_id: userId, p_day: today });
+    if (usageError) {
+      // Metering must never take search down; log and continue.
+      console.error('lens usage increment failed:', usageError.message);
+    } else if (Number(count) > dailyLimit) {
+      return json({
+        success: false,
+        code: 'CHAT_LIMIT_EXCEEDED',
+        error: 'Daily limit reached. Please try again tomorrow.',
+      }, 429);
     }
 
     let matches = await lensSearch(apiKey, imageUrl, 'products');
@@ -72,6 +104,12 @@ function pickSerpApiKey(): string {
     .split(',').map((key) => key.trim()).filter(Boolean);
   if (!pool.length) throw new Error('SERP_API_KEYS is not configured');
   return pool[Math.floor(Math.random() * pool.length)];
+}
+
+function requiredEnv(name: string): string {
+  const value = Deno.env.get(name);
+  if (!value) throw new Error(`${name} is not configured`);
+  return value;
 }
 
 function json(payload: unknown, status = 200) {

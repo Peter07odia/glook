@@ -33,6 +33,7 @@ interface CategoryEditModalProps {
   itemId: string;
   currentCategory: CategoryType;
   userId: string;
+  onPersistCategory?: (newCategory: CategoryType) => Promise<{ success: boolean; error?: string }>;
   onSuccess?: (newCategory: CategoryType) => void;
   onDelete?: () => void;
 }
@@ -53,6 +54,7 @@ export const CategoryEditModal: React.FC<CategoryEditModalProps> = ({
   itemId,
   currentCategory,
   userId,
+  onPersistCategory,
   onSuccess,
   onDelete,
 }) => {
@@ -77,11 +79,13 @@ export const CategoryEditModal: React.FC<CategoryEditModalProps> = ({
         to: selectedCategory,
       }, 'categorization');
 
-      const result = await itemCategorizationService.manuallyUpdateCategory(
-        itemId,
-        selectedCategory,
-        userId
-      );
+      const result = onPersistCategory
+        ? await onPersistCategory(selectedCategory)
+        : await itemCategorizationService.manuallyUpdateCategory(
+            itemId,
+            selectedCategory,
+            userId
+          );
 
       if (result.success) {
         logger.info('Category updated successfully', { itemId, selectedCategory }, 'categorization');

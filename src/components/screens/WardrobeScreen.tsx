@@ -1,64 +1,72 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
-  View,
-  Text,
-  StyleSheet,
-  Dimensions,
-  ScrollView,
-  TouchableOpacity,
-  Image,
-  Animated,
   ActivityIndicator,
+  Animated,
+  FlatList,
+  Image,
   RefreshControl,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { RouteProp, useFocusEffect, useRoute } from '@react-navigation/native';
-import { LinearGradient } from 'expo-linear-gradient';
-import { BlurView } from 'expo-blur';
 import {
-  Heart,
-  MoreVertical,
-  AlertTriangle,
-  RotateCcw,
-  X,
-  Globe,
-} from 'lucide-react-native';
+  RouteProp,
+  useFocusEffect,
+  useNavigation,
+  useRoute,
+} from '@react-navigation/native';
+import { BlurView } from 'expo-blur';
+import { AlertTriangle, RotateCcw, Sparkles, X } from 'lucide-react-native';
 
 import { colors } from '../../constants/colors';
-import { WARDROBE_FILTERS } from '../../constants/wardrobeCategories';
-import { searchItemToWardrobeService } from '../../services/searchItemToWardrobeService';
 import { useAuth } from '../../contexts/AuthContext';
-import ProductPreviewModal from '../ui/ProductPreviewModal';
-import { LoadingOverlay } from '../ui/FashionLoader';
-import { CategoryEditModal } from '../ui/CategoryEditModal';
-import { AddItemCard, AddItemCardHandle, PendingWardrobeItem } from '../ui/AddItemCard';
+import {
+  countWardrobeFilters,
+  createEmptyWardrobeFilters,
+  deriveVisibleWardrobeItems,
+  getWardrobeFilterOptions,
+  normalizeWardrobeItem,
+  type WardrobeFilters,
+  type WardrobeItemViewModel,
+  type WardrobeSort,
+} from '../../features/wardrobe/wardrobeLibrary';
+import { buildFullImagePreparationRequest } from '../../services/garmentPreparationModel';
 import type { CategoryType } from '../../services/itemCategorizationService';
-import FeatureTip from '../tutorial/FeatureTip';
+import { searchItemToWardrobeService } from '../../services/searchItemToWardrobeService';
+import { wardrobeBulkService } from '../../services/wardrobeBulkService';
 import { wardrobeCleanupService } from '../../services/wardrobeCleanupService';
 import { looksLikeJunkName } from '../../services/wardrobeNameUtils';
-import { RootTabParamList } from '../../types/navigation';
-
-const { width } = Dimensions.get('window');
-
-const enableVerboseLogging = __DEV__ && process.env.EXPO_PUBLIC_ENABLE_VERBOSE_LOGS === 'true';
-const verboseLog = (...args: unknown[]) => {
-  if (enableVerboseLogging) {
-    console.log(...args);
-  }
-};
+import type { RootTabParamList } from '../../types/navigation';
+import FeatureTip from '../tutorial/FeatureTip';
+import {
+  AddItemCard,
+  type AddItemCardHandle,
+  type PendingWardrobeItem,
+} from '../ui/AddItemCard';
+import { CategoryEditModal } from '../ui/CategoryEditModal';
+import ProductPreviewModal from '../ui/ProductPreviewModal';
+import { WardrobeBulkActions } from '../wardrobe/WardrobeBulkActions';
+import { WardrobeControls } from '../wardrobe/WardrobeControls';
+import { WardrobeFilterSheet } from '../wardrobe/WardrobeFilterSheet';
+import { WardrobeItemCard } from '../wardrobe/WardrobeItemCard';
 
 const REVEAL_DURATION = 600;
 
-const isSearchWardrobeItem = (item: any) =>
-  (item?.source_type || item?.style_attributes?.source_type) === 'search';
+const toVisibleCategory = (category: CategoryType): string => (
+  category === 'footwear' ? 'shoes' : category
+);
 
-const getMainWardrobeImage = (item: any) => {
-  if (isSearchWardrobeItem(item)) {
-    return item?.originalImage || item?.image || item?.flatLayImage || item?.image_url || null;
-  }
-
-  return item?.flatLayImage || item?.image || item?.originalImage || item?.image_url || null;
-};
+const toPersistedCategory = (category: string): CategoryType => (
+  category === 'shoes' ? 'footwear' : category
+) as CategoryType;
 
 function PendingItemCard({
   item,
@@ -83,771 +91,615 @@ function PendingItemCard({
   }, [item.status, overlayOpacity]);
 
   useEffect(() => {
-    if (item.status === 'processing') {
-      const pulse = Animated.loop(
-        Animated.sequence([
-          Animated.timing(glowOpacity, {
-            toValue: 1,
-            duration: 1200,
-            useNativeDriver: true,
-          }),
-          Animated.timing(glowOpacity, {
-            toValue: 0,
-            duration: 1200,
-            useNativeDriver: true,
-          }),
-        ])
-      );
-      pulse.start();
-      return () => pulse.stop();
-    }
-  }, [item.status, glowOpacity]);
+    if (item.status !== 'processing') return undefined;
+    const pulse = Animated.loop(Animated.sequence([
+      Animated.timing(glowOpacity, { toValue: 1, duration: 1100, useNativeDriver: true }),
+      Animated.timing(glowOpacity, { toValue: 0, duration: 1100, useNativeDriver: true }),
+    ]));
+    pulse.start();
+    return () => pulse.stop();
+  }, [glowOpacity, item.status]);
 
-  const glowBorderColor = glowOpacity.interpolate({
+  const borderColor = glowOpacity.interpolate({
     inputRange: [0, 1],
-    outputRange: ['rgba(121, 40, 202, 0)', 'rgba(121, 40, 202, 0.45)'],
+    outputRange: ['rgba(126, 62, 40, 0.12)', 'rgba(126, 62, 40, 0.68)'],
   });
 
   return (
-    <Animated.View
-      style={[
-        styles.itemCard,
-        styles.pendingCardGlow,
-        { borderColor: glowBorderColor },
-      ]}
-    >
-      <View style={styles.itemImageContainer}>
-        <Image
-          source={{ uri: item.localPreviewUri }}
-          style={styles.itemImage}
-        />
-
-        <Animated.View
-          style={[styles.pendingOverlayContainer, { opacity: overlayOpacity }]}
-          pointerEvents={item.status === 'completed' ? 'none' : 'auto'}
-        >
-          <BlurView
-            intensity={80}
-            tint="dark"
-            style={StyleSheet.absoluteFill}
-          />
-
-          {item.status === 'processing' && (
-            <View style={styles.pendingContent}>
-              <ActivityIndicator color="#FFFFFF" size="small" />
-              <Text style={styles.pendingText}>Adding to wardrobe...</Text>
+    <Animated.View style={[styles.pendingCard, { borderColor }]}>
+      <Image source={{ uri: item.localPreviewUri }} style={styles.pendingImage} resizeMode="contain" />
+      <Animated.View style={[styles.pendingOverlay, { opacity: overlayOpacity }]}>
+        <BlurView intensity={76} tint="dark" style={StyleSheet.absoluteFill} />
+        {item.status === 'processing' ? (
+          <View style={styles.pendingContent}>
+            <ActivityIndicator color={colors.white} />
+            <Text style={styles.pendingText}>Adding to wardrobe</Text>
+          </View>
+        ) : null}
+        {item.status === 'failed' ? (
+          <View style={styles.pendingContent}>
+            <AlertTriangle color="#FF9A94" size={20} />
+            <Text style={styles.pendingText}>Could not add item</Text>
+            <View style={styles.pendingActions}>
+              <TouchableOpacity style={styles.retryButton} onPress={() => onRetry(item.tempId)}>
+                <RotateCcw color={colors.white} size={13} />
+                <Text style={styles.retryText}>Retry</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.dismissButton}
+                onPress={() => onDismiss(item.tempId)}
+                accessibilityLabel="Dismiss failed wardrobe item"
+              >
+                <X color={colors.white} size={15} />
+              </TouchableOpacity>
             </View>
-          )}
-
-          {item.status === 'failed' && (
-            <View style={styles.pendingContent}>
-              <AlertTriangle color="#E5484D" size={22} />
-              <Text style={styles.pendingErrorText}>Failed to process</Text>
-              <View style={styles.pendingActions}>
-                <TouchableOpacity
-                  style={styles.pendingRetryButton}
-                  onPress={() => onRetry(item.tempId)}
-                  activeOpacity={0.7}
-                >
-                  <RotateCcw color="#fff" size={14} />
-                  <Text style={styles.pendingRetryText}>Retry</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={styles.pendingDismissButton}
-                  onPress={() => onDismiss(item.tempId)}
-                  activeOpacity={0.7}
-                >
-                  <X color={colors.text.secondary} size={14} />
-                </TouchableOpacity>
-              </View>
-            </View>
-          )}
-        </Animated.View>
-      </View>
+          </View>
+        ) : null}
+      </Animated.View>
     </Animated.View>
+  );
+}
+
+function LoadingGrid() {
+  return (
+    <View style={styles.loadingGrid}>
+      {[0, 1, 2, 3].map(index => (
+        <View key={index} style={styles.skeletonCard}>
+          <View style={styles.skeletonImage} />
+          <View style={styles.skeletonLine} />
+          <View style={styles.skeletonLineShort} />
+        </View>
+      ))}
+    </View>
   );
 }
 
 export default function WardrobeScreen() {
   const insets = useSafeAreaInsets();
+  const navigation = useNavigation();
   const route = useRoute<RouteProp<RootTabParamList, 'Wardrobe'>>();
   const { user: authUser } = useAuth();
-  const [selectedCategory, setSelectedCategory] = useState('all');
-  const [wardrobeItems, setWardrobeItems] = useState<any[]>([]);
-  const [favorites, setFavorites] = useState<any[]>([]);
+
+  const [wardrobeItems, setWardrobeItems] = useState<WardrobeItemViewModel[]>([]);
   const [loading, setLoading] = useState(true);
-  const [selectedProduct, setSelectedProduct] = useState<any>(null);
-  const [showProductModal, setShowProductModal] = useState(false);
-  const [loadingModal, setLoadingModal] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
-  const [isEditModalVisible, setIsEditModalVisible] = useState(false);
-  const [selectedItemForEdit, setSelectedItemForEdit] = useState<any>(null);
-  const [isUpdatingCategory, setIsUpdatingCategory] = useState(false);
+  const [query, setQuery] = useState('');
+  const [selectedCategory, setSelectedCategory] = useState('all');
+  const [filters, setFilters] = useState<WardrobeFilters>(createEmptyWardrobeFilters);
+  const [sort, setSort] = useState<WardrobeSort>('newest');
+  const [filterSheetVisible, setFilterSheetVisible] = useState(false);
+  const [selecting, setSelecting] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [busyAction, setBusyAction] = useState<'category' | 'favorite' | 'delete' | null>(null);
+  const [bulkError, setBulkError] = useState<string | null>(null);
+
   const [pendingItems, setPendingItems] = useState<PendingWardrobeItem[]>([]);
   const [cleanupProgress, setCleanupProgress] = useState<{ done: number; total: number } | null>(null);
-  const pendingRemovalTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+  const [selectedProduct, setSelectedProduct] = useState<any>(null);
+  const [selectedDetailsItem, setSelectedDetailsItem] = useState<WardrobeItemViewModel | null>(null);
+  const [selectedItemForEdit, setSelectedItemForEdit] = useState<WardrobeItemViewModel | null>(null);
+  const [isEditModalVisible, setIsEditModalVisible] = useState(false);
+
   const addItemCardRef = useRef<AddItemCardHandle>(null);
+  const pendingRemovalTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+
+  const loadItems = useCallback(async () => {
+    if (!authUser?.id) {
+      setWardrobeItems([]);
+      setLoadError(null);
+      setLoading(false);
+      return;
+    }
+
+    try {
+      setLoadError(null);
+      const loadedItems = await searchItemToWardrobeService.getWardrobeItems(authUser.id);
+      setWardrobeItems(loadedItems.map(normalizeWardrobeItem));
+      void wardrobeCleanupService.autoCleanupOnce(authUser.id);
+    } catch {
+      setLoadError('Unable to refresh your wardrobe. Check your connection and try again.');
+    } finally {
+      setLoading(false);
+    }
+  }, [authUser?.id]);
+
+  useFocusEffect(useCallback(() => {
+    setLoading(true);
+    void loadItems();
+  }, [loadItems]));
+
+  useEffect(() => {
+    if (route.params?.refreshToken) void loadItems();
+  }, [loadItems, route.params?.refreshToken]);
+
+  useEffect(() => {
+    const timers = pendingRemovalTimers.current;
+    return () => Object.values(timers).forEach(clearTimeout);
+  }, []);
+
+  const visibleItems = useMemo(() => deriveVisibleWardrobeItems(wardrobeItems, {
+    query,
+    category: selectedCategory,
+    filters,
+    sort,
+  }), [filters, query, selectedCategory, sort, wardrobeItems]);
+
+  const availableFilters = useMemo(
+    () => getWardrobeFilterOptions(wardrobeItems),
+    [wardrobeItems],
+  );
+  const activeFilterCount = useMemo(() => countWardrobeFilters(filters), [filters]);
+  const visibleIds = useMemo(() => new Set(visibleItems.map(item => item.id)), [visibleItems]);
+
+  useEffect(() => {
+    setSelectedIds(previous => {
+      const next = new Set([...previous].filter(id => visibleIds.has(id)));
+      if (next.size === previous.size && [...next].every(id => previous.has(id))) return previous;
+      return next;
+    });
+  }, [filters, query, selectedCategory, visibleIds]);
+
+  const selectedItems = useMemo(
+    () => wardrobeItems.filter(item => selectedIds.has(item.id)),
+    [selectedIds, wardrobeItems],
+  );
+  const allVisibleSelected = visibleItems.length > 0
+    && visibleItems.every(item => selectedIds.has(item.id));
+  const favoriteMode = selectedItems.length > 0 && selectedItems.every(item => item.isFavorite)
+    ? 'unfavorite'
+    : selectedItems.length > 0 && selectedItems.every(item => !item.isFavorite)
+      ? 'favorite'
+      : 'mixed';
 
   const handleProcessingStarted = useCallback((item: PendingWardrobeItem) => {
-    setPendingItems(prev => [item, ...prev]);
+    setPendingItems(previous => [item, ...previous]);
   }, []);
 
   const handleItemCompleted = useCallback((tempId: string) => {
-    setPendingItems(prev =>
-      prev.map(p => (p.tempId === tempId ? { ...p, status: 'completed' as const } : p))
-    );
+    setPendingItems(previous => previous.map(item => (
+      item.tempId === tempId ? { ...item, status: 'completed' as const } : item
+    )));
     pendingRemovalTimers.current[tempId] = setTimeout(() => {
-      setPendingItems(prev => prev.filter(p => p.tempId !== tempId));
+      setPendingItems(previous => previous.filter(item => item.tempId !== tempId));
       delete pendingRemovalTimers.current[tempId];
     }, REVEAL_DURATION + 200);
   }, []);
 
   const handleProcessingFailed = useCallback((tempId: string, error: string) => {
-    setPendingItems(prev =>
-      prev.map(p => (p.tempId === tempId ? { ...p, status: 'failed' as const, errorMessage: error } : p))
-    );
+    setPendingItems(previous => previous.map(item => (
+      item.tempId === tempId
+        ? { ...item, status: 'failed' as const, errorMessage: error }
+        : item
+    )));
   }, []);
 
   const handlePendingRetry = useCallback((tempId: string) => {
-    setPendingItems(prev => {
-      const item = prev.find(p => p.tempId === tempId);
-      if (!item?.asset) {
-        return prev.filter(p => p.tempId !== tempId);
-      }
+    setPendingItems(previous => {
+      const item = previous.find(entry => entry.tempId === tempId);
+      if (!item?.asset) return previous.filter(entry => entry.tempId !== tempId);
       addItemCardRef.current?.retryPipeline(item.asset, tempId);
-      return prev.map(p =>
-        p.tempId === tempId ? { ...p, status: 'processing' as const, errorMessage: undefined } : p
-      );
+      return previous.map(entry => entry.tempId === tempId
+        ? { ...entry, status: 'processing' as const, errorMessage: undefined }
+        : entry);
     });
   }, []);
 
-  const handlePendingDismiss = useCallback((tempId: string) => {
-    setPendingItems(prev => prev.filter(p => p.tempId !== tempId));
+  const onRefresh = useCallback(async () => {
+    setRefreshing(true);
+    await loadItems();
+    setRefreshing(false);
+  }, [loadItems]);
+
+  const cancelSelection = useCallback(() => {
+    setSelecting(false);
+    setSelectedIds(new Set());
+    setBulkError(null);
   }, []);
 
-  useEffect(() => {
-    const timers = pendingRemovalTimers.current;
-    return () => {
-      Object.values(timers).forEach(clearTimeout);
-    };
+  const toggleSelection = useCallback((itemId: string) => {
+    setSelectedIds(previous => {
+      const next = new Set(previous);
+      if (next.has(itemId)) next.delete(itemId);
+      else next.add(itemId);
+      return next;
+    });
   }, []);
 
-  useEffect(() => {
-    loadItems();
+  const toggleSelectAll = useCallback(() => {
+    setSelectedIds(previous => allVisibleSelected
+      ? new Set()
+      : new Set(visibleItems.map(item => item.id)));
+  }, [allVisibleSelected, visibleItems]);
+
+  const handleItemPress = useCallback((item: WardrobeItemViewModel) => {
+    const analysis = item.raw.ai_analysis;
+    setSelectedDetailsItem(item);
+    setSelectedProduct({
+      id: item.id,
+      title: item.name,
+      brand: item.brand,
+      price: item.raw.price != null ? `$${item.raw.price.toFixed(2)}` : undefined,
+      image: item.imageUri,
+      originalImageUrl: item.originalImageUri || undefined,
+      description: analysis?.description || `${item.name} from your wardrobe`,
+      source: 'wardrobe' as const,
+      category: item.category,
+      enriched: Boolean(analysis),
+      enrichedData: analysis ? {
+        images: [item.imageUri].filter(Boolean),
+        features: [
+          analysis.materials?.join(', '),
+          analysis.patterns?.join(', '),
+          analysis.fitType,
+          analysis.seasons?.join(', '),
+        ].filter(Boolean) as string[],
+        colors: item.colors,
+        sizes: [],
+      } : undefined,
+    });
   }, []);
 
-  // Reload when screen comes into focus (in case items were added from search)
-  // BUT skip if we're in the middle of a category update
-  useFocusEffect(
-    React.useCallback(() => {
-      if (!isUpdatingCategory) {
-        loadItems();
-      } else {
-        verboseLog('⏭️ Skipping auto-reload during category update');
-      }
-    }, [authUser?.id, isUpdatingCategory])
-  );
+  const handleRetryStoredPreparation = useCallback(async (item: WardrobeItemViewModel) => {
+    if (item.safetyStatus === 'blocked') return;
+    await searchItemToWardrobeService.retryWardrobePreparation(item.raw);
+    await loadItems();
+  }, [loadItems]);
 
+  const handleItemTryOn = useCallback(() => {
+    if (!selectedDetailsItem?.imageUri) return;
+    const sourceType = selectedDetailsItem.sourceType === 'search' ? 'search' : 'user_upload';
+    (navigation as any).navigate('TryOn', {
+      preparation: buildFullImagePreparationRequest({
+        sourceImageUrl: selectedDetailsItem.imageUri,
+        sourceTitle: selectedDetailsItem.name,
+        sourceType,
+        label: selectedDetailsItem.name,
+      }),
+    });
+    setSelectedProduct(null);
+    setSelectedDetailsItem(null);
+  }, [navigation, selectedDetailsItem]);
 
-  const loadItems = async () => {
-    try {
-      setLoading(true);
-      if (enableVerboseLogging) {
-        verboseLog('🔄 Loading wardrobe items from Supabase...');
-      }
-      
-      if (!authUser?.id) {
-        if (enableVerboseLogging) {
-          verboseLog('No authenticated user, loading empty wardrobe');
-        }
-        setWardrobeItems([]);
-        setLoading(false);
-        return;
-      }
-
-      // Load wardrobe items from Supabase
-      const items = await searchItemToWardrobeService.getWardrobeItems(authUser.id);
-      
-      if (enableVerboseLogging) {
-        verboseLog('📦 Loaded wardrobe data from Supabase:', {
-          wardrobeItems: items.length
-        });
-      }
-      
-      // Convert to format expected by the UI
-      const formattedItems = items.map(item => {
-        const sourceType = item.source_type || (item as any).style_attributes?.source_type || 'search';
-        const mainWardrobeImage = sourceType === 'search'
-          ? (item.image_url || item.flat_lay_url)
-          : (item.flat_lay_url || item.image_url);
-        const flatLayStatus = item.flat_lay_processing_status
-          || (sourceType === 'user_upload' && !item.flat_lay_url ? 'processing' : undefined);
-
-        const formatted = {
-          id: item.id,
-          title: item.name,
-          name: item.name,
-          image: mainWardrobeImage,
-          originalImage: item.image_url,
-          flatLayImage: item.flat_lay_url,
-          flatLayStatus,
-          price: item.price ? `$${item.price.toFixed(2)}` : 'Price N/A',
-          brand: item.brand || 'Unknown Brand',
-          category_type: item.category_type,
-          category: item.category_type,
-          ai_analysis: item.ai_analysis,
-          style_attributes: item.style_attributes,
-          wardrobeRecord: item,
-          safetyStatus: item.safety_status,
-          description: item.ai_analysis?.description,
-          source_type: sourceType,
-        };
-
-        // Debug log to verify categories are being loaded
-        if (item.category_type && enableVerboseLogging) {
-          verboseLog(`📋 Item "${item.name}" has category: ${item.category_type}`);
-        }
-
-        return formatted;
-      });
-
-      setWardrobeItems(formattedItems as any);
-
-      // One-time background data cleanup (names/categories/genders) — see wardrobeCleanupService
-      if (authUser?.id) {
-        void wardrobeCleanupService.autoCleanupOnce(authUser.id);
-      }
-
-    } catch (error) {
-      if (enableVerboseLogging) {
-        console.error('Failed to load wardrobe items from Supabase:', error);
-      }
-      // Fallback to empty data
-      setWardrobeItems([]);
-    } finally {
-      setLoading(false);
+  const handleIndividualFavorite = useCallback(async () => {
+    if (!authUser?.id || !selectedDetailsItem) return;
+    const nextValue = !selectedDetailsItem.isFavorite;
+    const result = await wardrobeBulkService.setFavorite(authUser.id, [selectedDetailsItem.id], nextValue);
+    if (result.succeededIds.includes(selectedDetailsItem.id)) {
+      setWardrobeItems(previous => previous.map(item => item.id === selectedDetailsItem.id
+        ? { ...item, isFavorite: nextValue }
+        : item));
+      setSelectedDetailsItem(current => current ? { ...current, isFavorite: nextValue } : current);
     }
-  };
+  }, [authUser?.id, selectedDetailsItem]);
 
-  useEffect(() => {
-    if (route.params?.refreshToken) {
-      void loadItems();
-    }
-  }, [route.params?.refreshToken]);
-
-  const handleCleanupWardrobe = async () => {
+  const handleCleanupWardrobe = useCallback(async () => {
     if (!authUser?.id || wardrobeCleanupService.isRunning()) return;
     setCleanupProgress({ done: 0, total: 0 });
     try {
-      const result = await wardrobeCleanupService.cleanupWardrobe(authUser.id, (done, total) =>
-        setCleanupProgress({ done, total })
+      const result = await wardrobeCleanupService.cleanupWardrobe(
+        authUser.id,
+        (done, total) => setCleanupProgress({ done, total }),
       );
       if (result && result.updated > 0) await loadItems();
     } finally {
       setCleanupProgress(null);
     }
-  };
+  }, [authUser?.id, loadItems]);
 
-  const handleRetryStoredPreparation = async (item: any) => {
-    if (!item?.wardrobeRecord || item.safetyStatus === 'blocked') return;
-    try {
-      await searchItemToWardrobeService.retryWardrobePreparation(item.wardrobeRecord);
-      await loadItems();
-    } catch {
-      await loadItems();
+  const handleMoveCategory = useCallback(async (category: CategoryType) => {
+    if (!authUser?.id || selectedIds.size === 0) return;
+    const ids = [...selectedIds];
+    const snapshots = new Map(wardrobeItems.map(item => [item.id, item]));
+    const visibleCategory = toVisibleCategory(category);
+    setBusyAction('category');
+    setBulkError(null);
+    setWardrobeItems(previous => previous.map(item => selectedIds.has(item.id)
+      ? { ...item, category: visibleCategory, raw: { ...item.raw, category_type: category, category_override: category } }
+      : item));
+
+    const result = await wardrobeBulkService.moveCategory(authUser.id, ids, category);
+    if (result.failedIds.length > 0) {
+      const failed = new Set(result.failedIds);
+      setWardrobeItems(previous => previous.map(item => failed.has(item.id)
+        ? (snapshots.get(item.id) || item)
+        : item));
+      setSelectedIds(failed);
+      setBulkError(`Could not move ${result.failedIds.length} items. Try again.`);
+    } else {
+      cancelSelection();
     }
-  };
+    setBusyAction(null);
+  }, [authUser?.id, cancelSelection, selectedIds, wardrobeItems]);
 
-  // Use simplified categories focused on try-on
-  const categoryOptions = WARDROBE_FILTERS;
+  const handleSetFavorite = useCallback(async (value: boolean) => {
+    if (!authUser?.id || selectedIds.size === 0) return;
+    const ids = [...selectedIds];
+    const snapshots = new Map(wardrobeItems.map(item => [item.id, item.isFavorite]));
+    setBusyAction('favorite');
+    setBulkError(null);
+    setWardrobeItems(previous => previous.map(item => selectedIds.has(item.id)
+      ? { ...item, isFavorite: value }
+      : item));
 
-  const displayItems = wardrobeItems;
-  
-  // Helper function to get item name
-  const getItemName = (item: any): string => {
-    return item.title || item.name || '';
-  };
-
-  // Helper function to get item brand
-  const getItemBrand = (item: any): string => {
-    return item.brand || 'Unknown Brand';
-  };
-
-  // Helper function to infer category from item name (try-on focused)
-  const inferCategory = (itemName: string): string => {
-    const name = itemName.toLowerCase();
-    
-    if (name.includes('shirt') || name.includes('t-shirt') || name.includes('blouse') || 
-        name.includes('top') || name.includes('sweater') || name.includes('hoodie') ||
-        name.includes('tank') || name.includes('polo')) {
-      return 'tops';
+    const result = await wardrobeBulkService.setFavorite(authUser.id, ids, value);
+    if (result.failedIds.length > 0) {
+      const failed = new Set(result.failedIds);
+      setWardrobeItems(previous => previous.map(item => failed.has(item.id)
+        ? { ...item, isFavorite: snapshots.get(item.id) ?? item.isFavorite }
+        : item));
+      setSelectedIds(failed);
+      setBulkError(`Could not update ${result.failedIds.length} favorites. Try again.`);
+    } else {
+      cancelSelection();
     }
-    if (name.includes('jeans') || name.includes('pants') || name.includes('trousers') || 
-        name.includes('shorts') || name.includes('skirt') || name.includes('leggings')) {
-      return 'bottoms';
+    setBusyAction(null);
+  }, [authUser?.id, cancelSelection, selectedIds, wardrobeItems]);
+
+  const handleBulkDelete = useCallback(async () => {
+    if (!authUser?.id || selectedIds.size === 0) return;
+    const ids = [...selectedIds];
+    setBusyAction('delete');
+    setBulkError(null);
+    const result = await wardrobeBulkService.removeMemberships(authUser.id, ids);
+    const succeeded = new Set(result.succeededIds);
+    setWardrobeItems(previous => previous.filter(item => !succeeded.has(item.id)));
+
+    if (result.failedIds.length > 0) {
+      setSelectedIds(new Set(result.failedIds));
+      setBulkError(`Could not remove ${result.failedIds.length} items. Try again.`);
+    } else {
+      cancelSelection();
     }
-    if (name.includes('dress') || name.includes('gown')) {
-      return 'dresses';
+    setBusyAction(null);
+  }, [authUser?.id, cancelSelection, selectedIds]);
+
+  const handleDeleteItem = useCallback(async () => {
+    if (!authUser?.id || !selectedItemForEdit) return;
+    const result = await wardrobeBulkService.removeMemberships(authUser.id, [selectedItemForEdit.id]);
+    if (result.succeededIds.includes(selectedItemForEdit.id)) {
+      setWardrobeItems(previous => previous.filter(item => item.id !== selectedItemForEdit.id));
     }
-    if (name.includes('jacket') || name.includes('coat') || name.includes('blazer') || 
-        name.includes('cardigan') || name.includes('vest') || name.includes('hoodie')) {
-      return 'outerwear';
-    }
-    if (name.includes('shoes') || name.includes('sneakers') || name.includes('boots') || 
-        name.includes('sandals') || name.includes('heels') || name.includes('flats') ||
-        name.includes('loafers') || name.includes('oxfords')) {
-      return 'shoes';
-    }
-    if (name.includes('bag') || name.includes('purse') || name.includes('backpack') ||
-        name.includes('necklace') || name.includes('earring') || name.includes('bracelet') ||
-        name.includes('ring') || name.includes('watch') || name.includes('sunglasses') ||
-        name.includes('glasses') || name.includes('hat') || name.includes('cap') ||
-        name.includes('scarf') || name.includes('belt') || name.includes('glove')) {
-      return 'accessories';
-    }
-    
-    // Default to tops for try-on compatibility
-    return 'tops';
-  };
-
-  // Filter items based on selected category
-  const filteredItems = selectedCategory === 'all'
-    ? displayItems
-    : displayItems.filter(item => {
-        const itemCategory = (item as any).category_type || (item as any).category;
-
-        // First priority: Use actual category_type from database
-        if (itemCategory) {
-          // Map 'footwear' to 'shoes' for tab matching
-          const normalizedCategory = itemCategory === 'footwear' ? 'shoes' : itemCategory;
-
-          // Also check if selectedCategory is 'shoes' which maps to 'footwear'
-          const normalizedSelected = selectedCategory === 'shoes' ? 'footwear' : selectedCategory;
-
-          const matches = normalizedCategory === selectedCategory || itemCategory === normalizedSelected;
-
-          // Debug: Log filtering decision
-          verboseLog(`🔍 Filtering "${getItemName(item)}": category="${itemCategory}", tab="${selectedCategory}", matches=${matches}`);
-
-          return matches;
-        }
-
-        // Fallback: Infer from item name (for sample data without category_type)
-        const itemName = getItemName(item);
-        const inferredCategory = inferCategory(itemName);
-        verboseLog(`🔍 Fallback filtering "${itemName}": inferred="${inferredCategory}", tab="${selectedCategory}"`);
-        return inferredCategory === selectedCategory;
-      });
-
-  const handleItemPress = async (item: any) => {
-    verboseLog('Selected wardrobe item:', item.id);
-    
-    setLoadingModal(true);
-    
-    const aiAnalysis = item.ai_analysis;
-    const mainWardrobeImage = getMainWardrobeImage(item);
-    const modalProduct = {
-      id: item.id,
-      title: item.title || item.name,
-      brand: item.brand || 'Unknown Brand',
-      price: item.price || 'Price N/A',
-      originalPrice: item.originalPrice,
-      image: mainWardrobeImage || (item.images && item.images[0]) || 'https://via.placeholder.com/300x400',
-      description: aiAnalysis?.description || item.description || `${item.title || item.name} from your wardrobe`,
-      url: item.url,
-      source: 'wardrobe' as const,
-      discount: undefined,
-      category: item.category_type,
-      enriched: !!aiAnalysis,
-      enrichedData: aiAnalysis ? {
-        images: [mainWardrobeImage].filter(Boolean),
-        features: [
-          aiAnalysis.materials?.join(', '),
-          aiAnalysis.patterns?.join(', '),
-          aiAnalysis.fitType,
-          aiAnalysis.seasons?.join(', '),
-        ].filter(Boolean) as string[],
-        colors: aiAnalysis.colors
-          ? [aiAnalysis.colors.primary, aiAnalysis.colors.secondary].filter(Boolean) as string[]
-          : undefined,
-        sizes: [],
-      } : undefined,
-    };
-    
-    setSelectedProduct(modalProduct);
-    
-    // Add a small delay for better UX - simulating data preparation
-    await new Promise(resolve => setTimeout(resolve, 600));
-    
-    setLoadingModal(false);
-    setShowProductModal(true);
-  };
-
-  const handleItemSave = async (item: any) => {
-    try {
-      // Toggle favorite status
-      verboseLog('Toggling favorite for:', item.id);
-      // You can implement favorite toggle logic here
-    } catch (error) {
-      console.error('Failed to toggle favorite:', error);
-    }
-  };
-
-  const handleItemTryOn = async (item: any) => {
-    try {
-      verboseLog('Starting try-on for:', item.id);
-      // Implement try-on logic similar to SearchScreen
-    } catch (error) {
-      console.error('Failed to start try-on:', error);
-    }
-  };
-
-  const handleAddToWardrobe = async (item: any) => {
-    try {
-      verboseLog('Item already in wardrobe:', item.id);
-      // This item is already in wardrobe, maybe show a message
-    } catch (error) {
-      console.error('Error:', error);
-    }
-  };
-
-  const handleCategoryPress = (categoryId: string) => {
-    setSelectedCategory(categoryId);
-  };
-
-  // Pull-to-refresh handler
-  const onRefresh = async () => {
-    setRefreshing(true);
-    try {
-      await loadItems();
-      verboseLog('✅ Wardrobe items refreshed via pull-to-refresh');
-    } catch (error) {
-      console.error('❌ Error refreshing wardrobe:', error);
-    } finally {
-      setRefreshing(false);
-    }
-  };
-
-  // Item options handler (3-dot menu) to edit category or delete
-  const handleItemOptionsPress = (item: any) => {
-    verboseLog('📝 Opening item options for:', item.id);
-    setSelectedItemForEdit(item);
-    setIsEditModalVisible(true);
-  };
-
-  // Category update success handler
-  const handleCategoryUpdateSuccess = async (newCategory: CategoryType) => {
-    verboseLog('✅ Category updated successfully to:', newCategory);
-
-    // Set flag to prevent useFocusEffect from interfering
-    setIsUpdatingCategory(true);
-
-    // Update the local item immediately for instant feedback
-    if (selectedItemForEdit) {
-      const updatedItems = wardrobeItems.map(item =>
-        item.id === selectedItemForEdit.id
-          ? { ...item, category_type: newCategory, category: newCategory }
-          : item
-      );
-      setWardrobeItems(updatedItems);
-      verboseLog('🔄 Updated item category locally for instant UI update');
-    }
-
     setIsEditModalVisible(false);
     setSelectedItemForEdit(null);
+  }, [authUser?.id, selectedItemForEdit]);
 
-    // Switch to the new category tab to show the item in its new location
-    // Map database category to tab category (footwear -> shoes)
-    const tabCategory = newCategory === 'footwear' ? 'shoes' : newCategory;
-    setSelectedCategory(tabCategory);
-    verboseLog(`📍 Switched to ${tabCategory} tab to show relocated item`);
+  const appliedFilterChips = useMemo(() => {
+    const chips: Array<{ key: keyof WardrobeFilters; value: string; label: string }> = [];
+    filters.categories.forEach(value => chips.push({ key: 'categories', value, label: value }));
+    filters.colors.forEach(value => chips.push({ key: 'colors', value, label: value }));
+    filters.brands.forEach(value => chips.push({ key: 'brands', value, label: value }));
+    filters.seasons.forEach(value => chips.push({ key: 'seasons', value, label: value }));
+    filters.occasions.forEach(value => chips.push({ key: 'occasions', value, label: value }));
+    if (filters.favoritesOnly) chips.push({ key: 'favoritesOnly', value: 'true', label: 'Favorites' });
+    return chips;
+  }, [filters]);
 
-    // Wait longer for database update to propagate before reloading
-    // This prevents the "item comes back" issue
-    setTimeout(async () => {
-      verboseLog('🔄 Reloading wardrobe items from database...');
-      await loadItems();
-      verboseLog('✅ Wardrobe reload complete');
+  const removeFilterChip = useCallback((key: keyof WardrobeFilters, value: string) => {
+    setFilters(current => key === 'favoritesOnly'
+      ? { ...current, favoritesOnly: false }
+      : { ...current, [key]: (current[key] as string[]).filter(entry => entry !== value) });
+  }, []);
 
-      // Clear the flag to allow normal auto-reloads again
-      setIsUpdatingCategory(false);
-    }, 1500);
-  };
+  const showCleanup = wardrobeItems.some(item => (
+    looksLikeJunkName(item.name) || item.category === 'uncategorized'
+  ));
 
-  // Delete item handler
-  const handleDeleteItem = async () => {
-    if (!selectedItemForEdit || !authUser?.id) {
-      return;
-    }
+  const listHeader = (
+    <>
+      {loadError ? (
+        <View style={styles.loadErrorBanner}>
+          <AlertTriangle size={16} color="#8C2F2C" />
+          <Text style={styles.loadErrorText}>{loadError}</Text>
+          <TouchableOpacity style={styles.loadErrorRetry} onPress={onRefresh}>
+            <Text style={styles.loadErrorRetryText}>Retry</Text>
+          </TouchableOpacity>
+        </View>
+      ) : null}
 
-    verboseLog('🗑️ Deleting item from wardrobe:', selectedItemForEdit.id);
+      {appliedFilterChips.length > 0 ? (
+        <View style={styles.appliedFilters}>
+          <FlatList
+            horizontal
+            data={appliedFilterChips}
+            keyExtractor={chip => `${chip.key}:${chip.value}`}
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.appliedFiltersContent}
+            renderItem={({ item: chip }) => (
+              <TouchableOpacity
+                style={styles.appliedFilterChip}
+                onPress={() => removeFilterChip(chip.key, chip.value)}
+                accessibilityLabel={`Remove ${chip.label} filter`}
+              >
+                <Text style={styles.appliedFilterLabel}>{chip.label}</Text>
+                <X size={12} color="#6F4B3E" />
+              </TouchableOpacity>
+            )}
+          />
+          <TouchableOpacity onPress={() => setFilters(createEmptyWardrobeFilters())} style={styles.clearFiltersButton}>
+            <Text style={styles.clearFiltersText}>Clear</Text>
+          </TouchableOpacity>
+        </View>
+      ) : null}
 
-    // Set flag to prevent auto-reload during deletion
-    setIsUpdatingCategory(true);
+      {cleanupProgress ? (
+        <View style={styles.cleanupBanner}>
+          <Text style={styles.cleanupText}>
+            Organizing wardrobe {cleanupProgress.total ? `${cleanupProgress.done}/${cleanupProgress.total}` : ''}
+          </Text>
+        </View>
+      ) : showCleanup ? (
+        <TouchableOpacity style={styles.cleanupBanner} onPress={handleCleanupWardrobe}>
+          <Sparkles size={15} color="#7E3E28" />
+          <Text style={styles.cleanupText}>Some items need names or categories cleaned up</Text>
+        </TouchableOpacity>
+      ) : null}
 
-    try {
-      // Remove item from local state immediately for instant feedback
-      const updatedItems = wardrobeItems.filter(item => item.id !== selectedItemForEdit.id);
-      setWardrobeItems(updatedItems);
-      verboseLog('🔄 Removed item from local state for instant UI update');
+      {pendingItems.length > 0 ? (
+        <View style={styles.pendingGrid}>
+          {pendingItems.map(item => (
+            <PendingItemCard
+              key={item.tempId}
+              item={item}
+              onRetry={handlePendingRetry}
+              onDismiss={tempId => setPendingItems(previous => previous.filter(entry => entry.tempId !== tempId))}
+            />
+          ))}
+        </View>
+      ) : null}
+    </>
+  );
 
-      // Remove from database
-      const success = await searchItemToWardrobeService.removeFromWardrobe(
-        authUser.id,
-        selectedItemForEdit.id
+  const renderEmpty = () => {
+    if (loading) return <LoadingGrid />;
+    if (wardrobeItems.length === 0) {
+      return (
+        <View style={styles.emptyState}>
+          <Text style={styles.emptyEyebrow}>YOUR COLLECTION STARTS HERE</Text>
+          <Text style={styles.emptyTitle}>Build a wardrobe you can actually find.</Text>
+          <Text style={styles.emptyBody}>Add your first garment to unlock categories, filters, and styling.</Text>
+          <TouchableOpacity style={styles.emptyButton} onPress={() => addItemCardRef.current?.openPicker()}>
+            <Text style={styles.emptyButtonText}>Add your first item</Text>
+          </TouchableOpacity>
+        </View>
       );
-
-      if (success) {
-        verboseLog('✅ Item deleted successfully from database');
-      } else {
-        console.error('❌ Failed to delete item from database');
-        // Reload to revert on failure
-        await loadItems();
-      }
-    } catch (error) {
-      console.error('❌ Error deleting item:', error);
-      // Reload to revert on error
-      await loadItems();
-    } finally {
-      setIsEditModalVisible(false);
-      setSelectedItemForEdit(null);
-      setIsUpdatingCategory(false);
     }
+
+    return (
+      <View style={styles.emptyState}>
+        <Text style={styles.emptyEyebrow}>NO MATCHES</Text>
+        <Text style={styles.emptyTitle}>Nothing fits this view.</Text>
+        <Text style={styles.emptyBody}>Clear part of your search or filters to bring garments back.</Text>
+        <View style={styles.emptyActions}>
+          {query ? (
+            <TouchableOpacity style={styles.secondaryEmptyButton} onPress={() => setQuery('')}>
+              <Text style={styles.secondaryEmptyText}>Clear Search</Text>
+            </TouchableOpacity>
+          ) : null}
+          {activeFilterCount > 0 || selectedCategory !== 'all' ? (
+            <TouchableOpacity
+              style={styles.emptyButton}
+              onPress={() => {
+                setFilters(createEmptyWardrobeFilters());
+                setSelectedCategory('all');
+              }}
+            >
+              <Text style={styles.emptyButtonText}>Clear Filters</Text>
+            </TouchableOpacity>
+          ) : null}
+        </View>
+      </View>
+    );
   };
 
   return (
-    <SafeAreaView style={styles.container}>
-      {/* Header */}
-      <View style={styles.header}>
-        <Text style={styles.headerTitle}>
-          Your Wardrobe
-        </Text>
-      </View>
+    <SafeAreaView style={styles.container} edges={['top']}>
+      <WardrobeControls
+        totalCount={wardrobeItems.length}
+        query={query}
+        category={selectedCategory}
+        activeFilterCount={activeFilterCount}
+        sort={sort}
+        selecting={selecting}
+        allVisibleSelected={allVisibleSelected}
+        onQueryChange={setQuery}
+        onCategoryChange={setSelectedCategory}
+        onSortChange={setSort}
+        onOpenFilters={() => setFilterSheetVisible(true)}
+        onAddItem={() => addItemCardRef.current?.openPicker()}
+        onStartSelection={() => setSelecting(true)}
+        onCancelSelection={cancelSelection}
+        onToggleSelectAll={toggleSelectAll}
+      />
 
-      {/* Category Filter Buttons */}
-      <View style={styles.categoryContainer}>
-        <ScrollView 
-          horizontal 
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.categoryScrollContent}
-        >
-          {categoryOptions.map((category) => (
-            <TouchableOpacity
-              key={category.id}
-              style={[
-                styles.categoryButton,
-                selectedCategory === category.id && styles.categoryButtonActive
-              ]}
-              onPress={() => handleCategoryPress(category.id)}
-              activeOpacity={0.7}
-            >
-              <Text
-                style={[
-                  styles.categoryButtonText,
-                  selectedCategory === category.id && styles.categoryButtonTextActive
-                ]}
-              >
-                {category.label}
-              </Text>
-            </TouchableOpacity>
-          ))}
-        </ScrollView>
-      </View>
-
-      {/* Items Grid */}
-      <ScrollView
-        style={styles.itemsContainer}
-        showsVerticalScrollIndicator={false}
-        refreshControl={
+      <FlatList
+        data={visibleItems}
+        keyExtractor={item => item.id}
+        numColumns={2}
+        columnWrapperStyle={styles.gridRow}
+        contentContainerStyle={styles.gridContent}
+        ListHeaderComponent={listHeader}
+        ListEmptyComponent={renderEmpty}
+        ListFooterComponent={<View style={{ height: Math.max(insets.bottom, 16) + 100 }} />}
+        refreshControl={(
           <RefreshControl
             refreshing={refreshing}
             onRefresh={onRefresh}
-            tintColor={colors.primary}
-            colors={[colors.primary]}
+            tintColor="#7E3E28"
+            colors={['#7E3E28']}
           />
-        }
-      >
-        {loading && (
-          <View style={styles.loadingContainer}>
-            <Text style={styles.loadingText}>Loading items...</Text>
-          </View>
         )}
+        renderItem={({ item }) => (
+          <WardrobeItemCard
+            item={item}
+            selecting={selecting}
+            selected={selectedIds.has(item.id)}
+            onPress={handleItemPress}
+            onLongPress={selectedItem => {
+              setSelecting(true);
+              setSelectedIds(new Set([selectedItem.id]));
+            }}
+            onToggleSelection={toggleSelection}
+            onRetryPreparation={handleRetryStoredPreparation}
+            onOptionsPress={selectedItem => {
+              setSelectedItemForEdit(selectedItem);
+              setIsEditModalVisible(true);
+            }}
+          />
+        )}
+        showsVerticalScrollIndicator={false}
+        extraData={selectedIds}
+      />
 
-        {cleanupProgress ? (
-          <View style={styles.cleanupBanner}>
-            <Text style={styles.cleanupBannerText}>
-              Organizing wardrobe… {cleanupProgress.total ? `${cleanupProgress.done}/${cleanupProgress.total}` : ''}
-            </Text>
-          </View>
-        ) : wardrobeItems.some(item => looksLikeJunkName(item.name) || !item.category) ? (
-          <TouchableOpacity style={styles.cleanupBanner} onPress={handleCleanupWardrobe} activeOpacity={0.8}>
-            <Text style={styles.cleanupBannerText}>Some items need organizing — tap to clean up names & categories</Text>
-          </TouchableOpacity>
-        ) : null}
-        
-        
-        
-        {/* Items Grid */}
-        <View style={styles.itemsGrid}>
-            <AddItemCard
-              ref={addItemCardRef}
-              onItemAdded={loadItems}
-              onProcessingStarted={handleProcessingStarted}
-              onItemCompleted={handleItemCompleted}
-              onProcessingFailed={handleProcessingFailed}
-              style={styles.addItemTile}
-            />
-            {pendingItems.map((pending) => (
-              <PendingItemCard
-                key={pending.tempId}
-                item={pending}
-                onRetry={handlePendingRetry}
-                onDismiss={handlePendingDismiss}
-              />
-            ))}
-            {filteredItems.map((item) => {
-              const imageUri = getMainWardrobeImage(item) || 
-                             'https://via.placeholder.com/300x400';
-              
-              verboseLog('Rendering item:', {
-                id: item.id,
-                title: getItemName(item),
-                imageUri,
-                is_demo: (item as any).is_demo,
-                category: (item as any).category,
-                imageVariant: imageUri === (item as any).flatLayImage ? 'flat_lay' : 'original'
-              });
-              
-              return (
-                <TouchableOpacity
-                  key={item.id}
-                  style={styles.itemCard}
-                  onPress={() => handleItemPress(item)}
-                  activeOpacity={0.8}
-                >
-                  <View style={styles.itemImageContainer}>
-                    <Image
-                      source={{ uri: imageUri }}
-                      style={styles.itemImage}
-                      onLoad={() => verboseLog('✅ Image loaded successfully:', getItemName(item), {
-                        usingFlatlay: imageUri === (item as any).flatLayImage,
-                        flatLayStatus: (item as any).flatLayStatus
-                      })}
-                      onError={(error) => verboseLog('❌ Image failed to load:', getItemName(item), error.nativeEvent.error)}
-                    />
-                    {(item as any).source_type === 'search' && (
-                      <View style={styles.sourceIndicator}>
-                        <Globe color="#fff" size={12} />
-                      </View>
-                    )}
+      <View pointerEvents="none" style={styles.pipelineHostContainer}>
+        <AddItemCard
+          ref={addItemCardRef}
+          onItemAdded={loadItems}
+          onProcessingStarted={handleProcessingStarted}
+          onItemCompleted={handleItemCompleted}
+          onProcessingFailed={handleProcessingFailed}
+          style={styles.pipelineHost}
+        />
+      </View>
 
-                    {((item as any).isFavorite || favorites.some(fav => fav.id === item.id)) && (
-                      <View style={styles.favoriteIndicator}>
-                        <Heart color="#FF3B30" size={12} fill="#FF3B30" />
-                      </View>
-                    )}
+      <WardrobeFilterSheet
+        visible={filterSheetVisible}
+        applied={filters}
+        available={availableFilters}
+        onClose={() => setFilterSheetVisible(false)}
+        onApply={setFilters}
+      />
 
-                    <TouchableOpacity
-                      style={styles.optionsButton}
-                      activeOpacity={0.8}
-                      onPress={(event) => {
-                        event.stopPropagation();
-                        handleItemOptionsPress(item);
-                      }}
-                    >
-                      <MoreVertical color={colors.text.primary} size={14} />
-                    </TouchableOpacity>
+      <WardrobeBulkActions
+        selectedCount={selectedIds.size}
+        favoriteMode={favoriteMode}
+        busyAction={busyAction}
+        error={bulkError}
+        onMoveCategory={handleMoveCategory}
+        onSetFavorite={handleSetFavorite}
+        onDelete={handleBulkDelete}
+        onDismissError={() => setBulkError(null)}
+      />
 
-                    {/* Item info overlay with gradient background */}
-                    <LinearGradient
-                      colors={['transparent', 'rgba(0,0,0,0.8)']}
-                      style={styles.itemInfoGradient}
-                    >
-                      <View style={styles.itemInfo}>
-                        <Text style={styles.itemName} numberOfLines={1}>
-                          {getItemName(item)}
-                        </Text>
-                        <Text style={styles.itemBrand} numberOfLines={1}>
-                          {getItemBrand(item)}
-                        </Text>
-                      </View>
-                    </LinearGradient>
-
-                    {(item.flatLayStatus === 'pending' || item.flatLayStatus === 'processing') && (
-                      <BlurView
-                        intensity={22}
-                        tint="light"
-                        style={styles.processingOverlay}
-                        pointerEvents="none"
-                      >
-                        <ActivityIndicator color={colors.primary} />
-                        <Text style={styles.processingText}>
-                          {(item as any).source_type === 'discover_extraction'
-                            ? 'Preparing selection...'
-                            : 'Creating flat lay...'}
-                        </Text>
-                      </BlurView>
-                    )}
-                    {item.flatLayStatus === 'failed' && (
-                      <BlurView
-                        intensity={32}
-                        tint="light"
-                        style={styles.processingOverlay}
-                      >
-                        <AlertTriangle color="#E5484D" size={18} />
-                        <Text style={styles.processingText}>
-                          {(item as any).safetyStatus === 'blocked' ? 'Try On unavailable' : 'Preparation failed'}
-                        </Text>
-                        {(item as any).safetyStatus !== 'blocked' ? (
-                          <TouchableOpacity
-                            style={styles.pendingRetryButton}
-                            onPress={() => void handleRetryStoredPreparation(item)}
-                          >
-                            <RotateCcw color="#fff" size={13} />
-                            <Text style={styles.pendingRetryText}>Retry</Text>
-                          </TouchableOpacity>
-                        ) : null}
-                      </BlurView>
-                    )}
-                  </View>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-        
-        {/* Bottom safe area padding to prevent content from being blocked by tab navigation */}
-        <View style={{ height: Math.max(insets.bottom, 16) + 80 }} />
-      </ScrollView>
-
-      {/* Product Preview Modal */}
-      {selectedProduct && (
+      {selectedProduct ? (
         <ProductPreviewModal
-          visible={showProductModal}
+          visible
           onClose={() => {
-            setShowProductModal(false);
             setSelectedProduct(null);
+            setSelectedDetailsItem(null);
           }}
           product={selectedProduct}
-          isSaved={favorites.some(fav => fav.id === selectedProduct.id)}
-          onSave={() => handleItemSave(selectedProduct)}
-          onTryOn={() => handleItemTryOn(selectedProduct)}
-          onAddToWardrobe={() => handleAddToWardrobe(selectedProduct)}
-          onShare={() => verboseLog('Share:', selectedProduct.id)}
+          isSaved={selectedDetailsItem?.isFavorite === true}
+          onSave={handleIndividualFavorite}
+          onTryOn={selectedDetailsItem?.imageUri ? handleItemTryOn : undefined}
+          onShare={() => undefined}
           hideBuyNowButton
           hideAddToWardrobeButton
           hidePrice
         />
-      )}
+      ) : null}
 
-      {/* Fashion Loading Overlay */}
-      <LoadingOverlay
-        visible={loadingModal}
-        message="Loading from wardrobe..."
-        size={44}
-      />
-
-      {/* Category Edit Modal */}
-      {selectedItemForEdit && (
+      {selectedItemForEdit ? (
         <CategoryEditModal
           visible={isEditModalVisible}
           onClose={() => {
@@ -855,282 +707,82 @@ export default function WardrobeScreen() {
             setSelectedItemForEdit(null);
           }}
           itemId={selectedItemForEdit.id}
-          currentCategory={(selectedItemForEdit.category_type || selectedItemForEdit.category || 'accessories') as CategoryType}
+          currentCategory={toPersistedCategory(selectedItemForEdit.category)}
           userId={authUser?.id || ''}
-          onSuccess={handleCategoryUpdateSuccess}
+          onPersistCategory={async newCategory => {
+            if (!authUser?.id || !selectedItemForEdit) {
+              return { success: false, error: 'Sign in again to organize this item.' };
+            }
+            const result = await wardrobeBulkService.moveCategory(
+              authUser.id,
+              [selectedItemForEdit.id],
+              newCategory,
+            );
+            return {
+              success: result.succeededIds.includes(selectedItemForEdit.id),
+              error: result.error,
+            };
+          }}
+          onSuccess={newCategory => {
+            setWardrobeItems(previous => previous.map(item => item.id === selectedItemForEdit.id
+              ? {
+                  ...item,
+                  category: toVisibleCategory(newCategory),
+                  raw: { ...item.raw, category_type: newCategory, category_override: newCategory },
+                }
+              : item));
+            setIsEditModalVisible(false);
+            setSelectedItemForEdit(null);
+          }}
           onDelete={handleDeleteItem}
         />
-      )}
+      ) : null}
+
       <FeatureTip id="tip_wardrobe_add" />
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: colors.background.main,
-  },
-  
-  // Header
-  header: {
-    paddingHorizontal: 20,
-    paddingVertical: 16,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.background.off,
-  },
-  headerTitle: {
-    fontSize: 18,
-    fontWeight: '600',
-    color: colors.text.primary,
-    textAlign: 'center',
-    marginBottom: 0,
-  },
-
-  // Category Filter
-  categoryContainer: {
-    paddingVertical: 16,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.background.off,
-  },
-  categoryScrollContent: {
-    paddingHorizontal: 20,
-    gap: 8,
-  },
-  categoryButton: {
-    paddingHorizontal: 20,
-    paddingVertical: 10,
-    borderRadius: 25,
-    backgroundColor: '#F3F3F3',
-    borderWidth: 1,
-    borderColor: 'transparent',
-    minWidth: 80,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  categoryButtonActive: {
-    backgroundColor: '#111827',
-    borderColor: '#111827',
-  },
-  categoryButtonText: {
-    fontSize: 14,
-    fontWeight: '500',
-    color: '#6B7280',
-  },
-  categoryButtonTextActive: {
-    color: '#FFFFFF',
-    fontWeight: '600',
-  },
-
-  // Items Grid
-  itemsContainer: {
-    flex: 1,
-    paddingHorizontal: 20,
-    paddingTop: 8,
-  },
-  itemsGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'space-between',
-    gap: 12,
-  },
-  addItemTile: {
-    width: (width - 56) / 2,
-  },
-  itemCard: {
-    width: (width - 56) / 2,
-    backgroundColor: colors.background.main,
-    borderRadius: 12,
-    overflow: 'hidden',
-    borderWidth: 1,
-    borderColor: colors.background.off,
-    shadowColor: '#000',
-    shadowOffset: {
-      width: 0,
-      height: 2,
-    },
-    shadowOpacity: 0.1,
-    shadowRadius: 4,
-    elevation: 3,
-  },
-  itemImageContainer: {
-    aspectRatio: 0.7, // Taller container (portrait orientation like fashion catalogs)
-    position: 'relative',
-  },
-  itemImage: {
-    width: '100%',
-    height: '100%',
-    resizeMode: 'cover',
-  },
-  sourceIndicator: {
-    position: 'absolute',
-    top: 8,
-    left: 8,
-    backgroundColor: 'rgba(0, 0, 0, 0.55)',
-    borderRadius: 12,
-    padding: 4,
-    zIndex: 1,
-  },
-  favoriteIndicator: {
-    position: 'absolute',
-    top: 8,
-    left: 32,
-    backgroundColor: 'rgba(255, 255, 255, 0.9)',
-    borderRadius: 12,
-    padding: 4,
-  },
-  optionsButton: {
-    position: 'absolute',
-    top: 8,
-    right: 8,
-    width: 24,
-    height: 24,
-    borderRadius: 12,
-    backgroundColor: 'rgba(255, 255, 255, 0.92)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    zIndex: 3,
-  },
-  itemInfoGradient: {
-    position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
-    paddingTop: 24,
-    paddingBottom: 12,
-    paddingHorizontal: 12,
-  },
-  itemInfo: {
-    // Removed padding as it's now handled by the gradient container
-  },
-  itemName: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#FFFFFF',
-    marginBottom: 2,
-  },
-  itemBrand: {
-    fontSize: 12,
-    color: 'rgba(255, 255, 255, 0.8)',
-    marginBottom: 4,
-  },
-  processingOverlay: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    justifyContent: 'center',
-    alignItems: 'center',
-    zIndex: 2,
-    paddingHorizontal: 8,
-  },
-  processingText: {
-    marginTop: 6,
-    color: colors.text.primary,
-    fontSize: 12,
-    fontWeight: '600',
-    textAlign: 'center',
-  },
-
-  // Loading and empty states
-  loadingContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    paddingVertical: 40,
-  },
-  loadingText: {
-    fontSize: 16,
-    color: colors.text.secondary,
-  },
-  
-
-  pendingOverlayContainer: {
-    ...StyleSheet.absoluteFillObject,
-    justifyContent: 'center',
-    alignItems: 'center',
-    zIndex: 2,
-    overflow: 'hidden',
-    borderRadius: 12,
-  },
-  pendingContent: {
-    alignItems: 'center',
-    gap: 8,
-    paddingHorizontal: 12,
-  },
-  pendingCardGlow: {
-    borderWidth: 2,
-  },
-  pendingText: {
-    color: '#FFFFFF',
-    fontSize: 13,
-    fontWeight: '700',
-    textAlign: 'center',
-    textShadowColor: 'rgba(0,0,0,0.5)',
-    textShadowOffset: { width: 0, height: 1 },
-    textShadowRadius: 3,
-  },
-  pendingErrorText: {
-    color: '#E5484D',
-    fontSize: 12,
-    fontWeight: '600',
-    textAlign: 'center',
-    textShadowColor: 'rgba(0,0,0,0.3)',
-    textShadowOffset: { width: 0, height: 1 },
-    textShadowRadius: 2,
-  },
-  pendingActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    marginTop: 4,
-  },
-  pendingRetryButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: colors.primary,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 8,
-  },
-  pendingRetryText: {
-    color: '#fff',
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  pendingDismissButton: {
-    padding: 6,
-    borderRadius: 8,
-    backgroundColor: 'rgba(0,0,0,0.08)',
-  },
-
-  groupsContainer: {
-    gap: 24,
-  },
-  groupSection: {
-    marginBottom: 16,
-  },
-  groupSectionTitle: {
-    fontSize: 18,
-    fontWeight: '700',
-    color: colors.text.primary,
-    marginBottom: 12,
-    paddingHorizontal: 4,
-  },
-  cleanupBanner: {
-    marginHorizontal: 16,
-    marginBottom: 8,
-    backgroundColor: 'rgba(99, 102, 241, 0.08)',
-    borderRadius: 12,
-    paddingVertical: 10,
-    paddingHorizontal: 14,
-  },
-  cleanupBannerText: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: '#4F46E5',
-    textAlign: 'center',
-  },
+  container: { backgroundColor: '#FCFBF9', flex: 1 },
+  gridContent: { paddingHorizontal: 14, paddingTop: 12 },
+  gridRow: { gap: 10, marginBottom: 10 },
+  pendingGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginBottom: 10 },
+  pendingCard: { aspectRatio: 0.88, backgroundColor: '#F1ECE7', borderRadius: 14, borderWidth: 2, maxWidth: '49%', overflow: 'hidden', width: '48.5%' },
+  pendingImage: { height: '100%', width: '100%' },
+  pendingOverlay: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center' },
+  pendingContent: { alignItems: 'center', gap: 8, padding: 10 },
+  pendingText: { color: colors.white, fontSize: 11, fontWeight: '700', textAlign: 'center' },
+  pendingActions: { alignItems: 'center', flexDirection: 'row', gap: 8 },
+  retryButton: { alignItems: 'center', backgroundColor: '#7E3E28', borderRadius: 14, flexDirection: 'row', gap: 4, minHeight: 32, paddingHorizontal: 11 },
+  retryText: { color: colors.white, fontSize: 10, fontWeight: '800' },
+  dismissButton: { alignItems: 'center', borderColor: 'rgba(255,255,255,0.5)', borderRadius: 14, borderWidth: 1, height: 32, justifyContent: 'center', width: 32 },
+  cleanupBanner: { alignItems: 'center', backgroundColor: '#F1E8E2', borderRadius: 13, flexDirection: 'row', gap: 7, justifyContent: 'center', marginBottom: 10, minHeight: 44, paddingHorizontal: 12 },
+  cleanupText: { color: '#704433', fontSize: 11, fontWeight: '700', textAlign: 'center' },
+  loadErrorBanner: { alignItems: 'center', backgroundColor: '#FCE9E7', borderColor: '#F2C6C2', borderRadius: 13, borderWidth: 1, flexDirection: 'row', gap: 7, marginBottom: 10, minHeight: 46, paddingHorizontal: 11 },
+  loadErrorText: { color: '#7D302D', flex: 1, fontSize: 10, fontWeight: '600' },
+  loadErrorRetry: { alignItems: 'center', justifyContent: 'center', minHeight: 44, paddingHorizontal: 5 },
+  loadErrorRetryText: { color: '#7D302D', fontSize: 11, fontWeight: '800' },
+  appliedFilters: { alignItems: 'center', flexDirection: 'row', marginBottom: 10, marginHorizontal: -14 },
+  appliedFiltersContent: { gap: 7, paddingLeft: 14 },
+  appliedFilterChip: { alignItems: 'center', backgroundColor: '#F0E5DF', borderRadius: 15, flexDirection: 'row', gap: 5, minHeight: 32, paddingHorizontal: 11 },
+  appliedFilterLabel: { color: '#6F4B3E', fontSize: 10, fontWeight: '700', textTransform: 'capitalize' },
+  clearFiltersButton: { justifyContent: 'center', minHeight: 36, paddingHorizontal: 14 },
+  clearFiltersText: { color: '#7E3E28', fontSize: 11, fontWeight: '800' },
+  loadingGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
+  skeletonCard: { backgroundColor: colors.white, borderRadius: 14, minHeight: 255, paddingBottom: 12, width: '48.5%' },
+  skeletonImage: { backgroundColor: '#ECE7E2', borderTopLeftRadius: 14, borderTopRightRadius: 14, height: 178 },
+  skeletonLine: { backgroundColor: '#ECE7E2', borderRadius: 4, height: 10, marginLeft: 11, marginTop: 12, width: '68%' },
+  skeletonLineShort: { backgroundColor: '#F1EDEA', borderRadius: 4, height: 8, marginLeft: 11, marginTop: 7, width: '45%' },
+  emptyState: { alignItems: 'center', paddingHorizontal: 30, paddingTop: 64 },
+  emptyEyebrow: { color: '#9A8E86', fontSize: 9, fontWeight: '800', letterSpacing: 1.3 },
+  emptyTitle: { color: '#1F1B18', fontSize: 24, fontWeight: '700', letterSpacing: -0.6, lineHeight: 29, marginTop: 8, textAlign: 'center' },
+  emptyBody: { color: '#776F69', fontSize: 13, lineHeight: 19, marginTop: 9, textAlign: 'center' },
+  emptyActions: { flexDirection: 'row', gap: 9, marginTop: 20 },
+  emptyButton: { alignItems: 'center', backgroundColor: '#1F1B18', borderRadius: 15, justifyContent: 'center', marginTop: 20, minHeight: 48, paddingHorizontal: 18 },
+  emptyButtonText: { color: colors.white, fontSize: 13, fontWeight: '800' },
+  secondaryEmptyButton: { alignItems: 'center', borderColor: '#CFC7C0', borderRadius: 15, borderWidth: 1, justifyContent: 'center', marginTop: 20, minHeight: 48, paddingHorizontal: 18 },
+  secondaryEmptyText: { color: '#514943', fontSize: 13, fontWeight: '700' },
+  pipelineHostContainer: { height: 1, left: -100, opacity: 0, position: 'absolute', top: -100, width: 1 },
+  pipelineHost: { height: 1, marginBottom: 0, minHeight: 1, padding: 0, width: 1 },
 });

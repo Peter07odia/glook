@@ -33,6 +33,7 @@ export interface PendingWardrobeItem {
 
 export interface AddItemCardHandle {
   retryPipeline: (asset: ImagePicker.ImagePickerAsset, tempId: string) => void;
+  openPicker: () => void;
 }
 
 interface AddItemCardProps {
@@ -118,13 +119,7 @@ export const AddItemCard = forwardRef<AddItemCardHandle, AddItemCardProps>(funct
     }
   }, [onItemAdded, onItemCompleted, onProcessingFailed]);
 
-  useImperativeHandle(ref, () => ({
-    retryPipeline(asset: ImagePicker.ImagePickerAsset, tempId: string) {
-      runPipeline(asset, tempId);
-    },
-  }), [runPipeline]);
-
-  const handleAddItemPress = async () => {
+  const handleAddItemPress = useCallback(async () => {
     if (processingRef.current) return;
 
     try {
@@ -160,7 +155,14 @@ export const AddItemCard = forwardRef<AddItemCardHandle, AddItemCardProps>(funct
       Alert.alert('Error', 'Failed to access photo library. Please try again.');
       processingRef.current = false;
     }
-  };
+  }, [onProcessingStarted, runPipeline]);
+
+  useImperativeHandle(ref, () => ({
+    retryPipeline(asset: ImagePicker.ImagePickerAsset, tempId: string) {
+      runPipeline(asset, tempId);
+    },
+    openPicker: handleAddItemPress,
+  }), [handleAddItemPress, runPipeline]);
 
   return (
     <TouchableOpacity

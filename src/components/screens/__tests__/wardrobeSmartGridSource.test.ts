@@ -1,0 +1,38 @@
+import fs from 'fs';
+import path from 'path';
+
+describe('WardrobeScreen Smart Grid integration', () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'WardrobeScreen.tsx'), 'utf8');
+
+  it('uses the approved Smart Grid pieces', () => {
+    expect(source).toContain('<WardrobeControls');
+    expect(source).toContain('<WardrobeItemCard');
+    expect(source).toContain('<WardrobeFilterSheet');
+    expect(source).toContain('<WardrobeBulkActions');
+    expect(source).toContain('numColumns={2}');
+  });
+
+  it('opens Add Item from the header instead of rendering an add tile', () => {
+    expect(source).toContain('addItemCardRef.current?.openPicker()');
+    expect(source).not.toContain('style={styles.addItemTile}');
+  });
+
+  it('keeps bulk selection administrative and category changes user scoped', () => {
+    expect(source).toContain('wardrobeBulkService.moveCategory');
+    expect(source).toContain('onPersistCategory');
+    expect(source).not.toContain('handleSelectedItemsTryOn');
+    expect(source).not.toContain('handleBuildLook');
+  });
+
+  it('normalizes real wardrobe records and does not restore demo data', () => {
+    expect(source).toContain('loadedItems.map(normalizeWardrobeItem)');
+    expect(source).toContain('deriveVisibleWardrobeItems');
+    expect(source).not.toContain('sampleWardrobeItems');
+  });
+
+  it('keeps refresh recoverable when wardrobe loading fails', () => {
+    expect(source).toContain('setLoadError');
+    expect(source).toContain('Unable to refresh your wardrobe');
+    expect(source).toContain('onPress={onRefresh}');
+  });
+});

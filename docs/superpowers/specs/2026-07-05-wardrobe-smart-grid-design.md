@@ -175,14 +175,21 @@ The normalized Wardrobe view model must expose:
 - Created date
 - Source type
 - Favorite state
+- Personal category override when present
 
-Name, brand, colors, seasons, and occasions are derived from the existing `fashion_items` fields and active `style_attributes.ai_analysis` data. Normalization happens before search, filtering, sorting, or rendering.
+Name, brand, colors, seasons, and occasions are derived from the existing `fashion_items` fields and active `style_attributes.ai_analysis` data. A personal category override takes precedence over the shared fashion-item category. Normalization happens before search, filtering, sorting, or rendering.
 
 ### Favorite Persistence
 
 The current `user_favorites` row represents wardrobe membership, while the Wardrobe screen's favorite behavior is not implemented. Reusing `collection_name` for an in-wardrobe favorite would conflict with membership semantics.
 
 Add an `is_favorite` boolean to the wardrobe membership record, defaulting to false. Wardrobe reads and bulk mutations must scope every operation by both `user_id` and `collection_name = 'wardrobe'`.
+
+### Category Persistence
+
+The current category editor writes to the shared `fashion_items` record. That is not safe for personal wardrobe organization because the same catalog item can appear in more than one user's wardrobe.
+
+Add a nullable `category_override` to the wardrobe membership record. Individual and bulk category changes write this override instead of changing shared fashion-item metadata. Wardrobe reads prefer the membership override and fall back to the fashion-item category when no override exists.
 
 ## Component Boundaries
 
@@ -248,7 +255,7 @@ The existing Add Item component and item-detail/category-edit experiences remain
 
 ### Service Tests
 
-- Bulk category updates are scoped to the authenticated user's items
+- Individual and bulk category updates write only the authenticated user's wardrobe membership
 - Bulk favorite updates affect wardrobe memberships only
 - Bulk deletion removes wardrobe memberships without deleting fashion items
 - Partial failures return successful and failed IDs
@@ -274,7 +281,7 @@ The existing Add Item component and item-detail/category-edit experiences remain
 
 ## Delivery Sequence
 
-1. Add favorite persistence and extend the active wardrobe query/view model.
+1. Add favorite and category-override persistence, then extend the active wardrobe query/view model.
 2. Extract normalization, search, filter, sort, and selection logic with unit tests.
 3. Build the header, category strip, toolbar, Smart Grid, and states.
 4. Add the filter sheet and applied-filter chips.
@@ -306,3 +313,4 @@ The design is complete when:
 - Item-level details and Try On continue working.
 - Existing add, preparation, retry, and refresh behavior passes regression checks.
 - Bulk operations are user-scoped and do not delete shared fashion-item records.
+- Personal category organization does not mutate shared fashion-item records.

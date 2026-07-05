@@ -68,6 +68,16 @@ try {
   // 3. Usage metered (2 calls => count 2)
   const { data: usage } = await admin.from('chat_usage_daily').select('message_count').eq('user_id', created.user.id).maybeSingle();
   check('usage counter incremented', Number(usage?.message_count) >= 2, `count=${usage?.message_count}`);
+
+  // 4. Reverse image search returns shoppable matches with links
+  const lens = await fetch(`${url}/functions/v1/lens-image-search`, {
+    method: 'POST', headers,
+    body: JSON.stringify({ imageUrl: 'https://i.imgur.com/HBrB8p0.jpeg', limit: 10 }),
+  });
+  const lensBody = await lens.json();
+  const items = lensBody?.data?.items ?? [];
+  check('lens returns items', lens.status === 200 && items.length >= 3, `${items.length} items`);
+  check('lens items have url+image+title', items.slice(0, 3).every(i => i.url && i.image && i.title));
 } finally {
   await admin.auth.admin.deleteUser(created.user.id);
 }

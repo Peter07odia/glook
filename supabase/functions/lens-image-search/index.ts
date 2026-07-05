@@ -53,7 +53,9 @@ serve(async (req) => {
     }
 
     let matches = await lensSearchWithFailover(apiKeys, imageUrl, 'products');
-    if (matches.length < 4) {
+    // Each pass costs 10-25s on a never-seen image; only pay for the broader
+    // pass when the shopping-focused one found nothing at all.
+    if (matches.length === 0) {
       const broader = await lensSearchWithFailover(apiKeys, imageUrl, 'visual_matches');
       const seen = new Set(matches.map((m) => m.link));
       matches = [...matches, ...broader.filter((m) => m.link && !seen.has(m.link))];

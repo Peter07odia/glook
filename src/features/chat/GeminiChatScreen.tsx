@@ -888,7 +888,7 @@ const GeminiChatScreen: React.FC = () => {
       return () => <TypingIndicator />;
     }
     return undefined;
-  }, [isTyping, messages, loadingState]);
+  }, [isTyping, loadingState]);
 
   const handleAddPhoto = useCallback(async () => {
     let requestId: number | null = null;
@@ -1874,7 +1874,9 @@ const GeminiChatScreen: React.FC = () => {
       // Create a placeholder message for streaming
       const assistantMessageId = `${Date.now()}-assistant`;
       streamingMessageIdRef.current = assistantMessageId;
-      setLoadingState({ kind: expectedResponseKind });
+      if (expectedResponseKind !== 'search') {
+        setLoadingState({ kind: expectedResponseKind });
+      }
 
       const streamingPlaceholder: ChatMessage = {
         id: assistantMessageId,
@@ -2668,11 +2670,13 @@ const GeminiChatScreen: React.FC = () => {
     setIsTyping(true);
     setLoadingState({ kind: 'weekly_plan', stage: 'strategy' });
 
-    // Plan from the first unplanned date so re-planning never overwrites
-    // already-saved days.
-    const planStartDate = computePlanStartDate(new Set(Object.keys(usePlannerStore.getState().days)));
+    let delegatedToSendChat = false;
 
     try {
+      // Plan from the first unplanned date so re-planning never overwrites
+      // already-saved days.
+      const planStartDate = computePlanStartDate(new Set(Object.keys(usePlannerStore.getState().days)));
+
       // Fetch weather, rich wardrobe context, and rich items in parallel
       const [weatherSummary, wardrobeSummary, richItems] = await Promise.all([
         weatherService.getWeatherSummary().catch(() => null),
@@ -2827,6 +2831,7 @@ const GeminiChatScreen: React.FC = () => {
       if (tasteProfile) contextParts.push(`[User Preferences]\n${tasteProfile}`);
       contextParts.push('Instructions: Suggest a day-by-day lineup using wardrobe items where possible. Use [w:Item Name] for wardrobe items and [s:Item Description] for new suggestions.');
 
+      delegatedToSendChat = true;
       void sendChatMessage(userMsg, {
         skipSearch: true,
         extraContext: contextParts.join('\n\n'),
@@ -2846,7 +2851,8 @@ const GeminiChatScreen: React.FC = () => {
     } finally {
       weeklyPlanLaunchRef.current = false;
       // Guaranteed clear: no exit path may leave a stuck status/skeleton.
-      setLoadingState(null);
+      // Exception: when we delegated to sendChatMessage, it owns loadingState now.
+      if (!delegatedToSendChat) setLoadingState(null);
     }
   }, [sendChatMessage, user?.id, appendMessage, persistSessionMessage, isTyping, allowedGenders, genderLine, filterWardrobeByGender]);
 

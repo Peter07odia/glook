@@ -17,4 +17,9 @@ describe('WardrobeItemCard', () => {
     expect(source).toContain("selecting ? onToggleSelection(item.id) : onPress(item)");
     expect(source).toContain('onLongPress={() => onLongPress(item)}');
   });
+
+  it('retains the individual organization entry point', () => {
+    expect(source).toContain('onOptionsPress');
+    expect(source).toContain('Open item organization options');
+  });
 });

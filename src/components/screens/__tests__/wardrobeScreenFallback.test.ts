@@ -12,6 +12,7 @@ describe('WardrobeScreen item source', () => {
     expect(screenSource).not.toContain('Classic White T-Shirt');
     expect(screenSource).not.toContain('Blue Denim Jeans');
     expect(screenSource).not.toContain('Black Leather Jacket');
-    expect(screenSource).toContain('const displayItems = wardrobeItems;');
+    expect(screenSource).toContain('loadedItems.map(normalizeWardrobeItem)');
+    expect(screenSource).toContain('deriveVisibleWardrobeItems');
   });
 });

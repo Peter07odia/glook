@@ -15,7 +15,7 @@ jest.mock('expo-file-system/legacy', () => ({
 import { reverseImageSearchService } from '../reverseImageSearchService';
 
 describe('reverseImageSearchService', () => {
-  beforeEach(() => { mockInvoke.mockReset(); });
+  beforeEach(() => { mockInvoke.mockReset(); mockUpload.mockClear(); });
 
   it('uploads the image and maps lens items to SearchResults', async () => {
     mockInvoke.mockResolvedValueOnce({
@@ -39,5 +39,12 @@ describe('reverseImageSearchService', () => {
     mockInvoke.mockResolvedValueOnce({ data: null, error: { message: 'boom' } });
     await expect(reverseImageSearchService.searchByImageUri('file:///p.jpg', 'u1'))
       .rejects.toThrow(/couldn.t search|failed/i);
+  });
+
+  it('requires sign-in before uploading anything', async () => {
+    await expect(reverseImageSearchService.searchByImageUri('file:///p.jpg', null))
+      .rejects.toThrow('Sign in to search with a photo.');
+    expect(mockUpload).not.toHaveBeenCalled();
+    expect(mockInvoke).not.toHaveBeenCalled();
   });
 });

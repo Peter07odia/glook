@@ -19,11 +19,16 @@ class ReverseImageSearchService {
     localUri: string,
     userId: string | null,
   ): Promise<{ results: SearchResult[]; uploadedImageUrl: string }> {
+    // Storage RLS only allows authenticated inserts on search-images; bail out
+    // before uploading so signed-out attempts never create orphaned objects.
+    if (!userId) {
+      throw new Error('Sign in to search with a photo.');
+    }
     const base64 = await FileSystem.readAsStringAsync(localUri, {
       encoding: FileSystem.EncodingType.Base64,
     });
     const bytes = base64ToUint8Array(base64);
-    const fileName = `${userId || 'anon'}/reverse-${Date.now()}.jpg`;
+    const fileName = `${userId}/reverse-${Date.now()}.jpg`;
 
     const { error: uploadError } = await supabase.storage
       .from('search-images')

@@ -53,6 +53,7 @@ import { googleCustomSearchService, SearchResult, SearchResponse } from '../../s
 import ProductPreviewModal from '../../components/ui/ProductPreviewModal';
 import VisualResultCard from '../../components/ui/VisualResultCard';
 import { visionAnalysisService } from '../../services/visionAnalysisService';
+import { reverseImageSearchService } from '../../services/reverseImageSearchService';
 import { FashionSuggestion } from '../../services/fashionSuggestionsService';
 import { VisionAnalysisResult, OutfitAnalysis } from '../../types/vision';
 import { useUserStore } from '../../lib/store/userStore';
@@ -611,6 +612,7 @@ const GeminiChatScreen: React.FC = () => {
   const [attachment, setAttachment] = useState<{ uri: string; url?: string } | null>(null);
   const [visionAnalysis, setVisionAnalysis] = useState<VisionAnalysisResult | null>(null);
   const [isAnalyzingImage, setIsAnalyzingImage] = useState(false);
+  const [findingExactMatchFor, setFindingExactMatchFor] = useState<string | null>(null);
   const [isLoadingModalVisible, setIsLoadingModalVisible] = useState(false);
   const [selectedProduct, setSelectedProduct] = useState<any>(null);
   const [conversationId, setConversationId] = useState<string | null>(null);
@@ -1799,6 +1801,7 @@ const GeminiChatScreen: React.FC = () => {
       imageAttachment: attachmentRef
         ? {
             url: attachmentRef.url ?? attachmentRef.uri,
+            uri: attachmentRef.uri,
             visionAnalysis: visionRef ?? undefined
           }
         : undefined
@@ -1886,6 +1889,7 @@ const GeminiChatScreen: React.FC = () => {
         imageAttachment: attachmentRef && visionRef
           ? {
               url: attachmentRef.url ?? attachmentRef.uri,
+              uri: attachmentRef.uri,
               visionAnalysis: visionRef
             }
           : undefined,
@@ -2096,6 +2100,7 @@ const GeminiChatScreen: React.FC = () => {
             imageAttachment: attachmentRef && visionRef
               ? {
                   url: attachmentRef.url ?? attachmentRef.uri,
+                  uri: attachmentRef.uri,
                   visionAnalysis: visionRef
                 }
               : msg.imageAttachment,
@@ -2504,6 +2509,45 @@ const GeminiChatScreen: React.FC = () => {
       };
     }));
   }, []);
+
+  const handleFindExactItem = useCallback(async (message: ChatMessage) => {
+    const localUri = message.imageAttachment?.uri;
+    if (!localUri || findingExactMatchFor) return;
+
+    setFindingExactMatchFor(message.id);
+    const placeholderId = `${Date.now()}-exact-match`;
+    appendMessage({
+      id: placeholderId,
+      text: 'Finding the exact item…',
+      isUser: false,
+      timestamp: new Date(),
+      isSearching: true,
+      showsSearchSkeleton: true,
+      resultPresentation: 'visual_grid',
+    });
+
+    try {
+      const { results } = await reverseImageSearchService.searchByImageUri(localUri, user?.id ?? null);
+      setMessages(prev => prev.map(msg => (
+        msg.id === placeholderId
+          ? {
+              ...msg,
+              text: results.length ? 'Here are the closest matches I found.' : "I couldn't find a close match for that item.",
+              isSearching: false,
+              showsSearchSkeleton: false,
+              searchResults: results,
+              visibleSearchResultCount: results.length ? Math.min(results.length, INITIAL_VISIBLE_RESULTS) : undefined,
+              resultPresentation: results.length ? 'visual_grid' : undefined,
+            }
+          : msg
+      )));
+    } catch (error) {
+      setMessages(prev => prev.filter(msg => msg.id !== placeholderId));
+      Alert.alert('Find this item', error instanceof Error ? error.message : 'Please try again.');
+    } finally {
+      setFindingExactMatchFor(null);
+    }
+  }, [appendMessage, findingExactMatchFor, user?.id]);
 
   const mapGroupedResultsToOutfit = useCallback((title: string, groupedResults: NonNullable<ChatMessage['groupedSearchResults']>): PlannedOutfit => {
     const outfitItems: OutfitItem[] = groupedResults.map((group, index) => {
@@ -3183,6 +3227,25 @@ const GeminiChatScreen: React.FC = () => {
               <Text style={styles.attachedStyleTitle}>{pinnedTitle}</Text>
               {pinnedSubtitle ? (
                 <Text style={styles.attachedStyleSubtitle}>{pinnedSubtitle}</Text>
+              ) : null}
+              {item.imageAttachment.uri ? (
+                <TouchableOpacity
+                  style={[
+                    styles.findExactItemChip,
+                    findingExactMatchFor === item.id && styles.findExactItemChipDisabled,
+                  ]}
+                  onPress={() => handleFindExactItem(item)}
+                  disabled={findingExactMatchFor === item.id}
+                  accessibilityRole="button"
+                  accessibilityLabel="Find this exact item"
+                >
+                  {findingExactMatchFor === item.id ? (
+                    <ActivityIndicator size="small" color={colors.primary} />
+                  ) : (
+                    <SearchIcon size={15} color={colors.primary} />
+                  )}
+                  <Text style={styles.findExactItemChipText}>Find this exact item</Text>
+                </TouchableOpacity>
               ) : null}
             </View>
           </View>
@@ -4443,6 +4506,27 @@ const styles = StyleSheet.create({
     marginTop: 2,
     fontSize: 13,
     color: colors.text.secondary
+  },
+  findExactItemChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    gap: 6,
+    marginTop: 10,
+    paddingVertical: 6,
+    paddingHorizontal: 12,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: colors.primary,
+    backgroundColor: colors.background.main,
+  },
+  findExactItemChipDisabled: {
+    opacity: 0.6,
+  },
+  findExactItemChipText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: colors.primary,
   },
   attachedStyleSuggestionList: {
     gap: 12

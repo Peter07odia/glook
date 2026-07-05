@@ -102,6 +102,8 @@ export interface ChatMessage {
   currentSearchTerm?: string;
   imageAttachment?: {
     url: string;
+    /** Local device URI of the attached photo, retained for in-session reverse image search. */
+    uri?: string;
     visionAnalysis?: VisionAnalysisResult;
   };
   visionAnalysis?: VisionAnalysisResult;

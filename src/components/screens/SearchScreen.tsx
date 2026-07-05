@@ -8,9 +8,12 @@ import {
   TouchableOpacity,
   FlatList,
   RefreshControl,
+  Alert,
+  Image,
 } from 'react-native';
+import * as ImagePicker from 'expo-image-picker';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Search as SearchIcon, Image as ImageIcon, Filter, ArrowLeft, TrendingUp } from 'lucide-react-native';
+import { Search as SearchIcon, Camera, X, ArrowLeft, TrendingUp } from 'lucide-react-native';
 
 // UI Components
 import { Heading, AppText } from '../ui/Typography';
@@ -30,6 +33,7 @@ import { searchHistoryService } from '../../services/searchHistoryService';
 import { searchItemToWardrobeService } from '../../services/searchItemToWardrobeService';
 import { buildFullImagePreparationRequest } from '../../services/garmentPreparationModel';
 import { trendingItemsService } from '../../services/trendingItemsService';
+import { reverseImageSearchService } from '../../services/reverseImageSearchService';
 import { useAuth } from '../../contexts/AuthContext';
 import { useUserStore } from '../../lib/store/userStore';
 import { buildPersonalizationProfile } from '../../lib/personalization';
@@ -60,11 +64,12 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
   const mode = route.params?.mode ?? 'search';
   const initialQuery = route.params?.initialQuery;
   const isTrending = mode === 'trending';
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, user } = useAuth();
   const onboardingProfile = useUserStore(state => state.user);
   const personalization = buildPersonalizationProfile(onboardingProfile);
   
   const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
+  const [queryImageUri, setQueryImageUri] = useState<string | null>(null);
   const [isSearching, setIsSearching] = useState(false);
   const [hasSearched, setHasSearched] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -154,6 +159,7 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
     setIsSearching(true);
     setHasSearched(true);
     setSearchResults([]);
+    setQueryImageUri(null);
 
     try {
       console.log(`🔍 Starting Google Custom Search for: "${query}"`);
@@ -185,6 +191,56 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
     }
   };
 
+
+  const runImageSearch = async (source: 'camera' | 'library') => {
+    try {
+      if (source === 'camera') {
+        const permission = await ImagePicker.requestCameraPermissionsAsync();
+        if (!permission.granted) {
+          Alert.alert('Permission needed', 'We need camera access to search by photo.');
+          return;
+        }
+      }
+      const picker = source === 'camera'
+        ? await ImagePicker.launchCameraAsync({ mediaTypes: 'images', quality: 0.7 })
+        : await ImagePicker.launchImageLibraryAsync({ mediaTypes: 'images', quality: 0.7 });
+      if (picker.canceled || !picker.assets?.[0]?.uri) return;
+
+      const imageUri = picker.assets[0].uri;
+      setIsSearching(true);
+      setHasSearched(true);
+      setSearchResults([]);
+      setSearchQuery('');
+      setHasMoreResults(false);
+      setNextStartIndex(undefined);
+      setQueryImageUri(imageUri);
+
+      const { results } = await reverseImageSearchService.searchByImageUri(imageUri, user?.id ?? null);
+      setSearchResults(results);
+    } catch (error) {
+      console.error('❌ Reverse image search error:', error);
+      setQueryImageUri(null);
+      Alert.alert('Image search', error instanceof Error ? error.message : 'Please try again.');
+    } finally {
+      setIsSearching(false);
+    }
+  };
+
+  const handleImageSearchPress = () => {
+    Alert.alert('Search by photo', 'Find products that match a photo.', [
+      { text: 'Take Photo', onPress: () => runImageSearch('camera') },
+      { text: 'Choose from Library', onPress: () => runImageSearch('library') },
+      { text: 'Cancel', style: 'cancel' },
+    ]);
+  };
+
+  const clearImageSearch = () => {
+    setQueryImageUri(null);
+    setSearchResults([]);
+    setHasSearched(false);
+    setHasMoreResults(false);
+    setNextStartIndex(undefined);
+  };
 
   // Auto-search when navigated with an initialQuery (e.g. from "Find pieces" in chat)
   useEffect(() => {
@@ -489,10 +545,35 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
               onBlur={() => setIsSearchInputFocused(false)}
               returnKeyType="search"
             />
-            <View style={styles.searchActionsContainer} />
+            <View style={styles.searchActionsContainer}>
+              <TouchableOpacity
+                style={styles.searchActionButton}
+                onPress={handleImageSearchPress}
+                accessibilityRole="button"
+                accessibilityLabel="Search by photo"
+              >
+                <Camera size={20} color={colors.primary} />
+              </TouchableOpacity>
+            </View>
           </View>
         )}
       </View>
+
+      {/* Reverse-image-search query chip */}
+      {queryImageUri && (
+        <View style={styles.queryImageChip}>
+          <Image source={{ uri: queryImageUri }} style={styles.queryImageThumb} />
+          <AppText style={styles.queryImageLabel}>Matches for your photo</AppText>
+          <TouchableOpacity
+            style={styles.queryImageClose}
+            onPress={clearImageSearch}
+            accessibilityRole="button"
+            accessibilityLabel="Clear photo search"
+          >
+            <X size={18} color={colors.text.secondary} />
+          </TouchableOpacity>
+        </View>
+      )}
 
       {/* Conditional Rendering */}
       {(isSearching || isTrendingLoading) ? (
@@ -662,6 +743,32 @@ const styles = StyleSheet.create({
     padding: 8,
     borderRadius: 8,
     backgroundColor: colors.background.main,
+  },
+  queryImageChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    marginHorizontal: 16,
+    marginTop: 12,
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    borderRadius: 12,
+    backgroundColor: colors.background.off,
+  },
+  queryImageThumb: {
+    width: 44,
+    height: 44,
+    borderRadius: 8,
+    backgroundColor: colors.background.main,
+  },
+  queryImageLabel: {
+    flex: 1,
+    fontSize: 15,
+    fontWeight: '600',
+    color: colors.text.primary,
+  },
+  queryImageClose: {
+    padding: 4,
   },
   searchLoadingContainer: {
     justifyContent: 'center',

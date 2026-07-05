@@ -52,7 +52,7 @@ try {
   const stream = await fetch(`${url}/functions/v1/gemini-chat`, {
     method: 'POST', headers,
     body: JSON.stringify({ model: 'gemini-2.5-flash', contents: [
-      { role: 'user', parts: [{ text: 'Count from 1 to 15, one number per line.' }] },
+      { role: 'user', parts: [{ text: 'Count from 1 to 80, one number per line.' }] },
     ], stream: true }),
   });
   check('stream content-type', (stream.headers.get('content-type') || '').includes('text/event-stream'));
@@ -63,7 +63,7 @@ try {
     catch { return ''; }
   }).join('');
   check('stream has multiple frames', frames.length >= 2, `${frames.length} frames`);
-  check('streamed text mentions 15', streamedText.includes('15'));
+  check('streamed text mentions 80', streamedText.includes('80'));
 
   // 3. Usage metered (2 calls => count 2)
   const { data: usage } = await admin.from('chat_usage_daily').select('message_count').eq('user_id', created.user.id).maybeSingle();

@@ -7,7 +7,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { Check, Heart, X } from 'lucide-react-native';
+import { Check, ChevronDown, ChevronUp, Heart, X } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { colors } from '../../constants/colors';
@@ -44,38 +44,63 @@ function FilterGroup({
   title,
   values,
   selected,
+  expanded,
+  onToggleExpanded,
   onToggle,
 }: {
   title: string;
   values: string[];
   selected: string[];
+  expanded: boolean;
+  onToggleExpanded: () => void;
   onToggle: (value: string) => void;
 }) {
   if (values.length === 0) return null;
 
   return (
     <View style={styles.group}>
-      <Text style={styles.groupTitle}>{title}</Text>
-      <View style={styles.optionWrap}>
-        {values.map(value => {
-          const active = selected.includes(value);
-          return (
-            <TouchableOpacity
-              key={value}
-              style={[styles.optionChip, active && styles.optionChipActive]}
-              onPress={() => onToggle(value)}
-              accessibilityRole="button"
-              accessibilityState={{ selected: active }}
-              accessibilityLabel={`${title}: ${titleCase(value)}`}
-            >
-              {active ? <Check size={13} color={colors.white} strokeWidth={3} /> : null}
-              <Text style={[styles.optionLabel, active && styles.optionLabelActive]}>
-                {titleCase(value)}
-              </Text>
-            </TouchableOpacity>
-          );
-        })}
-      </View>
+      <TouchableOpacity
+        style={styles.groupHeader}
+        onPress={onToggleExpanded}
+        accessibilityRole="button"
+        accessibilityState={{ expanded }}
+        accessibilityLabel={`${title} filters${selected.length > 0 ? `, ${selected.length} selected` : ''}`}
+      >
+        <View style={styles.groupTitleRow}>
+          <Text style={styles.groupTitle}>{title}</Text>
+          {selected.length > 0 ? (
+            <View style={styles.selectedCount}>
+              <Text style={styles.selectedCountLabel}>{selected.length}</Text>
+            </View>
+          ) : null}
+        </View>
+        {expanded
+          ? <ChevronUp size={19} color="#6E6660" />
+          : <ChevronDown size={19} color="#6E6660" />}
+      </TouchableOpacity>
+
+      {expanded ? (
+        <View style={styles.optionWrap}>
+          {values.map(value => {
+            const active = selected.includes(value);
+            return (
+              <TouchableOpacity
+                key={value}
+                style={[styles.optionChip, active && styles.optionChipActive]}
+                onPress={() => onToggle(value)}
+                accessibilityRole="button"
+                accessibilityState={{ selected: active }}
+                accessibilityLabel={`${title}: ${titleCase(value)}`}
+              >
+                {active ? <Check size={13} color={colors.white} strokeWidth={3} /> : null}
+                <Text style={[styles.optionLabel, active && styles.optionLabelActive]}>
+                  {titleCase(value)}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -89,10 +114,23 @@ export function WardrobeFilterSheet({
 }: WardrobeFilterSheetProps) {
   const insets = useSafeAreaInsets();
   const [draft, setDraft] = useState<WardrobeFilters>(() => cloneFilters(applied));
+  const [expandedGroups, setExpandedGroups] = useState<Set<string>>(() => new Set());
 
   useEffect(() => {
-    if (visible) setDraft(cloneFilters(applied));
+    if (visible) {
+      setDraft(cloneFilters(applied));
+      setExpandedGroups(new Set());
+    }
   }, [applied, visible]);
+
+  const toggleGroup = (title: string) => {
+    setExpandedGroups(current => {
+      const next = new Set(current);
+      if (next.has(title)) next.delete(title);
+      else next.add(title);
+      return next;
+    });
+  };
 
   const toggleArrayValue = (
     key: 'categories' | 'colors' | 'brands' | 'seasons' | 'occasions',
@@ -134,8 +172,8 @@ export function WardrobeFilterSheet({
           </View>
 
           <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent}>
-            <View style={styles.group}>
-              <Text style={styles.groupTitle}>Favorites</Text>
+            <View style={styles.favoriteGroup}>
+              <Text style={[styles.groupTitle, styles.favoriteTitle]}>Favorites</Text>
               <TouchableOpacity
                 style={[styles.favoriteOption, draft.favoritesOnly && styles.favoriteOptionActive]}
                 onPress={() => setDraft(current => ({
@@ -159,11 +197,46 @@ export function WardrobeFilterSheet({
               </TouchableOpacity>
             </View>
 
-            <FilterGroup title="Category" values={available.categories} selected={draft.categories} onToggle={value => toggleArrayValue('categories', value)} />
-            <FilterGroup title="Color" values={available.colors} selected={draft.colors} onToggle={value => toggleArrayValue('colors', value)} />
-            <FilterGroup title="Brand" values={available.brands} selected={draft.brands} onToggle={value => toggleArrayValue('brands', value)} />
-            <FilterGroup title="Season" values={available.seasons} selected={draft.seasons} onToggle={value => toggleArrayValue('seasons', value)} />
-            <FilterGroup title="Occasion" values={available.occasions} selected={draft.occasions} onToggle={value => toggleArrayValue('occasions', value)} />
+            <FilterGroup
+              title="Category"
+              values={available.categories}
+              selected={draft.categories}
+              expanded={expandedGroups.has('Category')}
+              onToggleExpanded={() => toggleGroup('Category')}
+              onToggle={value => toggleArrayValue('categories', value)}
+            />
+            <FilterGroup
+              title="Color"
+              values={available.colors}
+              selected={draft.colors}
+              expanded={expandedGroups.has('Color')}
+              onToggleExpanded={() => toggleGroup('Color')}
+              onToggle={value => toggleArrayValue('colors', value)}
+            />
+            <FilterGroup
+              title="Brand"
+              values={available.brands}
+              selected={draft.brands}
+              expanded={expandedGroups.has('Brand')}
+              onToggleExpanded={() => toggleGroup('Brand')}
+              onToggle={value => toggleArrayValue('brands', value)}
+            />
+            <FilterGroup
+              title="Season"
+              values={available.seasons}
+              selected={draft.seasons}
+              expanded={expandedGroups.has('Season')}
+              onToggleExpanded={() => toggleGroup('Season')}
+              onToggle={value => toggleArrayValue('seasons', value)}
+            />
+            <FilterGroup
+              title="Occasion"
+              values={available.occasions}
+              selected={draft.occasions}
+              expanded={expandedGroups.has('Occasion')}
+              onToggleExpanded={() => toggleGroup('Occasion')}
+              onToggle={value => toggleArrayValue('occasions', value)}
+            />
           </ScrollView>
 
           <View style={styles.footer}>
@@ -213,9 +286,28 @@ const styles = StyleSheet.create({
   closeButton: { alignItems: 'center', height: 44, justifyContent: 'center', width: 44 },
   scroll: { flexGrow: 0 },
   scrollContent: { paddingBottom: 12, paddingHorizontal: 20 },
-  group: { paddingTop: 19 },
-  groupTitle: { color: '#514943', fontSize: 12, fontWeight: '800', letterSpacing: 0.5, marginBottom: 10, textTransform: 'uppercase' },
-  optionWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  favoriteGroup: { paddingBottom: 12, paddingTop: 19 },
+  favoriteTitle: { marginBottom: 10 },
+  group: { borderTopColor: '#EAE5DF', borderTopWidth: StyleSheet.hairlineWidth },
+  groupHeader: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    minHeight: 54,
+  },
+  groupTitleRow: { alignItems: 'center', flexDirection: 'row', gap: 8 },
+  groupTitle: { color: '#514943', fontSize: 12, fontWeight: '800', letterSpacing: 0.5, textTransform: 'uppercase' },
+  selectedCount: {
+    alignItems: 'center',
+    backgroundColor: '#E7E0DA',
+    borderRadius: 10,
+    height: 20,
+    justifyContent: 'center',
+    minWidth: 20,
+    paddingHorizontal: 6,
+  },
+  selectedCountLabel: { color: '#514943', fontSize: 10, fontWeight: '800' },
+  optionWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingBottom: 16 },
   optionChip: {
     alignItems: 'center',
     backgroundColor: '#F0ECE8',

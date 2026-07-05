@@ -48,6 +48,62 @@ describe('wardrobeLibrary', () => {
     expect(result.brand).toBe('Unknown Brand');
   });
 
+  it('collapses noisy colors into basic families and drops unknown descriptions', () => {
+    const result = normalizeWardrobeItem({
+      id: 'colors',
+      membership_id: 'm-colors',
+      name: 'Color test',
+      image_url: 'item.png',
+      source_type: 'search',
+      category_type: 'tops',
+      is_favorite: false,
+      ai_analysis: {
+        colors: {
+          primary: 'Light Blue',
+          secondary: 'Wheat',
+          accents: ['Silver (zipper and pocket trim)', 'Gum', 'Navy'],
+        },
+      },
+    } as any);
+
+    expect(result.colors).toEqual(['blue', 'beige', 'metallic']);
+  });
+
+  it('collapses occasion variants into practical groups', () => {
+    const result = normalizeWardrobeItem({
+      id: 'occasions',
+      membership_id: 'm-occasions',
+      name: 'Occasion test',
+      image_url: 'item.png',
+      source_type: 'search',
+      category_type: 'tops',
+      is_favorite: false,
+      ai_analysis: {
+        occasions: ['Daily', 'Streetwear', 'Business', 'Wedding', 'Vacation', 'Date'],
+      },
+    } as any);
+
+    expect(result.occasions).toEqual(['casual', 'work', 'formal', 'travel', 'party']);
+  });
+
+  it('filters a navy item through the blue family', () => {
+    const navyItem = normalizeWardrobeItem({
+      id: 'navy',
+      membership_id: 'm-navy',
+      name: 'Navy jacket',
+      image_url: 'item.png',
+      source_type: 'search',
+      category_type: 'outerwear',
+      is_favorite: false,
+      ai_analysis: { colors: { primary: 'Navy' } },
+    } as any);
+    const filters = { ...createEmptyWardrobeFilters(), colors: ['blue'] };
+
+    expect(deriveVisibleWardrobeItems([navyItem], {
+      query: '', category: 'all', filters, sort: 'newest',
+    }).map(item => item.id)).toEqual(['navy']);
+  });
+
   it('uses the prepared image for uploads and original image for search items', () => {
     const upload = normalizeWardrobeItem({
       id: '1', membership_id: 'm1', name: 'Upload', image_url: 'original.png',

@@ -18,4 +18,18 @@ describe('WardrobeFilterSheet', () => {
   it('resets the draft whenever the sheet opens', () => {
     expect(source).toContain('setDraft(cloneFilters(applied))');
   });
+
+  it('starts detailed groups collapsed and exposes expansion controls', () => {
+    expect(source).toContain('const [expandedGroups, setExpandedGroups]');
+    expect(source).toContain('setExpandedGroups(new Set())');
+    expect(source).toContain('accessibilityState={{ expanded }}');
+    expect(source).toContain('ChevronDown');
+    expect(source).toContain('ChevronUp');
+  });
+
+  it('shows selected counts while favorites stays immediately visible', () => {
+    expect(source).toContain('selected.length > 0');
+    expect(source).toContain('styles.selectedCount');
+    expect(source).toContain('Favorites only');
+  });
 });

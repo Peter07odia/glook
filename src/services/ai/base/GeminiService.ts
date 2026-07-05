@@ -135,9 +135,9 @@ export class GeminiService {
   }
 
   /**
-   * Simulated streaming: fetches the full response then reveals it
-   * word-by-word via callbacks for a fluid chat experience.
-   * (Real SSE streaming isn't supported in React Native's Hermes runtime.)
+   * Streams the reply token-by-token through the gemini-chat proxy
+   * (expo/fetch SSE); falls back to fetch-then-reveal if streaming
+   * is unavailable.
    */
   async streamMessage(
     request: ChatRequest,

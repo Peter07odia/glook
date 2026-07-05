@@ -530,6 +530,8 @@ export type Database = {
           item_id: string
           collection_name: string
           notes: string | null
+          is_favorite: boolean
+          category_override: string | null
           created_at: string
         }
         Insert: {
@@ -538,6 +540,8 @@ export type Database = {
           item_id: string
           collection_name?: string
           notes?: string | null
+          is_favorite?: boolean
+          category_override?: string | null
           created_at?: string
         }
         Update: {
@@ -546,6 +550,8 @@ export type Database = {
           item_id?: string
           collection_name?: string
           notes?: string | null
+          is_favorite?: boolean
+          category_override?: string | null
           created_at?: string
         }
       }

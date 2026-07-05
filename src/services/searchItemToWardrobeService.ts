@@ -34,6 +34,8 @@ interface SearchResultItem {
 
 interface SavedWardrobeItem {
   id: string;
+  membership_id: string;
+  is_favorite: boolean;
   name: string;
   image_url: string;
   flat_lay_url?: string;
@@ -47,6 +49,7 @@ interface SavedWardrobeItem {
   original_url?: string;
   source_type: 'search' | 'user_upload' | 'discover_extraction';
   category_type?: 'outfit_set' | 'tops' | 'bottoms' | 'outerwear' | 'dresses' | 'footwear' | 'accessories';
+  category_override?: 'outfit_set' | 'tops' | 'bottoms' | 'outerwear' | 'dresses' | 'footwear' | 'accessories' | null;
   gender_target?: 'male' | 'female' | 'unisex' | 'unknown';
   supabase_category_name?: string | null;
   categorization_confidence?: number;
@@ -982,6 +985,8 @@ class SearchItemToWardrobeService {
         .from('user_favorites')
         .select(`
           id,
+          is_favorite,
+          category_override,
           fashion_items (
             id,
             name,
@@ -1035,7 +1040,9 @@ class SearchItemToWardrobeService {
           // Prioritize database category over JSONB field
           const isExtractedSet = fashionItem.style_attributes?.extraction?.kind === 'set';
           const rawCategoryType = isExtractedSet ? 'outfit_set' : dbCategoryType || jsonbCategoryType;
-          const categoryType = this.normalizeWardrobeCategoryType(rawCategoryType);
+          const categoryType = this.normalizeWardrobeCategoryType(
+            item.category_override || rawCategoryType
+          );
 
           // Log category source for debugging
           if (categoryType) {
@@ -1050,6 +1057,8 @@ class SearchItemToWardrobeService {
           
           return {
             id: fashionItem.id,
+            membership_id: item.id,
+            is_favorite: item.is_favorite === true,
             name: fashionItem.name,
             image_url: fashionItem.images?.[0] || '',
             flat_lay_url: fashionItem.flat_lay_url,
@@ -1075,6 +1084,7 @@ class SearchItemToWardrobeService {
             original_url: fashionItem.style_attributes?.original_url,
             source_type: fashionItem.style_attributes?.source_type || 'search' as const,
             category_type: categoryType,
+            category_override: this.normalizeWardrobeCategoryType(item.category_override) || null,
             gender_target: fashionItem.gender_target || 'unknown',
             supabase_category_name: supabaseCategoryName,
             categorization_confidence: categorizationConfidence,

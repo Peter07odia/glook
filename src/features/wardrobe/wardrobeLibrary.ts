@@ -58,6 +58,45 @@ const normalizeValues = (values: unknown[]): string[] => [
   ),
 ];
 
+const canonicalizeValues = (
+  values: unknown[],
+  canonicalize: (value: string) => string | null,
+): string[] => [
+  ...new Set(
+    normalizeValues(values)
+      .map(canonicalize)
+      .filter((value): value is string => Boolean(value)),
+  ),
+];
+
+const canonicalColor = (value: string): string | null => {
+  if (/black/.test(value)) return 'black';
+  if (/white|sail/.test(value)) return 'white';
+  if (/grey|gray/.test(value)) return 'grey';
+  if (/beige|tan|wheat|camel|cream/.test(value)) return 'beige';
+  if (/brown/.test(value)) return 'brown';
+  if (/blue|navy|denim/.test(value)) return 'blue';
+  if (/green|olive/.test(value)) return 'green';
+  if (/red|burgundy|maroon/.test(value)) return 'red';
+  if (/pink|rose/.test(value)) return 'pink';
+  if (/yellow|mustard/.test(value)) return 'yellow';
+  if (/orange|rust/.test(value)) return 'orange';
+  if (/purple|violet|lavender/.test(value)) return 'purple';
+  if (/metallic|gold|silver/.test(value)) return 'metallic';
+  return null;
+};
+
+const canonicalOccasion = (value: string): string | null => {
+  if (/casual|daily|everyday|weekend|lounge|street/.test(value)) return 'casual';
+  if (/work|business|office|professional/.test(value)) return 'work';
+  if (/formal|wedding|evening|black tie/.test(value)) return 'formal';
+  if (/party|date|night out/.test(value)) return 'party';
+  if (/travel|vacation|beach|resort/.test(value)) return 'travel';
+  if (/outdoor|hiking/.test(value)) return 'outdoor';
+  if (/workout|gym|active|athletic|sport/.test(value)) return 'workout';
+  return null;
+};
+
 const visibleCategory = (category: SavedWardrobeItem['category_type']): string => {
   if (category === 'footwear') return 'shoes';
   return category || 'uncategorized';
@@ -66,11 +105,11 @@ const visibleCategory = (category: SavedWardrobeItem['category_type']): string =
 export function normalizeWardrobeItem(item: SavedWardrobeItem): WardrobeItemViewModel {
   const analysis = item.ai_analysis;
   const sourceType = item.source_type || 'search';
-  const colors = normalizeValues([
+  const colors = canonicalizeValues([
     analysis?.colors?.primary,
     analysis?.colors?.secondary,
     analysis?.colors?.accents || [],
-  ]);
+  ], canonicalColor);
 
   return {
     id: item.id,
@@ -88,7 +127,7 @@ export function normalizeWardrobeItem(item: SavedWardrobeItem): WardrobeItemView
     category: visibleCategory(item.category_type),
     colors,
     seasons: normalizeValues([analysis?.seasons || []]),
-    occasions: normalizeValues([analysis?.occasions || []]),
+    occasions: canonicalizeValues([analysis?.occasions || []], canonicalOccasion),
     createdAt: item.created_at || '',
     isFavorite: item.is_favorite === true,
     raw: item,

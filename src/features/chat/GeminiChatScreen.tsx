@@ -93,6 +93,7 @@ import PlannerSheet from '../planner/PlannerSheet';
 import FeatureTip from '../../components/tutorial/FeatureTip';
 import { weatherService } from '../../services/weatherService';
 import { wardrobeContextService } from '../../services/wardrobeContextService';
+import { gemMemoryService } from '../../services/gemMemoryService';
 import { savedItemsService } from '../../services/savedItemsService';
 import { buildStylingConstraints } from '../../services/styleRulesEngine';
 import { weeklyPlanPipeline, PipelineStage } from '../../services/weeklyPlanPipeline';
@@ -2058,11 +2059,13 @@ const GeminiChatScreen: React.FC = () => {
       appendMessage(streamingPlaceholder);
 
       // Merge intent summary + wardrobe context + any extra context (weather, occasion, etc.)
-      const wardrobeSummary = user?.id
-        ? await wardrobeContextService.getSummary(user.id).catch(() => null)
-        : null;
+      const [wardrobeSummary, gemMemory] = await Promise.all([
+        user?.id ? wardrobeContextService.getSummary(user.id).catch(() => null) : null,
+        user?.id ? gemMemoryService.getMemory(user.id).catch(() => null) : null,
+      ]);
       const fullContext = [
         personalizationProfile.summary,
+        gemMemoryService.formatForContext(gemMemory),
         intentSummary,
         visionRef ? formatAttachedItemContext(visionRef) : null,
         formatSelectedStyleContext(selectedStyleContext),
@@ -2111,6 +2114,10 @@ const GeminiChatScreen: React.FC = () => {
       const plainText = stripItemTags(responseText);
       const assistantIntent = ingestAssistantMessage(plainText);
       const assistantSummary = buildIntentSummary(assistantIntent);
+
+      if (user?.id && plainText) {
+        void gemMemoryService.recordExchange(user.id, trimmed, plainText);
+      }
 
       const { cleanedText, suggestions: styleSuggestions } = parseStyleSuggestions(responseText);
       const attachedStylePlanner = !!visionRef && styleSuggestions.length > 0;

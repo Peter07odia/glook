@@ -72,8 +72,8 @@ function PendingItemCard({
   onDismiss,
 }: {
   item: WardrobeImportEntry;
-  onRetry: (tempId: string) => void;
-  onDismiss: (tempId: string) => void;
+  onRetry: (importId: string) => void;
+  onDismiss: (importId: string) => void;
 }) {
   const overlayOpacity = useRef(new Animated.Value(1)).current;
   const glowOpacity = useRef(new Animated.Value(0)).current;

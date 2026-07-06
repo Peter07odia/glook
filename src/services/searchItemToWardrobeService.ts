@@ -51,6 +51,8 @@ interface SavedWardrobeItem {
   source_type: 'search' | 'user_upload' | 'discover_extraction';
   category_type?: 'outfit_set' | 'tops' | 'bottoms' | 'outerwear' | 'dresses' | 'footwear' | 'accessories';
   category_override?: 'outfit_set' | 'tops' | 'bottoms' | 'outerwear' | 'dresses' | 'footwear' | 'accessories' | null;
+  name_override?: string | null;
+  brand_override?: string | null;
   gender_target?: 'male' | 'female' | 'unisex' | 'unknown';
   supabase_category_name?: string | null;
   categorization_confidence?: number;
@@ -993,6 +995,8 @@ class SearchItemToWardrobeService {
           id,
           is_favorite,
           category_override,
+          name_override,
+          brand_override,
           fashion_items (
             id,
             name,
@@ -1023,7 +1027,8 @@ class SearchItemToWardrobeService {
       // Debug: Log raw database response
       pipelineLog('Raw database response snapshot', data?.slice(0, 2));
 
-      const wardrobeItems: SavedWardrobeItem[] = data
+      const membershipRows = (data || []) as any[];
+      const wardrobeItems: SavedWardrobeItem[] = membershipRows
         ?.filter(item => item.fashion_items)
         .map(item => {
           const fashionItem = item.fashion_items as any;
@@ -1033,6 +1038,11 @@ class SearchItemToWardrobeService {
           ) || fashionItem.style_attributes?.brand
             || extractBrandFromText(fashionItem.name || '', fashionItem.description || undefined)
             || null;
+          const nameOverride = typeof item.name_override === 'string'
+            ? item.name_override.trim()
+            : '';
+          const hasBrandOverride = typeof item.brand_override === 'string';
+          const brandOverride = hasBrandOverride ? item.brand_override.trim() : null;
 
           // PRIORITY: Use category from database (category_id relationship) over JSONB field
           // This ensures manual category updates are properly reflected
@@ -1065,7 +1075,7 @@ class SearchItemToWardrobeService {
             id: fashionItem.id,
             membership_id: item.id,
             is_favorite: item.is_favorite === true,
-            name: fashionItem.name,
+            name: nameOverride || fashionItem.name,
             image_url: fashionItem.images?.[0] || '',
             flat_lay_url: fashionItem.flat_lay_url,
             flat_lay_processing_status: fashionItem.flat_lay_processing_status,
@@ -1086,7 +1096,9 @@ class SearchItemToWardrobeService {
               fashionItem.flat_lay_metadata?.safety?.checkedAt ||
               null,
             price: fashionItem.price,
-            brand: brand,
+            brand: hasBrandOverride ? (brandOverride || '') : brand,
+            name_override: nameOverride || null,
+            brand_override: hasBrandOverride ? brandOverride : null,
             original_url: fashionItem.style_attributes?.original_url,
             source_type: fashionItem.style_attributes?.source_type || 'search' as const,
             category_type: categoryType,

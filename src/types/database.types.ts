@@ -532,6 +532,8 @@ export type Database = {
           notes: string | null
           is_favorite: boolean
           category_override: string | null
+          name_override: string | null
+          brand_override: string | null
           created_at: string
         }
         Insert: {
@@ -542,6 +544,8 @@ export type Database = {
           notes?: string | null
           is_favorite?: boolean
           category_override?: string | null
+          name_override?: string | null
+          brand_override?: string | null
           created_at?: string
         }
         Update: {
@@ -552,6 +556,8 @@ export type Database = {
           notes?: string | null
           is_favorite?: boolean
           category_override?: string | null
+          name_override?: string | null
+          brand_override?: string | null
           created_at?: string
         }
       }

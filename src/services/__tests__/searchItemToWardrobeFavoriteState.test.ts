@@ -14,6 +14,8 @@ describe('wardrobe membership metadata mapping', () => {
         id: 'membership-1',
         is_favorite: true,
         category_override: 'bottoms',
+        name_override: 'Red Ruched Maxi Dress',
+        brand_override: '',
         fashion_items: {
           id: 'item-1',
           name: 'Black Ribbed Tee',
@@ -45,6 +47,10 @@ describe('wardrobe membership metadata mapping', () => {
         membership_id: 'membership-1',
         is_favorite: true,
         category_type: 'bottoms',
+        name: 'Red Ruched Maxi Dress',
+        brand: '',
+        name_override: 'Red Ruched Maxi Dress',
+        brand_override: '',
       }),
     ]);
   });

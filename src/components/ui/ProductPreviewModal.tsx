@@ -31,6 +31,9 @@ import {
   Linking,
   Alert,
   ActivityIndicator,
+  KeyboardAvoidingView,
+  Platform,
+  TextInput,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as WebBrowser from 'expo-web-browser';
@@ -50,12 +53,21 @@ import {
   ArrowLeft,
   Maximize2,
   ChevronLeft,
+  Pencil,
 } from 'lucide-react-native';
 
 import { Heading, AppText } from './Typography';
 import { colors } from '../../constants/colors';
 import { smartUrlService } from '../../services/smartUrlService';
 import ZoomableImage from './ZoomableImage';
+import { wardrobePalette } from '../../constants/wardrobePalette';
+import {
+  isWardrobeDetailsDirty,
+  normalizeWardrobeDetails,
+  WARDROBE_ITEM_BRAND_MAX_LENGTH,
+  WARDROBE_ITEM_NAME_MAX_LENGTH,
+  type WardrobeDetailsUpdate,
+} from '../../features/wardrobe/wardrobeItemDetails';
 
 const { width, height } = Dimensions.get('window');
 
@@ -112,6 +124,7 @@ interface ProductPreviewModalProps {
   hideAddToWardrobeButton?: boolean;
   hidePrice?: boolean;
   enableHotspotInspection?: boolean;
+  onUpdateDetails?: (changes: WardrobeDetailsUpdate) => Promise<void>;
 }
 
 export default function ProductPreviewModal({
@@ -128,6 +141,7 @@ export default function ProductPreviewModal({
   hideAddToWardrobeButton = false,
   hidePrice = false,
   enableHotspotInspection = false,
+  onUpdateDetails,
 }: ProductPreviewModalProps) {
   const navigation = useNavigation();
   const [imageError, setImageError] = useState(false);
@@ -138,6 +152,13 @@ export default function ProductPreviewModal({
   const [isZoomed, setIsZoomed] = useState(false);
   const [inspector, dispatchInspector] = useReducer(inspectorReducer, initialInspectorState);
   const [itemAction, setItemAction] = useState<'tryon' | 'wardrobe' | null>(null);
+  const [isEditingDetails, setIsEditingDetails] = useState(false);
+  const [detailsDraft, setDetailsDraft] = useState<WardrobeDetailsUpdate>({
+    title: product.title,
+    brand: product.brand && product.brand !== 'Unknown Brand' ? product.brand : null,
+  });
+  const [detailsError, setDetailsError] = useState<string | null>(null);
+  const [isSavingDetails, setIsSavingDetails] = useState(false);
   const [savedSimilarIds, setSavedSimilarIds] = useState<Set<string>>(() => new Set());
 
   // Hotspot state — modal owns the entire dot interaction. Fetched lazily
@@ -156,6 +177,19 @@ export default function ProductPreviewModal({
   // modal doesn't render misleading empty rows. Hotspot inspection (which
   // is the whole point of opening this modal from Discover) is unaffected.
   const isLifestyleItem = !product.price && !product.brand;
+  const canEditDetails = product.source === 'wardrobe' && Boolean(onUpdateDetails);
+  const originalDetails: WardrobeDetailsUpdate = {
+    title: product.title,
+    brand: product.brand && product.brand !== 'Unknown Brand' ? product.brand : null,
+  };
+  const detailsDirty = isWardrobeDetailsDirty(originalDetails, detailsDraft);
+  let detailsValidationError: string | null = null;
+  try {
+    normalizeWardrobeDetails(detailsDraft);
+  } catch (error) {
+    detailsValidationError = error instanceof Error ? error.message : 'Check the item details';
+  }
+  const canSaveDetails = detailsDirty && !detailsValidationError && !isSavingDetails;
   const inspectorPresentation = getInspectorPresentation({
     hasSelection: Boolean(selectedHotspot),
     expanded: inspector.mode === 'expanded',
@@ -170,8 +204,16 @@ export default function ProductPreviewModal({
       dispatchInspector({ type: 'clear' });
       setItemAction(null);
       setSavedSimilarIds(new Set());
+      setIsEditingDetails(false);
+      setDetailsError(null);
+      setIsSavingDetails(false);
     }
   }, [visible]);
+
+  useEffect(() => {
+    if (!visible || isEditingDetails) return;
+    setDetailsDraft(originalDetails);
+  }, [visible, isEditingDetails, product.id, product.title, product.brand]);
 
   // Load hotspots for the currently-displayed image. Re-runs when the
   // user navigates between product images via the modal's arrows.
@@ -215,6 +257,47 @@ export default function ProductPreviewModal({
     dispatchInspector({ type: 'clear' });
   };
 
+  const confirmDiscard = (onDiscard: () => void) => {
+    Alert.alert(
+      'Discard changes?',
+      'Your edits to this wardrobe item have not been saved.',
+      [
+        { text: 'Keep editing', style: 'cancel' },
+        { text: 'Discard', style: 'destructive', onPress: onDiscard },
+      ],
+    );
+  };
+
+  const stopEditingDetails = () => {
+    setDetailsDraft(originalDetails);
+    setDetailsError(null);
+    setIsEditingDetails(false);
+  };
+
+  const handleCancelDetails = () => {
+    if (detailsDirty) {
+      confirmDiscard(stopEditingDetails);
+      return;
+    }
+    stopEditingDetails();
+  };
+
+  const handleSaveDetails = async () => {
+    if (!onUpdateDetails || !canSaveDetails) return;
+    setIsSavingDetails(true);
+    setDetailsError(null);
+    try {
+      const normalized = normalizeWardrobeDetails(detailsDraft);
+      await onUpdateDetails(normalized);
+      setDetailsDraft(normalized);
+      setIsEditingDetails(false);
+    } catch (error) {
+      setDetailsError(error instanceof Error ? error.message : 'Unable to save details. Try again.');
+    } finally {
+      setIsSavingDetails(false);
+    }
+  };
+
   const handleModalControl = () => {
     if (inspector.mode === 'expanded') {
       dispatchInspector({ type: 'closeExpanded' });
@@ -222,6 +305,10 @@ export default function ProductPreviewModal({
     }
     if (selectedHotspot) {
       clearSelection();
+      return;
+    }
+    if (isEditingDetails && detailsDirty) {
+      confirmDiscard(onClose);
       return;
     }
     onClose();
@@ -759,7 +846,9 @@ export default function ProductPreviewModal({
   };
 
   const renderProductInfo = () => {
-    const actualBrand = extractActualBrand(product.brand, product.title);
+    const actualBrand = product.source === 'wardrobe'
+      ? (product.brand?.trim() || 'Unknown Brand')
+      : extractActualBrand(product.brand, product.title);
 
     const displayData = {
       brand: actualBrand,
@@ -777,18 +866,88 @@ export default function ProductPreviewModal({
     }
 
     return (
-      <View style={styles.productInfo}>
-        {/* Brand */}
-        {!isLifestyleItem && displayData.brand && (
-          <AppText style={styles.brandText}>
-            {displayData.brand.toUpperCase()}
-          </AppText>
-        )}
-        
-        {/* Title */}
-        <Heading level={2} style={styles.productTitle}>
-          {displayData.title}
-        </Heading>
+      <View style={[styles.productInfo, canEditDetails && styles.wardrobeProductInfo]}>
+        <View style={styles.identityRow}>
+          <View style={styles.identityContent}>
+            {isEditingDetails ? (
+              <View style={styles.editFields}>
+                <View>
+                  <AppText style={styles.fieldLabel}>PRODUCT NAME</AppText>
+                  <TextInput
+                    value={detailsDraft.title}
+                    onChangeText={title => {
+                      setDetailsDraft(current => ({ ...current, title }));
+                      setDetailsError(null);
+                    }}
+                    style={styles.detailsInput}
+                    maxLength={WARDROBE_ITEM_NAME_MAX_LENGTH}
+                    placeholder="Product name"
+                    placeholderTextColor={wardrobePalette.subtle}
+                    accessibilityLabel="Product name"
+                    autoCapitalize="words"
+                    returnKeyType="next"
+                  />
+                  <AppText style={styles.characterCount}>
+                    {`${detailsDraft.title.length}/${WARDROBE_ITEM_NAME_MAX_LENGTH}`}
+                  </AppText>
+                </View>
+                <View>
+                  <AppText style={styles.fieldLabel}>BRAND</AppText>
+                  <TextInput
+                    value={detailsDraft.brand || ''}
+                    onChangeText={brand => {
+                      setDetailsDraft(current => ({ ...current, brand }));
+                      setDetailsError(null);
+                    }}
+                    style={styles.detailsInput}
+                    maxLength={WARDROBE_ITEM_BRAND_MAX_LENGTH}
+                    placeholder="Unknown Brand"
+                    placeholderTextColor={wardrobePalette.subtle}
+                    accessibilityLabel="Brand name"
+                    autoCapitalize="words"
+                    returnKeyType="done"
+                  />
+                  <AppText style={styles.characterCount}>
+                    {`${(detailsDraft.brand || '').length}/${WARDROBE_ITEM_BRAND_MAX_LENGTH}`}
+                  </AppText>
+                </View>
+                {(detailsError || detailsValidationError) ? (
+                  <View accessibilityRole="alert">
+                    <AppText style={styles.detailsError}>
+                      {detailsError || detailsValidationError}
+                    </AppText>
+                  </View>
+                ) : null}
+              </View>
+            ) : (
+              <>
+                {!isLifestyleItem && displayData.brand && (
+                  <AppText style={[styles.brandText, canEditDetails && styles.wardrobeBrandText]}>
+                    {displayData.brand.toUpperCase()}
+                  </AppText>
+                )}
+                <Heading level={2} style={[styles.productTitle, canEditDetails && styles.wardrobeProductTitle]}>
+                  {displayData.title}
+                </Heading>
+              </>
+            )}
+          </View>
+          {canEditDetails && !isEditingDetails ? (
+            <TouchableOpacity
+              style={styles.editDetailsButton}
+              onPress={() => {
+                setDetailsDraft(originalDetails);
+                setDetailsError(null);
+                setIsEditingDetails(true);
+              }}
+              accessibilityRole="button"
+              accessibilityLabel="Edit product details"
+            >
+              <Pencil size={14} color={wardrobePalette.ink} />
+              <AppText style={styles.editDetailsText}>Edit details</AppText>
+            </TouchableOpacity>
+          ) : null}
+        </View>
 
         {!isLifestyleItem && !hidePrice && (
           <View style={styles.priceSection}>
@@ -806,7 +965,7 @@ export default function ProductPreviewModal({
         )}
 
         {/* Details Section */}
-        <View style={styles.detailsSection}>
+        <View style={[styles.detailsSection, canEditDetails && styles.wardrobeDetailsSection]}>
           <AppText style={styles.sectionHeader}>Details</AppText>
           {displayData.description ? (
             <AppText style={styles.detailsText}>{displayData.description}</AppText>
@@ -816,7 +975,7 @@ export default function ProductPreviewModal({
         </View>
 
         {displayData.features.length > 0 && (
-          <View style={styles.detailsSection}>
+          <View style={[styles.detailsSection, canEditDetails && styles.wardrobeDetailsSection]}>
             <AppText style={styles.sectionHeader}>Features</AppText>
             {displayData.features.map((feature: string, idx: number) => (
               <View key={idx} style={styles.featureRow}>
@@ -1008,6 +1167,34 @@ export default function ProductPreviewModal({
     </View>
   );
 
+  const renderEditActionButtons = () => (
+    <View style={styles.actionButtonsNew}>
+      <View style={styles.editActionRow}>
+        <TouchableOpacity
+          style={styles.cancelEditButton}
+          onPress={handleCancelDetails}
+          disabled={isSavingDetails}
+          accessibilityRole="button"
+        >
+          <AppText style={styles.cancelEditText}>Cancel</AppText>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={[styles.saveDetailsButton, !canSaveDetails && styles.saveDetailsButtonDisabled]}
+          onPress={() => void handleSaveDetails()}
+          disabled={!canSaveDetails}
+          accessibilityRole="button"
+          accessibilityState={{ disabled: !canSaveDetails, busy: isSavingDetails }}
+        >
+          {isSavingDetails ? (
+            <ActivityIndicator size="small" color={wardrobePalette.white} />
+          ) : (
+            <AppText style={styles.saveDetailsText}>Save details</AppText>
+          )}
+        </TouchableOpacity>
+      </View>
+    </View>
+  );
+
   const renderExpandedPhoto = () => {
     if (inspector.mode !== 'expanded' || !currentImage || !selectedHotspot) return null;
 
@@ -1041,22 +1228,28 @@ export default function ProductPreviewModal({
       onRequestClose={handleModalControl}
     >
       <SafeAreaView style={styles.containerNew}>
-        {/* Content */}
-        <ScrollView 
-          style={styles.contentNew} 
-          contentContainerStyle={styles.scrollContent}
-          showsVerticalScrollIndicator={false}
-          scrollEnabled={!isZoomed}
-          bounces={true}
-          alwaysBounceVertical={false}
-          contentInsetAdjustmentBehavior="automatic"
+        <KeyboardAvoidingView
+          style={styles.keyboardAvoidingView}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         >
-          {renderImageSection()}
-          {renderProductInfo()}
-        </ScrollView>
+          {/* Content */}
+          <ScrollView
+            style={styles.contentNew}
+            contentContainerStyle={styles.scrollContent}
+            showsVerticalScrollIndicator={false}
+            scrollEnabled={!isZoomed}
+            bounces={true}
+            alwaysBounceVertical={false}
+            keyboardShouldPersistTaps="handled"
+            contentInsetAdjustmentBehavior="automatic"
+          >
+            {renderImageSection()}
+            {renderProductInfo()}
+          </ScrollView>
 
-        {/* Whole-look actions step aside during focused inspection. */}
-        {!selectedHotspot && renderActionButtons()}
+          {/* Whole-look actions step aside during focused inspection. */}
+          {!selectedHotspot && (isEditingDetails ? renderEditActionButtons() : renderActionButtons())}
+        </KeyboardAvoidingView>
         {renderExpandedPhoto()}
       </SafeAreaView>
     </Modal>
@@ -1068,6 +1261,9 @@ const styles = StyleSheet.create({
   containerNew: {
     flex: 1,
     backgroundColor: colors.background.main,
+  },
+  keyboardAvoidingView: {
+    flex: 1,
   },
   contentNew: {
     flex: 1,
@@ -1156,6 +1352,80 @@ const styles = StyleSheet.create({
   productInfo: {
     padding: 20,
     paddingBottom: 132,
+  },
+  wardrobeProductInfo: {
+    backgroundColor: wardrobePalette.canvas,
+    borderColor: wardrobePalette.border,
+    borderTopLeftRadius: 26,
+    borderTopRightRadius: 26,
+    borderWidth: 1,
+    marginHorizontal: 12,
+    marginTop: 14,
+    paddingHorizontal: 22,
+    paddingTop: 24,
+    shadowColor: wardrobePalette.ink,
+    shadowOffset: { width: 0, height: -3 },
+    shadowOpacity: 0.07,
+    shadowRadius: 10,
+    elevation: 3,
+  },
+  identityRow: {
+    alignItems: 'flex-start',
+    flexDirection: 'row',
+    gap: 12,
+  },
+  identityContent: {
+    flex: 1,
+  },
+  editDetailsButton: {
+    alignItems: 'center',
+    backgroundColor: wardrobePalette.surface,
+    borderColor: wardrobePalette.border,
+    borderRadius: 18,
+    borderWidth: 1,
+    flexDirection: 'row',
+    gap: 6,
+    minHeight: 36,
+    paddingHorizontal: 12,
+  },
+  editDetailsText: {
+    color: wardrobePalette.ink,
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  editFields: {
+    gap: 18,
+    paddingBottom: 24,
+  },
+  fieldLabel: {
+    color: wardrobePalette.muted,
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 1.1,
+    marginBottom: 8,
+  },
+  detailsInput: {
+    backgroundColor: wardrobePalette.surface,
+    borderColor: wardrobePalette.borderStrong,
+    borderRadius: 12,
+    borderWidth: 1,
+    color: wardrobePalette.ink,
+    fontSize: 16,
+    minHeight: 50,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+  },
+  characterCount: {
+    color: wardrobePalette.subtle,
+    fontSize: 10,
+    marginTop: 5,
+    textAlign: 'right',
+  },
+  detailsError: {
+    color: wardrobePalette.danger,
+    fontSize: 12,
+    fontWeight: '600',
+    lineHeight: 17,
   },
   detectedItemPanel: {
     backgroundColor: colors.background.off,
@@ -1291,12 +1561,26 @@ const styles = StyleSheet.create({
     marginBottom: 8,
     letterSpacing: 1,
   },
+  wardrobeBrandText: {
+    color: wardrobePalette.muted,
+    fontSize: 12,
+    fontWeight: '800',
+    letterSpacing: 1.4,
+  },
   productTitle: {
     fontSize: 24,
     fontWeight: '600',
     color: colors.text.primary,
     marginBottom: 16,
     lineHeight: 30,
+  },
+  wardrobeProductTitle: {
+    color: wardrobePalette.ink,
+    fontSize: 28,
+    fontWeight: '700',
+    letterSpacing: -0.7,
+    lineHeight: 34,
+    marginBottom: 26,
   },
   priceSection: {
     flexDirection: 'row',
@@ -1316,6 +1600,11 @@ const styles = StyleSheet.create({
   },
   detailsSection: {
     marginBottom: 32,
+  },
+  wardrobeDetailsSection: {
+    borderTopColor: wardrobePalette.border,
+    borderTopWidth: 1,
+    paddingTop: 24,
   },
   sectionHeader: {
     fontSize: 18,
@@ -1450,6 +1739,41 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.1,
     shadowRadius: 4,
     elevation: 5,
+  },
+  editActionRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  cancelEditButton: {
+    alignItems: 'center',
+    backgroundColor: wardrobePalette.canvas,
+    borderColor: wardrobePalette.borderStrong,
+    borderRadius: 25,
+    borderWidth: 1,
+    flex: 1,
+    justifyContent: 'center',
+    minHeight: 50,
+  },
+  cancelEditText: {
+    color: wardrobePalette.ink,
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  saveDetailsButton: {
+    alignItems: 'center',
+    backgroundColor: wardrobePalette.ink,
+    borderRadius: 25,
+    flex: 1.5,
+    justifyContent: 'center',
+    minHeight: 50,
+  },
+  saveDetailsButtonDisabled: {
+    backgroundColor: wardrobePalette.silver,
+  },
+  saveDetailsText: {
+    color: wardrobePalette.white,
+    fontSize: 15,
+    fontWeight: '800',
   },
   expandedContainer: {
     flex: 1,

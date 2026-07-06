@@ -3,6 +3,7 @@ import {
   deriveVisibleWardrobeItems,
   getWardrobeFilterOptions,
   normalizeWardrobeItem,
+  applyWardrobeDetailsUpdate,
   type WardrobeItemViewModel,
 } from '../wardrobeLibrary';
 
@@ -172,5 +173,25 @@ describe('wardrobeLibrary', () => {
       seasons: ['fall', 'spring', 'winter'],
       occasions: ['casual', 'work'],
     });
+  });
+
+  it('applies saved details immediately to display, search, filters, and raw data', () => {
+    const updated = applyWardrobeDetailsUpdate(items[0], {
+      title: 'Red Ruched Maxi Dress',
+      brand: null,
+    });
+
+    expect(updated.name).toBe('Red Ruched Maxi Dress');
+    expect(updated.brand).toBe('Unknown Brand');
+    expect(updated.raw).toEqual(expect.objectContaining({
+      name: 'Red Ruched Maxi Dress',
+      brand: '',
+      name_override: 'Red Ruched Maxi Dress',
+      brand_override: '',
+    }));
+    expect(deriveVisibleWardrobeItems([updated], {
+      query: 'maxi', category: 'all', filters: createEmptyWardrobeFilters(), sort: 'newest',
+    })).toHaveLength(1);
+    expect(getWardrobeFilterOptions([updated]).brands).toEqual([]);
   });
 });

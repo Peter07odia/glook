@@ -13,7 +13,9 @@ describe('WardrobeScreen Smart Grid integration', () => {
   });
 
   it('opens Add Item from the header instead of rendering an add tile', () => {
-    expect(source).toContain('addItemCardRef.current?.openPicker()');
+    expect(source).toContain('setAddFlowVisible(true)');
+    expect(source).toContain('<WardrobeAddFlow');
+    expect(source).not.toContain('AddItemCard');
     expect(source).not.toContain('style={styles.addItemTile}');
   });
 

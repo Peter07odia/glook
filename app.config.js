@@ -47,8 +47,8 @@ module.exports = ({ config }) => {
         supportsTablet: true,
         bundleIdentifier: "com.colorsoflife.mobile",
         infoPlist: {
-          NSCameraUsageDescription: "This app uses the camera for virtual try-on features to help you see how clothes look on you.",
-          NSPhotoLibraryUsageDescription: "This app needs access to photo library to save your virtual try-on photos.",
+          NSCameraUsageDescription: "Glook uses the camera to take photos of clothing for your wardrobe and virtual try-on.",
+          NSPhotoLibraryUsageDescription: "Glook needs photo access to select clothing photos for your wardrobe and save try-on images.",
           NSMicrophoneUsageDescription: "This app uses the microphone so you can talk to your AI stylist hands-free.",
           CFBundleURLTypes: [
             {
@@ -129,13 +129,13 @@ module.exports = ({ config }) => {
         [
           "expo-camera",
           {
-            cameraPermission: "Allow $(PRODUCT_NAME) to access your camera for virtual try-on features."
+            cameraPermission: "Allow $(PRODUCT_NAME) to take photos of clothing for your wardrobe and virtual try-on."
           }
         ],
         [
           "expo-media-library",
           {
-            photosPermission: "Allow $(PRODUCT_NAME) to access your photos to save virtual try-on images.",
+            photosPermission: "Allow $(PRODUCT_NAME) to select clothing photos for your wardrobe and save virtual try-on images.",
             savePhotosPermission: "Allow $(PRODUCT_NAME) to save photos.",
             isAccessMediaLocationEnabled: false
           }

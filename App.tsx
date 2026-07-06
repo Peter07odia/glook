@@ -18,6 +18,7 @@ import AuthStateHandler from './src/components/auth/AuthStateHandler';
 import { TryOnProvider } from './src/contexts/TryOnContext';
 import { AuthProvider } from './src/contexts/AuthContext';
 import { EntryThemeProvider } from './src/contexts/EntryThemeContext';
+import { WardrobeImportProvider } from './src/contexts/WardrobeImportContext';
 import ProtectedRoute from './src/components/auth/ProtectedRoute';
 import ErrorBoundary from './src/components/shared/ErrorBoundary';
 import { initializeEnvironmentValidation } from './src/lib/validateEnvironment';
@@ -239,12 +240,14 @@ export default function App() {
     return (
       <AuthProvider>
         <ProtectedRoute>
-          <TryOnProvider>
-            <NavigationContainer linking={navigationLinking}>
-              <RootNavigator />
-              <StatusBar style="auto" />
-            </NavigationContainer>
-          </TryOnProvider>
+          <WardrobeImportProvider>
+            <TryOnProvider>
+              <NavigationContainer linking={navigationLinking}>
+                <RootNavigator />
+                <StatusBar style="auto" />
+              </NavigationContainer>
+            </TryOnProvider>
+          </WardrobeImportProvider>
         </ProtectedRoute>
       </AuthProvider>
     );

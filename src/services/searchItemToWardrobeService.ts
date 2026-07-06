@@ -10,6 +10,7 @@ import type { GarmentPreparationRequest, PreparedGarmentAsset } from './garmentP
 import { detectOutfitSetFromText } from './itemSetDetection';
 import { cleanSearchTitle, looksLikeJunkName } from './wardrobeNameUtils';
 import { extractBrandFromText } from './brandExtraction';
+import { buildWardrobeUploadMetadata, type WardrobeUploadOptions } from './wardrobeUploadModel';
 
 const pipelineLogsEnabled = process.env.EXPO_PUBLIC_ENABLE_PIPELINE_LOGS === 'true'
   || process.env.EXPO_PUBLIC_ENABLE_VERBOSE_LOGS === 'true';
@@ -225,7 +226,11 @@ class SearchItemToWardrobeService {
    * Upload local image file to Supabase storage
    * Public method for chat image uploads and user-uploaded wardrobe items
    */
-  async uploadLocalImageToStorage(imageUri: string, fileName: string): Promise<string | null> {
+  async uploadLocalImageToStorage(
+    imageUri: string,
+    fileName: string,
+    options?: WardrobeUploadOptions,
+  ): Promise<string | null> {
     try {
       logger.info('Starting local image upload to storage', { imageUri, fileName }, 'wardrobe');
 
@@ -251,12 +256,10 @@ class SearchItemToWardrobeService {
       const arrayBuffer = await response.arrayBuffer();
       const uint8Array = new Uint8Array(arrayBuffer);
 
-      // Generate unique filename for user uploads with user folder structure
-      const fileExtension = fileName.split('.').pop()?.toLowerCase() || 'jpg';
-      const uniqueFileName = `${session.user.id}/user-item-${Date.now()}.${fileExtension}`;
+      const uploadMetadata = buildWardrobeUploadMetadata(session.user.id, fileName, options);
 
       logger.info('Uploading user image to Supabase storage', {
-        fileName: uniqueFileName,
+        fileName: uploadMetadata.objectPath,
         size: uint8Array.length,
         sessionId: session.user.id
       }, 'wardrobe');
@@ -264,8 +267,8 @@ class SearchItemToWardrobeService {
       // Upload to user-wardrobe-items bucket
       const { data, error } = await supabase.storage
         .from('user-wardrobe-items')
-        .upload(uniqueFileName, uint8Array, {
-          contentType: 'image/jpeg',
+        .upload(uploadMetadata.objectPath, uint8Array, {
+          contentType: uploadMetadata.contentType,
           cacheControl: '3600',
           upsert: false
         });
@@ -284,9 +287,12 @@ class SearchItemToWardrobeService {
       // Get public URL
       const { data: publicUrlData } = supabase.storage
         .from('user-wardrobe-items')
-        .getPublicUrl(uniqueFileName);
+        .getPublicUrl(uploadMetadata.objectPath);
 
-      logger.info('User image uploaded successfully', { fileName: uniqueFileName, publicUrl: publicUrlData.publicUrl }, 'wardrobe');
+      logger.info('User image uploaded successfully', {
+        fileName: uploadMetadata.objectPath,
+        publicUrl: publicUrlData.publicUrl,
+      }, 'wardrobe');
       return publicUrlData.publicUrl;
 
     } catch (error) {

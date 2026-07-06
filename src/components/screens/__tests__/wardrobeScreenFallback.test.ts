@@ -15,4 +15,12 @@ describe('WardrobeScreen item source', () => {
     expect(screenSource).toContain('loadedItems.map(normalizeWardrobeItem)');
     expect(screenSource).toContain('deriveVisibleWardrobeItems');
   });
+
+  it('connects personal detail updates to the wardrobe product modal', () => {
+    const screenSource = getScreenSource();
+
+    expect(screenSource).toContain('wardrobeItemDetailsService.updateDetails');
+    expect(screenSource).toContain('applyWardrobeDetailsUpdate');
+    expect(screenSource).toContain('onUpdateDetails={handleUpdateItemDetails}');
+  });
 });

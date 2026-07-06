@@ -35,6 +35,7 @@ import {
   deriveVisibleWardrobeItems,
   getWardrobeFilterOptions,
   normalizeWardrobeItem,
+  applyWardrobeDetailsUpdate,
   type WardrobeFilters,
   type WardrobeItemViewModel,
   type WardrobeSort,
@@ -44,6 +45,8 @@ import { buildFullImagePreparationRequest } from '../../services/garmentPreparat
 import type { CategoryType } from '../../services/itemCategorizationService';
 import { searchItemToWardrobeService } from '../../services/searchItemToWardrobeService';
 import { wardrobeBulkService } from '../../services/wardrobeBulkService';
+import { wardrobeItemDetailsService } from '../../services/wardrobeItemDetailsService';
+import type { WardrobeDetailsUpdate } from '../../features/wardrobe/wardrobeItemDetails';
 import { wardrobeCleanupService } from '../../services/wardrobeCleanupService';
 import { looksLikeJunkName } from '../../services/wardrobeNameUtils';
 import type { RootTabParamList } from '../../types/navigation';
@@ -376,6 +379,31 @@ export default function WardrobeScreen() {
     }
   }, [authUser?.id, selectedDetailsItem]);
 
+  const handleUpdateItemDetails = useCallback(async (changes: WardrobeDetailsUpdate) => {
+    if (!authUser?.id || !selectedDetailsItem) {
+      throw new Error('Wardrobe item is no longer available');
+    }
+
+    const normalized = await wardrobeItemDetailsService.updateDetails(
+      authUser.id,
+      selectedDetailsItem.id,
+      changes,
+    );
+    const applyUpdate = (item: WardrobeItemViewModel) => applyWardrobeDetailsUpdate(item, normalized);
+
+    setWardrobeItems(previous => previous.map(item => (
+      item.id === selectedDetailsItem.id ? applyUpdate(item) : item
+    )));
+    setSelectedDetailsItem(current => current ? applyUpdate(current) : current);
+    setSelectedProduct((current: any) => current ? {
+      ...current,
+      title: normalized.title,
+      brand: normalized.brand || 'Unknown Brand',
+    } : current);
+
+    void loadItems();
+  }, [authUser?.id, loadItems, selectedDetailsItem]);
+
   const handleCleanupWardrobe = useCallback(async () => {
     if (!authUser?.id || wardrobeCleanupService.isRunning()) return;
     setCleanupProgress({ done: 0, total: 0 });
@@ -705,6 +733,7 @@ export default function WardrobeScreen() {
           product={selectedProduct}
           isSaved={selectedDetailsItem?.isFavorite === true}
           onSave={handleIndividualFavorite}
+          onUpdateDetails={handleUpdateItemDetails}
           onTryOn={selectedDetailsItem?.imageUri ? handleItemTryOn : undefined}
           onShare={() => undefined}
           hideBuyNowButton

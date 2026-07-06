@@ -1,4 +1,8 @@
 import type { SavedWardrobeItem } from '../../services/searchItemToWardrobeService';
+import {
+  normalizeWardrobeDetails,
+  type WardrobeDetailsUpdate,
+} from './wardrobeItemDetails';
 
 export type WardrobeSort = 'newest' | 'oldest' | 'a-z';
 
@@ -131,6 +135,27 @@ export function normalizeWardrobeItem(item: SavedWardrobeItem): WardrobeItemView
     createdAt: item.created_at || '',
     isFavorite: item.is_favorite === true,
     raw: item,
+  };
+}
+
+export function applyWardrobeDetailsUpdate(
+  item: WardrobeItemViewModel,
+  changes: WardrobeDetailsUpdate,
+): WardrobeItemViewModel {
+  const normalized = normalizeWardrobeDetails(changes);
+  const storedBrand = normalized.brand || '';
+
+  return {
+    ...item,
+    name: normalized.title,
+    brand: normalized.brand || 'Unknown Brand',
+    raw: {
+      ...item.raw,
+      name: normalized.title,
+      brand: storedBrand,
+      name_override: normalized.title,
+      brand_override: storedBrand,
+    },
   };
 }
 

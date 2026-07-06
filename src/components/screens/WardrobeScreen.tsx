@@ -28,6 +28,7 @@ import { AlertTriangle, RotateCcw, Sparkles, X } from 'lucide-react-native';
 
 import { wardrobePalette } from '../../constants/wardrobePalette';
 import { useAuth } from '../../contexts/AuthContext';
+import { useWardrobeImport } from '../../contexts/WardrobeImportContext';
 import {
   countWardrobeFilters,
   createEmptyWardrobeFilters,
@@ -38,6 +39,7 @@ import {
   type WardrobeItemViewModel,
   type WardrobeSort,
 } from '../../features/wardrobe/wardrobeLibrary';
+import type { WardrobeImportEntry } from '../../features/wardrobe/wardrobeImportQueue';
 import { buildFullImagePreparationRequest } from '../../services/garmentPreparationModel';
 import type { CategoryType } from '../../services/itemCategorizationService';
 import { searchItemToWardrobeService } from '../../services/searchItemToWardrobeService';
@@ -46,13 +48,9 @@ import { wardrobeCleanupService } from '../../services/wardrobeCleanupService';
 import { looksLikeJunkName } from '../../services/wardrobeNameUtils';
 import type { RootTabParamList } from '../../types/navigation';
 import FeatureTip from '../tutorial/FeatureTip';
-import {
-  AddItemCard,
-  type AddItemCardHandle,
-  type PendingWardrobeItem,
-} from '../ui/AddItemCard';
 import { CategoryEditModal } from '../ui/CategoryEditModal';
 import ProductPreviewModal from '../ui/ProductPreviewModal';
+import { WardrobeAddFlow } from '../wardrobe/WardrobeAddFlow';
 import { WardrobeBulkActions } from '../wardrobe/WardrobeBulkActions';
 import { WardrobeControls } from '../wardrobe/WardrobeControls';
 import { WardrobeFilterSheet } from '../wardrobe/WardrobeFilterSheet';
@@ -73,7 +71,7 @@ function PendingItemCard({
   onRetry,
   onDismiss,
 }: {
-  item: PendingWardrobeItem;
+  item: WardrobeImportEntry;
   onRetry: (tempId: string) => void;
   onDismiss: (tempId: string) => void;
 }) {
@@ -91,7 +89,7 @@ function PendingItemCard({
   }, [item.status, overlayOpacity]);
 
   useEffect(() => {
-    if (item.status !== 'processing') return undefined;
+    if (!['queued', 'uploading', 'saving'].includes(item.status)) return undefined;
     const pulse = Animated.loop(Animated.sequence([
       Animated.timing(glowOpacity, { toValue: 1, duration: 1100, useNativeDriver: true }),
       Animated.timing(glowOpacity, { toValue: 0, duration: 1100, useNativeDriver: true }),
@@ -107,13 +105,19 @@ function PendingItemCard({
 
   return (
     <Animated.View style={[styles.pendingCard, { borderColor }]}>
-      <Image source={{ uri: item.localPreviewUri }} style={styles.pendingImage} resizeMode="contain" />
+      <Image source={{ uri: item.asset.uri }} style={styles.pendingImage} resizeMode="contain" />
       <Animated.View style={[styles.pendingOverlay, { opacity: overlayOpacity }]}>
         <BlurView intensity={76} tint="dark" style={StyleSheet.absoluteFill} />
-        {item.status === 'processing' ? (
+        {item.status === 'queued' || item.status === 'uploading' || item.status === 'saving' ? (
           <View style={styles.pendingContent}>
             <ActivityIndicator color={wardrobePalette.white} />
-            <Text style={styles.pendingText}>Adding to wardrobe</Text>
+            <Text style={styles.pendingText}>
+              {item.status === 'queued'
+                ? 'Waiting to add'
+                : item.status === 'saving'
+                  ? 'Saving to wardrobe'
+                  : 'Uploading photo'}
+            </Text>
           </View>
         ) : null}
         {item.status === 'failed' ? (
@@ -121,13 +125,13 @@ function PendingItemCard({
             <AlertTriangle color={wardrobePalette.danger} size={20} />
             <Text style={styles.pendingText}>Could not add item</Text>
             <View style={styles.pendingActions}>
-              <TouchableOpacity style={styles.retryButton} onPress={() => onRetry(item.tempId)}>
+              <TouchableOpacity style={styles.retryButton} onPress={() => onRetry(item.importId)}>
                 <RotateCcw color={wardrobePalette.white} size={13} />
                 <Text style={styles.retryText}>Retry</Text>
               </TouchableOpacity>
               <TouchableOpacity
                 style={styles.dismissButton}
-                onPress={() => onDismiss(item.tempId)}
+                onPress={() => onDismiss(item.importId)}
                 accessibilityLabel="Dismiss failed wardrobe item"
               >
                 <X color={wardrobePalette.white} size={15} />
@@ -159,6 +163,16 @@ export default function WardrobeScreen() {
   const navigation = useNavigation();
   const route = useRoute<RouteProp<RootTabParamList, 'Wardrobe'>>();
   const { user: authUser } = useAuth();
+  const {
+    entries: pendingItems,
+    batchSummaries,
+    activeCount,
+    persistenceRevision,
+    enqueue,
+    retry,
+    dismiss,
+    dismissBatchSummary,
+  } = useWardrobeImport();
 
   const [wardrobeItems, setWardrobeItems] = useState<WardrobeItemViewModel[]>([]);
   const [loading, setLoading] = useState(true);
@@ -174,15 +188,15 @@ export default function WardrobeScreen() {
   const [busyAction, setBusyAction] = useState<'category' | 'favorite' | 'delete' | null>(null);
   const [bulkError, setBulkError] = useState<string | null>(null);
 
-  const [pendingItems, setPendingItems] = useState<PendingWardrobeItem[]>([]);
+  const [addFlowVisible, setAddFlowVisible] = useState(false);
   const [cleanupProgress, setCleanupProgress] = useState<{ done: number; total: number } | null>(null);
   const [selectedProduct, setSelectedProduct] = useState<any>(null);
   const [selectedDetailsItem, setSelectedDetailsItem] = useState<WardrobeItemViewModel | null>(null);
   const [selectedItemForEdit, setSelectedItemForEdit] = useState<WardrobeItemViewModel | null>(null);
   const [isEditModalVisible, setIsEditModalVisible] = useState(false);
 
-  const addItemCardRef = useRef<AddItemCardHandle>(null);
   const pendingRemovalTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+  const importRefreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const loadItems = useCallback(async () => {
     if (!authUser?.id) {
@@ -215,7 +229,10 @@ export default function WardrobeScreen() {
 
   useEffect(() => {
     const timers = pendingRemovalTimers.current;
-    return () => Object.values(timers).forEach(clearTimeout);
+    return () => {
+      Object.values(timers).forEach(clearTimeout);
+      if (importRefreshTimer.current) clearTimeout(importRefreshTimer.current);
+    };
   }, []);
 
   const visibleItems = useMemo(() => deriveVisibleWardrobeItems(wardrobeItems, {
@@ -251,39 +268,32 @@ export default function WardrobeScreen() {
     : selectedItems.length > 0 && selectedItems.every(item => !item.isFavorite)
       ? 'favorite'
       : 'mixed';
+  const activeSummaries = batchSummaries.filter(summary => !summary.settled);
+  const activeTotal = activeSummaries.reduce((total, summary) => total + summary.total, 0);
+  const activeCompleted = activeSummaries.reduce((total, summary) => total + summary.completed, 0);
+  const latestSummary = [...batchSummaries]
+    .reverse()
+    .find(summary => summary.settled && !summary.dismissed);
 
-  const handleProcessingStarted = useCallback((item: PendingWardrobeItem) => {
-    setPendingItems(previous => [item, ...previous]);
-  }, []);
-
-  const handleItemCompleted = useCallback((tempId: string) => {
-    setPendingItems(previous => previous.map(item => (
-      item.tempId === tempId ? { ...item, status: 'completed' as const } : item
-    )));
-    pendingRemovalTimers.current[tempId] = setTimeout(() => {
-      setPendingItems(previous => previous.filter(item => item.tempId !== tempId));
-      delete pendingRemovalTimers.current[tempId];
-    }, REVEAL_DURATION + 200);
-  }, []);
-
-  const handleProcessingFailed = useCallback((tempId: string, error: string) => {
-    setPendingItems(previous => previous.map(item => (
-      item.tempId === tempId
-        ? { ...item, status: 'failed' as const, errorMessage: error }
-        : item
-    )));
-  }, []);
-
-  const handlePendingRetry = useCallback((tempId: string) => {
-    setPendingItems(previous => {
-      const item = previous.find(entry => entry.tempId === tempId);
-      if (!item?.asset) return previous.filter(entry => entry.tempId !== tempId);
-      addItemCardRef.current?.retryPipeline(item.asset, tempId);
-      return previous.map(entry => entry.tempId === tempId
-        ? { ...entry, status: 'processing' as const, errorMessage: undefined }
-        : entry);
+  useEffect(() => {
+    pendingItems.forEach(item => {
+      if (item.status !== 'completed' || pendingRemovalTimers.current[item.importId]) return;
+      pendingRemovalTimers.current[item.importId] = setTimeout(() => {
+        dismiss(item.importId);
+        delete pendingRemovalTimers.current[item.importId];
+      }, REVEAL_DURATION + 200);
     });
-  }, []);
+  }, [dismiss, pendingItems]);
+
+  useEffect(() => {
+    if (persistenceRevision === 0) return;
+    if (importRefreshTimer.current) clearTimeout(importRefreshTimer.current);
+    if (activeCount === 0) {
+      void loadItems();
+      return;
+    }
+    importRefreshTimer.current = setTimeout(() => void loadItems(), 300);
+  }, [activeCount, loadItems, persistenceRevision]);
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
@@ -522,6 +532,36 @@ export default function WardrobeScreen() {
         </View>
       ) : null}
 
+      {activeTotal > 0 ? (
+        <View style={styles.importProgressBanner}>
+          <ActivityIndicator size="small" color={wardrobePalette.ink} />
+          <View style={styles.importBannerCopy}>
+            <Text style={styles.importBannerTitle}>{`Adding ${activeCompleted} of ${activeTotal}`}</Text>
+            <Text style={styles.importBannerBody}>You can keep using Glook while uploads continue.</Text>
+          </View>
+        </View>
+      ) : null}
+
+      {latestSummary ? (
+        <View style={styles.importSummaryBanner}>
+          <View style={styles.importBannerCopy}>
+            <Text style={styles.importBannerTitle}>{`${latestSummary.completed} items added`}</Text>
+            {latestSummary.failed > 0 ? (
+              <Text style={styles.importBannerBody}>{`${latestSummary.failed} need attention`}</Text>
+            ) : (
+              <Text style={styles.importBannerBody}>Your wardrobe is up to date.</Text>
+            )}
+          </View>
+          <TouchableOpacity
+            style={styles.importBannerDismiss}
+            onPress={() => dismissBatchSummary(latestSummary.batchId)}
+            accessibilityLabel="Dismiss import summary"
+          >
+            <X size={16} color={wardrobePalette.ink} />
+          </TouchableOpacity>
+        </View>
+      ) : null}
+
       {cleanupProgress ? (
         <View style={styles.cleanupBanner}>
           <Text style={styles.cleanupText}>
@@ -539,10 +579,10 @@ export default function WardrobeScreen() {
         <View style={styles.pendingGrid}>
           {pendingItems.map(item => (
             <PendingItemCard
-              key={item.tempId}
+              key={item.importId}
               item={item}
-              onRetry={handlePendingRetry}
-              onDismiss={tempId => setPendingItems(previous => previous.filter(entry => entry.tempId !== tempId))}
+              onRetry={() => retry(item.importId)}
+              onDismiss={() => dismiss(item.importId)}
             />
           ))}
         </View>
@@ -558,7 +598,7 @@ export default function WardrobeScreen() {
           <Text style={styles.emptyEyebrow}>YOUR COLLECTION STARTS HERE</Text>
           <Text style={styles.emptyTitle}>Build a wardrobe you can actually find.</Text>
           <Text style={styles.emptyBody}>Add your first garment to unlock categories, filters, and styling.</Text>
-          <TouchableOpacity style={styles.emptyButton} onPress={() => addItemCardRef.current?.openPicker()}>
+          <TouchableOpacity style={styles.emptyButton} onPress={() => setAddFlowVisible(true)}>
             <Text style={styles.emptyButtonText}>Add your first item</Text>
           </TouchableOpacity>
         </View>
@@ -606,7 +646,7 @@ export default function WardrobeScreen() {
         onCategoryChange={setSelectedCategory}
         onSortChange={setSort}
         onOpenFilters={() => setFilterSheetVisible(true)}
-        onAddItem={() => addItemCardRef.current?.openPicker()}
+        onAddItem={() => setAddFlowVisible(true)}
         onStartSelection={() => setSelecting(true)}
         onCancelSelection={cancelSelection}
         onToggleSelectAll={toggleSelectAll}
@@ -651,16 +691,11 @@ export default function WardrobeScreen() {
         extraData={selectedIds}
       />
 
-      <View pointerEvents="none" style={styles.pipelineHostContainer}>
-        <AddItemCard
-          ref={addItemCardRef}
-          onItemAdded={loadItems}
-          onProcessingStarted={handleProcessingStarted}
-          onItemCompleted={handleItemCompleted}
-          onProcessingFailed={handleProcessingFailed}
-          style={styles.pipelineHost}
-        />
-      </View>
+      <WardrobeAddFlow
+        visible={addFlowVisible}
+        onClose={() => setAddFlowVisible(false)}
+        onEnqueue={enqueue}
+      />
 
       <WardrobeFilterSheet
         visible={filterSheetVisible}
@@ -757,6 +792,12 @@ const styles = StyleSheet.create({
   retryButton: { alignItems: 'center', backgroundColor: wardrobePalette.ink, borderRadius: 14, flexDirection: 'row', gap: 4, minHeight: 32, paddingHorizontal: 11 },
   retryText: { color: wardrobePalette.white, fontSize: 10, fontWeight: '800' },
   dismissButton: { alignItems: 'center', borderColor: wardrobePalette.silver, borderRadius: 14, borderWidth: 1, height: 32, justifyContent: 'center', width: 32 },
+  importProgressBanner: { alignItems: 'center', backgroundColor: wardrobePalette.surface, borderColor: wardrobePalette.border, borderRadius: 13, borderWidth: 1, flexDirection: 'row', gap: 10, marginBottom: 10, minHeight: 54, paddingHorizontal: 13 },
+  importSummaryBanner: { alignItems: 'center', backgroundColor: wardrobePalette.surfaceMuted, borderColor: wardrobePalette.borderStrong, borderRadius: 13, borderWidth: 1, flexDirection: 'row', gap: 10, marginBottom: 10, minHeight: 54, paddingHorizontal: 13 },
+  importBannerCopy: { flex: 1 },
+  importBannerTitle: { color: wardrobePalette.ink, fontSize: 12, fontWeight: '800' },
+  importBannerBody: { color: wardrobePalette.muted, fontSize: 10, marginTop: 2 },
+  importBannerDismiss: { alignItems: 'center', height: 40, justifyContent: 'center', width: 40 },
   cleanupBanner: { alignItems: 'center', backgroundColor: wardrobePalette.surface, borderRadius: 13, flexDirection: 'row', gap: 7, justifyContent: 'center', marginBottom: 10, minHeight: 44, paddingHorizontal: 12 },
   cleanupText: { color: wardrobePalette.muted, fontSize: 11, fontWeight: '700', textAlign: 'center' },
   loadErrorBanner: { alignItems: 'center', backgroundColor: wardrobePalette.dangerSurface, borderColor: wardrobePalette.dangerBorder, borderRadius: 13, borderWidth: 1, flexDirection: 'row', gap: 7, marginBottom: 10, minHeight: 46, paddingHorizontal: 11 },
@@ -783,6 +824,4 @@ const styles = StyleSheet.create({
   emptyButtonText: { color: wardrobePalette.white, fontSize: 13, fontWeight: '800' },
   secondaryEmptyButton: { alignItems: 'center', borderColor: wardrobePalette.border, borderRadius: 15, borderWidth: 1, justifyContent: 'center', marginTop: 20, minHeight: 48, paddingHorizontal: 18 },
   secondaryEmptyText: { color: wardrobePalette.muted, fontSize: 13, fontWeight: '700' },
-  pipelineHostContainer: { height: 1, left: -100, opacity: 0, position: 'absolute', top: -100, width: 1 },
-  pipelineHost: { height: 1, marginBottom: 0, minHeight: 1, padding: 0, width: 1 },
 });

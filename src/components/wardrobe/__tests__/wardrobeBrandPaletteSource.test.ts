@@ -8,6 +8,7 @@ const files = [
   path.join(__dirname, '..', 'WardrobeFilterSheet.tsx'),
   path.join(__dirname, '..', 'WardrobeItemCard.tsx'),
   path.join(__dirname, '..', 'WardrobeBulkActions.tsx'),
+  path.join(__dirname, '..', 'WardrobeAddFlow.tsx'),
 ];
 
 describe('active Wardrobe brand palette', () => {

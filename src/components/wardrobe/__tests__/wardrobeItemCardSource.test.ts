@@ -18,8 +18,9 @@ describe('WardrobeItemCard', () => {
     expect(source).toContain('onLongPress={() => onLongPress(item)}');
   });
 
-  it('retains the individual organization entry point', () => {
-    expect(source).toContain('onOptionsPress');
-    expect(source).toContain('Open item organization options');
+  it('does not expose a duplicate per-item organization menu', () => {
+    expect(source).not.toContain('MoreHorizontal');
+    expect(source).not.toContain('onOptionsPress');
+    expect(source).not.toContain('Open item organization options');
   });
 });

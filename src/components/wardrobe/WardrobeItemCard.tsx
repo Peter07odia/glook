@@ -12,7 +12,6 @@ import {
   Check,
   Globe2,
   Heart,
-  MoreHorizontal,
   RotateCcw,
   Shirt,
 } from 'lucide-react-native';
@@ -28,7 +27,6 @@ export interface WardrobeItemCardProps {
   onLongPress: (item: WardrobeItemViewModel) => void;
   onToggleSelection: (itemId: string) => void;
   onRetryPreparation: (item: WardrobeItemViewModel) => void;
-  onOptionsPress: (item: WardrobeItemViewModel) => void;
 }
 
 const displayValue = (value: string): string => value
@@ -45,7 +43,6 @@ export function WardrobeItemCard({
   onLongPress,
   onToggleSelection,
   onRetryPreparation,
-  onOptionsPress,
 }: WardrobeItemCardProps) {
   const flatLayStatus = item.flatLayStatus;
   const preparing = flatLayStatus === 'pending' || flatLayStatus === 'processing';
@@ -126,19 +123,6 @@ export function WardrobeItemCard({
       </View>
 
       <View style={styles.copyRegion}>
-        {!selecting ? (
-          <TouchableOpacity
-            style={styles.optionsButton}
-            onPress={event => {
-              event.stopPropagation();
-              onOptionsPress(item);
-            }}
-            accessibilityRole="button"
-            accessibilityLabel="Open item organization options"
-          >
-            <MoreHorizontal size={18} color={wardrobePalette.muted} />
-          </TouchableOpacity>
-        ) : null}
         <Text style={styles.name} numberOfLines={1}>{item.name}</Text>
         <Text style={styles.metadata} numberOfLines={1}>{metadata}</Text>
         {tags.length > 0 ? (
@@ -238,7 +222,6 @@ const styles = StyleSheet.create({
   },
   retryButtonText: { color: wardrobePalette.white, fontSize: 10, fontWeight: '800' },
   copyRegion: { minHeight: 92, paddingHorizontal: 11, paddingVertical: 10, position: 'relative' },
-  optionsButton: { alignItems: 'center', height: 36, justifyContent: 'center', position: 'absolute', right: 2, top: 0, width: 36, zIndex: 2 },
   name: { color: wardrobePalette.ink, fontSize: 13, fontWeight: '700', letterSpacing: -0.2, paddingRight: 27 },
   metadata: { color: wardrobePalette.muted, fontSize: 10, marginTop: 4 },
   tagRow: { flexDirection: 'row', gap: 5, marginTop: 8 },

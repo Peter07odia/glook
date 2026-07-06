@@ -26,6 +26,7 @@ import {
   WARDROBE_CATEGORY_OPTIONS,
   type WardrobeCategoryIcon,
 } from '../../constants/wardrobeCategories';
+import { wardrobePalette } from '../../constants/wardrobePalette';
 
 interface CategoryEditModalProps {
   visible: boolean;
@@ -126,7 +127,7 @@ export const CategoryEditModal: React.FC<CategoryEditModalProps> = ({
           <View style={styles.header}>
             <Text style={styles.title}>Change Category</Text>
             <TouchableOpacity onPress={onClose} style={styles.closeButton}>
-              <Ionicons name="close" size={24} color="#666" />
+              <Ionicons name="close" size={24} color={wardrobePalette.muted} />
             </TouchableOpacity>
           </View>
 
@@ -150,7 +151,7 @@ export const CategoryEditModal: React.FC<CategoryEditModalProps> = ({
                   <View style={styles.categoryIcon}>
                     <CategoryIcon
                       size={28}
-                      color={isSelected ? '#FF6B9D' : '#666'}
+                      color={isSelected ? wardrobePalette.ink : wardrobePalette.muted}
                       weight="regular"
                     />
                   </View>
@@ -173,7 +174,7 @@ export const CategoryEditModal: React.FC<CategoryEditModalProps> = ({
                     <Text style={styles.categoryDescription}>{option.description}</Text>
                   </View>
                   {isSelected && (
-                    <Ionicons name="checkmark-circle" size={24} color="#FF6B9D" />
+                    <Ionicons name="checkmark-circle" size={24} color={wardrobePalette.ink} />
                   )}
                 </TouchableOpacity>
               );
@@ -183,7 +184,7 @@ export const CategoryEditModal: React.FC<CategoryEditModalProps> = ({
           {/* Error Message */}
           {error && (
             <View style={styles.errorContainer}>
-              <Ionicons name="alert-circle" size={20} color="#DC2626" />
+              <Ionicons name="alert-circle" size={20} color={wardrobePalette.danger} />
               <Text style={styles.errorText}>{error}</Text>
             </View>
           )}
@@ -194,7 +195,7 @@ export const CategoryEditModal: React.FC<CategoryEditModalProps> = ({
               {showDeleteConfirm ? (
                 <View style={styles.deleteConfirmContainer}>
                   <View style={styles.deleteConfirmContent}>
-                    <Ionicons name="warning" size={24} color="#DC2626" />
+                    <Ionicons name="warning" size={24} color={wardrobePalette.danger} />
                     <View style={styles.deleteConfirmText}>
                       <Text style={styles.deleteConfirmTitle}>Delete this item?</Text>
                       <Text style={styles.deleteConfirmMessage}>
@@ -223,7 +224,7 @@ export const CategoryEditModal: React.FC<CategoryEditModalProps> = ({
                   onPress={handleDelete}
                   disabled={isUpdating}
                 >
-                  <Ionicons name="trash-outline" size={20} color="#DC2626" />
+                  <Ionicons name="trash-outline" size={20} color={wardrobePalette.danger} />
                   <Text style={styles.deleteButtonText}>Delete from Wardrobe</Text>
                 </TouchableOpacity>
               )}
@@ -250,7 +251,7 @@ export const CategoryEditModal: React.FC<CategoryEditModalProps> = ({
               disabled={isUpdating || selectedCategory === currentCategory}
             >
               {isUpdating ? (
-                <ActivityIndicator color="#FFF" size="small" />
+                <ActivityIndicator color={wardrobePalette.white} size="small" />
               ) : (
                 <Text style={styles.saveButtonText}>Save Changes</Text>
               )}
@@ -265,11 +266,11 @@ export const CategoryEditModal: React.FC<CategoryEditModalProps> = ({
 const styles = StyleSheet.create({
   overlay: {
     flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.5)',
+    backgroundColor: wardrobePalette.backdrop,
     justifyContent: 'flex-end',
   },
   modalContainer: {
-    backgroundColor: '#FFF',
+    backgroundColor: wardrobePalette.canvas,
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
     paddingTop: 20,
@@ -286,7 +287,7 @@ const styles = StyleSheet.create({
   title: {
     fontSize: 22,
     fontWeight: '700',
-    color: '#1F2937',
+    color: wardrobePalette.ink,
   },
   closeButton: {
     padding: 4,
@@ -298,21 +299,21 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     padding: 16,
-    backgroundColor: '#F9FAFB',
+    backgroundColor: wardrobePalette.surface,
     borderRadius: 12,
     marginBottom: 12,
     borderWidth: 2,
     borderColor: 'transparent',
   },
   categoryOptionSelected: {
-    backgroundColor: '#FFF1F7',
-    borderColor: '#FF6B9D',
+    backgroundColor: wardrobePalette.surfaceMuted,
+    borderColor: wardrobePalette.ink,
   },
   categoryIcon: {
     width: 48,
     height: 48,
     borderRadius: 24,
-    backgroundColor: '#FFF',
+    backgroundColor: wardrobePalette.canvas,
     alignItems: 'center',
     justifyContent: 'center',
     marginRight: 12,
@@ -328,14 +329,14 @@ const styles = StyleSheet.create({
   categoryLabel: {
     fontSize: 16,
     fontWeight: '600',
-    color: '#1F2937',
+    color: wardrobePalette.ink,
     marginRight: 8,
   },
   categoryLabelSelected: {
-    color: '#FF6B9D',
+    color: wardrobePalette.ink,
   },
   currentBadge: {
-    backgroundColor: '#DBEAFE',
+    backgroundColor: wardrobePalette.silver,
     paddingHorizontal: 8,
     paddingVertical: 2,
     borderRadius: 8,
@@ -343,16 +344,16 @@ const styles = StyleSheet.create({
   currentBadgeText: {
     fontSize: 12,
     fontWeight: '600',
-    color: '#1E40AF',
+    color: wardrobePalette.ink,
   },
   categoryDescription: {
     fontSize: 13,
-    color: '#6B7280',
+    color: wardrobePalette.muted,
   },
   errorContainer: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#FEE2E2',
+    backgroundColor: wardrobePalette.dangerSurface,
     padding: 12,
     marginHorizontal: 20,
     marginTop: 12,
@@ -360,7 +361,7 @@ const styles = StyleSheet.create({
   },
   errorText: {
     fontSize: 14,
-    color: '#DC2626',
+    color: wardrobePalette.danger,
     marginLeft: 8,
     flex: 1,
   },
@@ -375,36 +376,36 @@ const styles = StyleSheet.create({
     paddingVertical: 14,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: '#E5E7EB',
+    borderColor: wardrobePalette.border,
     alignItems: 'center',
     justifyContent: 'center',
   },
   cancelButtonText: {
     fontSize: 16,
     fontWeight: '600',
-    color: '#6B7280',
+    color: wardrobePalette.muted,
   },
   saveButton: {
     flex: 1,
     paddingVertical: 14,
     borderRadius: 12,
-    backgroundColor: '#FF6B9D',
+    backgroundColor: wardrobePalette.ink,
     alignItems: 'center',
     justifyContent: 'center',
   },
   saveButtonDisabled: {
-    backgroundColor: '#E5E7EB',
+    backgroundColor: wardrobePalette.surfaceMuted,
   },
   saveButtonText: {
     fontSize: 16,
     fontWeight: '600',
-    color: '#FFF',
+    color: wardrobePalette.white,
   },
   deleteSection: {
     paddingHorizontal: 20,
     paddingTop: 12,
     borderTopWidth: 1,
-    borderTopColor: '#E5E7EB',
+    borderTopColor: wardrobePalette.border,
     marginTop: 12,
   },
   deleteButton: {
@@ -414,21 +415,21 @@ const styles = StyleSheet.create({
     paddingVertical: 14,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: '#FCA5A5',
-    backgroundColor: '#FEF2F2',
+    borderColor: wardrobePalette.dangerBorder,
+    backgroundColor: wardrobePalette.dangerSurface,
   },
   deleteButtonText: {
     fontSize: 16,
     fontWeight: '600',
-    color: '#DC2626',
+    color: wardrobePalette.danger,
     marginLeft: 8,
   },
   deleteConfirmContainer: {
-    backgroundColor: '#FEF2F2',
+    backgroundColor: wardrobePalette.dangerSurface,
     borderRadius: 12,
     padding: 16,
     borderWidth: 1,
-    borderColor: '#FCA5A5',
+    borderColor: wardrobePalette.dangerBorder,
   },
   deleteConfirmContent: {
     flexDirection: 'row',
@@ -442,12 +443,12 @@ const styles = StyleSheet.create({
   deleteConfirmTitle: {
     fontSize: 16,
     fontWeight: '600',
-    color: '#DC2626',
+    color: wardrobePalette.danger,
     marginBottom: 4,
   },
   deleteConfirmMessage: {
     fontSize: 14,
-    color: '#991B1B',
+    color: wardrobePalette.dangerDark,
   },
   deleteConfirmButtons: {
     flexDirection: 'row',
@@ -457,27 +458,27 @@ const styles = StyleSheet.create({
     flex: 1,
     paddingVertical: 10,
     borderRadius: 8,
-    backgroundColor: '#FFF',
+    backgroundColor: wardrobePalette.canvas,
     borderWidth: 1,
-    borderColor: '#E5E7EB',
+    borderColor: wardrobePalette.border,
     alignItems: 'center',
   },
   deleteConfirmCancelText: {
     fontSize: 14,
     fontWeight: '600',
-    color: '#6B7280',
+    color: wardrobePalette.muted,
   },
   deleteConfirmButton: {
     flex: 1,
     paddingVertical: 10,
     borderRadius: 8,
-    backgroundColor: '#DC2626',
+    backgroundColor: wardrobePalette.danger,
     alignItems: 'center',
   },
   deleteConfirmButtonText: {
     fontSize: 14,
     fontWeight: '600',
-    color: '#FFF',
+    color: wardrobePalette.white,
   },
 });
 

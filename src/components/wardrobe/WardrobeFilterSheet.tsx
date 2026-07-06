@@ -10,7 +10,7 @@ import {
 import { Check, ChevronDown, ChevronUp, Heart, X } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { colors } from '../../constants/colors';
+import { wardrobePalette } from '../../constants/wardrobePalette';
 import {
   createEmptyWardrobeFilters,
   type WardrobeFilterOptions,
@@ -75,8 +75,8 @@ function FilterGroup({
           ) : null}
         </View>
         {expanded
-          ? <ChevronUp size={19} color="#6E6660" />
-          : <ChevronDown size={19} color="#6E6660" />}
+          ? <ChevronUp size={19} color={wardrobePalette.muted} />
+          : <ChevronDown size={19} color={wardrobePalette.muted} />}
       </TouchableOpacity>
 
       {expanded ? (
@@ -92,7 +92,7 @@ function FilterGroup({
                 accessibilityState={{ selected: active }}
                 accessibilityLabel={`${title}: ${titleCase(value)}`}
               >
-                {active ? <Check size={13} color={colors.white} strokeWidth={3} /> : null}
+                {active ? <Check size={13} color={wardrobePalette.white} strokeWidth={3} /> : null}
                 <Text style={[styles.optionLabel, active && styles.optionLabelActive]}>
                   {titleCase(value)}
                 </Text>
@@ -167,7 +167,7 @@ export function WardrobeFilterSheet({
               accessibilityRole="button"
               accessibilityLabel="Close wardrobe filters without applying"
             >
-              <X size={20} color={colors.text.primary} />
+              <X size={20} color={wardrobePalette.ink} />
             </TouchableOpacity>
           </View>
 
@@ -185,8 +185,8 @@ export function WardrobeFilterSheet({
               >
                 <Heart
                   size={17}
-                  color={draft.favoritesOnly ? colors.white : '#A54946'}
-                  fill={draft.favoritesOnly ? colors.white : 'transparent'}
+                  color={draft.favoritesOnly ? wardrobePalette.white : wardrobePalette.ink}
+                  fill={draft.favoritesOnly ? wardrobePalette.white : 'transparent'}
                 />
                 <Text style={[
                   styles.favoriteOptionLabel,
@@ -264,9 +264,9 @@ export function WardrobeFilterSheet({
 }
 
 const styles = StyleSheet.create({
-  backdrop: { backgroundColor: 'rgba(20, 17, 15, 0.42)', flex: 1, justifyContent: 'flex-end' },
+  backdrop: { backgroundColor: wardrobePalette.backdropSoft, flex: 1, justifyContent: 'flex-end' },
   sheet: {
-    backgroundColor: '#FCFBF9',
+    backgroundColor: wardrobePalette.canvas,
     borderTopLeftRadius: 26,
     borderTopRightRadius: 26,
     maxHeight: '88%',
@@ -274,21 +274,21 @@ const styles = StyleSheet.create({
   },
   header: {
     alignItems: 'center',
-    borderBottomColor: '#EAE5DF',
+    borderBottomColor: wardrobePalette.border,
     borderBottomWidth: StyleSheet.hairlineWidth,
     flexDirection: 'row',
     justifyContent: 'space-between',
     paddingHorizontal: 20,
     paddingVertical: 17,
   },
-  eyebrow: { color: '#8A817B', fontSize: 9, fontWeight: '800', letterSpacing: 1.3 },
-  title: { color: '#1F1B18', fontSize: 22, fontWeight: '700', letterSpacing: -0.4, marginTop: 2 },
+  eyebrow: { color: wardrobePalette.subtle, fontSize: 9, fontWeight: '800', letterSpacing: 1.3 },
+  title: { color: wardrobePalette.ink, fontSize: 22, fontWeight: '700', letterSpacing: -0.4, marginTop: 2 },
   closeButton: { alignItems: 'center', height: 44, justifyContent: 'center', width: 44 },
   scroll: { flexGrow: 0 },
   scrollContent: { paddingBottom: 12, paddingHorizontal: 20 },
   favoriteGroup: { paddingBottom: 12, paddingTop: 19 },
   favoriteTitle: { marginBottom: 10 },
-  group: { borderTopColor: '#EAE5DF', borderTopWidth: StyleSheet.hairlineWidth },
+  group: { borderTopColor: wardrobePalette.border, borderTopWidth: StyleSheet.hairlineWidth },
   groupHeader: {
     alignItems: 'center',
     flexDirection: 'row',
@@ -296,53 +296,53 @@ const styles = StyleSheet.create({
     minHeight: 54,
   },
   groupTitleRow: { alignItems: 'center', flexDirection: 'row', gap: 8 },
-  groupTitle: { color: '#514943', fontSize: 12, fontWeight: '800', letterSpacing: 0.5, textTransform: 'uppercase' },
+  groupTitle: { color: wardrobePalette.muted, fontSize: 12, fontWeight: '800', letterSpacing: 0.5, textTransform: 'uppercase' },
   selectedCount: {
     alignItems: 'center',
-    backgroundColor: '#E7E0DA',
+    backgroundColor: wardrobePalette.silver,
     borderRadius: 10,
     height: 20,
     justifyContent: 'center',
     minWidth: 20,
     paddingHorizontal: 6,
   },
-  selectedCountLabel: { color: '#514943', fontSize: 10, fontWeight: '800' },
+  selectedCountLabel: { color: wardrobePalette.muted, fontSize: 10, fontWeight: '800' },
   optionWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingBottom: 16 },
   optionChip: {
     alignItems: 'center',
-    backgroundColor: '#F0ECE8',
+    backgroundColor: wardrobePalette.surfaceMuted,
     borderRadius: 17,
     flexDirection: 'row',
     gap: 5,
     minHeight: 36,
     paddingHorizontal: 13,
   },
-  optionChipActive: { backgroundColor: '#1F1B18' },
-  optionLabel: { color: '#6E6660', fontSize: 12, fontWeight: '600' },
-  optionLabelActive: { color: colors.white },
+  optionChipActive: { backgroundColor: wardrobePalette.ink },
+  optionLabel: { color: wardrobePalette.muted, fontSize: 12, fontWeight: '600' },
+  optionLabelActive: { color: wardrobePalette.white },
   favoriteOption: {
     alignItems: 'center',
     alignSelf: 'flex-start',
-    backgroundColor: '#F0E7E4',
+    backgroundColor: wardrobePalette.surfaceMuted,
     borderRadius: 17,
     flexDirection: 'row',
     gap: 7,
     minHeight: 38,
     paddingHorizontal: 14,
   },
-  favoriteOptionActive: { backgroundColor: '#A54946' },
-  favoriteOptionLabel: { color: '#81433F', fontSize: 12, fontWeight: '700' },
-  favoriteOptionLabelActive: { color: colors.white },
+  favoriteOptionActive: { backgroundColor: wardrobePalette.ink },
+  favoriteOptionLabel: { color: wardrobePalette.ink, fontSize: 12, fontWeight: '700' },
+  favoriteOptionLabelActive: { color: wardrobePalette.white },
   footer: {
-    borderTopColor: '#EAE5DF',
+    borderTopColor: wardrobePalette.border,
     borderTopWidth: StyleSheet.hairlineWidth,
     flexDirection: 'row',
     gap: 10,
     paddingHorizontal: 20,
     paddingTop: 14,
   },
-  clearButton: { alignItems: 'center', borderColor: '#CDC5BE', borderRadius: 16, borderWidth: 1, flex: 1, minHeight: 48, justifyContent: 'center' },
-  clearButtonLabel: { color: '#514943', fontSize: 14, fontWeight: '700' },
-  applyButton: { alignItems: 'center', backgroundColor: '#1F1B18', borderRadius: 16, flex: 1.5, minHeight: 48, justifyContent: 'center' },
-  applyButtonLabel: { color: colors.white, fontSize: 14, fontWeight: '800' },
+  clearButton: { alignItems: 'center', borderColor: wardrobePalette.border, borderRadius: 16, borderWidth: 1, flex: 1, minHeight: 48, justifyContent: 'center' },
+  clearButtonLabel: { color: wardrobePalette.muted, fontSize: 14, fontWeight: '700' },
+  applyButton: { alignItems: 'center', backgroundColor: wardrobePalette.ink, borderRadius: 16, flex: 1.5, minHeight: 48, justifyContent: 'center' },
+  applyButtonLabel: { color: wardrobePalette.white, fontSize: 14, fontWeight: '800' },
 });

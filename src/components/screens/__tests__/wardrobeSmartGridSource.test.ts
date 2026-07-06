@@ -21,7 +21,10 @@ describe('WardrobeScreen Smart Grid integration', () => {
 
   it('keeps bulk selection administrative and category changes user scoped', () => {
     expect(source).toContain('wardrobeBulkService.moveCategory');
-    expect(source).toContain('onPersistCategory');
+    expect(source).toContain('<WardrobeBulkActions');
+    expect(source).not.toContain('selectedItemForEdit');
+    expect(source).not.toContain('<CategoryEditModal');
+    expect(source).not.toContain('onOptionsPress=');
     expect(source).not.toContain('handleSelectedItemsTryOn');
     expect(source).not.toContain('handleBuildLook');
   });

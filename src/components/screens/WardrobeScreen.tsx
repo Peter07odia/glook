@@ -48,7 +48,6 @@ import { wardrobeCleanupService } from '../../services/wardrobeCleanupService';
 import { looksLikeJunkName } from '../../services/wardrobeNameUtils';
 import type { RootTabParamList } from '../../types/navigation';
 import FeatureTip from '../tutorial/FeatureTip';
-import { CategoryEditModal } from '../ui/CategoryEditModal';
 import ProductPreviewModal from '../ui/ProductPreviewModal';
 import { WardrobeAddFlow } from '../wardrobe/WardrobeAddFlow';
 import { WardrobeBulkActions } from '../wardrobe/WardrobeBulkActions';
@@ -61,10 +60,6 @@ const REVEAL_DURATION = 600;
 const toVisibleCategory = (category: CategoryType): string => (
   category === 'footwear' ? 'shoes' : category
 );
-
-const toPersistedCategory = (category: string): CategoryType => (
-  category === 'shoes' ? 'footwear' : category
-) as CategoryType;
 
 function PendingItemCard({
   item,
@@ -192,8 +187,6 @@ export default function WardrobeScreen() {
   const [cleanupProgress, setCleanupProgress] = useState<{ done: number; total: number } | null>(null);
   const [selectedProduct, setSelectedProduct] = useState<any>(null);
   const [selectedDetailsItem, setSelectedDetailsItem] = useState<WardrobeItemViewModel | null>(null);
-  const [selectedItemForEdit, setSelectedItemForEdit] = useState<WardrobeItemViewModel | null>(null);
-  const [isEditModalVisible, setIsEditModalVisible] = useState(false);
 
   const pendingRemovalTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   const importRefreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -464,16 +457,6 @@ export default function WardrobeScreen() {
     setBusyAction(null);
   }, [authUser?.id, cancelSelection, selectedIds]);
 
-  const handleDeleteItem = useCallback(async () => {
-    if (!authUser?.id || !selectedItemForEdit) return;
-    const result = await wardrobeBulkService.removeMemberships(authUser.id, [selectedItemForEdit.id]);
-    if (result.succeededIds.includes(selectedItemForEdit.id)) {
-      setWardrobeItems(previous => previous.filter(item => item.id !== selectedItemForEdit.id));
-    }
-    setIsEditModalVisible(false);
-    setSelectedItemForEdit(null);
-  }, [authUser?.id, selectedItemForEdit]);
-
   const appliedFilterChips = useMemo(() => {
     const chips: Array<{ key: keyof WardrobeFilters; value: string; label: string }> = [];
     filters.categories.forEach(value => chips.push({ key: 'categories', value, label: value }));
@@ -681,10 +664,6 @@ export default function WardrobeScreen() {
             }}
             onToggleSelection={toggleSelection}
             onRetryPreparation={handleRetryStoredPreparation}
-            onOptionsPress={selectedItem => {
-              setSelectedItemForEdit(selectedItem);
-              setIsEditModalVisible(true);
-            }}
           />
         )}
         showsVerticalScrollIndicator={false}
@@ -731,45 +710,6 @@ export default function WardrobeScreen() {
           hideBuyNowButton
           hideAddToWardrobeButton
           hidePrice
-        />
-      ) : null}
-
-      {selectedItemForEdit ? (
-        <CategoryEditModal
-          visible={isEditModalVisible}
-          onClose={() => {
-            setIsEditModalVisible(false);
-            setSelectedItemForEdit(null);
-          }}
-          itemId={selectedItemForEdit.id}
-          currentCategory={toPersistedCategory(selectedItemForEdit.category)}
-          userId={authUser?.id || ''}
-          onPersistCategory={async newCategory => {
-            if (!authUser?.id || !selectedItemForEdit) {
-              return { success: false, error: 'Sign in again to organize this item.' };
-            }
-            const result = await wardrobeBulkService.moveCategory(
-              authUser.id,
-              [selectedItemForEdit.id],
-              newCategory,
-            );
-            return {
-              success: result.succeededIds.includes(selectedItemForEdit.id),
-              error: result.error,
-            };
-          }}
-          onSuccess={newCategory => {
-            setWardrobeItems(previous => previous.map(item => item.id === selectedItemForEdit.id
-              ? {
-                  ...item,
-                  category: toVisibleCategory(newCategory),
-                  raw: { ...item.raw, category_type: newCategory, category_override: newCategory },
-                }
-              : item));
-            setIsEditModalVisible(false);
-            setSelectedItemForEdit(null);
-          }}
-          onDelete={handleDeleteItem}
         />
       ) : null}
 

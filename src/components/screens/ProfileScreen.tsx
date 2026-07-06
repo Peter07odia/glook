@@ -11,7 +11,6 @@ import {
   InteractionManager,
   RefreshControl,
   Linking,
-  Image as RNImage
 } from 'react-native';
 import { Image } from 'expo-image';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -1226,7 +1225,9 @@ export default function ProfileScreen() {
 
   const handleTryOnItemPress = useCallback(async (item: TryOnResult) => {
     if (item.result_image_url) {
-      RNImage.prefetch(item.result_image_url).catch((error) => {
+      // expo-image cache: shared with the grid thumbnails and the modal's
+      // ZoomableImage, so this warm-up actually reaches the viewer.
+      Image.prefetch(item.result_image_url, { cachePolicy: 'memory-disk' }).catch((error) => {
         console.warn('Unable to prefetch selected try-on image:', error);
       });
     }
@@ -1260,6 +1261,48 @@ export default function ProfileScreen() {
       }
     });
   }, []);
+
+  // The result modal can be opened from the Try On grid or the Videos grid;
+  // vertical swipes inside it page through whichever list the user was browsing.
+  const modalNavigationList = activeTab === 'videos' ? videoResults : imageTryOnResults;
+
+  const selectedTryOnIndex = useMemo(() => {
+    if (!selectedTryOnResult) return -1;
+    return modalNavigationList.findIndex(result =>
+      result.id === selectedTryOnResult.id ||
+      result.session_result_ids?.includes(selectedTryOnResult.id) ||
+      selectedTryOnResult.session_result_ids?.includes(result.id)
+    );
+  }, [modalNavigationList, selectedTryOnResult]);
+
+  const handleNavigateLook = useCallback((direction: 1 | -1) => {
+    if (selectedTryOnIndex < 0) return;
+    const nextItem = modalNavigationList[selectedTryOnIndex + direction];
+    if (!nextItem) return;
+    handleTryOnItemPress(nextItem);
+  }, [selectedTryOnIndex, modalNavigationList, handleTryOnItemPress]);
+
+  // Best displayable image for a look's mid-swipe preview in the modal.
+  const lookPreviewImage = useCallback((item?: TryOnResult): string | null => {
+    if (!item) return null;
+    return item.result_image_url
+      ?? item.profile_gallery_variations?.find(variation => variation.image_url)?.image_url
+      ?? item.variations?.find(variation => variation.image_url)?.image_url
+      ?? null;
+  }, []);
+
+  // Warm the base image of the looks directly above/below the open one so a
+  // vertical swipe lands on an already-cached image.
+  useEffect(() => {
+    if (!showTryOnModal || selectedTryOnIndex < 0) return;
+    const neighborUrls = [
+      modalNavigationList[selectedTryOnIndex - 1]?.result_image_url,
+      modalNavigationList[selectedTryOnIndex + 1]?.result_image_url,
+    ].filter((url): url is string => Boolean(url));
+    if (neighborUrls.length > 0) {
+      Image.prefetch(neighborUrls, { cachePolicy: 'memory-disk' }).catch(() => {});
+    }
+  }, [showTryOnModal, selectedTryOnIndex, modalNavigationList]);
 
   // Render liked item
   const handleUnlikeLikedItem = useCallback(async (item: LikedProfileItem, event?: any) => {
@@ -1779,6 +1822,16 @@ export default function ProfileScreen() {
         onDelete={handleDeleteTryOnResult}
         onReturnToCanvas={handleEditInCanvas}
         onUpgrade={handleUpgradePress}
+        onNavigateLook={handleNavigateLook}
+        lookPosition={selectedTryOnIndex >= 0
+          ? { current: selectedTryOnIndex + 1, total: modalNavigationList.length }
+          : null}
+        previousLookImageUrl={selectedTryOnIndex > 0
+          ? lookPreviewImage(modalNavigationList[selectedTryOnIndex - 1])
+          : null}
+        nextLookImageUrl={selectedTryOnIndex >= 0
+          ? lookPreviewImage(modalNavigationList[selectedTryOnIndex + 1])
+          : null}
       />
 
       {/* Settings Modal */}

@@ -1,12 +1,11 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { View } from 'react-native';
 import {
   Image,
-  ImageResizeMode,
-  View,
-  NativeSyntheticEvent,
+  ImageContentFit,
   ImageLoadEventData,
   ImageErrorEventData,
-} from 'react-native';
+} from 'expo-image';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   useSharedValue,
@@ -19,14 +18,17 @@ interface ZoomableImageProps {
   uri: string;
   width: number;
   height: number;
-  resizeMode?: ImageResizeMode;
+  resizeMode?: ImageContentFit;
   minScale?: number;
   maxScale?: number;
   doubleTapScale?: number;
   onZoomChange?: (isZoomed: boolean) => void;
   resetKey?: string | number;
-  onLoad?: (event: NativeSyntheticEvent<ImageLoadEventData>) => void;
-  onError?: (error: NativeSyntheticEvent<ImageErrorEventData>) => void;
+  onLoad?: (event: ImageLoadEventData) => void;
+  onError?: (error: ImageErrorEventData) => void;
+  // Low-res stand-in (e.g. the grid thumbnail already on disk) shown
+  // instantly while the full-resolution image downloads.
+  placeholderUri?: string | null;
 }
 
 const SPRING_CONFIG = { damping: 15, stiffness: 150, mass: 0.5 };
@@ -43,6 +45,7 @@ export default function ZoomableImage({
   resetKey,
   onLoad,
   onError,
+  placeholderUri,
 }: ZoomableImageProps) {
   const [isPanEnabled, setIsPanEnabled] = useState(false);
   const scale = useSharedValue(1);
@@ -176,7 +179,11 @@ export default function ZoomableImage({
           <Image
             source={{ uri }}
             style={{ width: w, height: h }}
-            resizeMode={resizeMode}
+            contentFit={resizeMode}
+            cachePolicy="memory-disk"
+            placeholder={placeholderUri ? { uri: placeholderUri } : undefined}
+            placeholderContentFit={resizeMode}
+            transition={80}
             onLoad={onLoad}
             onError={onError}
           />

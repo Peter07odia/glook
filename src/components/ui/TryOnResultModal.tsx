@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   View,
   Modal,
@@ -22,10 +22,20 @@ import {
   Wand2,
   Trash2
 } from 'lucide-react-native';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import Animated, {
+  runOnJS,
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+  withTiming,
+} from 'react-native-reanimated';
 import { Video as AVVideo } from 'expo-av';
 import * as MediaLibrary from 'expo-media-library';
 import * as FileSystem from 'expo-file-system/legacy'; // Using legacy API for downloadAsync
+import { Image as ExpoImage } from 'expo-image';
 import { colors } from '../../constants/colors';
+import { toThumbnailUrl } from '../../lib/imageThumbnail';
 import { TryOnResult, TryOnVariation, virtualTryOnService } from '../../services/virtualTryOnService';
 import ModalSwipeBackHandler from '../shared/ModalSwipeBackHandler';
 import { AppText } from './Typography';
@@ -58,6 +68,14 @@ interface TryOnResultModalProps {
   onReturnToCanvas?: (result: TryOnResult, selectedImageUrl?: string | null) => void;
   onDelete?: (result: TryOnResult) => void; // NEW: Delete try-on result
   onUpgrade?: () => void;
+  // Vertical swipe (up = next, down = previous) pages through the profile
+  // grid without closing the modal; horizontal swipes stay on variations.
+  onNavigateLook?: (direction: 1 | -1) => void;
+  lookPosition?: { current: number; total: number } | null;
+  // Base images of the adjacent looks, rendered as offscreen previews that
+  // slide in with the finger during a vertical drag. Null at list boundaries.
+  previousLookImageUrl?: string | null;
+  nextLookImageUrl?: string | null;
 }
 
 export default function TryOnResultModal({
@@ -69,6 +87,10 @@ export default function TryOnResultModal({
   onShopLook,
   onReturnToCanvas,
   onDelete,
+  onNavigateLook,
+  lookPosition,
+  previousLookImageUrl,
+  nextLookImageUrl,
 }: TryOnResultModalProps) {
   const [isDownloading, setIsDownloading] = useState(false);
   const [showVideo, setShowVideo] = useState(false);
@@ -192,6 +214,61 @@ export default function TryOnResultModal({
   const videoVariationId = videoMetadata.variationId;
   const canShowVideo = Boolean(tryOnResult?.result_video_url) && (!videoVariationId || activeVariationId === videoVariationId);
 
+  // Vertical drag offset for the whole page. The current look tracks the
+  // finger while the neighbor preview slides in; on release it either
+  // animates off (then commits the navigation) or springs back. dragY is
+  // reset to 0 only after the new look has rendered, so the preview keeps
+  // covering the screen during the data swap.
+  const dragY = useSharedValue(0);
+  const hasPrevLook = Boolean(previousLookImageUrl);
+  const hasNextLook = Boolean(nextLookImageUrl);
+
+  const commitLookNavigation = useCallback((direction: 1 | -1) => {
+    onNavigateLook?.(direction);
+  }, [onNavigateLook]);
+
+  // failOffsetX hands clearly horizontal drags to the variation carousel and
+  // the edge swipe-back; activeOffsetY claims only decisive vertical drags.
+  const lookSwipeGesture = useMemo(() =>
+    Gesture.Pan()
+      .enabled(Boolean(onNavigateLook) && !isZoomed && !showVideo)
+      .maxPointers(1)
+      .activeOffsetY([-24, 24])
+      .failOffsetX([-16, 16])
+      .onUpdate((event) => {
+        const towardMissingNeighbor =
+          (event.translationY < 0 && !hasNextLook) ||
+          (event.translationY > 0 && !hasPrevLook);
+        // Rubber-band resistance at the ends of the list.
+        dragY.value = towardMissingNeighbor ? event.translationY * 0.2 : event.translationY;
+      })
+      .onEnd((event) => {
+        const goNext = hasNextLook && (event.translationY <= -height * 0.18 || event.velocityY <= -800);
+        const goPrev = hasPrevLook && (event.translationY >= height * 0.18 || event.velocityY >= 800);
+        if (goNext) {
+          dragY.value = withTiming(-height, { duration: 200 }, () => {
+            runOnJS(commitLookNavigation)(1);
+          });
+        } else if (goPrev) {
+          dragY.value = withTiming(height, { duration: 200 }, () => {
+            runOnJS(commitLookNavigation)(-1);
+          });
+        } else {
+          dragY.value = withSpring(0, { damping: 20, stiffness: 180 });
+        }
+      }),
+  [onNavigateLook, isZoomed, showVideo, hasPrevLook, hasNextLook, dragY, commitLookNavigation]);
+
+  const dragContentStyle = useAnimatedStyle(() => ({
+    transform: [{ translateY: dragY.value }],
+  }));
+  const prevPreviewStyle = useAnimatedStyle(() => ({
+    transform: [{ translateY: dragY.value - height }],
+  }));
+  const nextPreviewStyle = useAnimatedStyle(() => ({
+    transform: [{ translateY: dragY.value + height }],
+  }));
+
   const getVariationLabel = (item?: GalleryItem) => {
     if (!item) return '';
     if (typeof item.metadata?.label === 'string' && item.metadata.label.trim().length > 0) {
@@ -221,8 +298,25 @@ export default function TryOnResultModal({
     setActiveIndex(0);
     setIsZoomed(false);
     setShowActions(false);
+    // Runs after the new look committed, so the preview → content handoff is
+    // seamless (both show the new look's base image at this point).
+    dragY.value = 0;
     flatListRef.current?.scrollToOffset({ offset: 0, animated: false });
   }, [tryOnResult?.id, visible]);
+
+  // Warm the disk/memory cache for every slide as soon as the modal opens so
+  // horizontal swipes reveal the neighbor image instead of a blank frame.
+  useEffect(() => {
+    if (!visible || galleryItems.length === 0) {
+      return;
+    }
+    const urls = galleryItems.map(item => item.imageUrl).filter(Boolean);
+    if (urls.length > 0) {
+      ExpoImage.prefetch(urls, { cachePolicy: 'memory-disk' }).catch(() => {
+        // Best-effort warm-up; the slide's own <Image> will still load it.
+      });
+    }
+  }, [visible, galleryItems]);
 
   useEffect(() => {
     if (!visible) {
@@ -398,7 +492,33 @@ export default function TryOnResultModal({
     >
       <StatusBar hidden />
       <ModalSwipeBackHandler enabled={true} threshold={80} edgeActivationWidth={40} onClose={onClose}>
+        <GestureDetector gesture={lookSwipeGesture}>
         <View style={styles.container}>
+        {previousLookImageUrl ? (
+          <Animated.View pointerEvents="none" style={[styles.lookPreview, prevPreviewStyle]}>
+            <ExpoImage
+              source={{ uri: previousLookImageUrl }}
+              placeholder={{ uri: toThumbnailUrl(previousLookImageUrl, 300, 400) ?? undefined }}
+              placeholderContentFit="contain"
+              contentFit="contain"
+              cachePolicy="memory-disk"
+              style={styles.lookPreviewImage}
+            />
+          </Animated.View>
+        ) : null}
+        {nextLookImageUrl ? (
+          <Animated.View pointerEvents="none" style={[styles.lookPreview, nextPreviewStyle]}>
+            <ExpoImage
+              source={{ uri: nextLookImageUrl }}
+              placeholder={{ uri: toThumbnailUrl(nextLookImageUrl, 300, 400) ?? undefined }}
+              placeholderContentFit="contain"
+              contentFit="contain"
+              cachePolicy="memory-disk"
+              style={styles.lookPreviewImage}
+            />
+          </Animated.View>
+        ) : null}
+        <Animated.View style={[styles.dragContent, dragContentStyle]}>
         {/* Full Screen Content - Image Carousel */}
         <View style={styles.mediaContainer}>
           <FlatList
@@ -412,6 +532,7 @@ export default function TryOnResultModal({
                 width={width}
                 height={height}
                 resizeMode="contain"
+                placeholderUri={toThumbnailUrl(item.imageUrl, 300, 400)}
                 onZoomChange={setIsZoomed}
                 resetKey={`${item.key}-${activeIndex}-${visible ? 'open' : 'closed'}`}
                 onLoad={() => console.log('✅ TryOnResultModal: Image loaded successfully:', item.imageUrl)}
@@ -433,8 +554,8 @@ export default function TryOnResultModal({
             horizontal
             pagingEnabled
             initialNumToRender={1}
-            maxToRenderPerBatch={1}
-            windowSize={2}
+            maxToRenderPerBatch={2}
+            windowSize={3}
             snapToInterval={width}
             decelerationRate="fast"
             showsHorizontalScrollIndicator={false}
@@ -502,6 +623,15 @@ export default function TryOnResultModal({
                 }}
               />
             ))}
+          </View>
+        )}
+
+        {/* Look position counter (swipe up/down to change looks) */}
+        {!isZoomed && lookPosition && lookPosition.total > 1 && (
+          <View style={styles.lookCounterBadge}>
+            <AppText style={styles.lookCounterText}>
+              {lookPosition.current} / {lookPosition.total}
+            </AppText>
           </View>
         )}
 
@@ -586,7 +716,9 @@ export default function TryOnResultModal({
           </View>
         )}
 
+      </Animated.View>
       </View>
+      </GestureDetector>
       </ModalSwipeBackHandler>
     </Modal>
   );
@@ -624,6 +756,20 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: colors.background.main,
+  },
+  dragContent: {
+    flex: 1,
+    backgroundColor: colors.background.main,
+  },
+  lookPreview: {
+    ...StyleSheet.absoluteFillObject,
+    alignItems: 'center',
+    backgroundColor: colors.background.main,
+    justifyContent: 'center',
+  },
+  lookPreviewImage: {
+    height,
+    width,
   },
   mediaContainer: {
     position: 'relative',
@@ -694,6 +840,21 @@ const styles = StyleSheet.create({
     height: 4,
     borderRadius: 2,
     backgroundColor: 'white',
+  },
+  lookCounterBadge: {
+    position: 'absolute',
+    top: Platform.OS === 'ios' ? 68 : 48,
+    alignSelf: 'center',
+    backgroundColor: 'rgba(0, 0, 0, 0.55)',
+    borderRadius: 14,
+    paddingVertical: 4,
+    paddingHorizontal: 12,
+    zIndex: 100,
+  },
+  lookCounterText: {
+    color: '#fff',
+    fontSize: 13,
+    fontWeight: '600',
   },
   sidebarActions: {
     position: 'absolute',

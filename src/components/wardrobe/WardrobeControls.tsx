@@ -64,13 +64,23 @@ export function WardrobeControls({
   onToggleSelectAll,
 }: WardrobeControlsProps) {
   const [sortOpen, setSortOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
   const activeSort = SORT_OPTIONS.find(option => option.value === sort) || SORT_OPTIONS[0];
+
+  // Closing the collapsed search also clears the query so the grid is never
+  // filtered by a term the user can no longer see.
+  const closeSearch = () => {
+    setSearchOpen(false);
+    if (query.length > 0) {
+      onQueryChange('');
+    }
+  };
 
   return (
     <View style={styles.container}>
       <View style={styles.headerRow}>
         <View>
-          <Text style={styles.eyebrow}>{selecting ? 'ORGANIZE' : `${totalCount} PIECES`}</Text>
+          {selecting ? <Text style={styles.eyebrow}>ORGANIZE</Text> : null}
           <Text style={styles.title}>{selecting ? 'Select items' : 'My Wardrobe'}</Text>
         </View>
 
@@ -97,102 +107,117 @@ export function WardrobeControls({
         )}
       </View>
 
-      <View style={styles.searchBox}>
-        <Search size={18} color={wardrobePalette.subtle} />
-        <TextInput
-          value={query}
-          onChangeText={onQueryChange}
-          placeholder="Search item, color, brand, or style"
-          placeholderTextColor={wardrobePalette.subtle}
-          style={styles.searchInput}
-          returnKeyType="search"
-          accessibilityLabel="Search wardrobe"
-        />
-        {query.length > 0 ? (
+      {searchOpen ? (
+        <View style={styles.searchBox}>
+          <Search size={18} color={wardrobePalette.subtle} />
+          <TextInput
+            value={query}
+            onChangeText={onQueryChange}
+            placeholder="Search item, color, brand, or style"
+            placeholderTextColor={wardrobePalette.subtle}
+            style={styles.searchInput}
+            returnKeyType="search"
+            autoFocus
+            accessibilityLabel="Search wardrobe"
+          />
           <TouchableOpacity
-            onPress={() => onQueryChange('')}
-            style={styles.clearSearch}
+            onPress={closeSearch}
+            style={styles.searchCancel}
             accessibilityRole="button"
-            accessibilityLabel="Clear wardrobe search"
+            accessibilityLabel="Close wardrobe search"
           >
-            <X size={15} color={wardrobePalette.muted} />
+            <X size={18} color={wardrobePalette.ink} />
           </TouchableOpacity>
-        ) : null}
-      </View>
-
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={styles.categoryRow}
-      >
-        {WARDROBE_FILTERS.map(option => {
-          const active = category === option.id;
-          return (
-            <TouchableOpacity
-              key={option.id}
-              onPress={() => onCategoryChange(option.id)}
-              style={[styles.categoryChip, active && styles.categoryChipActive]}
-              accessibilityRole="button"
-              accessibilityState={{ selected: active }}
-              accessibilityLabel={`Show ${option.label}`}
-            >
-              <Text style={[styles.categoryLabel, active && styles.categoryLabelActive]}>
-                {option.label === 'All Items' ? 'All' : option.label}
-              </Text>
-            </TouchableOpacity>
-          );
-        })}
-      </ScrollView>
-
-      <View style={styles.toolbar}>
-        <TouchableOpacity
-          style={styles.toolbarButton}
-          onPress={() => setSortOpen(true)}
-          accessibilityRole="button"
-          accessibilityLabel={`Sort wardrobe. Current sort: ${activeSort.label}`}
-        >
-          <Text style={styles.toolbarButtonLabel}>{activeSort.label}</Text>
-          <ChevronDown size={15} color={wardrobePalette.muted} />
-        </TouchableOpacity>
-
-        <View style={styles.toolbarRight}>
-          <TouchableOpacity
-            style={styles.filterButton}
-            onPress={onOpenFilters}
-            accessibilityRole="button"
-            accessibilityLabel="Open wardrobe filters"
-          >
-            <SlidersHorizontal size={18} color={wardrobePalette.ink} />
-            {activeFilterCount > 0 ? (
-              <View style={styles.filterBadge}>
-                <Text style={styles.filterBadgeText}>{activeFilterCount}</Text>
-              </View>
-            ) : null}
-          </TouchableOpacity>
-
-          {selecting ? (
-            <TouchableOpacity
-              style={styles.selectButton}
-              onPress={onToggleSelectAll}
-              accessibilityRole="button"
-              accessibilityLabel={allVisibleSelected ? 'Deselect all visible items' : 'Select all visible items'}
-            >
-              <Text style={styles.selectButtonLabel}>
-                {allVisibleSelected ? 'Deselect All' : 'Select All'}
-              </Text>
-            </TouchableOpacity>
-          ) : (
-            <TouchableOpacity
-              style={styles.selectButton}
-              onPress={onStartSelection}
-              accessibilityRole="button"
-              accessibilityLabel="Select wardrobe items"
-            >
-              <Text style={styles.selectButtonLabel}>Select</Text>
-            </TouchableOpacity>
-          )}
         </View>
-      </View>
+      ) : (
+        <>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.categoryRow}
+          >
+            {WARDROBE_FILTERS.map(option => {
+              const active = category === option.id;
+              return (
+                <TouchableOpacity
+                  key={option.id}
+                  onPress={() => onCategoryChange(option.id)}
+                  style={[styles.categoryChip, active && styles.categoryChipActive]}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: active }}
+                  accessibilityLabel={`Show ${option.label}`}
+                >
+                  <Text style={[styles.categoryLabel, active && styles.categoryLabelActive]}>
+                    {option.label === 'All Items' ? 'All' : option.label}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
+
+          <View style={styles.toolbar}>
+            <View>
+              <TouchableOpacity
+                style={styles.toolbarButton}
+                onPress={() => setSortOpen(true)}
+                accessibilityRole="button"
+                accessibilityLabel={`Sort wardrobe. Current sort: ${activeSort.label}`}
+              >
+                <Text style={styles.toolbarButtonLabel}>{activeSort.label}</Text>
+                <ChevronDown size={15} color={wardrobePalette.ink} />
+              </TouchableOpacity>
+              <Text style={styles.pieceCount}>{totalCount} pieces</Text>
+            </View>
+
+            <View style={styles.toolbarRight}>
+              <TouchableOpacity
+                style={styles.filterButton}
+                onPress={() => setSearchOpen(true)}
+                accessibilityRole="button"
+                accessibilityLabel="Search wardrobe"
+              >
+                <Search size={18} color={wardrobePalette.ink} />
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.filterButton}
+                onPress={onOpenFilters}
+                accessibilityRole="button"
+                accessibilityLabel="Open wardrobe filters"
+              >
+                <SlidersHorizontal size={18} color={wardrobePalette.ink} />
+                {activeFilterCount > 0 ? (
+                  <View style={styles.filterBadge}>
+                    <Text style={styles.filterBadgeText}>{activeFilterCount}</Text>
+                  </View>
+                ) : null}
+              </TouchableOpacity>
+
+              {selecting ? (
+                <TouchableOpacity
+                  style={styles.selectButton}
+                  onPress={onToggleSelectAll}
+                  accessibilityRole="button"
+                  accessibilityLabel={allVisibleSelected ? 'Deselect all visible items' : 'Select all visible items'}
+                >
+                  <Text style={styles.selectButtonLabel}>
+                    {allVisibleSelected ? 'Deselect All' : 'Select All'}
+                  </Text>
+                </TouchableOpacity>
+              ) : (
+                <TouchableOpacity
+                  style={styles.selectButton}
+                  onPress={onStartSelection}
+                  accessibilityRole="button"
+                  accessibilityLabel="Select wardrobe items"
+                >
+                  <Text style={styles.selectButtonLabel}>Select</Text>
+                </TouchableOpacity>
+              )}
+            </View>
+          </View>
+        </>
+      )}
 
       <Modal visible={sortOpen} transparent animationType="fade" onRequestClose={() => setSortOpen(false)}>
         <Pressable style={styles.modalBackdrop} onPress={() => setSortOpen(false)}>
@@ -278,7 +303,14 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
   },
   searchInput: { color: wardrobePalette.ink, flex: 1, fontSize: 15, paddingHorizontal: 10, paddingVertical: 10 },
-  clearSearch: { alignItems: 'center', height: 44, justifyContent: 'center', width: 32 },
+  searchCancel: { alignItems: 'center', height: 44, justifyContent: 'center', width: 36 },
+  pieceCount: {
+    color: wardrobePalette.subtle,
+    fontSize: 11,
+    fontWeight: '600',
+    letterSpacing: 0.4,
+    marginTop: -10,
+  },
   categoryRow: { gap: 8, paddingHorizontal: 20, paddingTop: 13 },
   categoryChip: {
     alignItems: 'center',
@@ -299,7 +331,7 @@ const styles = StyleSheet.create({
     paddingTop: 10,
   },
   toolbarButton: { alignItems: 'center', flexDirection: 'row', gap: 4, minHeight: 44 },
-  toolbarButtonLabel: { color: wardrobePalette.muted, fontSize: 13, fontWeight: '600' },
+  toolbarButtonLabel: { color: wardrobePalette.ink, fontSize: 13, fontWeight: '700' },
   toolbarRight: { alignItems: 'center', flexDirection: 'row', gap: 6 },
   filterButton: { alignItems: 'center', height: 44, justifyContent: 'center', position: 'relative', width: 44 },
   filterBadge: {

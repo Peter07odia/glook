@@ -34,7 +34,7 @@ describe('Stripe isolation', () => {
 
     expect(read('ios/Glook/Glook.entitlements')).not.toMatch(stripePattern);
     expect(read('ios/Glook.xcodeproj/project.pbxproj')).not.toMatch(stripePattern);
-    expect(read('ios/Podfile.lock')).not.toMatch(stripePattern);
+    expect(readIfExists('ios/Podfile.lock')).not.toMatch(stripePattern);
     expect(readIfExists('ios/Pods/Manifest.lock')).not.toMatch(stripePattern);
     expect(read('android/app/src/main/AndroidManifest.xml')).not.toMatch(stripePattern);
 

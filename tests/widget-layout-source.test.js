@@ -55,9 +55,9 @@ describe('Glook daily widget layout contract', () => {
     expect(widgetSource).not.toContain('Text("Add piece")');
   });
 
-  it('uses larger image-first item cards and a readable two-line summary', () => {
-    expect(widgetSource).toContain('.frame(height: 46)');
-    expect(widgetSource).toContain('.frame(width: 38, height: 38)');
+  it('uses responsive image-first item cards without visible text labels', () => {
+    expect(widgetSource).toContain('.frame(maxWidth: items.count == 1 ? 96 : .infinity)');
+    expect(widgetSource).toContain('.accessibilityLabel(item.name)');
     expect(widgetSource).not.toContain('Text(item.name)');
     expect(widgetSource).not.toContain('Text(item.detail)');
     expect(widgetSource).not.toContain('Text(outfitSummary)');

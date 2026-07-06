@@ -103,6 +103,7 @@
     "preset": "jest-expo",
     "testPathIgnorePatterns": [
       "/node_modules/",
+      "<rootDir>/.worktrees/",
       "<rootDir>/docs/archive/",
       "<rootDir>/src/services/__tests__/chatSessionService.test.ts",
       "<rootDir>/supabase/functions/_shared/subscription.test.ts"

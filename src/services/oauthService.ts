@@ -217,20 +217,18 @@ export class OAuthService {
         };
       }
 
-      // Generate a nonce for additional security
-      const rawNonce = Math.random().toString(36).substring(2, 10);
-      const hashedNonce = await Crypto.digestStringAsync(
-        Crypto.CryptoDigestAlgorithm.SHA256,
-        rawNonce
-      );
-
       console.log('🔐 Signing in to Supabase with Google ID token...');
 
-      // Sign in to Supabase using the ID token
+      // Sign in to Supabase using the ID token.
+      // No nonce is passed here: the native Google Sign-In SDK issues the ID
+      // token before we could hand Google a nonce, so there is no provider-side
+      // hashed nonce to validate against. Passing a nonce Supabase never
+      // received from the provider causes nonce-mismatch rejections. nonce is
+      // optional for this flow, so we omit it. (Apple's flow below is different:
+      // Apple embeds the hashed nonce we give it, so that one keeps its nonce.)
       const { data, error } = await supabase.auth.signInWithIdToken({
         provider: 'google',
         token: idToken,
-        nonce: hashedNonce,
       });
 
       if (error) {

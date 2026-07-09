@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Daily Fit widget provider config. Sized for a medium (~4x2) widget to match the
+  iOS `.systemMedium` family. updatePeriodMillis=0 because updates are app-driven
+  (the RN bridge broadcasts an update on every snapshot/config/weather push);
+  the system periodic update is not used.
+-->
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:minWidth="250dp"
+    android:minHeight="110dp"
+    android:targetCellWidth="4"
+    android:targetCellHeight="2"
+    android:updatePeriodMillis="0"
+    android:initialLayout="@layout/daily_fit_widget"
+    android:previewLayout="@layout/daily_fit_widget"
+    android:resizeMode="horizontal|vertical"
+    android:widgetCategory="home_screen"
+    android:description="@string/daily_fit_widget_description" />

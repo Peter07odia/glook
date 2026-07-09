@@ -21,6 +21,11 @@ const WIDGET_TOKEN_KEY = 'daily-widget-token';
 const WIDGET_ENDPOINT_KEY = 'daily-widget-endpoint';
 const WIDGET_USER_ID_KEY = 'daily-widget-user-id';
 
+// The Daily Fit widget is a native home-screen widget available on both iOS
+// (WidgetKit) and Android (AppWidgetProvider). Web has no home-screen widget.
+const isWidgetSupportedPlatform = (): boolean =>
+  Platform.OS === 'ios' || Platform.OS === 'android';
+
 type WidgetRegistrationResult = {
   widgetToken: string;
   widgetEndpoint: string;
@@ -34,12 +39,12 @@ class WidgetAutomationService {
   }
 
   async getWidgetTryOnEnabledDefault(): Promise<boolean> {
-    return Platform.OS === 'ios' && await this.isAutomationEnabled();
+    return isWidgetSupportedPlatform() && await this.isAutomationEnabled();
   }
 
   async enableForUser(userId?: string): Promise<WidgetRegistrationResult> {
-    if (Platform.OS !== 'ios') {
-      throw new Error('Daily widget automation is only available on iOS.');
+    if (!isWidgetSupportedPlatform()) {
+      throw new Error('Daily widget automation is not available on this platform.');
     }
 
     const deviceId = await this.getOrCreateDeviceId();
@@ -47,7 +52,7 @@ class WidgetAutomationService {
     const { data, error } = await supabase.functions.invoke('widget-register-device', {
       body: {
         deviceId,
-        platform: 'ios',
+        platform: Platform.OS,
         expoPushToken,
       },
     });
@@ -87,7 +92,7 @@ class WidgetAutomationService {
   }
 
   async syncForAuthenticatedUser(userId: string): Promise<void> {
-    if (Platform.OS !== 'ios') return;
+    if (!isWidgetSupportedPlatform()) return;
 
     const appGroupConfig = await getDailyFitWidgetConfiguration();
     const locallyEnabled = await this.isAutomationEnabled();
@@ -143,7 +148,7 @@ class WidgetAutomationService {
   }
 
   async refreshWidget(): Promise<void> {
-    if (Platform.OS === 'ios' && await this.isAutomationEnabled()) {
+    if (isWidgetSupportedPlatform() && await this.isAutomationEnabled()) {
       try {
         const forecast = await weatherService.getWeeklyForecast();
         const weather = buildDailyWeatherSnapshot(forecast, localDateKey(new Date()));

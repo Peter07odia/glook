@@ -18,7 +18,11 @@ type WidgetBridgeModule = {
 
 const nativeWidgetBridge = NativeModules.WidgetBridge as WidgetBridgeModule | undefined;
 
-const canUseNativeWidgetBridge = () => Platform.OS === 'ios' && Boolean(nativeWidgetBridge);
+// The native WidgetBridge module is implemented on both iOS (WidgetBridge.swift)
+// and Android (WidgetBridgeModule.kt). Both expose the same method surface, so
+// the JS layer treats them identically.
+const canUseNativeWidgetBridge = () =>
+  (Platform.OS === 'ios' || Platform.OS === 'android') && Boolean(nativeWidgetBridge);
 
 export async function getDailyFitWidgetConfiguration(): Promise<{
   isConfigured: boolean;

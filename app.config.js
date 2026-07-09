@@ -144,7 +144,8 @@ module.exports = ({ config }) => {
         "expo-notifications",
         "expo-font",
         "expo-web-browser",
-        "react-native-iap"
+        "react-native-iap",
+        "./plugins/withAndroidDailyFitWidget"
       ],
       extra: {
         eas: {

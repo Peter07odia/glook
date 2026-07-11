@@ -1437,6 +1437,7 @@ serve(async (req)=>{
           attempt_count: 1,
           side_photo_url: body.sidePhotoUrl || null,
           back_photo_url: body.backPhotoUrl || null,
+          face_photo_url: body.facePhotoUrl || null,
         }
       }).select().single();
       let finalAvatarId;

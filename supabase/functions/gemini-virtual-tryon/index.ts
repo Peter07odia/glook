@@ -767,6 +767,7 @@ async function processVirtualTryOnJob({
   baseFrameLockTarget,
   targetAspectRatio,
   identityReferenceBase64,
+  faceReferenceBase64,
   workingBaseImageBase64,
   workingBaseImageUrl,
   identityReferenceUrl,
@@ -806,6 +807,7 @@ async function processVirtualTryOnJob({
         baseFrame,
         targetAspectRatio,
         identityReferenceBase64,
+        faceReferenceBase64,
         identityLockEnabled,
         identityLockStrict,
         identityLockThreshold,
@@ -997,6 +999,7 @@ async function executeTryOnPass({
   baseFrame,
   targetAspectRatio,
   identityReferenceBase64,
+  faceReferenceBase64,
   identityLockEnabled,
   identityLockStrict,
   identityLockThreshold,
@@ -1072,7 +1075,8 @@ async function executeTryOnPass({
     passIndex,
     passCount,
     baseImageRole,
-    poseDirective
+    poseDirective,
+    hasFaceReference: !!faceReferenceBase64
   });
 
   console.log(`🪄 Executing try-on pass ${passIndex}/${passCount}`, {
@@ -1083,6 +1087,9 @@ async function executeTryOnPass({
 
   const geminiResp = await callGeminiAPI([
     createImagePart(baseImageData),
+    // Position 2 when present: close-up identity reference. Order must match
+    // the ordinals produced by buildTryOnPrompt exactly.
+    ...(faceReferenceBase64 ? [createImagePart(faceReferenceBase64)] : []),
     ...garmentParts,
     {
       text: prompt
@@ -1524,7 +1531,7 @@ serve(async (req)=>{
       }
 
       console.log('🔍 Fetching avatar from database for try-on identity reference');
-      const { data: avatarData, error: avatarError } = await supabase.from('user_avatars').select('avatar_url').eq('id', avatarId).single();
+      const { data: avatarData, error: avatarError } = await supabase.from('user_avatars').select('avatar_url, original_image_url, enhancement_metadata').eq('id', avatarId).single();
       if (avatarError || !avatarData?.avatar_url) {
         throw new Error('Avatar not found');
       }
@@ -1536,6 +1543,27 @@ serve(async (req)=>{
       }
 
       const identityReferenceBase64 = await urlToBase64(identityReferenceUrl);
+      // Optional close-up identity reference for face fidelity. The stored
+      // avatar is full-body, so the face is only ~80px wide — too small for
+      // Gemini to copy facial detail from. Prefer the dedicated face selfie
+      // captured at avatar creation; fall back to the original source photo.
+      // Fetch failures are NON-FATAL: the try-on degrades to today's
+      // single-reference behavior instead of failing.
+      const facePhotoUrl = avatarData.enhancement_metadata?.face_photo_url || null;
+      const faceReferenceUrl = facePhotoUrl || avatarData.original_image_url || null;
+      const faceReferenceSource = facePhotoUrl ? 'face_photo' : (avatarData.original_image_url ? 'original_photo' : null);
+      let faceReferenceBase64 = null;
+      if (faceReferenceUrl) {
+        try {
+          faceReferenceBase64 = await urlToBase64(faceReferenceUrl);
+          console.log('🧬 Face identity reference attached:', { source: faceReferenceSource });
+        } catch (faceReferenceError) {
+          console.warn('⚠️ Face identity reference unavailable, continuing without it:', faceReferenceError?.message || faceReferenceError);
+        }
+      }
+      const faceReferenceMetadata = faceReferenceSource
+        ? { source: faceReferenceSource, attached: !!faceReferenceBase64 }
+        : null;
       const workingBaseImageBase64 = workingBaseImageUrl === identityReferenceUrl
         ? identityReferenceBase64
         : await urlToBase64(workingBaseImageUrl);
@@ -1631,6 +1659,7 @@ serve(async (req)=>{
           requestMetadata: {
             ...(body.requestMetadata || {}),
             modelRouting: tryonModelRouting,
+            faceReference: faceReferenceMetadata,
           },
         }),
         supports_variations: true,
@@ -1655,6 +1684,7 @@ serve(async (req)=>{
         baseFrameLockTarget,
         targetAspectRatio,
         identityReferenceBase64,
+        faceReferenceBase64,
         workingBaseImageBase64,
         workingBaseImageUrl,
         identityReferenceUrl,
@@ -1669,6 +1699,7 @@ serve(async (req)=>{
           ...(body.requestMetadata || {}),
           modelRouting: tryonModelRouting,
           poseDirective,
+          faceReference: faceReferenceMetadata,
         },
       });
 

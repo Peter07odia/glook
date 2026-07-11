@@ -23,6 +23,7 @@ import { Button } from '../ui/Button';
 import { Heading, AppText } from '../ui/Typography';
 import { colors } from '../../constants/colors';
 import ModalSwipeBackHandler from '../shared/ModalSwipeBackHandler';
+import { PhotoCropScreen } from './PhotoCropScreen';
 
 interface PhotoUploadScreenProps {
   visible: boolean;
@@ -53,6 +54,19 @@ export function PhotoUploadScreen({ visible, onClose, onPhotosUploaded }: PhotoU
   ]);
 
   const [showImagePicker, setShowImagePicker] = useState<string | null>(null);
+  // Picked photo awaiting the 3:4 crop step before it fills its slot.
+  const [cropDraft, setCropDraft] = useState<{ photoId: string; uri: string } | null>(null);
+
+  const handleCropConfirmed = (croppedUri: string) => {
+    if (cropDraft) {
+      setPhotos(prev =>
+        prev.map(photo =>
+          photo.id === cropDraft.photoId ? { ...photo, image: croppedUri } : photo
+        )
+      );
+    }
+    setCropDraft(null);
+  };
 
   const handlePhotoSelection = async (photoId: string, method: 'camera' | 'gallery') => {
     try {
@@ -86,13 +100,7 @@ export function PhotoUploadScreen({ visible, onClose, onPhotosUploaded }: PhotoU
       }
 
       if (!result.canceled && result.assets[0]) {
-        setPhotos(prev => 
-          prev.map(photo => 
-            photo.id === photoId 
-              ? { ...photo, image: result.assets[0].uri }
-              : photo
-          )
-        );
+        setCropDraft({ photoId, uri: result.assets[0].uri });
       }
     } catch (error) {
       Alert.alert('Error', 'Failed to select image');
@@ -127,13 +135,19 @@ export function PhotoUploadScreen({ visible, onClose, onPhotosUploaded }: PhotoU
   const renderPhotoSlot = (photo: PhotoSlot) => (
     <TouchableOpacity
       key={photo.id}
+      accessibilityRole="button"
+      accessibilityLabel={`Add ${photo.title} photo`}
       style={[styles.gridTile, photo.image && styles.gridTileFilled]}
       activeOpacity={0.85}
       onPress={() => setShowImagePicker(photo.id)}
     >
       {photo.image ? (
         <>
-          <Image source={{ uri: photo.image }} style={styles.tileImage} />
+          <Image
+            testID={`photo-slot-filled-${photo.id}`}
+            source={{ uri: photo.image }}
+            style={styles.tileImage}
+          />
           <TouchableOpacity
             style={styles.removeButton}
             onPress={() => removePhoto(photo.id)}
@@ -174,6 +188,8 @@ export function PhotoUploadScreen({ visible, onClose, onPhotosUploaded }: PhotoU
           
           <View style={styles.pickerOptions}>
             <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityLabel="Take Photo"
               style={styles.pickerOption}
               onPress={() => handlePhotoSelection(showImagePicker!, 'camera')}
             >
@@ -185,6 +201,8 @@ export function PhotoUploadScreen({ visible, onClose, onPhotosUploaded }: PhotoU
             </TouchableOpacity>
             
             <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityLabel="Choose from Gallery"
               style={[styles.pickerOption, styles.pickerOptionSecondary]}
               onPress={() => handlePhotoSelection(showImagePicker!, 'gallery')}
             >
@@ -241,6 +259,13 @@ export function PhotoUploadScreen({ visible, onClose, onPhotosUploaded }: PhotoU
         </View>
 
         {renderImagePickerModal()}
+
+        <PhotoCropScreen
+          visible={cropDraft !== null}
+          imageUri={cropDraft?.uri ?? null}
+          onCancel={() => setCropDraft(null)}
+          onConfirm={handleCropConfirmed}
+        />
       </SafeAreaView>
       </ModalSwipeBackHandler>
     </Modal>

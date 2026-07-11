@@ -41,15 +41,11 @@ import {
   Bookmark,
   ZoomIn,
   ZoomOut,
-  Upload,
   Trash2,
   Plus,
 } from 'lucide-react-native';
-import * as ImagePicker from 'expo-image-picker';
 import * as FileSystem from 'expo-file-system';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Camera as ExpoCamera, useCameraPermissions } from 'expo-camera';
-import * as MediaLibrary from 'expo-media-library';
 import { useFocusEffect, useNavigation, useRoute, RouteProp, type NavigationProp } from '@react-navigation/native';
 import type { RootTabParamList } from '../../types/navigation';
 import FeatureTip from '../tutorial/FeatureTip';
@@ -73,7 +69,6 @@ import { AppSpinner } from '../ui/FashionLoader';
 import { colors } from '../../constants/colors';
 import { useTryOnContext } from '../../contexts/TryOnContext';
 import { supabaseEdgeFunctionService } from '../../lib/services/supabaseEdgeFunctionService';
-import { getAvatarSourceQualityGate } from '../tryOn/avatarAnalysisState';
 import { supabase } from '../../lib/supabase';
 import { TryOnResult, TryOnServiceError, TryOnVariation, virtualTryOnService } from '../../services/virtualTryOnService';
 import { getTryOnErrorUX, type TryOnErrorAction, type TryOnErrorUX } from '../../lib/tryOnErrors';
@@ -82,6 +77,7 @@ import { getBlockedTryOnSafetyItem, getUnsupportedTryOnGarment } from '../../lib
 import { useUsageBalance } from '../../hooks/useUsageBalance';
 import { BackgroundTryOnService } from '../../services/backgroundTryOnService';
 import { PhotoUploadScreen } from '../tryOn/PhotoUploadScreen';
+import { AvatarWelcomePrompt, shouldShowAvatarWelcome } from '../tryOn/AvatarWelcomePrompt';
 import LottieLoader from '../common/LottieLoader';
 import { detectOutfitSetFromText } from '../../services/itemSetDetection';
 import {
@@ -846,10 +842,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
     (tryOnNavigation as any).setParams({ editResult: undefined, editNonce: undefined });
   }, [tryOnRoute.params?.editNonce]);
 
-  const [cameraPermission, requestCameraPermission] = useCameraPermissions();
-  const [mediaPermission, requestMediaPermission] = MediaLibrary.usePermissions();
   const [isProcessingAvatar, setIsProcessingAvatar] = useState(false);
-  const [capturedImage, setCapturedImage] = useState<string | null>(null);
   const [avatarProcessingProgress, setAvatarProcessingProgress] = useState(0);
   const [avatarProcessingMessageIndex, setAvatarProcessingMessageIndex] = useState(0);
   const [imageLoadingStates, setImageLoadingStates] = useState<{[key: string]: boolean}>({}); // Track image loading states
@@ -1319,18 +1312,25 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
     }
   };
 
-  const dismissAvatarPrompt = useCallback(async () => {
-    try {
-      await AsyncStorage.setItem(TRY_ON_AVATAR_PROMPT_SEEN_KEY, 'true');
-    } catch (error) {
+  // Close the prompt immediately and persist the seen-flag in the background:
+  // never keep a native modal waiting on async work.
+  const dismissAvatarPrompt = useCallback(() => {
+    setShowAvatarPrompt(false);
+    AsyncStorage.setItem(TRY_ON_AVATAR_PROMPT_SEEN_KEY, 'true').catch((error) => {
       console.warn('Failed to persist avatar prompt dismissal:', error);
-    } finally {
-      setShowAvatarPrompt(false);
-    }
+    });
+  }, []);
+
+  const handleAvatarWelcomeGetStarted = useCallback(() => {
+    setShowAvatarPrompt(false);
+    setShowPhotoUpload(true);
+    AsyncStorage.setItem(TRY_ON_AVATAR_PROMPT_SEEN_KEY, 'true').catch((error) => {
+      console.warn('Failed to persist avatar prompt dismissal:', error);
+    });
   }, []);
 
   useEffect(() => {
-    if (!isAuthenticated || !userAvatarsLoaded || userAvatars.length > 0 || showAvatarPrompt) {
+    if (showAvatarPrompt) {
       return;
     }
 
@@ -1338,7 +1338,13 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
     (async () => {
       try {
         const seen = await AsyncStorage.getItem(TRY_ON_AVATAR_PROMPT_SEEN_KEY);
-        if (!cancelled && seen !== 'true') {
+        const show = shouldShowAvatarWelcome({
+          isAuthenticated,
+          avatarsLoaded: userAvatarsLoaded,
+          avatarCount: userAvatars.length,
+          hasSeenPrompt: seen === 'true',
+        });
+        if (!cancelled && show) {
           setShowAvatarPrompt(true);
         }
       } catch (error) {
@@ -2738,236 +2744,6 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
     }
   };
 
-  // Enhanced Avatar Creation Flow
-  const AvatarCreationFlow = () => {
-    const handleCameraCapture = async () => {
-      try {
-        await AsyncStorage.setItem(TRY_ON_AVATAR_PROMPT_SEEN_KEY, 'true');
-        if (!cameraPermission?.granted) {
-          const permission = await requestCameraPermission();
-          if (!permission.granted) {
-            Alert.alert('Permission needed', 'Camera access is required to create your avatar');
-            return;
-          }
-        }
-
-        const result = await ImagePicker.launchCameraAsync({
-          mediaTypes: 'images',
-          allowsEditing: false,
-          quality: 0.9,
-        });
-
-        if (!result.canceled && result.assets[0]) {
-          setCapturedImage(result.assets[0].uri);
-          setAvatarCreationStep('processing');
-          await processAvatarCreation(result.assets[0].uri);
-        }
-      } catch (error) {
-        console.error('Camera capture error:', error);
-        Alert.alert('Error', 'Failed to capture image');
-      }
-    };
-
-    const handlePhotoLibrary = async () => {
-      try {
-        await AsyncStorage.setItem(TRY_ON_AVATAR_PROMPT_SEEN_KEY, 'true');
-        if (!mediaPermission?.granted) {
-          const permission = await requestMediaPermission();
-          if (!permission.granted) {
-            Alert.alert('Permission needed', 'Photo library access is required');
-            return;
-          }
-        }
-
-        const result = await ImagePicker.launchImageLibraryAsync({
-          mediaTypes: 'images',
-          allowsEditing: false,
-          quality: 0.9,
-        });
-
-        if (!result.canceled && result.assets[0]) {
-          setCapturedImage(result.assets[0].uri);
-          setAvatarCreationStep('processing');
-          await processAvatarCreation(result.assets[0].uri);
-        }
-      } catch (error) {
-        console.error('Photo library error:', error);
-        Alert.alert('Error', 'Failed to select image');
-      }
-    };
-
-         const processAvatarCreation = async (imageUri: string) => {
-       setIsProcessingAvatar(true);
-       setAvatarProcessingProgress(0);
- 
-       try {
-         // Get current user ID - simplified without complex auth timeout handling
-         const { data: { session } } = await supabase.auth.getSession();
-         
-         // For development/testing: Use a fallback user ID if no session
-         const userId = session?.user?.id || 'anonymous-user-' + Date.now();
-         
-         console.log('Processing avatar for user:', userId);
-
-         // Warn-only quality gate: never blocks generation, just surfaces a tip.
-         try {
-           const analysisResult = await supabaseEdgeFunctionService.analyzeAvatarSource({ imageUri, userId });
-           const gate = getAvatarSourceQualityGate(analysisResult.avatarSourceAnalysis, 0);
-           if (gate.severity !== 'pass' && gate.message) {
-             Alert.alert('Photo tip', gate.message, [{ text: 'Continue anyway' }]);
-           }
-         } catch (e) {
-           console.warn('Avatar source analysis (warn-only) failed, proceeding:', e);
-         }
-
-         // Let the service handle everything (like try-on does)
-         const result = await virtualTryOnService.createAvatar({
-            imageUri: imageUri,
-            avatarType: 'custom'
-          });
-
-          // Handle Gemini result directly (no polling needed)
-          console.log('✅ Gemini avatar creation result:', result);
-
-          if (result.success && result.avatarId) {
-            setAvatarProcessingProgress(100);
-            setAvatarCreationStep('complete');
-            setIsProcessingAvatar(false);
-            console.log('🎉 Avatar created successfully with Gemini:', result.avatarId);
-            // Reload BOTH avatar lists so new avatar appears in modal AND canvas
-            await loadUserAvatars();
-            await loadAllUserAvatars();
-
-            const persisted = await virtualTryOnService.setPrimaryAvatar(result.avatarId);
-            if (!persisted) {
-              console.warn('Could not persist new avatar as primary; switching for this session only.');
-            }
-            setAvatarSettings({ selectedId: result.avatarId, selectedType: 'user' });
-            setDefaultAvatarType('user');
-            setDefaultModelId(result.avatarId);
-            setCanvasTryOnResult(null);
-          } else {
-            setIsProcessingAvatar(false);
-            Alert.alert('Error', result.error || 'Avatar creation failed. Please try again.');
-            setAvatarCreationStep('prompt');
-          }
-         
-       } catch (error) {
-         console.error('Avatar processing error:', error);
-         setIsProcessingAvatar(false);
-         Alert.alert('Error', 'Failed to process avatar. Please try again.');
-         setAvatarCreationStep('prompt');
-       }
-     };
-
-    return (
-      <Modal visible={showAvatarPrompt} transparent animationType="fade">
-        <View style={styles.modalOverlay}>
-          <View style={[styles.avatarPromptContainer, avatarCreationStep === 'processing' && styles.processingContainer]}>
-            
-            {avatarCreationStep === 'prompt' && (
-              <>
-                <TouchableOpacity 
-                  style={styles.floatingCloseButton}
-                  onPress={() => void dismissAvatarPrompt()}
-                >
-                  <X size={18} color="#fff" />
-                </TouchableOpacity>
-                
-                <Text style={styles.avatarPromptTitle}>Create Your Avatar</Text>
-                <Text style={styles.avatarPromptText}>
-                  Upload a photo to create your personalized avatar for virtual try-ons
-                </Text>
-                
-                <View style={styles.photoOptionsContainer}>
-                  <TouchableOpacity 
-                    style={[styles.photoOptionCard, styles.cameraCard]}
-                    onPress={handleCameraCapture}
-                  >
-                    <View style={styles.photoOptionIcon}>
-                      <Camera size={24} color="#fff" />
-                    </View>
-                    <Text style={styles.photoOptionTitle}>Take Photo</Text>
-                    <Text style={styles.photoOptionSubtitle}>Use camera</Text>
-                  </TouchableOpacity>
-                  
-                  <TouchableOpacity 
-                    style={[styles.photoOptionCard, styles.galleryCard]}
-                    onPress={handlePhotoLibrary}
-                  >
-                    <View style={[styles.photoOptionIcon, styles.galleryIcon]}>
-                      <Upload size={24} color={colors.primary} />
-                    </View>
-                    <Text style={[styles.photoOptionTitle, styles.galleryTitle]}>Choose from Gallery</Text>
-                    <Text style={[styles.photoOptionSubtitle, styles.gallerySubtitle]}>Select existing photo</Text>
-                  </TouchableOpacity>
-                </View>
-                <TouchableOpacity
-                  style={[styles.avatarPromptButton, styles.avatarPromptButtonSecondary, styles.avatarPromptLaterButton]}
-                  onPress={() => void dismissAvatarPrompt()}
-                  activeOpacity={0.82}
-                >
-                  <Text style={styles.avatarPromptButtonTextSecondary}>Later</Text>
-                </TouchableOpacity>
-              </>
-            )}
-
-            {avatarCreationStep === 'processing' && (
-              <>
-                <LottieLoader
-                  size={80}
-                  progress={avatarProcessingProgress / 100}
-                  showProgress={false}
-                />
-                <Text style={styles.processingText}>
-                  {AVATAR_PROCESSING_MESSAGES[avatarProcessingMessageIndex]}
-                </Text>
-                {capturedImage ? (
-                  <Image
-                    source={{ uri: capturedImage }}
-                    style={styles.processingPreview as ImageStyle}
-                    resizeMode="contain"
-                    onError={() => {
-                      // fallback to placeholder if image fails to load
-                      // (optional: you can define a placeholder image in your assets)
-                    }}
-                  />
-                ) : (
-                  <Image
-                    source={{ uri: 'https://via.placeholder.com/150x200/f0f0f0/999999?text=No+Image' }}
-                    style={styles.processingPreview as ImageStyle}
-                    resizeMode="contain"
-                  />
-                )}
-              </>
-            )}
-
-            {avatarCreationStep === 'complete' && (
-              <>
-                <View style={styles.successIcon}>
-                  <Star size={40} color={colors.primary} fill={colors.primary} />
-                </View>
-                <Text style={styles.avatarPromptTitle}>Avatar Created!</Text>
-                <Text style={styles.avatarPromptText}>
-                  Your personalized avatar is ready for virtual try-ons
-                </Text>
-                <TouchableOpacity 
-                  style={[styles.avatarPromptButton, styles.avatarPromptButtonPrimary]}
-                  onPress={() => {
-                    setShowAvatarPrompt(false);
-                    setAvatarCreationStep('prompt');
-                  }}
-                >
-                  <Text style={styles.avatarPromptButtonTextPrimary}>Start Trying On!</Text>
-                </TouchableOpacity>
-              </>
-            )}
-          </View>
-        </View>
-      </Modal>
-    );
-  };
-
   const handlePhotosUploaded = async (photos: { front?: string; side?: string; back?: string; face?: string }) => {
     // Close photo upload screen
     setShowPhotoUpload(false);
@@ -3070,7 +2846,11 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
 
   return (
     <SafeAreaView style={[styles.container, { paddingTop: insets.top }]}>
-      <AvatarCreationFlow />
+      <AvatarWelcomePrompt
+        visible={showAvatarPrompt}
+        onGetStarted={handleAvatarWelcomeGetStarted}
+        onDismiss={dismissAvatarPrompt}
+      />
       
       {/* Photo Upload Screen */}
       <PhotoUploadScreen
@@ -4606,72 +4386,6 @@ const styles = StyleSheet.create({
     padding: 20,
   },
   
-  avatarPromptContainer: {
-    backgroundColor: colors.background.card,
-    borderRadius: 20,
-    padding: 24,
-    width: '100%',
-    maxWidth: 400,
-  },
-  
-  avatarPromptTitle: {
-    fontSize: 20,
-    fontWeight: '600',
-    color: colors.text.primary,
-    textAlign: 'center',
-    marginBottom: 8,
-  },
-  
-  avatarPromptText: {
-    fontSize: 14,
-    color: colors.textSecondary,
-    textAlign: 'center',
-    marginBottom: 24,
-    lineHeight: 20,
-  },
-  
-  avatarPromptButtons: {
-    flexDirection: 'row',
-    gap: 12,
-  },
-  
-  avatarPromptButton: {
-    flex: 1,
-    flexDirection: 'row',
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 14,
-    borderRadius: 12,
-  },
-  
-  avatarPromptButtonPrimary: {
-    backgroundColor: colors.primary,
-  },
-  
-  avatarPromptButtonSecondary: {
-    borderWidth: 1,
-    borderColor: colors.border.light,
-  },
-
-  avatarPromptLaterButton: {
-    marginTop: 14,
-    alignSelf: 'center',
-    minWidth: 120,
-  },
-  
-  avatarPromptButtonTextPrimary: {
-    color: '#fff',
-    fontSize: 14,
-    fontWeight: '600',
-    marginLeft: 8,
-  },
-  
-  avatarPromptButtonTextSecondary: {
-    color: colors.textSecondary,
-    fontSize: 14,
-    fontWeight: '500',
-  },
-
   // Avatar Controls Styles
   avatarControlsContainer: {
     flex: 1,
@@ -4747,10 +4461,6 @@ const styles = StyleSheet.create({
   },
 
   // Processing Styles
-  processingContainer: {
-    padding: 20,
-  },
-  
   processingSpinner: {
     marginBottom: 16,
   },
@@ -4798,111 +4508,6 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   
-  processingText: {
-    fontSize: 14,
-    color: colors.textSecondary,
-    textAlign: 'center',
-  },
-  
-  
-  processingPreview: {
-    width: '100%',
-    height: 200,
-    borderRadius: 8,
-    marginBottom: 16,
-  } as ImageStyle,
-  
-  successIcon: {
-    alignItems: 'center',
-    marginBottom: 16,
-  },
-  
-  avatarPromptButtonOutline: {
-    borderWidth: 1,
-    borderColor: colors.primary,
-  },
-  
-  avatarPromptButtonTextOutline: {
-    color: colors.primary,
-    fontSize: 14,
-    fontWeight: '600',
-  },
-
-  floatingCloseButton: {
-    position: 'absolute',
-    top: -12,
-    right: -12,
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: colors.primary,
-    justifyContent: 'center',
-    alignItems: 'center',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.25,
-    shadowRadius: 4,
-    elevation: 8,
-    zIndex: 10,
-  },
-
-  photoOptionsContainer: {
-    flexDirection: 'row',
-    gap: 12,
-  },
-
-  photoOptionCard: {
-    flex: 1,
-    padding: 20,
-    borderRadius: 16,
-    alignItems: 'center',
-    minHeight: 120,
-  },
-
-  cameraCard: {
-    backgroundColor: colors.primary,
-  },
-
-  galleryCard: {
-    backgroundColor: 'transparent',
-    borderWidth: 2,
-    borderColor: colors.primary,
-  },
-
-  photoOptionIcon: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: 'rgba(255, 255, 255, 0.2)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginBottom: 12,
-  },
-
-  galleryIcon: {
-    backgroundColor: colors.primary,
-  },
-
-  photoOptionTitle: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: '#fff',
-    marginBottom: 4,
-  },
-
-  galleryTitle: {
-    color: colors.primary,
-  },
-
-  photoOptionSubtitle: {
-    fontSize: 12,
-    color: 'rgba(255, 255, 255, 0.8)',
-  },
-
-  gallerySubtitle: {
-    color: colors.textSecondary,
-  },
-
   // Pose Grid Styles
   poseGrid: {
     flexDirection: 'row',

@@ -627,6 +627,7 @@ export function buildTryOnVariationPrompt({
 2. All clothing items, patterns, and details MUST stay exactly the same (unless color change specified)
 3. Maintain the exact garment fit and style
 4. Preserve all garment graphics, logos, textures, and patterns
+5. ${TRYON_BODY_FIDELITY_CLAUSE}
 
 **FULL BODY FRAMING (NO CROPPING):**
 - Output MUST show COMPLETE full body from head to feet

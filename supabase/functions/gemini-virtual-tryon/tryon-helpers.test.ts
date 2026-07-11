@@ -370,6 +370,13 @@ describe('try-on helpers', () => {
     expect(prompt).toContain('Relight the person and garments with the scene light direction, color temperature, and ambient bounce');
   });
 
+  it('includes the body fidelity clause in variation prompts', () => {
+    const prompt = buildTryOnVariationPrompt({ targetPose: 'hands in pockets' });
+
+    expect(prompt).toContain('BODY FIDELITY:');
+    expect(prompt).toContain('Do not slim the body, narrow the hips, thin the legs');
+  });
+
   it('locks pose variations to the existing background and scene', () => {
     const prompt = buildTryOnVariationPrompt({ targetPose: 'Confident stance' });
 

@@ -91,6 +91,20 @@ const REALISTIC_FULL_BODY_COMPOSITION = `Composition requirements:
 - Make the location feel physically real around the person with plausible ground contact, shadows, scale, and depth.
 - Match camera height, focal length, perspective lines, depth of field, and subject scale to the environment.`;
 
+export const TRYON_FACE_FIDELITY_CLAUSE =
+  'FACE FIDELITY: The output face must be a near-identical match to the person in the first image. ' +
+  'Preserve the exact facial geometry — jawline width, cheek fullness, eye shape and spacing, eyebrow shape, ' +
+  'nose shape, lip shape and fullness — and the same expression and skin tone. Do not slim, narrow, sculpt, ' +
+  'restyle, or beautify the face, and do not make the person look more conventionally attractive or more like ' +
+  'a generic fashion model.';
+
+export const TRYON_BODY_FIDELITY_CLAUSE =
+  'BODY FIDELITY: Preserve the person\'s exact body proportions from the first image — shoulder width, bust, ' +
+  'waist, hip width, thigh and calf volume, and overall body type. Where a new garment exposes skin that was ' +
+  'covered in the first image (for example bare legs under a dress or skirt, or bare arms), render those limbs ' +
+  'at the volume the covered silhouette implies — the hips and thighs must stay as full as the first image shows. ' +
+  'Do not slim the body, narrow the hips, thin the legs, or reshape the person toward a standard fashion-model body.';
+
 function categoryOrder(category: TryOnCategory): number {
   const index = LAYER_ORDER.indexOf(category);
   return index === -1 ? LAYER_ORDER.length : index;
@@ -478,6 +492,7 @@ export function buildTryOnPrompt({
   passCount,
   baseImageRole,
   poseDirective,
+  hasFaceReference,
 }: {
   garments: TryOnGarmentInput[];
   baseFrame: { width: number; height: number };
@@ -485,6 +500,7 @@ export function buildTryOnPrompt({
   passCount: number;
   baseImageRole: 'avatar_reference' | 'tryon_canvas';
   poseDirective?: string | null;
+  hasFaceReference?: boolean;
 }): string {
   const orderedGarments = sortGarmentsForLayering(garments);
   const layerSequence = orderedGarments.map((garment) => garment.category).join(' -> ');
@@ -498,13 +514,22 @@ export function buildTryOnPrompt({
       ? 'The first image is the avatar identity, pose, background, lighting, and frame reference.'
       : 'The first image is the current try-on canvas. Preserve the same avatar identity, pose, background, lighting, and frame while adding only the new garments for this pass.';
 
+  // Optional close-up identity reference. When present it occupies image
+  // position 2, directly after the avatar, and every garment ordinal shifts
+  // by one. Must stay in lockstep with the parts array in index.ts
+  // executeTryOnPass (avatar, face reference, then garments).
+  const faceReferenceLine = hasFaceReference
+    ? '\n- The second image is a close-up identity reference of the SAME person as the first image. Use it ONLY to lock facial identity: copy the exact facial features, face shape, expression, and skin tone from this image at higher fidelity than the first image can show. Ignore its clothing, background, lighting, pose, framing, and hair styling — those all come from the first image and the garment references.'
+    : '';
+
   // Image position 1 is the avatar/base image. Garment images follow, and each
   // garment may contribute TWO images: the primary garment image (source of
   // truth) and an optional on-model fit reference. We track a running position
   // so ordinals stay correct regardless of how many references are present, and
   // so this ordering exactly matches the image parts array built in index.ts
-  // (avatar, then per garment: primary, then optional reference).
-  let imageCursor = 1; // avatar consumes position 1
+  // (avatar, then optional face reference, then per garment: primary, then
+  // optional reference).
+  let imageCursor = hasFaceReference ? 2 : 1; // avatar is 1; face reference (when present) is 2
   const garmentRoleLines = orderedGarments
     .map((garment, index) => {
       imageCursor += 1;
@@ -558,12 +583,14 @@ export function buildTryOnPrompt({
 ${passNarrative}
 
 Image roles:
-- ${baseImageLine}
+- ${baseImageLine}${faceReferenceLine}
 ${garmentRoleLines}
 
 Editing requirements:
 - Put the garments from the garment reference images onto the person in the first image.
 ${identityPreservationLine}
+- ${TRYON_FACE_FIDELITY_CLAUSE}
+- ${TRYON_BODY_FIDELITY_CLAUSE}
 - Preserve any garment already visible in the first image unless it is explicitly replaced by a garment reference in this pass.
 - Same-category garment references are replacements, not overlays: tops replace tops, bottoms replace bottoms, dresses replace both top and bottom, shoes replace shoes, and outfit sets replace every covered base garment.
 - Output must match the first image dimensions exactly: ${baseFrame.width}x${baseFrame.height}. Do not rotate or change aspect ratio.

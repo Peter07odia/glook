@@ -166,6 +166,73 @@ describe('try-on helpers', () => {
     expect(prompt).not.toContain('worn on a model');
   });
 
+  it('adds face and body fidelity clauses to every try-on prompt', () => {
+    const prompt = buildTryOnPrompt({
+      garments: [{ category: 'dress', name: 'Black Mini Dress' }],
+      baseFrame: { width: 1024, height: 1536 },
+      passIndex: 1,
+      passCount: 1,
+      baseImageRole: 'avatar_reference',
+    });
+
+    expect(prompt).toContain('FACE FIDELITY:');
+    expect(prompt).toContain('BODY FIDELITY:');
+    // The novel body-inference rule: newly exposed limbs keep the covered volume.
+    expect(prompt).toContain('render those limbs at the volume the covered silhouette implies');
+    expect(prompt).toContain('Do not slim the body, narrow the hips, thin the legs');
+    expect(prompt).toContain('do not make the person look more conventionally attractive');
+  });
+
+  it('describes the face identity reference as image 2 and shifts garment ordinals when present', () => {
+    const prompt = buildTryOnPrompt({
+      garments: [
+        { category: 'top', name: 'White Shirt' },
+        { category: 'bottom', name: 'Tailored Trousers' },
+      ],
+      baseFrame: { width: 1024, height: 1536 },
+      passIndex: 1,
+      passCount: 1,
+      baseImageRole: 'avatar_reference',
+      hasFaceReference: true,
+    });
+
+    expect(prompt).toContain('The second image is a close-up identity reference of the SAME person');
+    expect(prompt).toContain('Ignore its clothing, background, lighting, pose, framing, and hair styling');
+    // Garment ordinals shift by one: bottom sorts before top.
+    expect(prompt).toContain('The third image is garment reference 1: bottom.');
+    expect(prompt).toContain('The fourth image is garment reference 2: top.');
+  });
+
+  it('keeps fit-reference ordinals correct when a face reference is also present', () => {
+    const prompt = buildTryOnPrompt({
+      garments: [
+        { category: 'dress', name: 'Swirl Maxi Dress', hasReferenceImage: true, referenceRole: 'fit_reference' },
+      ],
+      baseFrame: { width: 1024, height: 1536 },
+      passIndex: 1,
+      passCount: 1,
+      baseImageRole: 'avatar_reference',
+      hasFaceReference: true,
+    });
+
+    // 1 = avatar, 2 = face reference, 3 = flat garment, 4 = fit reference.
+    expect(prompt).toContain('The third image is garment reference 1: dress, shown flat.');
+    expect(prompt).toContain('The fourth image shows the SAME dress worn on a real body.');
+  });
+
+  it('does not mention a face reference when none is provided', () => {
+    const prompt = buildTryOnPrompt({
+      garments: [{ category: 'top', name: 'White Shirt' }],
+      baseFrame: { width: 1024, height: 1536 },
+      passIndex: 1,
+      passCount: 1,
+      baseImageRole: 'avatar_reference',
+    });
+
+    expect(prompt).not.toContain('close-up identity reference');
+    expect(prompt).toContain('The second image is garment reference 1: top.');
+  });
+
   it('bakes a pose directive into the prompt and stops preserving the original pose', () => {
     const prompt = buildTryOnPrompt({
       garments: [{ category: 'dress', name: 'Swirl Maxi Dress' }],

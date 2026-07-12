@@ -1,3 +1,6 @@
+import fs from 'fs';
+import path from 'path';
+
 import { onboardingStyles } from '../styleCatalog';
 
 describe('onboarding style catalog', () => {
@@ -36,5 +39,13 @@ describe('onboarding style catalog', () => {
       expect(style.maleImage).toBeDefined();
       expect(style.femaleImage).toBeDefined();
     }
+  });
+
+  it('VisualJourney renders from the catalog with a virtualized list', () => {
+    const source = fs.readFileSync(path.join(__dirname, '..', 'VisualJourney.tsx'), 'utf8');
+    expect(source).toContain("from './styleCatalog'");
+    expect(source).toContain('<FlatList');
+    expect(source).toContain('initialNumToRender');
+    expect(source).not.toContain('allStyleCategories');
   });
 });

@@ -9,7 +9,10 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Image as ExpoImage } from 'expo-image';
 
 export interface Brand {
-  id: string;
+  // The live brand table has ONLY these columns (verified 2026-07-12):
+  // "Brand Name", "Logo Filename", "Public URL", "HTML Image Link".
+  // Everything else here is aspirational/legacy — keep optional.
+  id?: string;
   'Brand Name': string;
   'Public URL': string | null;
   'Logo Filename'?: string | null;
@@ -199,7 +202,9 @@ export const FEATURED_BRANDS = [
 const BRANDS_CACHE_KEY = 'brands_cache_v1';
 const BRANDS_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 // Only the columns the brand picker actually renders.
-const BRAND_PICKER_COLUMNS = 'id, "Brand Name", "Public URL", category';
+// Only the columns the brand picker renders — and only columns that actually
+// exist in the table (it has no id/category; naming one → PostgREST 400).
+const BRAND_PICKER_COLUMNS = '"Brand Name", "Public URL"';
 
 interface BrandsCacheEnvelope {
   at: number;

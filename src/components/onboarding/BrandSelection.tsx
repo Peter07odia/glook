@@ -1,9 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   LayoutChangeEvent,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
+  TouchableOpacity,
   View,
 } from 'react-native';
 import { Image } from 'expo-image';
@@ -19,44 +21,12 @@ import Animated, {
 } from 'react-native-reanimated';
 import Svg, { Path } from 'react-native-svg';
 
-import { fetchBrands, Brand } from '../../lib/services/brandsService';
+import {
+  getBrandsCached,
+  FEATURED_BRANDS,
+  Brand,
+} from '../../lib/services/brandsService';
 import OnboardingLayout, { onboardingTheme } from './OnboardingLayout';
-
-// Featured allow-list controls which brands seed the cluster (order matters for
-// the hex packing — earlier brands land nearer the center).
-const FEATURED_BRANDS = [
-  'The North Face',
-  'Lululemon',
-  'Balmain',
-  'New Balance',
-  'Gucci',
-  'Aritzia',
-  'Stüssy',
-  'Nike',
-  'Diesel',
-  'Burberry',
-  'Tory Burch',
-  'Zara',
-  'Adidas',
-  'Uniqlo',
-  'COS',
-  'Mango',
-  'Levi’s',
-  'Reformation',
-  'Everlane',
-  'Patagonia',
-  'Ralph Lauren',
-  'Prada',
-  'Acne Studios',
-  'Carhartt',
-  'Vans',
-  'Converse',
-  'Madewell',
-  'Bottega',
-  'Ganni',
-  'Skims',
-  'Alo',
-];
 
 // Soft per-brand circle tints (white background), cycled by index. Mirrors the
 // design prototype's BRAND_TINTS.
@@ -160,6 +130,9 @@ export default function BrandSelection({
   const [selectedBrands, setSelectedBrands] = useState<string[]>(
     initialSelectedBrands ?? []
   );
+  // Chip strip visibility: starts expanded when arriving with saved picks
+  // (the "what did I select before?" moment), collapsed during fresh runs.
+  const [showSelected, setShowSelected] = useState<boolean>((initialSelectedBrands ?? []).length > 0);
   const [searchQuery, setSearchQuery] = useState('');
   const [allBrands, setAllBrands] = useState<Brand[]>([]);
   const [loading, setLoading] = useState(true);
@@ -176,7 +149,7 @@ export default function BrandSelection({
         setLoading(true);
         setError(null);
 
-        const fetchedBrands = await fetchBrands();
+        const fetchedBrands = await getBrandsCached();
         if (!fetchedBrands.length) {
           setError('No brands available right now.');
           return;
@@ -268,13 +241,48 @@ export default function BrandSelection({
 
   const footer = (
     <View style={styles.footerContent}>
-      <Text style={styles.footerText}>
-        {canContinue
-          ? `${selectedBrands.length} brand${
-              selectedBrands.length === 1 ? '' : 's'
-            } selected`
-          : 'Optional — drag around and tap any you love.'}
-      </Text>
+      {canContinue && showSelected ? (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.chipRow}
+        >
+          {selectedBrands.map((name) => (
+            <TouchableOpacity
+              key={name}
+              style={styles.chip}
+              onPress={() => toggleBrand(name)}
+              activeOpacity={0.8}
+              accessibilityRole="button"
+              accessibilityLabel={`Remove ${name}`}
+            >
+              <Text style={styles.chipText} numberOfLines={1}>
+                {name}
+              </Text>
+              <Text style={styles.chipRemove}>×</Text>
+            </TouchableOpacity>
+          ))}
+        </ScrollView>
+      ) : null}
+      {canContinue ? (
+        <Text
+          style={styles.footerText}
+          onPress={() => setShowSelected((current) => !current)}
+          suppressHighlighting
+          accessibilityRole="button"
+          accessibilityLabel={
+            showSelected ? 'Hide selected brands' : 'Show selected brands'
+          }
+        >
+          {`${selectedBrands.length} brand${
+            selectedBrands.length === 1 ? '' : 's'
+          } selected ${showSelected ? '▴' : '▾'}`}
+        </Text>
+      ) : (
+        <Text style={styles.footerText}>
+          Optional — drag around and tap any you love.
+        </Text>
+      )}
       <Animated.View
         style={[
           styles.primaryButton,
@@ -684,6 +692,34 @@ const styles = StyleSheet.create({
   },
   footerContent: {
     gap: 12,
+  },
+  chipRow: {
+    gap: 8,
+    paddingHorizontal: 2,
+  },
+  chip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    borderWidth: 1,
+    borderColor: onboardingTheme.border,
+    backgroundColor: onboardingTheme.surface,
+    borderRadius: 999,
+    paddingVertical: 6,
+    paddingHorizontal: 12,
+    maxWidth: 160,
+  },
+  chipText: {
+    color: onboardingTheme.text,
+    fontSize: 13,
+    fontWeight: '600',
+    flexShrink: 1,
+  },
+  chipRemove: {
+    color: onboardingTheme.muted,
+    fontSize: 15,
+    fontWeight: '700',
+    lineHeight: 16,
   },
   footerText: {
     color: onboardingTheme.muted,

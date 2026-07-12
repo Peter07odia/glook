@@ -62,7 +62,6 @@ export interface UpdateSessionData {
   recommendedOutfits?: any[];
   satisfactionRating?: number;
   userContext?: any;
-  existingMessagesSnapshot?: ChatSessionMessage[];
 }
 
 class ChatSessionService {
@@ -138,6 +137,33 @@ class ChatSessionService {
     try {
       console.log('📝 Updating chat session:', data.sessionId);
 
+      // Append the message via an atomic jsonb concat in the database.
+      // A client-side fetch→append→update loses messages when two sends race.
+      if (data.newMessage) {
+        // Cast matches this file's existing looseness: the generated Database
+        // type collapses to `never` for this whole table (pre-existing debt).
+        const { error: appendError } = await supabase.rpc('append_chat_session_message', {
+          p_session_id: data.sessionId,
+          p_message: data.newMessage,
+        } as never);
+
+        if (appendError) {
+          console.error('❌ Failed to append session message:', appendError);
+          return { success: false, error: appendError.message };
+        }
+      }
+
+      const hasOtherFields =
+        data.sessionTopic !== undefined ||
+        data.recommendedItems !== undefined ||
+        data.recommendedOutfits !== undefined ||
+        data.satisfactionRating !== undefined ||
+        data.userContext !== undefined;
+
+      if (!hasOtherFields) {
+        return { success: true };
+      }
+
       // Prepare update data
       const updateData: any = {
         updated_at: new Date().toISOString()
@@ -145,15 +171,11 @@ class ChatSessionService {
 
       let currentSessionRecord:
         | {
-            messages?: ChatSessionMessage[];
             user_context?: any;
           }
         | null = null;
 
-      const needsCurrentSession =
-        (!!data.newMessage && !data.existingMessagesSnapshot) || data.userContext !== undefined;
-
-      if (needsCurrentSession) {
+      if (data.userContext !== undefined) {
         const { data: currentSession, error: fetchError } = await supabase
           .from('ai_chat_sessions')
           .select('messages, user_context')
@@ -166,15 +188,6 @@ class ChatSessionService {
         }
 
         currentSessionRecord = currentSession;
-      }
-
-      // Append new message if provided
-      if (data.newMessage) {
-        const existingMessages =
-          data.existingMessagesSnapshot || currentSessionRecord?.messages || [];
-
-        updateData.messages = [...existingMessages, data.newMessage];
-        console.log('📨 Adding new message, total messages:', updateData.messages.length);
       }
 
       // Update other fields if provided
@@ -273,23 +286,21 @@ class ChatSessionService {
    * Add a message to the current session
    */
   async addMessageToCurrentSession(
-    message: ChatSessionMessage,
-    messagesSnapshot?: ChatSessionMessage[]
+    message: ChatSessionMessage
   ): Promise<{ success: boolean; error?: string }> {
     if (!this.currentSessionId) {
       // Create a new session if none exists
       const createResult = await this.startNewSession({
         initialMessage: message
       });
-      return createResult.success 
+      return createResult.success
         ? { success: true }
         : { success: false, error: createResult.error };
     }
 
     return await this.updateSession({
       sessionId: this.currentSessionId,
-      newMessage: message,
-      existingMessagesSnapshot: messagesSnapshot
+      newMessage: message
     });
   }
 

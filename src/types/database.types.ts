@@ -830,7 +830,10 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
-      [_ in never]: never
+      append_chat_session_message: {
+        Args: { p_session_id: string; p_message: Json }
+        Returns: undefined
+      }
     }
     Enums: {
       [_ in never]: never

@@ -82,7 +82,8 @@ export class LocalEmmaService {
       const conversationHistory = await this.getOrCreateConversation(
         request.userId,
         request.conversationId,
-        request.userPreferences
+        request.userPreferences,
+        request.message
       );
 
       // Step 2: Build Emma chat request
@@ -185,7 +186,8 @@ export class LocalEmmaService {
       const conversationHistory = await this.getOrCreateConversation(
         request.userId,
         request.conversationId,
-        request.userPreferences
+        request.userPreferences,
+        request.message
       );
 
       // Build chat request
@@ -262,7 +264,8 @@ export class LocalEmmaService {
   private async getOrCreateConversation(
     userId: string,
     conversationId?: string,
-    userPreferences?: Record<string, any>
+    userPreferences?: Record<string, any>,
+    inFlightUserMessage?: string
   ): Promise<ChatMessage[]> {
     if (!conversationId || conversationId === 'new' || !isUuid(conversationId)) {
       return [];
@@ -280,10 +283,17 @@ export class LocalEmmaService {
           role: message.role,
           content: message.content,
           timestamp: message.timestamp ? Date.parse(message.timestamp) : undefined
-        }))
-        .slice(-10);
+        }));
 
-      return historyMessages;
+      // The chat screen persists the current user turn before generation, so
+      // the freshly-written trailing turn must not also appear as history —
+      // the model would see the same message twice.
+      const trailing = historyMessages[historyMessages.length - 1];
+      if (inFlightUserMessage && trailing?.role === 'user' && trailing.content === inFlightUserMessage) {
+        historyMessages.pop();
+      }
+
+      return historyMessages.slice(-10);
 
     } catch (error) {
       console.warn('⚠️ Failed to load conversation history, using fresh context:', error);

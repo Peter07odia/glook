@@ -79,6 +79,7 @@ import {
 } from './utils';
 import { buildIntentSummary } from './intentSummary';
 import { stripItemTags, hasItemChips, extractAllChips } from './itemChipParser';
+import { buildTryOnParams } from './tryOnNavigation';
 import { buildStyleSuggestionSearchQueries } from './styleSuggestionSearch';
 import { isWeeklyPlanResponse, parseWeeklyPlan, computePlanStartDate } from './weeklyPlanParser';
 import { enrichOutfitItems, buildOutfitFromChips, enrichSuggestionItemsFromWeb, enrichWeeklyPlanSuggestions, mergeEnrichedOutfits } from './enrichPlanItems';
@@ -1087,8 +1088,9 @@ const GeminiChatScreen: React.FC = () => {
   }, [isAuthenticated]);
 
   const handleTryOn = useCallback((product: any) => {
-    if (!product) return;
-    navigation.navigate('VirtualChangingRoom');
+    const params = buildTryOnParams(product);
+    if (!params) return;
+    navigation.navigate('TryOn', params);
   }, [navigation]);
 
   const mapOutfitItemToProduct = useCallback((item: OutfitItem) => ({

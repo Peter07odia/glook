@@ -29,4 +29,13 @@ describe('BrandSelection footer + data loading', () => {
       'useState<boolean>((initialSelectedBrands ?? []).length > 0)'
     );
   });
+
+  it('OnboardingFlow prefetches brands at mount so step 4 opens instantly', () => {
+    const flowSource = fs.readFileSync(
+      path.join(__dirname, '..', 'OnboardingFlow.tsx'),
+      'utf8'
+    );
+    expect(flowSource).toContain('prefetchBrands');
+    expect(flowSource).toContain("from '../../lib/services/brandsService'");
+  });
 });

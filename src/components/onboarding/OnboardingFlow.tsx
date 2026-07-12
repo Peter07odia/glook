@@ -20,6 +20,7 @@ import {
   normalizeProfileGender,
 } from '../../services/profileService';
 import { discoverFeedService } from '../../services/discoverFeedService';
+import { prefetchBrands } from '../../lib/services/brandsService';
 
 export type OnboardingStep = 'gender' | 'sizes' | 'styles' | 'brands' | 'welcome';
 
@@ -86,6 +87,12 @@ export default function OnboardingFlow({ onComplete, introSignal }: OnboardingFl
       return 'other';
     }
     return '';
+  }, []);
+
+  // Warm the brand list + featured logos while the user walks steps 1-3, so
+  // the brands step renders instantly when they reach it.
+  useEffect(() => {
+    void prefetchBrands();
   }, []);
 
   useEffect(() => {

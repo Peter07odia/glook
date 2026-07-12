@@ -54,6 +54,7 @@ import { discoverFeedService } from '../../services/discoverFeedService';
 import GenderSelection from '../onboarding/GenderSelection';
 import SizeSelection from '../onboarding/SizeSelection';
 import VisualJourney from '../onboarding/VisualJourney';
+import { onboardingStyles } from '../onboarding/styleCatalog';
 import BrandSelection from '../onboarding/BrandSelection';
 
 type SettingsScreen = 'main' | 'editProfile' | 'preferences' | 'subscription';
@@ -249,16 +250,7 @@ const fitOptions: Array<{ value: FitDraft; label: string }> = [
   { value: 'relaxed', label: 'Relaxed' },
   { value: 'oversized', label: 'Oversized' },
 ];
-const styleOptions = [
-  { id: 'casual', label: 'Casual' },
-  { id: 'professional', label: 'Professional' },
-  { id: 'bohemian', label: 'Bohemian' },
-  { id: 'minimalist', label: 'Minimalist' },
-  { id: 'vintage', label: 'Vintage' },
-  { id: 'glamorous', label: 'Glamorous' },
-  { id: 'athleisure', label: 'Athleisure' },
-  { id: 'streetwear', label: 'Streetwear' },
-];
+const styleOptions = onboardingStyles.map(({ id, label }) => ({ id, label }));
 const budgetOptions = ['Under $100', '$100-$250', '$250-$500', '$500+'];
 
 const emptyPreferenceDraft: PreferenceDraft = {

@@ -48,4 +48,13 @@ describe('onboarding style catalog', () => {
     expect(source).toContain('initialNumToRender');
     expect(source).not.toContain('allStyleCategories');
   });
+
+  it('SettingsModal derives its style options from the catalog', () => {
+    const source = fs.readFileSync(
+      path.join(__dirname, '..', '..', 'ui', 'SettingsModal.tsx'),
+      'utf8'
+    );
+    expect(source).toContain("from '../onboarding/styleCatalog'");
+    expect(source).not.toContain("{ id: 'casual', label: 'Casual' }");
+  });
 });

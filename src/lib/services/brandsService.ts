@@ -161,6 +161,7 @@ export async function checkBrandsAvailability(): Promise<{
 // Featured allow-list controls which brands seed the honeycomb cluster (order
 // matters — earlier brands land nearer the center) and which logos get
 // prefetch-warmed. Moved here from BrandSelection so the prefetcher can use it.
+// Names must match the brand table's "Brand Name" values exactly (verified 2026-07-12).
 export const FEATURED_BRANDS = [
   'The North Face',
   'Lululemon',
@@ -178,7 +179,7 @@ export const FEATURED_BRANDS = [
   'Uniqlo',
   'COS',
   'Mango',
-  'Levi\'s',
+  'Levis',
   'Reformation',
   'Everlane',
   'Patagonia',
@@ -189,7 +190,7 @@ export const FEATURED_BRANDS = [
   'Vans',
   'Converse',
   'Madewell',
-  'Bottega',
+  'Bottega Veneta',
   'Ganni',
   'Skims',
   'Alo',

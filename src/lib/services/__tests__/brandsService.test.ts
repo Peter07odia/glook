@@ -9,9 +9,9 @@ jest.mock('../../supabase', () => ({
   },
 }));
 
-const mockImagePrefetch = jest.fn(() => Promise.resolve(true));
+const mockImagePrefetch = jest.fn((_urls: string[]) => Promise.resolve(true));
 jest.mock('expo-image', () => ({
-  Image: { prefetch: (...args: unknown[]) => mockImagePrefetch(...args) },
+  Image: { prefetch: (urls: string[]) => mockImagePrefetch(urls) },
 }));
 
 import {
@@ -121,7 +121,7 @@ describe('prefetchBrands', () => {
     await prefetchBrands();
 
     expect(mockImagePrefetch).toHaveBeenCalledTimes(1);
-    const [urls] = mockImagePrefetch.mock.calls[0] as [string[]];
+    const urls = mockImagePrefetch.mock.calls[0][0] as string[];
     expect(urls).toContain('https://cdn.example/featured.png');
     expect(urls).not.toContain('https://cdn.example/other.png');
   });

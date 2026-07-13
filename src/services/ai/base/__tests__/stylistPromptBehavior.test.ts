@@ -3,24 +3,26 @@ import { AIServiceConfig } from '../ServiceConfig';
 const prompt = AIServiceConfig.PROMPTS.GEMINI_STYLIST;
 
 describe('Gem system prompt behavior contract', () => {
-  it('instructs Gem to deliver a look on vague input rather than interrogate', () => {
-    expect(prompt).toMatch(/DELIVER, DON'T INTERROGATE/);
-    // Names the vague-intent cases that previously triggered question loops.
+  it('funnels with a clarifying question/direction when no direction is agreed', () => {
+    expect(prompt).toMatch(/CLARIFY, THEN DELIVER/);
+    // Names the vague-intent cases that should NARROW, not immediately deliver.
+    expect(prompt.toLowerCase()).toContain('not sure');
     expect(prompt.toLowerCase()).toContain('something new');
-    expect(prompt.toLowerCase()).toContain('surprise me');
   });
 
-  it('forbids replying with only a question when a look is possible', () => {
-    expect(prompt).toMatch(/never reply with only a question/i);
+  it('delivers an outfit the moment the user agrees to a direction', () => {
+    expect(prompt).toMatch(/DELIVER THE MOMENT THEY AGREE/);
+    expect(prompt.toLowerCase()).toContain('okay');
   });
 
-  it('no longer invites a styling question on short acknowledgements', () => {
-    // The old rule ("short acknowledgements ... optionally with one simple
-    // styling question") caused "Okay"/"No" to get a question instead of a look.
-    expect(prompt).not.toMatch(/short acknowledgements: reply in one short sentence, optionally with one simple styling question/i);
+  it('forbids looping: no repeated or multiple questions', () => {
+    expect(prompt).toMatch(/never re-ask something already answered|never repeat the same question/i);
+    expect(prompt).toMatch(/never ask more than one question/i);
   });
 
-  it('still keeps a bare greeting terse', () => {
-    expect(prompt).toMatch(/bare greeting or thanks/i);
+  it('no longer tells Gem to deliver immediately on any vague input', () => {
+    // The over-correction: "DELIVER, DON'T INTERROGATE ... commit to a concrete
+    // outfit immediately" flattened the funnel. It must be gone.
+    expect(prompt).not.toMatch(/DELIVER, DON'T INTERROGATE/);
   });
 });

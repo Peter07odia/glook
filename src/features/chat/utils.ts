@@ -5,6 +5,7 @@ import {
   ShoppingClarificationState,
   ShoppingSlotId
 } from './types';
+import { resolveStyleId } from '../style/styleOntology';
 
 export const CHAT_BUSY_MESSAGE = 'Gem is busy right now. Please try again in a moment.';
 
@@ -187,6 +188,9 @@ const hasEnoughShoppingSpecificity = (rawQuery: string) => {
     FIT_OR_STYLE_REGEX.test(query),
     OCCASION_REGEX.test(query),
     BUDGET_REGEX.test(query),
+    // A recognized named style (e.g. "quiet luxury", "minimalist") is a
+    // concrete detail — count it via the shared ontology, not fit keywords.
+    resolveStyleId(query) !== null,
   ].filter(Boolean).length;
 
   // Two or more concrete details means the user already told us what they

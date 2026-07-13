@@ -402,15 +402,21 @@ class ChatSessionService {
    */
   async getSession(sessionId: string): Promise<{ success: boolean; session?: ChatSession; error?: string }> {
     try {
+      // maybeSingle() returns null (not a PGRST116 throw) when the row is
+      // gone — a stale stored session id is a normal condition, not an error.
       const { data: session, error } = await supabase
         .from('ai_chat_sessions')
         .select('*')
         .eq('id', sessionId)
-        .single();
+        .maybeSingle();
 
       if (error) {
         console.error('❌ Failed to fetch session:', error);
         return { success: false, error: error.message };
+      }
+
+      if (!session) {
+        return { success: false, error: 'not_found' };
       }
 
       return { success: true, session };

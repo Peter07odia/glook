@@ -80,6 +80,7 @@ import {
 import { buildIntentSummary } from './intentSummary';
 import { stripItemTags, hasItemChips, extractAllChips } from './itemChipParser';
 import { buildTryOnParams } from './tryOnNavigation';
+import { sanitizeStreamingText } from './streamingText';
 import { buildStyleSuggestionSearchQueries } from './styleSuggestionSearch';
 import { isWeeklyPlanResponse, parseWeeklyPlan, computePlanStartDate } from './weeklyPlanParser';
 import { enrichOutfitItems, buildOutfitFromChips, enrichSuggestionItemsFromWeb, enrichWeeklyPlanSuggestions, mergeEnrichedOutfits } from './enrichPlanItems';
@@ -691,7 +692,15 @@ const GeminiChatScreen: React.FC = () => {
     try {
       const result = await chatSessionService.getSession(sessionId);
       if (!result.success || !result.session) {
-        Alert.alert('Chat', result.error || 'Unable to open this conversation.');
+        // A stale/deleted session id (e.g. left in storage from a prior
+        // install or another account) is not an error the user should see —
+        // clear it and quietly start fresh instead of surfacing a raw DB message.
+        if (result.error === 'not_found') {
+          await chatSessionService.setCurrentSession(null);
+          setConversationId(null);
+          return;
+        }
+        Alert.alert('Chat', 'Unable to open this conversation right now.');
         return;
       }
       const restoredMessages = mapSessionMessagesToChatMessages(result.session.messages || []);
@@ -1207,7 +1216,10 @@ const GeminiChatScreen: React.FC = () => {
             ?? Math.min(msg.searchResults?.length ?? combinedResults.length, INITIAL_VISIBLE_RESULTS);
           const intro = customIntro ?? buildSearchIntro(searchTerm, results);
           const currentDisplayText = msg.text;
-          const baseText = msg.originalText || msg.text;
+          // originalText is the raw model response and may carry [w:]/[s:] tags;
+          // strip them before composing visible bubble text so the syntax
+          // never renders literally above the search intro.
+          const baseText = stripItemTags(msg.originalText || msg.text || '').trim();
           const nextText = append
             ? currentDisplayText
             : appendToOriginalText && baseText
@@ -1940,11 +1952,14 @@ const GeminiChatScreen: React.FC = () => {
           if (expectedResponseKind === 'outfit' || expectedResponseKind === 'weekly_plan') return;
           // First real token: swap the status indicator for streaming text.
           setLoadingState(null);
-          // Update the streaming message in-place with accumulated text
+          // Update the streaming message in-place. Sanitize so raw [w:]/[s:]
+          // tag syntax (including a half-streamed trailing tag) never flashes;
+          // the finalized message re-renders with real tappable chips.
+          const streamedText = sanitizeStreamingText(accumulated);
           setMessages(prev =>
             prev.map(msg =>
               msg.id === assistantMessageId
-                ? { ...msg, text: accumulated }
+                ? { ...msg, text: streamedText }
                 : msg
             )
           );

@@ -138,7 +138,9 @@ const OUTFIT_REQUEST_REGEX = /\b(outfit|dress for|what should i wear|help me wea
 const OCCASION_REGEX = /\b(work|office|meeting|date|night out|party|wedding|vacation|travel|formal|interview|brunch|casual|weekend|gym|workout|event|dinner)\b/i;
 const COLOR_OR_WASH_REGEX = /\b(black|white|cream|ivory|navy|blue|green|pink|red|burgundy|grey|gray|brown|tan|beige|neutral|dark wash|light wash|medium wash|acid wash|stone wash|indigo|denim)\b/i;
 const FIT_OR_STYLE_REGEX = /\b(straight(?:-leg)?|wide(?:-leg)?|skinny|slim|relaxed|loose|baggy|bootcut|flare|flared|mom|boyfriend|girlfriend|cargo|tailored|high-waist(?:ed)?|low-rise|mid-rise|classic|minimal|edgy|chic|vintage|streetwear|workwear)\b/i;
-const BUDGET_REGEX = /\b(under|below|less than|around|budget|affordable|cheap|sale|deal|splurge|luxury|\$\s*\d{2,4})\b/i;
+// "luxury" is a style/quality tier, not a price ceiling — it belongs to style
+// vocabulary, not budget. Counting it here mislabeled quiet-luxury requests.
+const BUDGET_REGEX = /\b(under|below|less than|around|budget|affordable|cheap|sale|deal|splurge|\$\s*\d{2,4})\b/i;
 const GENERIC_MESSAGE_REGEX = /^(hi|hello|hey|yo|sup|thanks|thank you|ok|okay|yes|no|nah|nope|lol|haha|test|testing|help|\?+|[a-z]{1,2})[!.?\s]*$/i;
 
 const normalizeShoppingText = (value: string) =>

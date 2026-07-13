@@ -2,8 +2,17 @@ import fs from 'fs';
 import path from 'path';
 
 import { onboardingStyles } from '../styleCatalog';
+import { STYLE_ONTOLOGY } from '../../../features/style/styleOntology';
 
 describe('onboarding style catalog', () => {
+  it('stays in sync with the shared style ontology (id, label, description)', () => {
+    expect(onboardingStyles.map((s) => s.id)).toEqual(STYLE_ONTOLOGY.map((s) => s.id));
+    expect(onboardingStyles.map((s) => s.label)).toEqual(STYLE_ONTOLOGY.map((s) => s.label));
+    expect(onboardingStyles.map((s) => s.description)).toEqual(
+      STYLE_ONTOLOGY.map((s) => s.description)
+    );
+  });
+
   it('contains the 15 styles in most-common-first order', () => {
     expect(onboardingStyles.map((style) => style.id)).toEqual([
       'casual',

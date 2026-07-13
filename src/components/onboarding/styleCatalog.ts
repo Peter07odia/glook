@@ -1,4 +1,5 @@
 import type { ImageSourcePropType } from 'react-native';
+import { STYLE_ONTOLOGY } from '../../features/style/styleOntology';
 
 export interface OnboardingStyle {
   id: string;
@@ -8,114 +9,84 @@ export interface OnboardingStyle {
   femaleImage: ImageSourcePropType;
 }
 
-// Single source of truth for onboarding/settings style choices.
-// `id` is persisted to profile stylePreferences.styles and is fed verbatim
-// into search queries (discoverFeedService) and personalization prompt text,
-// so multi-word ids use spaces, never hyphens. Ordered most common first.
-export const onboardingStyles: OnboardingStyle[] = [
-  {
-    id: 'casual',
-    label: 'Casual',
-    description: 'Relaxed pieces for everyday wear.',
+// Style ids/labels/descriptions come from the shared ontology
+// (src/features/style/styleOntology.ts) so onboarding, chat, vision, and
+// search never drift. Only the gender preview images live here, keyed by id.
+// `id` is persisted to profile stylePreferences.styles and fed verbatim into
+// search queries, so multi-word ids use spaces, never hyphens.
+const STYLE_IMAGES: Record<string, { maleImage: ImageSourcePropType; femaleImage: ImageSourcePropType }> = {
+  'casual': {
     maleImage: require('../../../assets/styles/casual-male.png'),
     femaleImage: require('../../../assets/styles/casual-female.png'),
   },
-  {
-    id: 'smart casual',
-    label: 'Smart Casual',
-    description: 'Polished basics with a relaxed edge.',
+  'smart casual': {
     maleImage: require('../../../assets/styles/smart-casual-male.png'),
     femaleImage: require('../../../assets/styles/smart-casual-female.png'),
   },
-  {
-    id: 'streetwear',
-    label: 'Streetwear',
-    description: 'Relaxed, trend-led layers and silhouettes.',
+  'streetwear': {
     maleImage: require('../../../assets/styles/streetwear-male.png'),
     femaleImage: require('../../../assets/styles/streetwear-female.png'),
   },
-  {
-    id: 'minimalist',
-    label: 'Minimalist',
-    description: 'Simple lines and understated dressing.',
+  'minimalist': {
     maleImage: require('../../../assets/styles/minimalist-male.png'),
     femaleImage: require('../../../assets/styles/minimalist-female.png'),
   },
-  {
-    id: 'classic',
-    label: 'Classic',
-    description: 'Timeless staples that never go out of style.',
+  'classic': {
     maleImage: require('../../../assets/styles/classic-male.png'),
     femaleImage: require('../../../assets/styles/classic-female.png'),
   },
-  {
-    id: 'athleisure',
-    label: 'Athleisure',
-    description: 'Sport-inspired styling with clean basics.',
+  'athleisure': {
     maleImage: require('../../../assets/styles/athleisure-male.png'),
     femaleImage: require('../../../assets/styles/athleisure-female.png'),
   },
-  {
-    id: 'professional',
-    label: 'Professional',
-    description: 'Clean, polished looks for work and events.',
+  'professional': {
     maleImage: require('../../../assets/styles/professional-male.png'),
     femaleImage: require('../../../assets/styles/professional-female.png'),
   },
-  {
-    id: 'preppy',
-    label: 'Preppy',
-    description: 'Neat, collegiate-inspired and put-together.',
+  'preppy': {
     maleImage: require('../../../assets/styles/preppy-male.png'),
     femaleImage: require('../../../assets/styles/preppy-female.png'),
   },
-  {
-    id: 'vintage',
-    label: 'Vintage',
-    description: 'Classic references with a retro feel.',
+  'vintage': {
     maleImage: require('../../../assets/styles/vintage-male.png'),
     femaleImage: require('../../../assets/styles/vintage-female.png'),
   },
-  {
-    id: 'bohemian',
-    label: 'Bohemian',
-    description: 'Loose, expressive styling with texture.',
+  'bohemian': {
     maleImage: require('../../../assets/styles/bohemian-male.png'),
     femaleImage: require('../../../assets/styles/bohemian-female.png'),
   },
-  {
-    id: 'edgy',
-    label: 'Edgy',
-    description: 'Darker tones, sharp cuts, and attitude.',
+  'edgy': {
     maleImage: require('../../../assets/styles/edgy-male.png'),
     femaleImage: require('../../../assets/styles/edgy-female.png'),
   },
-  {
-    id: 'romantic',
-    label: 'Romantic',
-    description: 'Soft textures, gentle colors, fine detail.',
+  'romantic': {
     maleImage: require('../../../assets/styles/romantic-male.png'),
     femaleImage: require('../../../assets/styles/romantic-female.png'),
   },
-  {
-    id: 'glamorous',
-    label: 'Glamorous',
-    description: 'Sharper, dressier, more statement-led looks.',
+  'glamorous': {
     maleImage: require('../../../assets/styles/glamorous-male.png'),
     femaleImage: require('../../../assets/styles/glamorous-female.png'),
   },
-  {
-    id: 'quiet luxury',
-    label: 'Quiet Luxury',
-    description: 'Understated, refined, quality-first pieces.',
+  'quiet luxury': {
     maleImage: require('../../../assets/styles/quiet-luxury-male.png'),
     femaleImage: require('../../../assets/styles/quiet-luxury-female.png'),
   },
-  {
-    id: 'eclectic',
-    label: 'Eclectic',
-    description: 'Bold mixes of prints, eras, and color.',
+  'eclectic': {
     maleImage: require('../../../assets/styles/eclectic-male.png'),
     femaleImage: require('../../../assets/styles/eclectic-female.png'),
   },
-];
+};
+
+export const onboardingStyles: OnboardingStyle[] = STYLE_ONTOLOGY.map((style) => {
+  const images = STYLE_IMAGES[style.id];
+  if (!images) {
+    throw new Error(`styleCatalog: missing preview images for style id "${style.id}"`);
+  }
+  return {
+    id: style.id,
+    label: style.label,
+    description: style.description,
+    maleImage: images.maleImage,
+    femaleImage: images.femaleImage,
+  };
+});

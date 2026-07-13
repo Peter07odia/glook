@@ -94,4 +94,53 @@ describe('LocalEmmaService conversation history', () => {
       'Understated it is.',
     ]);
   });
+
+  it('uses client-supplied history even when the DB lookup returns nothing', async () => {
+    // The root cause of the repeating-greeting bug: history was re-fetched
+    // from the DB by conversationId and could come back empty. When the client
+    // passes the in-memory turns, the model must see them regardless of the DB.
+    mockSingle.mockResolvedValue({ data: null, error: { code: 'PGRST116' } });
+
+    const service = new LocalEmmaService();
+    await service.handleStreamingConversation(
+      {
+        userId: 'user-1',
+        message: 'Not sure yet',
+        conversationId: SESSION_ID,
+        history: [
+          { role: 'user', content: 'Hi' },
+          { role: 'assistant', content: 'Hello there! How can I help you with your style today?' },
+        ],
+      },
+      jest.fn()
+    );
+
+    const chatRequest = mockStreamMessage.mock.calls[0][0];
+    const historyContents = chatRequest.context.previousMessages.map((m: any) => m.content);
+    expect(historyContents).toEqual([
+      'Hi',
+      'Hello there! How can I help you with your style today?',
+    ]);
+  });
+
+  it('drops the in-flight trailing turn from client-supplied history too', async () => {
+    const service = new LocalEmmaService();
+    await service.handleStreamingConversation(
+      {
+        userId: 'user-1',
+        message: 'Not sure yet',
+        conversationId: SESSION_ID,
+        history: [
+          { role: 'user', content: 'Hi' },
+          { role: 'assistant', content: 'Hello there!' },
+          { role: 'user', content: 'Not sure yet' }, // persisted-before-send duplicate
+        ],
+      },
+      jest.fn()
+    );
+
+    const chatRequest = mockStreamMessage.mock.calls[0][0];
+    const historyContents = chatRequest.context.previousMessages.map((m: any) => m.content);
+    expect(historyContents).toEqual(['Hi', 'Hello there!']);
+  });
 });

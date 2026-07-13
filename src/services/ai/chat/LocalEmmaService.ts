@@ -20,6 +20,13 @@ export interface EmmaConversationRequest {
   userPreferences?: Record<string, any>;
   metadata?: Record<string, any>;
   contextSummary?: string;
+  /**
+   * Conversation turns supplied directly by the client. When present these are
+   * used verbatim instead of re-fetching from the DB by conversationId — the
+   * DB round-trip was the source of context loss (empty history → the model
+   * treated a follow-up as a cold open and re-greeted).
+   */
+  history?: Array<{ role: 'user' | 'assistant'; content: string }>;
 }
 
 export interface EmmaConversationResponse {
@@ -83,7 +90,8 @@ export class LocalEmmaService {
         request.userId,
         request.conversationId,
         request.userPreferences,
-        request.message
+        request.message,
+        request.history
       );
 
       // Step 2: Build Emma chat request
@@ -187,7 +195,8 @@ export class LocalEmmaService {
         request.userId,
         request.conversationId,
         request.userPreferences,
-        request.message
+        request.message,
+        request.history
       );
 
       // Build chat request
@@ -265,8 +274,20 @@ export class LocalEmmaService {
     userId: string,
     conversationId?: string,
     userPreferences?: Record<string, any>,
-    inFlightUserMessage?: string
+    inFlightUserMessage?: string,
+    clientHistory?: Array<{ role: 'user' | 'assistant'; content: string }>
   ): Promise<ChatMessage[]> {
+    // Prefer history the client already holds in memory. The DB re-fetch below
+    // is fragile (depends on a UUID id and a readable row) and, when it comes
+    // back empty, the model loses context and re-greets. Client history is the
+    // authoritative source when supplied.
+    if (clientHistory && clientHistory.length) {
+      const mapped: ChatMessage[] = clientHistory
+        .filter(m => (m.role === 'user' || m.role === 'assistant') && m.content?.trim())
+        .map(m => ({ role: m.role, content: m.content }));
+      return this.dropInFlightTrailingTurn(mapped, inFlightUserMessage).slice(-10);
+    }
+
     if (!conversationId || conversationId === 'new' || !isUuid(conversationId)) {
       return [];
     }
@@ -277,7 +298,7 @@ export class LocalEmmaService {
         return [];
       }
 
-      const historyMessages = session.messages
+      const historyMessages: ChatMessage[] = session.messages
         .filter((message: any) => message.role === 'user' || message.role === 'assistant')
         .map((message: any) => ({
           role: message.role,
@@ -285,20 +306,28 @@ export class LocalEmmaService {
           timestamp: message.timestamp ? Date.parse(message.timestamp) : undefined
         }));
 
-      // The chat screen persists the current user turn before generation, so
-      // the freshly-written trailing turn must not also appear as history —
-      // the model would see the same message twice.
-      const trailing = historyMessages[historyMessages.length - 1];
-      if (inFlightUserMessage && trailing?.role === 'user' && trailing.content === inFlightUserMessage) {
-        historyMessages.pop();
-      }
-
-      return historyMessages.slice(-10);
+      return this.dropInFlightTrailingTurn(historyMessages, inFlightUserMessage).slice(-10);
 
     } catch (error) {
       console.warn('⚠️ Failed to load conversation history, using fresh context:', error);
       return [];
     }
+  }
+
+  /**
+   * The chat screen persists the current user turn before generation, so the
+   * freshly-written trailing turn must not also appear as history — otherwise
+   * the model sees the same message twice.
+   */
+  private dropInFlightTrailingTurn(
+    messages: ChatMessage[],
+    inFlightUserMessage?: string
+  ): ChatMessage[] {
+    const trailing = messages[messages.length - 1];
+    if (inFlightUserMessage && trailing?.role === 'user' && trailing.content === inFlightUserMessage) {
+      return messages.slice(0, -1);
+    }
+    return messages;
   }
 
   /**

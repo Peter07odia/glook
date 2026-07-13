@@ -1947,6 +1947,14 @@ const GeminiChatScreen: React.FC = () => {
         options.extraContext
       ].filter(Boolean).join('\n\n');
 
+      // Conversation history from the in-memory transcript, so the model
+      // always has context even if the DB re-fetch by id comes back empty
+      // (the cause of Gem re-greeting a follow-up). Exclude the empty streaming
+      // placeholder; the in-flight user turn is de-duplicated downstream.
+      const priorHistory = messagesRef.current
+        .filter(msg => msg.id !== assistantMessageId && (msg.text ?? '').trim().length > 0)
+        .map(msg => ({ role: msg.isUser ? ('user' as const) : ('assistant' as const), content: msg.text }));
+
       // Stream response — tokens flow in real-time
       const response = await aiStylistService.sendStreamingMessage(
         {
@@ -1956,6 +1964,7 @@ const GeminiChatScreen: React.FC = () => {
           visionContext: visionRef || undefined,
           contextSummary: fullContext || undefined,
           userPreferences: aiUserPreferences,
+          history: priorHistory,
         },
         (_chunk, accumulated) => {
           // Card-bound kinds render their result as a card, not streamed bubble

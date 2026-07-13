@@ -14,6 +14,9 @@ export interface ChatMessage {
   imageUrl?: string;
   contextSummary?: string;
   userPreferences?: Record<string, any>;
+  /** In-memory conversation turns from the client, used directly as model
+   *  history so context never depends on a fragile DB re-fetch. */
+  history?: Array<{ role: 'user' | 'assistant'; content: string }>;
   metadata?: {
     intentSnapshot?: any;
     outfitPlanSnapshot?: any;
@@ -269,6 +272,7 @@ class AIStylistService {
         includeSearchResults: true,
         contextSummary: request.contextSummary,
         userPreferences: request.userPreferences,
+        history: request.history,
         metadata: {
           timestamp: new Date().toISOString(),
           source: 'mobile_app',

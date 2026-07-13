@@ -81,6 +81,8 @@ import { buildIntentSummary } from './intentSummary';
 import { stripItemTags, hasItemChips, extractAllChips } from './itemChipParser';
 import { buildTryOnParams } from './tryOnNavigation';
 import { sanitizeStreamingText } from './streamingText';
+import { buildOwnershipDirective } from './fashionContextDirective';
+import { buildStyleDnaContext } from './styleContext';
 import { buildStyleSuggestionSearchQueries } from './styleSuggestionSearch';
 import { isWeeklyPlanResponse, parseWeeklyPlan, computePlanStartDate } from './weeklyPlanParser';
 import { enrichOutfitItems, buildOutfitFromChips, enrichSuggestionItemsFromWeb, enrichWeeklyPlanSuggestions, mergeEnrichedOutfits } from './enrichPlanItems';
@@ -1916,14 +1918,19 @@ const GeminiChatScreen: React.FC = () => {
       appendMessage(streamingPlaceholder);
 
       // Merge intent summary + wardrobe context + any extra context (weather, occasion, etc.)
+      // Free-form chat gets the same rich, id-tagged wardrobe grounding the
+      // weekly planner uses — so Gem builds from what the user actually owns.
       const [wardrobeSummary, gemMemory] = await Promise.all([
-        user?.id ? wardrobeContextService.getSummary(user.id).catch(() => null) : null,
+        user?.id ? wardrobeContextService.getRichSummary(user.id, { allowedGenders }).catch(() => null) : null,
         user?.id ? gemMemoryService.getMemory(user.id).catch(() => null) : null,
       ]);
       const fullContext = [
         personalizationProfile.summary,
         gemMemoryService.formatForContext(gemMemory),
         intentSummary,
+        // Concrete style guidance when the user named a style (e.g. what
+        // "quiet luxury" actually means: palette, fabrics, footwear, avoid).
+        buildStyleDnaContext(trimmed),
         visionRef ? formatAttachedItemContext(visionRef) : null,
         formatSelectedStyleContext(selectedStyleContext),
         visionRef ? 'Attached-item styling response format: return 2-4 outfit ideas. Each idea must have a short heading ending with ":" followed by one item per line. Do not write paragraphs between the heading and item lines.' : null,
@@ -1932,6 +1939,10 @@ const GeminiChatScreen: React.FC = () => {
         !visionRef && expectedResponseKind === 'regular'
           ? 'When giving styling advice with two or more distinct options/looks/palettes, format each as a short heading line ending with ":" (e.g. "Smart Casual Look:") followed by "Label: value" lines (e.g. "Top: white oxford shirt", "Bottom: navy chinos", "Shoes: brown loafers"). Use real color names where relevant. Keep a one-sentence intro before the options and an optional one-sentence closer. For a single quick answer, reply normally in 1-3 sentences.'
           : null,
+        // Wardrobe-first-then-suggest rule for free-form chat, placed right
+        // before the wardrobe list it governs. Skipped for attached-item flows
+        // (which own their own format directive above).
+        !visionRef && wardrobeSummary ? buildOwnershipDirective('chat') : null,
         wardrobeSummary,
         options.extraContext
       ].filter(Boolean).join('\n\n');

@@ -183,14 +183,20 @@ const extractBaseItem = (rawQuery: string): string | undefined => {
 
 const hasEnoughShoppingSpecificity = (rawQuery: string) => {
   const query = normalizeShoppingText(rawQuery);
+
+  // A recognized named style is a concrete detail — but some ontology aliases
+  // ("relaxed", "classic", "vintage"…) are also FIT_OR_STYLE_REGEX words. To
+  // avoid counting the same token twice, only credit a style signal when a
+  // style still resolves after removing what the fit regex already matched.
+  const queryWithoutFit = query.replace(FIT_OR_STYLE_REGEX, ' ');
+  const hasIndependentStyle = resolveStyleId(queryWithoutFit) !== null;
+
   const signals = [
     COLOR_OR_WASH_REGEX.test(query),
     FIT_OR_STYLE_REGEX.test(query),
     OCCASION_REGEX.test(query),
     BUDGET_REGEX.test(query),
-    // A recognized named style (e.g. "quiet luxury", "minimalist") is a
-    // concrete detail — count it via the shared ontology, not fit keywords.
-    resolveStyleId(query) !== null,
+    hasIndependentStyle,
   ].filter(Boolean).length;
 
   // Two or more concrete details means the user already told us what they

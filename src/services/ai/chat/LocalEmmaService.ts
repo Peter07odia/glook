@@ -356,7 +356,7 @@ export class LocalEmmaService {
       enhancedMessage = [
         `Current styling brief (persist between turns): ${trimmedSummary}`,
         'Guideline: Use this context silently to personalize advice. Do not recite the profile, sizes, brands, or saved context back to the user unless they explicitly ask.',
-        'For greetings, thanks, acknowledgements, or short follow-ups, reply in one short sentence.',
+        'For a bare greeting or thanks, reply in one short sentence. But if the user wants a look yet is vague ("something new", "not sure", "okay", "yes"), propose a concrete outfit from their wardrobe now and offer to adjust in the same reply — do not answer a styling request with only a question.',
         '',
         enhancedMessage,
       ].join('\n');

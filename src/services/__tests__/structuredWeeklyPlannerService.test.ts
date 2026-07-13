@@ -30,6 +30,22 @@ describe('StructuredWeeklyPlannerService', () => {
     expect(generate.mock.calls[0][0]).toContain('2026-06-30');
   });
 
+  it('instructs Gemini to use owned wardrobe items only and never suggest (strict planner rule)', async () => {
+    const generate = jest.fn().mockResolvedValue({ days: [] });
+    const service = new StructuredWeeklyPlannerService({ generate });
+
+    await service.plan({
+      wardrobeItems: wardrobe,
+      context: { dressCode: 'casual', events: [], travel: [], special: [] },
+      startDate: new Date(2026, 5, 29),
+    });
+
+    const prompt = generate.mock.calls[0][0] as string;
+    // The planner is the strict mode: owned items only, no shopping suggestions.
+    expect(prompt).toMatch(/owned items first and only/i);
+    expect(prompt).toMatch(/never invent (an id, item, or )?shopping suggestion/i);
+  });
+
   it('never mutates approved outfits while enforcing repetition on new days', async () => {
     const approvedOutfit = {
       name: 'Approved',

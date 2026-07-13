@@ -84,6 +84,7 @@ import { sanitizeStreamingText } from './streamingText';
 import { buildOwnershipDirective } from './fashionContextDirective';
 import { buildStyleDnaContext } from './styleContext';
 import { isVagueStylingMessage, isAgreement, nextFunnelPrompt } from './vagueOpenerFunnel';
+import { shouldTruncateMessage, truncateMessage } from './messageTruncation';
 import { buildStyleSuggestionSearchQueries } from './styleSuggestionSearch';
 import { isWeeklyPlanResponse, parseWeeklyPlan, computePlanStartDate } from './weeklyPlanParser';
 import { enrichOutfitItems, buildOutfitFromChips, enrichSuggestionItemsFromWeb, enrichWeeklyPlanSuggestions, mergeEnrichedOutfits } from './enrichPlanItems';
@@ -307,7 +308,9 @@ const buildOutfitAnalysisSummary = (analysis: OutfitAnalysis): string => {
 };
 
 const sanitizeQueryLabel = (rawQuery: string) => {
-  let label = rawQuery
+  // Defensive: a search term may arrive carrying [w:...]/[s:...] tag syntax
+  // (e.g. a model suggestion). Never surface the raw tag in intro copy.
+  let label = stripItemTags(rawQuery)
     .replace(/^(hey|hi|hello)[!,]?\s*/i, '')
     .replace(/^please\s+/i, '')
     .replace(/^(can you|could you|would you|will you|may you)\s+/i, '')
@@ -2062,7 +2065,8 @@ const GeminiChatScreen: React.FC = () => {
       let followUpSearchTerm: string | undefined;
       if (!attachedStylePlanner && !autoSearch && !searchResults.length) {
         if (fashionSuggestions.length) {
-          followUpSearchTerm = fashionSuggestions[0]?.searchTerm?.trim();
+          // Strip tag syntax so it isn't sent as a query or shown in intro copy.
+          followUpSearchTerm = stripItemTags(fashionSuggestions[0]?.searchTerm ?? '').trim() || undefined;
         }
 
         if (!followUpSearchTerm && structuredRecommendations.length) {
@@ -2071,7 +2075,7 @@ const GeminiChatScreen: React.FC = () => {
             .filter(Boolean)
             .join(' ')
             .trim();
-          followUpSearchTerm = suggestionTerm || undefined;
+          followUpSearchTerm = stripItemTags(suggestionTerm).trim() || undefined;
         }
       }
 
@@ -2155,9 +2159,11 @@ const GeminiChatScreen: React.FC = () => {
           if (msg.id !== assistantMessageId) return msg;
           return {
             ...msg,
-            // Outfit messages show the card — extract intro text without chips
+            // Outfit messages show the card — keep the full intro (tags stripped)
+            // and let the render-time Show more/less toggle handle length, rather
+            // than hard-truncating to 2 lines with no way to expand.
             text: hasOutfitCards
-              ? stripItemTags(introText).split('\n').filter(l => l.trim()).slice(0, 2).join('\n').trim()
+              ? stripItemTags(introText).split('\n').filter(l => l.trim()).join('\n').trim()
               : introText,
             originalText: responseText,
             fashionSuggestions,
@@ -3223,9 +3229,8 @@ const GeminiChatScreen: React.FC = () => {
   ], [navigation, startWeeklyPlanChat]);
 
   const renderMessage = useCallback(({ item }: { item: ChatMessage }) => {
-    const lines = item.text.split('\n');
-    const shouldTruncate = lines.length > 3 && !item.isExpanded;
-    const contentText = shouldTruncate ? lines.slice(0, 3).join('\n') : item.text;
+    const shouldTruncate = shouldTruncateMessage(item.text, !!item.isExpanded);
+    const contentText = shouldTruncate ? truncateMessage(item.text) : item.text;
     const visibleResults = item.searchResults?.length
       ? item.searchResults.slice(0, item.visibleSearchResultCount ?? item.searchResults.length)
       : [];
@@ -3273,7 +3278,12 @@ const GeminiChatScreen: React.FC = () => {
         <View>
           {item.text.trim() ? (
             <View style={[styles.messageContainer, styles.aiMessage]}>
-              <Text style={styles.messageText}>{item.text}</Text>
+              <Text style={styles.messageText}>{contentText}</Text>
+              {shouldTruncate ? (
+                <TouchableOpacity onPress={() => setMessages(prev => prev.map(msg => msg.id === item.id ? { ...msg, isExpanded: !msg.isExpanded } : msg))}>
+                  <Text style={styles.showMoreText}>Show {item.isExpanded ? 'less' : 'more'}</Text>
+                </TouchableOpacity>
+              ) : null}
             </View>
           ) : null}
           <View style={{ marginTop: 8 }}>

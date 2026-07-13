@@ -18,6 +18,10 @@ export interface GarmentPreparationRequest {
   members?: string[];
   selection?: GarmentSelection;
   fashionItemId?: string;
+  // When the item already has a completed flat-lay (e.g. a wardrobe item that
+  // was prepared on import), pass it here so preparation reuses the asset and
+  // skips a redundant conversion job that would cost the user tokens.
+  preparedFlatLayUrl?: string;
 }
 
 export interface PreparedGarmentAsset {

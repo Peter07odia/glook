@@ -66,4 +66,48 @@ describe('garment preparation service', () => {
       )),
     ).rejects.toThrow('Selected region does not contain a garment.');
   });
+
+  it('reuses an already-prepared flat lay without invoking the conversion job', async () => {
+    // A wardrobe item that was already prepared carries its flat-lay URL.
+    // Re-running the Gemini conversion would waste the user's tokens.
+    const asset = await garmentPreparationService.prepare({
+      sourceImageUrl: 'https://storage.example/original.jpg',
+      sourceTitle: 'Grey Blazer',
+      sourceType: 'user_upload',
+      composition: 'single_piece',
+      label: 'Grey Blazer',
+      preparedFlatLayUrl: 'https://storage.example/existing-flat-lay.png',
+    });
+
+    expect(supabase.functions.invoke).not.toHaveBeenCalled();
+    expect(asset).toMatchObject({
+      originalImageUrl: 'https://storage.example/original.jpg',
+      flatLayUrl: 'https://storage.example/existing-flat-lay.png',
+      composition: 'single_piece',
+      label: 'Grey Blazer',
+    });
+  });
+
+  it('still runs the conversion job when no prepared flat lay is provided', async () => {
+    (supabase.functions.invoke as jest.Mock).mockResolvedValue({
+      data: {
+        success: true,
+        results: {
+          originalImageUrl: 'https://images.example/item.jpg',
+          flatLayUrl: 'https://storage.example/new-flat-lay.png',
+        },
+      },
+      error: null,
+    });
+
+    await garmentPreparationService.prepare({
+      sourceImageUrl: 'https://images.example/item.jpg',
+      sourceTitle: 'New Item',
+      sourceType: 'user_upload',
+      composition: 'single_piece',
+      label: 'New Item',
+    });
+
+    expect(supabase.functions.invoke).toHaveBeenCalledTimes(1);
+  });
 });

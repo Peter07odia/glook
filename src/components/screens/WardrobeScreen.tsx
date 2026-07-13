@@ -355,14 +355,18 @@ export default function WardrobeScreen() {
   const handleItemTryOn = useCallback(() => {
     if (!selectedDetailsItem?.imageUri) return;
     const sourceType = selectedDetailsItem.sourceType === 'search' ? 'search' : 'user_upload';
-    (navigation as any).navigate('TryOn', {
-      preparation: buildFullImagePreparationRequest({
-        sourceImageUrl: selectedDetailsItem.imageUri,
-        sourceTitle: selectedDetailsItem.name,
-        sourceType,
-        label: selectedDetailsItem.name,
-      }),
+    const preparation = buildFullImagePreparationRequest({
+      sourceImageUrl: selectedDetailsItem.originalImageUri || selectedDetailsItem.imageUri,
+      sourceTitle: selectedDetailsItem.name,
+      sourceType,
+      label: selectedDetailsItem.name,
     });
+    // Wardrobe items prepared on import already have a completed flat-lay —
+    // reuse it so Try On doesn't run (and bill) another conversion job.
+    if (selectedDetailsItem.flatLayStatus === 'completed' && selectedDetailsItem.flatLayImageUri) {
+      preparation.preparedFlatLayUrl = selectedDetailsItem.flatLayImageUri;
+    }
+    (navigation as any).navigate('TryOn', { preparation });
     setSelectedProduct(null);
     setSelectedDetailsItem(null);
   }, [navigation, selectedDetailsItem]);

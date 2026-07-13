@@ -7,6 +7,20 @@ import { toFlatLayConversionPayload } from './garmentPreparationModel';
 
 class GarmentPreparationService {
   async prepare(request: GarmentPreparationRequest): Promise<PreparedGarmentAsset> {
+    // Already prepared (e.g. a wardrobe item with a completed flat-lay): reuse
+    // the existing asset instead of paying for another conversion job.
+    if (request.preparedFlatLayUrl) {
+      return {
+        originalImageUrl: request.sourceImageUrl,
+        flatLayUrl: request.preparedFlatLayUrl,
+        composition: request.composition,
+        label: request.label,
+        members: request.members,
+        selection: request.selection,
+        metadata: null,
+      };
+    }
+
     const { data, error } = await supabase.functions.invoke('item-flat-lay-conversion', {
       body: toFlatLayConversionPayload(request),
     });

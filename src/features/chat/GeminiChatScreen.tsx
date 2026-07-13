@@ -83,6 +83,7 @@ import { buildTryOnParams } from './tryOnNavigation';
 import { sanitizeStreamingText } from './streamingText';
 import { buildOwnershipDirective } from './fashionContextDirective';
 import { buildStyleDnaContext } from './styleContext';
+import { isVagueStylingMessage, isAgreement, nextFunnelPrompt } from './vagueOpenerFunnel';
 import { buildStyleSuggestionSearchQueries } from './styleSuggestionSearch';
 import { isWeeklyPlanResponse, parseWeeklyPlan, computePlanStartDate } from './weeklyPlanParser';
 import { enrichOutfitItems, buildOutfitFromChips, enrichSuggestionItemsFromWeb, enrichWeeklyPlanSuggestions, mergeEnrichedOutfits } from './enrichPlanItems';
@@ -652,6 +653,10 @@ const GeminiChatScreen: React.FC = () => {
   const [savingOutfitMessageId, setSavingOutfitMessageId] = useState<string | null>(null);
   const [selectedStyleContext, setSelectedStyleContext] = useState<SelectedStyleContext | null>(null);
   const [shoppingClarification, setShoppingClarification] = useState<ShoppingClarificationState | null>(null);
+  // How many deterministic clarifying questions the vague-opener funnel has
+  // asked in this conversation. Gates ask-vs-deliver in code so the model
+  // never has to (unreliably) decide it.
+  const vagueTurnsRef = useRef(0);
 
   const conversationStarted = messages.length > 0;
 
@@ -1846,6 +1851,41 @@ const GeminiChatScreen: React.FC = () => {
         return;
       }
       setShoppingClarification(null);
+    }
+
+    // Deterministic clarify-then-deliver funnel. Whether Gem asks or delivers
+    // on a vague opener ("not sure", "something new") is decided here in code —
+    // not by the model, which was unreliable at it. A vague message with no
+    // direction gets a fixed narrowing question (no model call, no search);
+    // once the user agrees to or states a direction, we hand off to delivery.
+    if (!options.skipSearch && !visionRef && !attachmentRef) {
+      if (isAgreement(trimmed)) {
+        // User accepted a proposed direction — deliver from here on.
+        vagueTurnsRef.current = 0;
+      } else if (isVagueStylingMessage(trimmed)) {
+        const funnelPrompt = nextFunnelPrompt(vagueTurnsRef.current);
+        if (funnelPrompt) {
+          vagueTurnsRef.current += 1;
+          ingestUserMessage(trimmed);
+          const assistantId = `${Date.now()}-funnel`;
+          appendMessage({
+            id: assistantId,
+            text: funnelPrompt,
+            isUser: false,
+            timestamp: new Date(),
+          });
+          void persistSessionMessage({
+            id: assistantId,
+            text: funnelPrompt,
+            isUser: false,
+            timestamp: new Date(),
+          });
+          setTimeout(() => textInputRef.current?.focus(), 120);
+          return;
+        }
+        // Funnel exhausted → fall through and let the model deliver a look.
+        vagueTurnsRef.current = 0;
+      }
     }
 
     const shoppingResolution = options.skipSearch

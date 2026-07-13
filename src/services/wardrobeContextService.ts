@@ -24,6 +24,7 @@ export interface WardrobeContext {
 
 /** Rich item representation including AI-analyzed metadata */
 export interface RichWardrobeItem {
+  id: string;
   name: string;
   brand?: string;
   category: string;
@@ -118,7 +119,9 @@ export function formatRichSummary(
     for (const item of richItems) {
       const name = item.brand ? `${item.brand} ${item.name}` : item.name;
       const meta = extractMetadataForItem(item);
-      parts.push(`- ${name}${meta}`);
+      // Short id tag so the model can cite the exact owned piece it means.
+      const idTag = item.id ? ` #${item.id.slice(0, 8)}` : '';
+      parts.push(`- ${name}${meta}${idTag}`);
     }
 
     const compactItems = catItems.slice(RICH_CAP, RICH_CAP + COMPACT_CAP);
@@ -192,6 +195,7 @@ class WardrobeContextService {
         .map(item => {
           const cat = item.style_attributes?.categorization;
           return {
+            id: item.id,
             name: item.name,
             brand: item.brand || undefined,
             category: item.category_type || 'uncategorized',

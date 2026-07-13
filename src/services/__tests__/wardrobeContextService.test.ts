@@ -42,6 +42,13 @@ describe('formatRichSummary', () => {
   it('returns the empty-wardrobe message for no items', () => {
     expect(formatRichSummary([], {})).toBe('User has no wardrobe items saved yet.');
   });
+
+  it('tags each rich item with a short id so the model can cite exact pieces', () => {
+    const items = [item({ id: 'abc12345-6789-0000-1111-222233334444', name: 'Grey Blazer' })];
+    const summary = formatRichSummary(items as any, {})!;
+    expect(summary).toContain('Grey Blazer');
+    expect(summary).toContain('#abc12345');
+  });
 });
 
 describe('isGenderAllowed', () => {

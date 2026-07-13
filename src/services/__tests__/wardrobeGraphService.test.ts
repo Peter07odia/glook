@@ -4,8 +4,8 @@ import type { PlannedDay } from '../../features/planner/types';
 import type { RichWardrobeItem } from '../wardrobeContextService';
 
 const richItems: RichWardrobeItem[] = [
-  { name: 'Alpha Top', category: 'tops' },
-  { name: 'Beta Pants', category: 'bottoms' },
+  { id: 'alpha-1', name: 'Alpha Top', category: 'tops' },
+  { id: 'beta-1', name: 'Beta Pants', category: 'bottoms' },
 ];
 
 const plannedDay = (date: string, names: [string, string]): PlannedDay => ({

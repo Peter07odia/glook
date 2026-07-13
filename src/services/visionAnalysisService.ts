@@ -17,6 +17,7 @@ import {
   FashionCategory,
   FashionStyle,
 } from '../types/vision';
+import { STYLE_ONTOLOGY } from '../features/style/styleOntology';
 import type { OutfitItem, VisionReviewResult } from '../features/planner/types';
 
 /**
@@ -48,6 +49,12 @@ const VISION_CONFIG = {
   BASE_RETRY_DELAY_MS: 1200,
   TIMEOUT_MS: 30000,
 };
+
+/**
+ * Style ids the vision model is allowed to return — sourced from the shared
+ * ontology so onboarding, chat, vision, and search speak the same vocabulary.
+ */
+export const VISION_STYLE_IDS: string[] = STYLE_ONTOLOGY.map((s) => s.id);
 
 /**
  * Fashion analysis prompt templates
@@ -82,7 +89,7 @@ IF YOU SEE A BIKINI, SWIMSUIT, BRA, BRALETTE, OR UNDERGARMENT → NEVER CLASSIFY
     "accents": ["accent colors if any"],
     "colorFamily": "warm|cool|neutral"
   },
-  "styles": ["casual", "formal", "business", "streetwear", "bohemian", "minimalist", "vintage", "glamorous", "athletic", "preppy", "edgy", "romantic", "modern"],
+  "styles": ["${VISION_STYLE_IDS.join('", "')}"],
   "materials": ["fabric types like cotton, denim, leather, silk"],
   "patterns": ["solid", "striped", "floral", "polka dot", "geometric", etc],
   "occasions": ["casual", "work", "business", "evening", "formal", "party", "wedding", "date", "workout", "beach", "travel"],

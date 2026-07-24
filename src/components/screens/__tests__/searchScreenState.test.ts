@@ -4,6 +4,7 @@ import {
   isDatabaseFavoriteItemId,
   mergeLikedProfileItems,
   removeLikedProfileItem,
+  resolveFinderImageSize,
   toggleLikedId,
 } from '../searchScreenState';
 
@@ -92,5 +93,26 @@ describe('search screen state helpers', () => {
   it('only treats uuid item ids as database favorites', () => {
     expect(isDatabaseFavoriteItemId('550e8400-e29b-41d4-a716-446655440000')).toBe(true);
     expect(isDatabaseFavoriteItemId('serp_1603747722')).toBe(false);
+  });
+
+  describe('resolveFinderImageSize (Glook Finder hero card)', () => {
+    it('caps a tall portrait photo at the height ceiling', () => {
+      // 720x1280 portrait, 360 max width, 250 max height → height wins.
+      const size = resolveFinderImageSize(720, 1280, 360, 250);
+      expect(size.height).toBe(250);
+      expect(size.width).toBeCloseTo(250 * (720 / 1280));
+    });
+
+    it('caps a wide landscape photo at the width ceiling', () => {
+      const size = resolveFinderImageSize(1280, 720, 360, 250);
+      expect(size.width).toBeCloseTo(360);
+      expect(size.height).toBeCloseTo(360 * (720 / 1280));
+    });
+
+    it('falls back to 3:4 portrait when natural dimensions are unusable', () => {
+      const size = resolveFinderImageSize(0, Number.NaN, 360, 250);
+      expect(size.width / size.height).toBeCloseTo(0.75);
+      expect(size.height).toBeLessThanOrEqual(250);
+    });
   });
 });

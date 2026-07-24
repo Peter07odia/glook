@@ -5,6 +5,7 @@
 // default 300).
 import { serve } from 'https://deno.land/std@0.177.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { mergeLensMatches } from '../_shared/lensMatchMerge.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -52,14 +53,16 @@ serve(async (req) => {
       }, 429);
     }
 
-    let matches = await lensSearchWithFailover(apiKeys, imageUrl, 'products');
-    // Each pass costs 10-25s on a never-seen image; only pay for the broader
-    // pass when the shopping-focused one found nothing at all.
-    if (matches.length === 0) {
-      const broader = await lensSearchWithFailover(apiKeys, imageUrl, 'visual_matches');
-      const seen = new Set(matches.map((m) => m.link));
-      matches = [...matches, ...broader.filter((m) => m.link && !seen.has(m.link))];
-    }
+    // Visual matches carry the exact-garment hits (what the Lens "All" tab
+    // shows); products carry buyable lookalikes. Run both in parallel and
+    // lead with visual so users see the exact item before similar shopping
+    // results. Either side failing degrades to the other (failover returns
+    // [] when all keys are exhausted).
+    const [visualMatches, productMatches] = await Promise.all([
+      lensSearchWithFailover(apiKeys, imageUrl, 'visual_matches'),
+      lensSearchWithFailover(apiKeys, imageUrl, 'products'),
+    ]);
+    const matches = mergeLensMatches(visualMatches, productMatches);
 
     const items = matches
       .map((match) => ({

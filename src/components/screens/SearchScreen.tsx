@@ -1,5 +1,5 @@
 // src/components/screens/SearchScreen.tsx
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import {
   View,
   ScrollView,
@@ -9,15 +9,16 @@ import {
   FlatList,
   RefreshControl,
   Alert,
-  Image,
+  Dimensions,
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Search as SearchIcon, Camera, X, ArrowLeft, TrendingUp } from 'lucide-react-native';
+import { Search as SearchIcon, Camera, X, ArrowLeft, TrendingUp, Heart } from 'lucide-react-native';
 
 // UI Components
 import { Heading, AppText } from '../ui/Typography';
 import VisualResultCard from '../ui/VisualResultCard';
+import HotspotImageView from '../ui/HotspotImageView';
 import ProductPreviewModal from '../ui/ProductPreviewModal';
 import { shouldEnableHotspotInspection } from '../ui/inspectorState';
 import { SearchEmptyState, NoResultsEmptyState } from '../ui/EmptyStates';
@@ -34,6 +35,7 @@ import { searchItemToWardrobeService } from '../../services/searchItemToWardrobe
 import { buildFullImagePreparationRequest } from '../../services/garmentPreparationModel';
 import { trendingItemsService } from '../../services/trendingItemsService';
 import { reverseImageSearchService } from '../../services/reverseImageSearchService';
+import { hotspotService, type Hotspot } from '../../services/hotspotService';
 import { useAuth } from '../../contexts/AuthContext';
 import { useUserStore } from '../../lib/store/userStore';
 import { buildPersonalizationProfile } from '../../lib/personalization';
@@ -43,8 +45,14 @@ import FeatureTip from '../tutorial/FeatureTip';
 import {
   getNextVisibleTrendingCount,
   getVisibleTrendingResults,
+  resolveFinderImageSize,
   toggleLikedId,
 } from './searchScreenState';
+import {
+  DEFAULT_MASONRY_ASPECT_RATIO,
+  resolveMasonryAspectRatio,
+  splitMasonryColumns,
+} from './discoverMasonryLayout';
 
 interface SearchScreenProps {
   onClose?: () => void;
@@ -58,6 +66,19 @@ const TRENDING_PAGE_SIZE = 8;
 // full ceiling rather than a small page.
 const SEARCH_RESULT_LIMIT = 60;
 
+// Glook Finder (photo search) layout. The hero card mirrors Google Lens:
+// the query photo on a dark rounded card, capped to roughly a third of the
+// screen so results stay above the fold. Results reuse the Discover
+// two-column masonry geometry.
+const SCREEN_WIDTH = Dimensions.get('window').width;
+const SCREEN_HEIGHT = Dimensions.get('window').height;
+const MASONRY_GAP = 10;
+const MASONRY_SIDE_PADDING = 16;
+const MASONRY_CARD_WIDTH = (SCREEN_WIDTH - MASONRY_SIDE_PADDING * 2 - MASONRY_GAP) / 2;
+const FINDER_CARD_PADDING = 12;
+const FINDER_MAX_IMAGE_WIDTH = SCREEN_WIDTH - 16 * 2 - FINDER_CARD_PADDING * 2;
+const FINDER_MAX_IMAGE_HEIGHT = Math.round(SCREEN_HEIGHT * 0.3);
+
 export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
   const navigation = useNavigation();
   const route = useRoute<RouteProp<RootStackParamList, 'SearchScreen'>>();
@@ -70,6 +91,11 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
   
   const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
   const [queryImageUri, setQueryImageUri] = useState<string | null>(null);
+  const [queryImageHotspots, setQueryImageHotspots] = useState<Hotspot[]>([]);
+  const [finderImageSize, setFinderImageSize] = useState<{ width: number; height: number } | null>(null);
+  // Invalidates in-flight hotspot detection when the photo search is cleared
+  // or replaced, so a stale detection can't paint dots on the wrong photo.
+  const photoSearchToken = useRef(0);
   const [isSearching, setIsSearching] = useState(false);
   const [hasSearched, setHasSearched] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -159,7 +185,7 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
     setIsSearching(true);
     setHasSearched(true);
     setSearchResults([]);
-    setQueryImageUri(null);
+    resetPhotoSearch();
 
     try {
       console.log(`🔍 Starting Google Custom Search for: "${query}"`);
@@ -192,6 +218,14 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
   };
 
 
+  /** Clears all photo-search state and invalidates in-flight detection. */
+  const resetPhotoSearch = () => {
+    photoSearchToken.current += 1;
+    setQueryImageUri(null);
+    setQueryImageHotspots([]);
+    setFinderImageSize(null);
+  };
+
   const runImageSearch = async (source: 'camera' | 'library') => {
     try {
       if (source === 'camera') {
@@ -207,6 +241,8 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
       if (picker.canceled || !picker.assets?.[0]?.uri) return;
 
       const imageUri = picker.assets[0].uri;
+      photoSearchToken.current += 1;
+      const token = photoSearchToken.current;
       setIsSearching(true);
       setHasSearched(true);
       setSearchResults([]);
@@ -214,12 +250,27 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
       setHasMoreResults(false);
       setNextStartIndex(undefined);
       setQueryImageUri(imageUri);
+      setQueryImageHotspots([]);
+      setFinderImageSize(null);
 
-      const { results } = await reverseImageSearchService.searchByImageUri(imageUri, user?.id ?? null);
+      const { results, uploadedImageUrl } = await reverseImageSearchService.searchByImageUri(
+        imageUri,
+        user?.id ?? null,
+      );
       setSearchResults(results);
+
+      // Lens-style hotspot dots on the query photo. Fire-and-forget against
+      // the uploaded copy (detection needs a public URL); the bboxes are
+      // normalized, so they land correctly on the local photo we display.
+      hotspotService
+        .getHotspotsForImage(uploadedImageUrl)
+        .then((hotspots) => {
+          if (photoSearchToken.current === token) setQueryImageHotspots(hotspots);
+        })
+        .catch(() => {});
     } catch (error) {
       console.error('❌ Reverse image search error:', error);
-      setQueryImageUri(null);
+      resetPhotoSearch();
       Alert.alert('Image search', error instanceof Error ? error.message : 'Please try again.');
     } finally {
       setIsSearching(false);
@@ -235,7 +286,7 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
   };
 
   const clearImageSearch = () => {
-    setQueryImageUri(null);
+    resetPhotoSearch();
     setSearchResults([]);
     setHasSearched(false);
     setHasMoreResults(false);
@@ -520,6 +571,23 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
     : searchResults;
   const canShowMoreTrending = isTrending && trendingVisibleCount < searchResults.length;
 
+  // Photo-search (Glook Finder) mode: staggered image-only masonry instead
+  // of the uniform grid. Lens results arrive as a single page, so load-more
+  // and pull-to-refresh (which would spend 2 more SerpAPI credits) are off.
+  const isPhotoSearch = queryImageUri != null;
+  const masonryColumns = useMemo(
+    () => splitMasonryColumns(isPhotoSearch ? searchResults : []),
+    [isPhotoSearch, searchResults],
+  );
+  const finderSize =
+    finderImageSize ??
+    resolveFinderImageSize(3, 4, FINDER_MAX_IMAGE_WIDTH, FINDER_MAX_IMAGE_HEIGHT);
+  const handleFinderNaturalSize = useCallback((width: number, height: number) => {
+    setFinderImageSize(
+      resolveFinderImageSize(width, height, FINDER_MAX_IMAGE_WIDTH, FINDER_MAX_IMAGE_HEIGHT),
+    );
+  }, []);
+
   return (
     <SafeAreaView style={styles.container}>
       {/* Header */}
@@ -559,19 +627,29 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
         )}
       </View>
 
-      {/* Reverse-image-search query chip */}
+      {/* Glook Finder hero card — Lens-style presentation of the query photo */}
       {queryImageUri && (
-        <View style={styles.queryImageChip}>
-          <Image source={{ uri: queryImageUri }} style={styles.queryImageThumb} />
-          <AppText style={styles.queryImageLabel}>Matches for your photo</AppText>
-          <TouchableOpacity
-            style={styles.queryImageClose}
-            onPress={clearImageSearch}
-            accessibilityRole="button"
-            accessibilityLabel="Clear photo search"
-          >
-            <X size={18} color={colors.text.secondary} />
-          </TouchableOpacity>
+        <View style={styles.finderSection}>
+          <View style={styles.finderHeader}>
+            <AppText style={styles.finderTitle}>Glook Finder</AppText>
+            <TouchableOpacity
+              style={styles.finderClose}
+              onPress={clearImageSearch}
+              accessibilityRole="button"
+              accessibilityLabel="Clear photo search"
+            >
+              <X size={18} color={colors.text.secondary} />
+            </TouchableOpacity>
+          </View>
+          <View style={styles.finderCard}>
+            <HotspotImageView
+              imageUrl={queryImageUri}
+              hotspots={queryImageHotspots}
+              aspectRatio={finderSize.width / finderSize.height}
+              onNaturalSizeResolved={handleFinderNaturalSize}
+              style={{ width: finderSize.width }}
+            />
+          </View>
         </View>
       )}
 
@@ -589,9 +667,33 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
               No trending items available right now. Pull down to refresh.
             </AppText>
           </View>
+        ) : isPhotoSearch ? (
+          <View style={styles.searchLoadingContainer}>
+            <AppText style={styles.searchLoadingText}>
+              We couldn't find matches for this photo. Try a clearer shot of the garment.
+            </AppText>
+          </View>
         ) : (
           <NoResultsEmptyState query={searchQuery} onRetry={() => handleSearch(searchQuery)} />
         )
+      ) : hasSearched && searchResults.length > 0 && isPhotoSearch ? (
+        <ScrollView style={styles.resultsGrid} contentContainerStyle={styles.finderMasonryContent}>
+          <View style={styles.finderMasonryRow}>
+            {masonryColumns.map((column, columnIndex) => (
+              <View key={`finder-column-${columnIndex}`} style={styles.finderMasonryColumn}>
+                {column.map((item) => (
+                  <PhotoMatchCard
+                    key={item.id}
+                    item={item}
+                    onPress={handleItemPress}
+                    onLike={handleItemSave}
+                    isLiked={savedItemIds.has(item.id)}
+                  />
+                ))}
+              </View>
+            ))}
+          </View>
+        </ScrollView>
       ) : hasSearched && searchResults.length > 0 ? (
         <FlatList
           data={displayedResults}
@@ -689,6 +791,55 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
   );
 }
 
+/**
+ * Image-only staggered card for Glook Finder results. Details (title,
+ * price, buy link, try-on) live in the ProductPreviewModal that opens on
+ * tap — the card itself stays purely visual, Discover-style.
+ */
+function PhotoMatchCard({
+  item,
+  onPress,
+  onLike,
+  isLiked,
+}: {
+  item: SearchResult;
+  onPress: (item: SearchResult) => void;
+  onLike: (item: SearchResult) => void;
+  isLiked: boolean;
+}) {
+  const [aspectRatio, setAspectRatio] = useState(DEFAULT_MASONRY_ASPECT_RATIO);
+  const handleNaturalSizeResolved = useCallback((width: number, height: number) => {
+    setAspectRatio(resolveMasonryAspectRatio(width, height));
+  }, []);
+
+  return (
+    <View style={styles.matchCardWrap}>
+      <HotspotImageView
+        imageUrl={item.image}
+        hotspots={[]}
+        onImagePress={() => onPress(item)}
+        onNaturalSizeResolved={handleNaturalSizeResolved}
+        aspectRatio={aspectRatio}
+        style={{ width: MASONRY_CARD_WIDTH }}
+      />
+      <TouchableOpacity
+        accessibilityRole="button"
+        accessibilityLabel={`${isLiked ? 'Unlike' : 'Like'} ${item.title}`}
+        accessibilityState={{ selected: isLiked }}
+        activeOpacity={0.82}
+        onPress={() => onLike(item)}
+        style={styles.matchLikeBadge}
+      >
+        <Heart
+          size={17}
+          color={isLiked ? colors.error : colors.text.primary}
+          fill={isLiked ? colors.error : 'transparent'}
+        />
+      </TouchableOpacity>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   container: {
     flex: 1,
@@ -744,31 +895,71 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     backgroundColor: colors.background.main,
   },
-  queryImageChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
+  finderSection: {
     marginHorizontal: 16,
     marginTop: 12,
-    paddingVertical: 8,
-    paddingHorizontal: 12,
-    borderRadius: 12,
-    backgroundColor: colors.background.off,
   },
-  queryImageThumb: {
-    width: 44,
-    height: 44,
-    borderRadius: 8,
-    backgroundColor: colors.background.main,
+  finderHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 8,
+    paddingHorizontal: 4,
   },
-  queryImageLabel: {
-    flex: 1,
-    fontSize: 15,
-    fontWeight: '600',
+  finderTitle: {
+    fontSize: 16,
+    fontWeight: '700',
     color: colors.text.primary,
   },
-  queryImageClose: {
+  finderClose: {
     padding: 4,
+  },
+  finderCard: {
+    alignItems: 'center',
+    padding: FINDER_CARD_PADDING,
+    borderRadius: 24,
+    backgroundColor: '#111827',
+    shadowColor: '#111827',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.28,
+    shadowRadius: 14,
+    elevation: 8,
+  },
+  finderMasonryContent: {
+    paddingHorizontal: MASONRY_SIDE_PADDING,
+    paddingTop: 12,
+    paddingBottom: 40,
+  },
+  finderMasonryRow: {
+    flexDirection: 'row',
+    gap: MASONRY_GAP,
+    alignItems: 'flex-start',
+  },
+  finderMasonryColumn: {
+    width: MASONRY_CARD_WIDTH,
+  },
+  matchCardWrap: {
+    width: MASONRY_CARD_WIDTH,
+    marginBottom: MASONRY_GAP,
+    position: 'relative',
+  },
+  matchLikeBadge: {
+    position: 'absolute',
+    top: 10,
+    right: 10,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: 'rgba(255,255,255,0.92)',
+    borderWidth: 1,
+    borderColor: 'rgba(17,24,39,0.08)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#111827',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.14,
+    shadowRadius: 4,
+    elevation: 3,
   },
   searchLoadingContainer: {
     justifyContent: 'center',

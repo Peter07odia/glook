@@ -84,8 +84,9 @@ Photo search (reverse image search via SerpAPI Google Lens) works but has two ga
   or price text on the card (removes the "UNKNOWN" label problem).
 - Tap opens the existing `ProductPreviewModal` (title, price, buy link,
   try-on, add-to-wardrobe all live there, unchanged).
-- Pull-to-refresh re-runs the photo search. "Load more" is hidden in
-  photo-search mode (Lens results are a single page).
+- Pull-to-refresh is disabled in photo-search mode (a re-run would spend 2
+  more SerpAPI credits). "Load more" is hidden in photo-search mode (Lens
+  results are a single page).
 - Text search and Trending keep the current `FlatList` grid untouched.
 
 ### 4. Error handling

@@ -26,6 +26,28 @@ export function coercePrice(value: unknown): number | undefined {
   return Number.isFinite(parsed) ? parsed : undefined;
 }
 
+/**
+ * Sizes the Glook Finder hero image so the card stays compact: the image
+ * fits within maxWidth and its rendered height never exceeds maxHeight
+ * (roughly a third of the screen). Falls back to a 3:4 portrait when the
+ * natural dimensions are unusable.
+ */
+export function resolveFinderImageSize(
+  naturalWidth: number,
+  naturalHeight: number,
+  maxWidth: number,
+  maxHeight: number,
+): { width: number; height: number } {
+  const hasNatural =
+    Number.isFinite(naturalWidth) &&
+    Number.isFinite(naturalHeight) &&
+    naturalWidth > 0 &&
+    naturalHeight > 0;
+  const aspect = hasNatural ? naturalWidth / naturalHeight : 0.75;
+  const height = Math.min(maxHeight, maxWidth / aspect);
+  return { width: height * aspect, height };
+}
+
 export function getVisibleTrendingResults<T>(results: T[], visibleCount: number): T[] {
   return results.slice(0, Math.max(0, visibleCount));
 }

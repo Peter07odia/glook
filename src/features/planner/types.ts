@@ -1,6 +1,7 @@
 export type WardrobeCategory =
   | 'tops'
   | 'bottoms'
+  | 'outfit_set'
   | 'outerwear'
   | 'dresses'
   | 'footwear'
@@ -138,7 +139,7 @@ export interface WeeklyPlanningContext {
   workdays?: WeekdayKey[];
   noWork?: boolean;
   dressCode?: WeeklyDressCode;
-  events: Array<{ type: string; days: WeekdayKey[]; lookPreference?: string }>;
+  events: Array<{ type: WeeklyEventType; days: WeekdayKey[]; lookPreference?: string }>;
   travel: Array<{ type: WeeklyTravelType; days: WeekdayKey[] }>;
   special: WeeklySpecialPreference[];
   surpriseMe?: boolean;
@@ -170,6 +171,26 @@ export interface VisionReviewResult {
   score: number;
   issues: string[];
   rationale?: string;
+}
+
+export interface OutfitCandidateVisionInput {
+  id: string;
+  name: string;
+  image?: string;
+  category?: WardrobeCategory;
+}
+
+export interface OutfitCandidateVisionScore {
+  id: string;
+  accepted: boolean;
+  score: number;
+  issues: string[];
+  rationale?: string;
+}
+
+export interface OutfitCandidateVisionRanking {
+  available: boolean;
+  rankings: OutfitCandidateVisionScore[];
 }
 
 // ─── Legacy slot types (kept for backwards compatibility during migration) ───

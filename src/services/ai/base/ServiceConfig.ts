@@ -102,10 +102,10 @@ EXCEPTION — multiple alternative looks: when presenting 2 or more alternative 
     INITIAL_DELAY: 1000    // 1 second initial delay
   };
 
-  // Active search provider configuration
+  // Search credentials and provider selection are managed by the
+  // fashion-search Edge Function, never by the mobile bundle.
   static readonly FEATURE_FLAGS = {
-    ENABLE_BRAVE_SEARCH: process.env.EXPO_PUBLIC_ENABLE_BRAVE_SEARCH === 'true',
-    SEARCH_PROVIDER: process.env.EXPO_PUBLIC_SEARCH_PROVIDER || 'google' // 'google' | 'brave'
+    SERVER_MANAGED_SEARCH: true,
   };
 
   // Quality thresholds

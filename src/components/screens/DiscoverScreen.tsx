@@ -33,6 +33,7 @@ import { Camera, Heart, Search as SearchIcon, Sparkles } from 'lucide-react-nati
 
 import HotspotImageView from '../ui/HotspotImageView';
 import ProductPreviewModal from '../ui/ProductPreviewModal';
+import Toast from '../ui/Toast';
 import { AppText, Heading } from '../ui/Typography';
 import { DiscoverMasonrySkeleton, LoadingStateBlock } from '../ui/FashionLoader';
 import { colors } from '../../constants/colors';
@@ -101,6 +102,18 @@ export default function DiscoverScreen() {
 
   const [previewProduct, setPreviewProduct] = useState<FeedItem | null>(null);
   const [likedItemIds, setLikedItemIds] = useState<Set<string>>(() => new Set());
+  const [toastVisible, setToastVisible] = useState(false);
+  const [toastMessage, setToastMessage] = useState('');
+  const [toastType, setToastType] = useState<'success' | 'error' | 'warning' | 'info'>('success');
+
+  const showToast = useCallback((
+    message: string,
+    type: 'success' | 'error' | 'warning' | 'info' = 'success',
+  ) => {
+    setToastMessage(message);
+    setToastType(type);
+    setToastVisible(true);
+  }, []);
 
   // Hydrate the liked set from the local favorites store so hearts render
   // filled for items the user already liked (across sessions/screens).
@@ -257,28 +270,37 @@ export default function DiscoverScreen() {
   }, []);
 
   const handleAddToWardrobePress = useCallback(async (item: FeedItem) => {
-    const result = await searchItemToWardrobeService.saveToWardrobe({
-      id: item.id,
-      title: item.title,
-      brand: item.brand,
-      price: item.price,
-      image: item.image,
-      source: 'web',
-      url: item.url,
-    });
-
-    setPreviewProduct(null);
-    if (result.success || result.message.includes('already in wardrobe')) {
-      (navigation as any).navigate('Main', {
-        screen: 'Wardrobe',
-        params: {
-          highlightItemId: result.itemId,
-          refreshToken: Date.now(),
-        },
+    try {
+      const result = await searchItemToWardrobeService.saveToWardrobe({
+        id: item.id,
+        title: item.title,
+        brand: item.brand,
+        price: item.price,
+        image: item.image,
+        source: 'web',
+        url: item.url,
       });
-      return;
+
+      if (result.success) {
+        // Close only the preview. Discover itself stays mounted, preserving
+        // the active category and the user's exact feed position.
+        setPreviewProduct(null);
+        showToast(`“${item.title}” added to Wardrobe`, 'success');
+        return;
+      }
+
+      if (result.message.toLowerCase().includes('already in wardrobe')) {
+        setPreviewProduct(null);
+        showToast(`“${item.title}” is already in your Wardrobe`, 'info');
+        return;
+      }
+
+      showToast(result.message || 'Unable to add this item to Wardrobe', 'error');
+    } catch (error) {
+      console.warn('DiscoverScreen: add to wardrobe failed', error);
+      showToast('Unable to add this item to Wardrobe. Please try again.', 'error');
     }
-  }, [navigation]);
+  }, [showToast]);
 
   const openSearchModal = useCallback(() => {
     (navigation as any).navigate('SearchScreen', { mode: 'search' });
@@ -398,6 +420,13 @@ export default function DiscoverScreen() {
           }}
         />
       ) : null}
+
+      <Toast
+        visible={toastVisible}
+        message={toastMessage}
+        type={toastType}
+        onHide={() => setToastVisible(false)}
+      />
     </SafeAreaView>
   );
 }

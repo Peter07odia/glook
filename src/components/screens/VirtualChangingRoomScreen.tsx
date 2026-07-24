@@ -436,7 +436,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
       : profileGender === 'male'
         ? POSE_PROMPT_DESCRIPTIONS[MALE_DEFAULT_POSE]
         : null;
-  const [currentScene, setCurrentScene] = useState("Neutral Studio");
+  const [currentScene, setCurrentScene] = useState('neutral-studio');
   const [currentColor, setCurrentColor] = useState("#FFFFFF");
   const [isGeneratingVariation, setIsGeneratingVariation] = useState(false);
   const [variationStatus, setVariationStatus] = useState<string | null>(null);
@@ -2065,6 +2065,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
 
   const {
     bringToLife,
+    cancelBringToLife,
     isGeneratingVideo: isCanvasVideoLoading,
     progressLabel: canvasVideoProgressLabel,
   } = useBringToLife({
@@ -2072,6 +2073,9 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
     onVideoGenerated: refreshCanvasResultVideo,
     showSuccessAlert: false,
   });
+  const handleDismissCanvasVideoProgress = useCallback(() => {
+    cancelBringToLife();
+  }, [cancelBringToLife]);
   const handleCanvasBringToLife = useCallback(() => {
     const result = canvasTryOnResult;
     if (!result?.result_image_url || isCanvasVideoLoading) return;
@@ -3033,11 +3037,32 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
               {(isGeneratingVariation || variationStatus || isCanvasVideoLoading) && (
                 <View style={styles.canvasLoadingOverlay}>
                   <BlurView intensity={85} style={styles.canvasLoadingBlur}>
+                    {isCanvasVideoLoading && (
+                      <TouchableOpacity
+                        accessibilityLabel="Dismiss video progress"
+                        accessibilityRole="button"
+                        style={styles.canvasVideoDismissButton}
+                        onPress={(event) => {
+                          event.stopPropagation();
+                          handleDismissCanvasVideoProgress();
+                        }}
+                        activeOpacity={0.78}
+                      >
+                        <X size={20} color={colors.text.primary} />
+                      </TouchableOpacity>
+                    )}
                     <AppSpinner size={42} color={colors.primary} />
                     {(variationStatus || isCanvasVideoLoading) && (
-                      <Text style={styles.canvasLoadingText}>
-                        {variationStatus || canvasVideoProgressLabel || 'Bringing your look to life...'}
-                      </Text>
+                      <>
+                        <Text style={styles.canvasLoadingText}>
+                          {variationStatus || canvasVideoProgressLabel || 'Bringing your look to life...'}
+                        </Text>
+                        {isCanvasVideoLoading && (
+                          <Text style={styles.canvasVideoDismissHint}>
+                            We will notify you when it is ready.
+                          </Text>
+                        )}
+                      </>
                     )}
                   </BlurView>
                 </View>
@@ -3930,11 +3955,34 @@ const styles = StyleSheet.create({
     padding: 24,
   },
 
+  canvasVideoDismissButton: {
+    position: 'absolute',
+    top: Platform.OS === 'ios' ? 18 : 14,
+    right: 18,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255, 255, 255, 0.86)',
+    borderWidth: 1,
+    borderColor: 'rgba(17, 24, 39, 0.08)',
+    zIndex: 2,
+  },
+
   canvasLoadingText: {
     marginTop: 8,
     fontSize: 16,
     fontWeight: '600',
     color: colors.text.primary,
+    textAlign: 'center',
+  },
+  canvasVideoDismissHint: {
+    marginTop: 6,
+    maxWidth: 260,
+    color: colors.text.secondary,
+    fontSize: 13,
+    lineHeight: 18,
     textAlign: 'center',
   },
   avatarImage: {

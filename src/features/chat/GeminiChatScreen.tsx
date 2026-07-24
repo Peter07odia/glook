@@ -103,7 +103,7 @@ import { ItemChip } from './itemChipParser';
 import PlannerSheet from '../planner/PlannerSheet';
 import FeatureTip from '../../components/tutorial/FeatureTip';
 import { weatherService } from '../../services/weatherService';
-import { wardrobeContextService } from '../../services/wardrobeContextService';
+import { isGenderAllowed, wardrobeContextService } from '../../services/wardrobeContextService';
 import { gemMemoryService } from '../../services/gemMemoryService';
 import { savedItemsService } from '../../services/savedItemsService';
 import { buildStylingConstraints } from '../../services/styleRulesEngine';
@@ -146,6 +146,19 @@ const SHOW_MORE_COMMANDS = new Set<string>();
 const suggestedItemSearchLimit = (queries: string[]) => Math.max(1, queries.length || 1);
 const styleSuggestionCache = new Map<string, string>();
 const STRUCTURED_WEEKLY_PLANNER_ENABLED = process.env.EXPO_PUBLIC_STRUCTURED_WEEKLY_PLANNER_V2 !== 'false';
+const WEEKLY_PREFLIGHT_TIMEOUT_MS = 12_000;
+
+async function withWeeklyPlannerTimeout<T>(promise: Promise<T>, label: string): Promise<T> {
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timeoutId = setTimeout(() => reject(new Error(`${label} took too long. Please try again.`)), WEEKLY_PREFLIGHT_TIMEOUT_MS);
+  });
+  try {
+    return await Promise.race([promise, timeout]);
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
+  }
+}
 const OCCASION_ICON_BY_ID: Record<typeof CHAT_OCCASIONS[number]['id'], React.ComponentType<any>> = {
   work: Briefcase,
   party: PartyPopper,
@@ -643,13 +656,16 @@ const GeminiChatScreen: React.FC = () => {
   const weeklyPlanLaunchRef = useRef(false);
 
   // Filters the matching pool to items matching the user's profile gender
-  // (plus unisex/unknown), so outfit-matching never pulls cross-gender items.
+  // (plus unisex/genuinely unknown). Legacy items with no gender field use
+  // explicit title wording as a safe fallback.
   const filterWardrobeByGender = useCallback((items: SavedWardrobeItem[]) => {
     if (!allowedGenders) return items;
-    return items.filter(item => {
-      const g = item.gender_target || 'unknown';
-      return g === 'unknown' || allowedGenders.includes(g);
-    });
+    return items.filter(item => isGenderAllowed(
+      item.gender_target,
+      allowedGenders,
+      item.name,
+      item.ai_analysis?.description,
+    ));
   }, [allowedGenders]);
   const [editingDay, setEditingDay] = useState<{ messageId: string; dateKey: string } | null>(null);
   const [editingSingleOutfit, setEditingSingleOutfit] = useState<{ messageId: string } | null>(null);
@@ -916,12 +932,6 @@ const GeminiChatScreen: React.FC = () => {
     let requestId: number | null = null;
 
     try {
-      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-      if (!permission.granted) {
-        Alert.alert('Permission needed', 'We need access to your photos to continue.');
-        return;
-      }
-
       const result = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: 'images',
         quality: 0.9
@@ -2996,8 +3006,8 @@ const GeminiChatScreen: React.FC = () => {
 
     try {
       const [weeklyForecast, rawWardrobeItems] = await Promise.all([
-        weatherService.getWeeklyForecast().catch(() => null),
-        searchItemToWardrobeService.getWardrobeItems(user.id),
+        withWeeklyPlannerTimeout(weatherService.getWeeklyForecast(), 'Weather lookup').catch(() => null),
+        withWeeklyPlannerTimeout(searchItemToWardrobeService.getWardrobeItems(user.id), 'Wardrobe loading'),
       ]);
       const wardrobeItems = filterWardrobeByGender(rawWardrobeItems);
       wardrobeItemsRef.current = wardrobeItems;
@@ -3013,6 +3023,9 @@ const GeminiChatScreen: React.FC = () => {
         weatherByDate,
         preferenceText: useFeedbackStore.getState().getTasteProfile(),
         preservedOutfits,
+        // The wardrobe record already holds rich style metadata. Do not wait
+        // for seven additional image-AI calls before showing the week.
+        visualReviewLimit: 0,
       });
       const outfits = Object.fromEntries(plan.days.map(day => {
         const weather = buildDailyWeatherSnapshot(weeklyForecast, day.date);
@@ -3025,7 +3038,7 @@ const GeminiChatScreen: React.FC = () => {
       const incompleteCount = plan.days.filter(day => day.outfit.missingSlots?.length).length;
       const text = incompleteCount
         ? `I planned the week from your wardrobe. ${incompleteCount} ${incompleteCount === 1 ? 'day has' : 'days have'} honest gaps you can complete with Find or by adding more wardrobe items.`
-        : 'I planned the week from your wardrobe and reviewed each complete combination.';
+        : 'I planned the week from your saved wardrobe details.';
 
       setMessages(prev => prev.map(message => message.id === messageId
         ? {
@@ -4067,6 +4080,7 @@ const GeminiChatScreen: React.FC = () => {
               sendQuickMessage(`Find me a ${name}`);
             }}
             isSaved={!!msg?.weeklyPlanData?.savedDays[editingDay.dateKey]}
+            searchGenderToken={personalizationProfile.queryGenderToken}
           />
         );
       })()}
@@ -4103,6 +4117,7 @@ const GeminiChatScreen: React.FC = () => {
               sendQuickMessage(`Find me a ${name}`);
             }}
             isSaved={!!msg?.outfitSaved}
+            searchGenderToken={personalizationProfile.queryGenderToken}
             showItemActions
             onViewItem={openPreview}
             onShopSimilar={(item) => {

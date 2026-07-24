@@ -41,6 +41,28 @@ describe('fashion search result mapping', () => {
     });
   });
 
+  it('uses distinct provider product ids when shopping cards share a generic link', () => {
+    const results = mapFashionSearchResults([
+      {
+        title: 'Black pointed pump',
+        image: 'https://images.example/pump.jpg',
+        url: 'https://shopping.google.com/generic',
+        productId: 'pump-1',
+        source: 'google_shopping',
+      },
+      {
+        title: 'Black ankle-strap heel',
+        image: 'https://images.example/heel.jpg',
+        url: 'https://shopping.google.com/generic',
+        productId: 'heel-2',
+        source: 'google_shopping',
+      },
+    ], 'black dress heels');
+
+    expect(results.map(result => result.id)).toHaveLength(2);
+    expect(new Set(results.map(result => result.id)).size).toBe(2);
+  });
+
   it('forwards Discover pool metadata to the fashion-search edge function', async () => {
     (supabase.functions.invoke as jest.Mock).mockResolvedValue({
       data: { success: true, results: [] },
@@ -68,6 +90,36 @@ describe('fashion search result mapping', () => {
           category: 'tops',
           segmentKey: 'gender:female',
           ttlDays: 90,
+        }),
+      }),
+    });
+  });
+
+  it('forwards planner match context and a real server cache refresh', async () => {
+    (supabase.functions.invoke as jest.Mock).mockResolvedValue({
+      data: { success: true, results: [] },
+      error: null,
+    });
+
+    await serpAPISearchService.search('women black slingback pumps', 1, 18, {
+      surface: 'planner-match',
+      cacheEnabled: false,
+      matchContext: {
+        category: 'footwear',
+        gender: 'women',
+        occasion: 'evening',
+        formality: 'dressy',
+      },
+    });
+
+    expect(supabase.functions.invoke).toHaveBeenCalledWith('fashion-search', {
+      body: expect.objectContaining({
+        surface: 'planner-match',
+        cacheMode: 'refresh',
+        matchContext: expect.objectContaining({
+          category: 'footwear',
+          gender: 'women',
+          formality: 'dressy',
         }),
       }),
     });

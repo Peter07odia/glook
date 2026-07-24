@@ -9,6 +9,7 @@
  */
 import { serve } from 'https://deno.land/std@0.177.0/http/server.ts';
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { sendExpoPushToUser } from '../_shared/push.ts';
 import { consumeVideoCredit, refundVideoCredit } from '../_shared/subscription.ts';
 import {
   buildFashionVideoPrompt,
@@ -631,6 +632,17 @@ const handleCheck = async (
     processing_status: 'completed',
     result_video_url: publicUrl,
     error_message: null,
+  }, true);
+
+  await sendExpoPushToUser(supabaseAdmin, userId, {
+    title: 'Your style video is ready',
+    body: 'Tap to view your generated try-on video.',
+    preferenceKey: 'videoCompleted',
+    data: {
+      source: 'video_generation',
+      tryOnResultId,
+      url: `colorsoflife://tryon-result/${tryOnResultId}`,
+    },
   });
 
   return jsonResponse({

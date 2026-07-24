@@ -8,6 +8,7 @@ import {
   normalizeAvatarImageSize,
   normalizeAvatarSourceAnalysis,
   resolveAvatarPromptGender,
+  shouldPreferRetryIdentityAttempt,
 } from './avatar-analysis';
 
 describe('avatar analysis helpers', () => {
@@ -117,5 +118,32 @@ describe('avatar analysis helpers', () => {
     expect(normalizeAvatarImageSize('4K')).toBe('4K');
     expect(normalizeAvatarImageSize('2k')).toBe('2K');
     expect(normalizeAvatarImageSize('bad-size')).toBe('4K');
+  });
+
+  describe('shouldPreferRetryIdentityAttempt', () => {
+    const attempt = (samePerson: boolean, confidence: number, validated: boolean) => ({
+      samePerson,
+      confidence,
+      validated,
+    });
+
+    it('prefers the retry when it validates and the first attempt did not', () => {
+      expect(shouldPreferRetryIdentityAttempt(attempt(false, 0.4, false), attempt(true, 0.9, true))).toBe(true);
+    });
+
+    it('keeps the first attempt when it validates and the retry does not', () => {
+      expect(shouldPreferRetryIdentityAttempt(attempt(true, 0.9, true), attempt(false, 0.3, false))).toBe(false);
+    });
+
+    it('prefers same-person verdicts when neither attempt validates', () => {
+      expect(shouldPreferRetryIdentityAttempt(attempt(false, 0.9, false), attempt(true, 0.5, false))).toBe(true);
+      expect(shouldPreferRetryIdentityAttempt(attempt(true, 0.5, false), attempt(false, 0.9, false))).toBe(false);
+    });
+
+    it('breaks ties on confidence and keeps the first attempt on equal scores', () => {
+      expect(shouldPreferRetryIdentityAttempt(attempt(true, 0.5, false), attempt(true, 0.7, false))).toBe(true);
+      expect(shouldPreferRetryIdentityAttempt(attempt(true, 0.7, false), attempt(true, 0.5, false))).toBe(false);
+      expect(shouldPreferRetryIdentityAttempt(attempt(true, 0.6, false), attempt(true, 0.6, false))).toBe(false);
+    });
   });
 });

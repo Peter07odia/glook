@@ -11,11 +11,19 @@
  * is intentionally global (not per-user) since outfit detections are
  * identity-free and identical for everyone.
  *
- * Accepts either { imageUrl: string } or { imageUrls: string[] } for
- * batched pre-compute.
+ * Accepts { imageUrl }, { imageUrls }, or { sources } for rolling client
+ * compatibility and batched pre-compute.
  */
 import { serve } from 'https://deno.land/std@0.177.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { extractGarmentDetectionImageUrls } from '../../../shared/garmentDetectionRequest.ts';
+import {
+  DETECTOR_VERSION,
+  getAccessoryRefinementCandidates,
+  mergeAccessoryRefinementResults,
+  normalizeDetectedHotspots,
+  type DetectedHotspot,
+} from './detectionModel.ts';
 
 const ALLOWED_ORIGINS = [
   'https://colorsoflife.app',
@@ -42,22 +50,10 @@ function getCorsHeaders(origin: string | null): Record<string, string> {
   };
 }
 
-type Bbox = { x: number; y: number; w: number; h: number };
-type Hotspot = {
-  label: string;
-  bbox: Bbox;
-  description: string;
-  confidence: number;
-  kind: 'piece' | 'set';
-  members?: string[];
-  detectionVersion: number;
-};
+type Hotspot = DetectedHotspot;
 
 const DETECTION_MODEL =
   Deno.env.get('GEMINI_DETECTION_MODEL')?.trim() || 'gemini-2.5-flash';
-const DETECTOR_VERSION = 2;
-const CONFIDENCE_FLOOR = 0.4;
-const MAX_HOTSPOTS_PER_IMAGE = 5;
 
 /** SHA-256 of a string → hex. Used as the primary key for the cache table. */
 async function sha256Hex(input: string): Promise<string> {
@@ -132,7 +128,7 @@ Return ONLY this JSON shape, no prose:
 {
   "hotspots": [
     {
-      "label": "set" | "blazer" | "shirt" | "top" | "t-shirt" | "sweater" | "jacket" | "coat" | "pants" | "jeans" | "trousers" | "shorts" | "skirt" | "dress" | "shoes" | "boots" | "sneakers" | "bag" | "hat" | "accessory",
+      "label": "set" | "blazer" | "shirt" | "blouse" | "top" | "t-shirt" | "sweater" | "jacket" | "coat" | "pants" | "jeans" | "trousers" | "shorts" | "skirt" | "dress" | "shoes" | "boots" | "sneakers" | "sandals" | "bag" | "hat" | "belt" | "sunglasses" | "jewelry" | "accessory",
       "kind": "piece" | "set",
       "members": ["top", "skirt"],
       "description": "<short shop-similar query, e.g. 'beige linen blazer with peak lapels'>",
@@ -144,6 +140,9 @@ Return ONLY this JSON shape, no prose:
 
 Rules:
 - bbox coordinates are normalized to the image (0,0 = top-left; x+w and y+h must be ≤ 1).
+- Every bbox must tightly enclose only the visible pixels of that item. Do not use a person's face, head, neck, torso, or an entire outfit as an item's box.
+- For sunglasses, enclose only the lenses and frame at eye level. Exclude hair, forehead, cheeks, nose, mouth, ears, and neck.
+- For scarves, ties, necklaces, and other neck accessories, enclose only the visible accessory material. Exclude the neck, shirt, collar, jacket, and face.
 - Emit kind "set" with label "set" only for an explicitly coordinated multi-piece set sold or worn together (for example a matching knit top and skirt). Put member garment labels in "members" and use one union bbox around all set pieces.
 - An ordinary styled outfit of separate garments is not a set. Emit each piece separately.
 - When a coordinated set is emitted, do not emit its overlapping member pieces separately.
@@ -151,10 +150,44 @@ Rules:
 - Skip body parts, faces, and background props.
 - If no garments are visible, return { "hotspots": [] }.`;
 
-async function callGeminiDetection(
+function buildAccessoryRefinementPrompt(candidates: Hotspot[]): string {
+  const requested = candidates.map(({ label, description, bbox }) => ({
+    label,
+    description,
+    previous_bbox: bbox,
+  }));
+
+  return `You are refining small fashion-accessory locations in an outfit photo.
+
+Candidates from an earlier pass:
+${JSON.stringify(requested)}
+
+Return ONLY this JSON shape, no prose:
+{
+  "hotspots": [
+    {
+      "label": "<exact candidate label>",
+      "kind": "piece",
+      "description": "<exact candidate description>",
+      "bbox": { "x": <0..1>, "y": <0..1>, "w": <0..1>, "h": <0..1> },
+      "confidence": <0..1>
+    }
+  ]
+}
+
+For each candidate, visually locate that item again and redraw a tight bounding box around only the item itself. Ignore the previous box when it conflicts with the visible pixels.
+- Sunglasses: include only lenses and frame at eye level; exclude all other face and head pixels.
+- Neck accessories: include only scarf, tie, necklace, or accessory material; exclude skin, shirt, collar, jacket, and face.
+- Belts and jewelry: include only the visible item.
+- Preserve each candidate's label and description exactly.
+- If a candidate is not clearly visible, omit it instead of guessing.`;
+}
+
+async function requestGeminiHotspots(
   apiKey: string,
   imageBase64: string,
   mimeType: string,
+  prompt: string,
 ): Promise<Hotspot[]> {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${DETECTION_MODEL}:generateContent`;
   const payload = {
@@ -162,7 +195,7 @@ async function callGeminiDetection(
       {
         role: 'user',
         parts: [
-          { text: DETECTION_PROMPT },
+          { text: prompt },
           { inlineData: { mimeType, data: imageBase64 } },
         ],
       },
@@ -170,7 +203,7 @@ async function callGeminiDetection(
     generationConfig: {
       responseModalities: ['TEXT'],
       responseMimeType: 'application/json',
-      temperature: 0.2,
+      temperature: 0,
     },
   };
 
@@ -191,7 +224,7 @@ async function callGeminiDetection(
       ?.text ?? '';
   if (!text) return [];
 
-  let parsed: { hotspots?: Hotspot[] };
+  let parsed: { hotspots?: Parameters<typeof normalizeDetectedHotspots>[0] };
   try {
     parsed = JSON.parse(text);
   } catch (err) {
@@ -199,59 +232,35 @@ async function callGeminiDetection(
     return [];
   }
 
-  const hotspots = Array.isArray(parsed.hotspots) ? parsed.hotspots : [];
-  const normalized = hotspots
-    .filter((h) => h && h.bbox && typeof h.label === 'string')
-    .filter((h) => {
-      const { x, y, w, h: bh } = h.bbox;
-      return (
-        Number.isFinite(x) &&
-        Number.isFinite(y) &&
-        Number.isFinite(w) &&
-        Number.isFinite(bh) &&
-        x >= 0 && y >= 0 && w > 0 && bh > 0 &&
-        x + w <= 1.001 && y + bh <= 1.001
-      );
-    })
-    .filter((h) => (h.confidence ?? 1) >= CONFIDENCE_FLOOR)
-    .slice(0, MAX_HOTSPOTS_PER_IMAGE)
-    .map((h) => ({
-      label: h.kind === 'set' || h.label.toLowerCase() === 'set' ? 'set' : h.label.toLowerCase(),
-      description: h.description || h.label,
-      bbox: {
-        x: Math.max(0, Math.min(1, h.bbox.x)),
-        y: Math.max(0, Math.min(1, h.bbox.y)),
-        w: Math.max(0, Math.min(1, h.bbox.w)),
-        h: Math.max(0, Math.min(1, h.bbox.h)),
-      },
-      confidence: h.confidence ?? 1,
-      kind: h.kind === 'set' || h.label.toLowerCase() === 'set' ? 'set' as const : 'piece' as const,
-      members: h.kind === 'set' && Array.isArray(h.members)
-        ? h.members.filter((member): member is string => typeof member === 'string').map((member) => member.toLowerCase())
-        : undefined,
-      detectionVersion: DETECTOR_VERSION,
-    }));
-
-  const setBoxes = normalized.filter((hotspot) => hotspot.kind === 'set');
-  return normalized.filter((hotspot) => (
-    hotspot.kind === 'set' ||
-    !setBoxes.some((set) => overlapRatio(hotspot.bbox, set.bbox) >= 0.5)
-  ));
+  return normalizeDetectedHotspots(Array.isArray(parsed.hotspots) ? parsed.hotspots : []);
 }
 
-function overlapRatio(piece: Bbox, set: Bbox): number {
-  const left = Math.max(piece.x, set.x);
-  const top = Math.max(piece.y, set.y);
-  const right = Math.min(piece.x + piece.w, set.x + set.w);
-  const bottom = Math.min(piece.y + piece.h, set.y + set.h);
-  const intersection = Math.max(0, right - left) * Math.max(0, bottom - top);
-  const pieceArea = piece.w * piece.h;
-  return pieceArea > 0 ? intersection / pieceArea : 0;
-}
+async function callGeminiDetection(
+  apiKey: string,
+  imageBase64: string,
+  mimeType: string,
+): Promise<Hotspot[]> {
+  const initial = await requestGeminiHotspots(
+    apiKey,
+    imageBase64,
+    mimeType,
+    DETECTION_PROMPT,
+  );
+  const candidates = getAccessoryRefinementCandidates(initial);
+  if (candidates.length === 0) return initial;
 
-interface DetectionRequest {
-  imageUrl?: string;
-  imageUrls?: string[];
+  try {
+    const refinement = await requestGeminiHotspots(
+      apiKey,
+      imageBase64,
+      mimeType,
+      buildAccessoryRefinementPrompt(candidates),
+    );
+    return mergeAccessoryRefinementResults(initial, refinement);
+  } catch (error) {
+    console.warn('⚠️ Accessory refinement failed; using initial detections', error);
+    return initial;
+  }
 }
 
 interface DetectionRecord {
@@ -374,15 +383,11 @@ serve(async (req) => {
       );
     }
 
-    const body: DetectionRequest = await req.json();
-    const urls = body.imageUrls?.length
-      ? body.imageUrls
-      : body.imageUrl
-        ? [body.imageUrl]
-        : [];
+    const body: unknown = await req.json();
+    const urls = extractGarmentDetectionImageUrls(body);
     if (!urls.length) {
       return new Response(
-        JSON.stringify({ success: false, error: 'imageUrl or imageUrls required' }),
+        JSON.stringify({ success: false, error: 'imageUrl, imageUrls, or sources required' }),
         { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 400 },
       );
     }

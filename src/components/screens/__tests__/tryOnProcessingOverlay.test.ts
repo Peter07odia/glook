@@ -34,4 +34,22 @@ describe('VirtualChangingRoomScreen try-on processing overlay', () => {
     expect(applyItemBody).toContain('shoes: baseOutfit?.shoes ?? null');
     expect(applyItemBody).not.toContain('\n    next.outfit_set = null;\n    if (normalizedCategory ===');
   });
+
+  it('lets users dismiss foreground video generation progress without blocking notification completion', () => {
+    const screenSource = getScreenSource();
+    const bringToLifeHookBlock = screenSource.slice(
+      screenSource.indexOf('const {'),
+      screenSource.indexOf('  const handleCanvasBringToLife =')
+    );
+    const loadingOverlayBlock = screenSource.slice(
+      screenSource.indexOf('{(isGeneratingVariation || variationStatus || isCanvasVideoLoading) && ('),
+      screenSource.indexOf('                  </BlurView>', screenSource.indexOf('{(isGeneratingVariation || variationStatus || isCanvasVideoLoading) && ('))
+    );
+
+    expect(bringToLifeHookBlock).toContain('cancelBringToLife');
+    expect(screenSource).toContain('const handleDismissCanvasVideoProgress = useCallback');
+    expect(loadingOverlayBlock).toContain('accessibilityLabel="Dismiss video progress"');
+    expect(loadingOverlayBlock).toContain('isCanvasVideoLoading &&');
+    expect(loadingOverlayBlock).toContain('We will notify you when it is ready.');
+  });
 });

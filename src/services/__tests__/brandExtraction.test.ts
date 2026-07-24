@@ -9,6 +9,10 @@ describe('extractBrandFromText', () => {
     expect(extractBrandFromText('Belted Midi Dress by Saint Laurent')).toBe('Saint Laurent');
   });
 
+  it('finds Fashion Nova in a saved product title', () => {
+    expect(extractBrandFromText('Fashion Nova Anaya Sleeveless High Neck Mini Dress')).toBe('Fashion Nova');
+  });
+
   it('is case-insensitive but returns canonical casing', () => {
     expect(extractBrandFromText('NIKE Air Max 90')).toBe('Nike');
     expect(extractBrandFromText('skims cotton rib tank')).toBe('SKIMS');

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Image } from 'react-native';
+import { Image, Modal } from 'react-native';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 
 const mockManipulateAsync = jest.fn();
@@ -90,6 +90,29 @@ describe('PhotoCropScreen', () => {
       expect.objectContaining({ format: 'jpeg' })
     );
     expect(onConfirm).toHaveBeenCalledWith('file://cropped.jpg');
+  });
+
+  it('renders as an in-place overlay instead of opening a nested native modal', () => {
+    const renderer = render();
+
+    expect(renderer.root.findAllByType(Modal)).toHaveLength(0);
+    expect(renderer.root.findByProps({ testID: 'photo-crop-modal' })).toBeTruthy();
+  });
+
+  it('exposes independent edge and corner handles for free-form cropping', () => {
+    const renderer = render();
+
+    const labels = renderer.root
+      .findAll(node => node.props.accessibilityRole === 'adjustable')
+      .map(node => node.props.accessibilityLabel);
+
+    expect(new Set(labels).size).toBe(8);
+  });
+
+  it('does not render the overlay while hidden', () => {
+    const renderer = render({ visible: false });
+
+    expect(renderer.root.findAll(node => node.props.testID === 'photo-crop-modal')).toHaveLength(0);
   });
 
   it('cancels without touching the image', () => {

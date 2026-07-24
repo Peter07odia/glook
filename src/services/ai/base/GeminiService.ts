@@ -60,6 +60,8 @@ export interface SearchAnalysis {
   requiresSearch?: boolean;
   searchQuery?: string;
   reasoning?: string;
+  productRecommendations?: unknown[];
+  followUpQuestions?: string[];
 }
 
 export class GeminiServiceError extends Error {
@@ -278,6 +280,7 @@ export class GeminiService {
     responseSchema: Record<string, unknown>,
     systemInstruction?: string,
     maxOutputTokens?: number,
+    extraConfig?: GenerateContentConfig,
   ): Promise<T> {
     const contents: Content[] = [];
     if (systemInstruction) {
@@ -290,6 +293,7 @@ export class GeminiService {
 
     for (let attempt = 0; attempt < 2; attempt += 1) {
       const { response, model } = await this.callGemini(contents, {
+        ...extraConfig,
         maxOutputTokens: outputTokenBudget,
         responseMimeType: 'application/json',
         responseSchema,

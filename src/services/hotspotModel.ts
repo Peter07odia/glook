@@ -8,7 +8,7 @@ export type HotspotDetectionSource = {
   };
 };
 
-export const CURRENT_DETECTOR_VERSION = 3;
+export const CURRENT_DETECTOR_VERSION = 4;
 
 export interface Hotspot {
   label: string;

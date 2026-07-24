@@ -21,6 +21,16 @@ const pipelineLog = (...args: any[]) => {
   }
 };
 
+const RESERVED_BRAND_TAGS = new Set(['search', 'web', 'database']);
+const UNKNOWN_BRAND_VALUES = new Set(['unknown', 'unknown brand', 'fashion item']);
+
+function normalizeBrandCandidate(value?: string | null): string | null {
+  const brand = value?.trim();
+  if (!brand) return null;
+  if (UNKNOWN_BRAND_VALUES.has(brand.toLowerCase())) return null;
+  return extractBrandFromText(brand) || brand;
+}
+
 interface SearchResultItem {
   id: string;
   title: string;
@@ -553,7 +563,9 @@ class SearchItemToWardrobeService {
 
       const cleanedTitle = cleanSearchTitle(item.title);
 
-      const resolvedBrand = item.brand || extractBrandFromText(item.title) || undefined;
+      const resolvedBrand = extractBrandFromText(item.title)
+        || normalizeBrandCandidate(item.brand)
+        || undefined;
 
       const fashionItemData = {
         name: cleanedTitle,
@@ -592,41 +604,20 @@ class SearchItemToWardrobeService {
         return null;
       }
       
-      // Handle case where insert succeeded but data is null (RLS or permissions issue)
-      let createdItemId: string | null = null;
-      let styleAttributesForCategorization = fashionItemData.style_attributes;
-
       if (!data) {
-        logger.error('Fashion item created but no data returned - possible RLS issue', { 
+        logger.error('Fashion item insert returned no row', {
           fashionItemData,
           userId: session.user.id
         }, 'wardrobe');
-        
-        // Try to find the item we just created by style_attributes search_id
-        try {
-          const { data: foundItem } = await supabase
-            .from('fashion_items')
-            .select('id')
-            .eq('style_attributes->search_id', fashionItemData.style_attributes.search_id)
-            .order('created_at', { ascending: false })
-            .limit(1)
-            .single();
-          
-          if (foundItem) {
-            logger.info('Found created fashion item by search_id', { itemId: foundItem.id }, 'wardrobe');
-            createdItemId = foundItem.id;
-          }
-        } catch (findError) {
-          logger.error('Failed to find created fashion item', findError, 'wardrobe');
-        }
-      } else {
-        createdItemId = data.id;
-        styleAttributesForCategorization = data.style_attributes || fashionItemData.style_attributes;
-      }
-      
-      if (!createdItemId) {
         return null;
       }
+
+      const createdItemId = data.id;
+      const styleAttributesForCategorization = data.style_attributes
+        && typeof data.style_attributes === 'object'
+        && !Array.isArray(data.style_attributes)
+          ? data.style_attributes as Record<string, any>
+          : fashionItemData.style_attributes;
 
       logger.info('Fashion item created successfully', { itemId: createdItemId }, 'wardrobe');
 
@@ -1033,9 +1024,12 @@ class SearchItemToWardrobeService {
         .map(item => {
           const fashionItem = item.fashion_items as any;
           // Extract brand from tags or style_attributes
-          const brand = fashionItem.tags?.find((tag: string) =>
-            tag && !['search', 'web', 'database'].includes(tag)
-          ) || fashionItem.style_attributes?.brand
+          const brandTag = fashionItem.tags?.find((tag: string) => {
+            const normalizedTag = normalizeBrandCandidate(tag);
+            return Boolean(normalizedTag && !RESERVED_BRAND_TAGS.has(normalizedTag.toLowerCase()));
+          });
+          const brand = normalizeBrandCandidate(brandTag)
+            || normalizeBrandCandidate(fashionItem.style_attributes?.brand)
             || extractBrandFromText(fashionItem.name || '', fashionItem.description || undefined)
             || null;
           const nameOverride = typeof item.name_override === 'string'

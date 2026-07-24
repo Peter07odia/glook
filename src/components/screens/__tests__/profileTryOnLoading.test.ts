@@ -58,4 +58,18 @@ describe('ProfileScreen try-on loading performance', () => {
     expect(nameBody).toContain('Array.isArray((clothingData as any).items)');
     expect(nameBody).toContain('return generateSingleItemName(items[0]);');
   });
+
+  it('left-fills incomplete profile grid rows instead of spacing two cells apart', () => {
+    const screenSource = getProfileSource();
+    const gridRowBody = screenSource.slice(
+      screenSource.indexOf('  gridRow: {'),
+      screenSource.indexOf('  gridSeparator: {')
+    );
+
+    expect(gridRowBody).toContain("justifyContent: 'flex-start'");
+    expect(gridRowBody).not.toContain("justifyContent: 'space-between'");
+    expect(screenSource).toContain('const PROFILE_GRID_COLUMNS = 3;');
+    expect(screenSource).toContain('index % PROFILE_GRID_COLUMNS === PROFILE_GRID_COLUMNS - 1');
+    expect(screenSource).toContain('styles.gridItemSpacing');
+  });
 });

@@ -12,6 +12,11 @@
 import { serve } from 'https://deno.land/std@0.177.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import {
+  TRYON_SCENE_CATALOG,
+  getTryOnScene,
+} from '../../../shared/tryOnSceneCatalog.ts';
+import { sendExpoPushToUser } from '../_shared/push.ts';
+import {
   consumeTryOnCredit,
   refundTryOnCredit,
   consumeVariationCredit,
@@ -38,6 +43,7 @@ import {
   getAvatarBaseClothingInstruction,
   normalizeAvatarSourceAnalysis,
   resolveAvatarPromptGender,
+  shouldPreferRetryIdentityAttempt,
 } from './avatar-analysis.ts';
 import {
   fetchOpenAICompatibleImageDataUrl,
@@ -559,28 +565,7 @@ const AVAILABLE_TRYON_POSES = [
   'Candid laughing, looking away from camera'
 ];
 
-const AVAILABLE_TRYON_SCENES = [
-  'Neutral Studio',
-  'Sunlit Loft Apartment',
-  'Chic Boutique Fitting Room',
-  'Misty Mountain Morning',
-  'Urban Street',
-  'Lush Garden',
-  'Beach at Sunset',
-  'Modern Cafe',
-  'Rooftop Overlooking City',
-  'Cozy Library',
-  'Neon-lit Alleyway',
-  'Minimalist Art Gallery',
-  'Ancient Ruins',
-  'Futuristic Cityscape',
-  'Quaint European Village',
-  'Snowy Mountain Peak',
-  'Rainy Downtown Street at Night',
-  'Grand Staircase in a Parisian Building',
-  'Sun-drenched Moroccan Riad',
-  'Brutalist Concrete Architecture'
-];
+const AVAILABLE_TRYON_SCENES = TRYON_SCENE_CATALOG.map((scene)=>scene.id);
 
 function buildUsageSummary(creditReservation, allowUnlimitedTryOns) {
   if (creditReservation) {
@@ -638,40 +623,6 @@ function isWidgetActionRequiredFailure(errorCode) {
     'SOURCE_IMAGE_EMPTY',
     'GEMINI_CONTENT_BLOCKED',
   ].includes(errorCode);
-}
-
-async function sendExpoPushToUser(supabase, userId, message) {
-  const { data: tokens, error } = await supabase
-    .from('user_push_tokens')
-    .select('expo_push_token')
-    .eq('user_id', userId)
-    .eq('enabled', true);
-
-  if (error) {
-    console.error('⚠️ Failed to load push tokens:', error.message);
-    return;
-  }
-
-  const pushTokens = (tokens || [])
-    .map((row)=>row.expo_push_token)
-    .filter(Boolean);
-  if (pushTokens.length === 0) return;
-
-  await fetch('https://exp.host/--/api/v2/push/send', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Accept: 'application/json'
-    },
-    body: JSON.stringify(pushTokens.map((to)=>({
-      to,
-      title: message.title,
-      body: message.body,
-      data: message.data || {}
-    })))
-  }).catch((pushError)=>{
-    console.error('⚠️ Failed to send Expo push:', pushError);
-  });
 }
 
 async function markWidgetJobReady({ supabase, userId, tryonResultId, requestMetadata }) {
@@ -748,7 +699,8 @@ async function markWidgetJobFailure({ supabase, userId, normalized, requestMetad
         source: 'daily_widget',
         errorCode,
         date: requestMetadata?.date || null
-      }
+      },
+      preferenceKey: 'tryOnNeedsAction'
     });
   }
 }
@@ -1201,6 +1153,7 @@ serve(async (req)=>{
   const OPENAI_AVATAR_QUALITY = (Deno.env.get('OPENAI_AVATAR_QUALITY') || 'medium').trim();
   const AVATAR_ANALYSIS_MODEL = (Deno.env.get('GEMINI_AVATAR_ANALYSIS_MODEL') || Deno.env.get('GEMINI_IDENTITY_VALIDATOR_MODEL') || 'gemini-2.5-flash').trim();
   const DEFAULT_VARIATION_MODEL = (Deno.env.get('GEMINI_VARIATION_MODEL') || 'gemini-2.5-flash-image').trim();
+  const POSE_SCENE_VARIATION_MODEL = (Deno.env.get('GEMINI_POSE_SCENE_VARIATION_MODEL') || DEFAULT_TRYON_MODEL).trim();
   // CORS headers
   if (req.method === 'OPTIONS') {
     return new Response(null, {
@@ -1357,10 +1310,12 @@ serve(async (req)=>{
           console.warn('⚠️ Optional face reference fetch failed, skipping:', e?.message);
         }
       }
+      const attachedReferenceViews = { face: hasFaceReference, side: false, back: false };
       for (const [label, url] of [['side', sidePhotoUrl], ['back', backPhotoUrl]]) {
         if (!url) continue;
         try {
           openAIReferenceImages.push(await fetchOpenAICompatibleImageDataUrl(url));
+          attachedReferenceViews[label] = true;
         } catch (e) {
           console.warn(`⚠️ Optional ${label} reference fetch failed, skipping:`, e?.message);
         }
@@ -1396,7 +1351,7 @@ serve(async (req)=>{
       const prompt = buildAvatarPrompt(gender, body.modelPrompt, avatarSourceAnalysis, hasAdditionalViews, hasFaceReference);
       console.log('🧾 Final avatar prompt preview:', prompt.substring(0, 120) + '...');
 
-      const avatarImageData = await generateOpenAIAvatar({
+      const generateAvatarAttempt = () => generateOpenAIAvatar({
         apiKey: Deno.env.get('OPENAI_API_KEY') || '',
         prompt,
         imageDataUrls: openAIReferenceImages,
@@ -1404,6 +1359,45 @@ serve(async (req)=>{
         size: OPENAI_AVATAR_SIZE,
         quality: OPENAI_AVATAR_QUALITY,
       });
+      const avatarIdentityValidatorModel = (Deno.env.get('GEMINI_IDENTITY_VALIDATOR_MODEL') || '').trim() || 'gemini-2.5-flash';
+      const avatarIdentityThresholdRaw = Number(Deno.env.get('AVATAR_IDENTITY_THRESHOLD'));
+      const avatarIdentityThreshold = Number.isFinite(avatarIdentityThresholdRaw) ? Math.max(0, Math.min(1, avatarIdentityThresholdRaw)) : 0.75;
+      // Face selfie (when attached) is the second reference image and the best identity anchor.
+      const identityReferenceDataUrl = hasFaceReference ? openAIReferenceImages[1] : openAIReferenceImages[0];
+      let avatarImageData = await generateAvatarAttempt();
+      let avatarAttemptCount = 1;
+      let avatarIdentityScore = null;
+      let avatarIdentityValidated = null;
+      let avatarIdentityReason = null;
+      let avatarIdentityScoringFailed = false;
+      try {
+        const validateAvatarAttempt = (imageData) => performIdentityValidation({
+          apiKey: geminiApiKey,
+          validatorModel: avatarIdentityValidatorModel,
+          baseAvatarBase64: identityReferenceDataUrl,
+          generatedImageDataUrl: imageData,
+          threshold: avatarIdentityThreshold
+        });
+        let verdict = await validateAvatarAttempt(avatarImageData);
+        console.log('🧬 Avatar identity check (attempt 1):', { validated: verdict.validated, confidence: verdict.confidence, reason: verdict.reason });
+        if (!verdict.validated) {
+          console.warn('⚠️ Avatar identity below threshold, regenerating once');
+          const retryImageData = await generateAvatarAttempt();
+          avatarAttemptCount = 2;
+          const retryVerdict = await validateAvatarAttempt(retryImageData);
+          console.log('🧬 Avatar identity check (attempt 2):', { validated: retryVerdict.validated, confidence: retryVerdict.confidence, reason: retryVerdict.reason });
+          if (shouldPreferRetryIdentityAttempt(verdict, retryVerdict)) {
+            avatarImageData = retryImageData;
+            verdict = retryVerdict;
+          }
+        }
+        avatarIdentityScore = verdict.confidence;
+        avatarIdentityValidated = verdict.validated;
+        avatarIdentityReason = verdict.reason;
+      } catch (identityError) {
+        avatarIdentityScoringFailed = true;
+        console.warn('⚠️ Avatar identity validation errored, keeping current attempt:', identityError?.message || identityError);
+      }
       // Upload avatar to Supabase Storage
       const timestamp = Date.now();
       const filename = `${userId}/avatar_${timestamp}.png`;
@@ -1438,13 +1432,19 @@ serve(async (req)=>{
           avatar_analysis_model: AVATAR_ANALYSIS_MODEL,
           avatar_image_size: OPENAI_AVATAR_SIZE,
           prompt_version: AVATAR_PROMPT_VERSION,
-          identity_score: null,
-          identity_threshold: null,
-          identity_scoring_failed: false,
-          attempt_count: 1,
+          identity_score: avatarIdentityScore,
+          identity_threshold: avatarIdentityThreshold,
+          identity_validated: avatarIdentityValidated,
+          identity_reason: avatarIdentityReason,
+          identity_validator_model: avatarIdentityValidatorModel,
+          identity_scoring_failed: avatarIdentityScoringFailed,
+          attempt_count: avatarAttemptCount,
           side_photo_url: body.sidePhotoUrl || null,
           back_photo_url: body.backPhotoUrl || null,
           face_photo_url: body.facePhotoUrl || null,
+          face_reference_attached: attachedReferenceViews.face,
+          side_reference_attached: attachedReferenceViews.side,
+          back_reference_attached: attachedReferenceViews.back,
         }
       }).select().single();
       let finalAvatarId;
@@ -1741,6 +1741,12 @@ serve(async (req)=>{
       if (!baseImageUrl) {
         throw new Error('baseImageUrl is required for generate_variation operation');
       }
+      const sceneDefinition = targetScene ? getTryOnScene(targetScene) : null;
+      if (targetScene && !sceneDefinition) {
+        // Older app versions send free-text scene names instead of catalog ids;
+        // fall back to the legacy text-prompted scene path for them.
+        console.warn('⚠️ Unknown fixed scene id, using legacy text scene:', targetScene);
+      }
       if (allowUnlimitedTryOns) {
         console.log('🧪 ALLOW_UNLIMITED_TRYONS — skipping variation credit');
       } else {
@@ -1761,26 +1767,49 @@ serve(async (req)=>{
       }
       console.log('🔄 Generating variation');
       const baseImageBase64 = await urlToBase64(baseImageUrl);
+      const scenePlateBase64 = sceneDefinition?.plateUrl
+        ? await urlToBase64(sceneDefinition.plateUrl)
+        : null;
+      const isPoseOrSceneVariation = !!targetPose || !!targetScene;
+      const variationFrame = isPoseOrSceneVariation ? getImageDimensionsFromBase64(baseImageBase64) : null;
+      const variationAspectRatio = variationFrame?.width && variationFrame?.height
+        ? mapAspectRatioForGemini(variationFrame.width, variationFrame.height)
+        : null;
+      const variationModel = isPoseOrSceneVariation ? POSE_SCENE_VARIATION_MODEL : DEFAULT_VARIATION_MODEL;
+      console.log('🧭 Variation model routing:', {
+        isPoseOrSceneVariation,
+        model: variationModel,
+        imageSize: isPoseOrSceneVariation ? HIGH_QUALITY_IMAGE_SIZE : null,
+        aspectRatio: variationAspectRatio,
+      });
       const baseImagePart = createImagePart(baseImageBase64);
+      const scenePlatePart = scenePlateBase64
+        ? createImagePart(scenePlateBase64, 'image/png')
+        : null;
       const prompt = buildTryOnVariationPrompt({
         targetPose,
-        targetScene,
+        targetScene: sceneDefinition?.name || targetScene,
         targetAngle,
         targetColor,
         targetCategory,
-        targetItemName
+        targetItemName,
+        // Only claim a scene plate in the prompt when the plate image is actually attached.
+        fixedScene: scenePlateBase64 ? sceneDefinition : null,
       });
       const geminiResp = await callGeminiAPI([
         baseImagePart,
+        ...(scenePlatePart ? [scenePlatePart] : []),
         {
           text: prompt
         }
-      ], geminiApiKey, DEFAULT_VARIATION_MODEL, {
+      ], geminiApiKey, variationModel, {
         responseModalities: [
           'IMAGE'
         ],
         candidateCount: 1,
-        temperature: 0.1
+        temperature: 0.1,
+        aspectRatio: variationAspectRatio || undefined,
+        imageSize: isPoseOrSceneVariation ? HIGH_QUALITY_IMAGE_SIZE : undefined
       });
       const variationImageData = extractFinalImageFromResponse(geminiResp);
       // Upload variation to Supabase Storage

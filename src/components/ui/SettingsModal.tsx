@@ -38,6 +38,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Heading, AppText } from './Typography';
 import { Button } from './Button';
 import { SubscriptionPlansContent, UsageSnapshot } from './SubscriptionModal';
+import { NotificationSettingsContent } from './NotificationSettingsContent';
 import { SubscriptionTierKey } from '../../constants/subscriptions';
 import { colors } from '../../constants/colors';
 import { useUserStore } from '../../lib/store/userStore';
@@ -57,7 +58,7 @@ import VisualJourney from '../onboarding/VisualJourney';
 import { onboardingStyles } from '../onboarding/styleCatalog';
 import BrandSelection from '../onboarding/BrandSelection';
 
-type SettingsScreen = 'main' | 'editProfile' | 'preferences' | 'subscription';
+type SettingsScreen = 'main' | 'editProfile' | 'preferences' | 'subscription' | 'notifications';
 
 interface ProfileData {
   full_name: string | null;
@@ -347,6 +348,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     editProfile: 1,
     preferences: 2,
     subscription: 3,
+    notifications: 4,
   };
 
   async function loadProfileData() {
@@ -523,6 +525,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const handleBackToMainFromSubscription = () => {
     setSubscriptionLoading(false);
+    animateToScreen('main');
+  };
+
+  const handleNotificationsPress = () => {
+    animateToScreen('notifications');
+    onNotifications();
+  };
+
+  const handleBackToMainFromNotifications = () => {
     animateToScreen('main');
   };
 
@@ -787,12 +798,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         const { status } = await ImagePicker.requestCameraPermissionsAsync();
         if (status !== 'granted') {
           Alert.alert('Permission Required', 'Camera permission is required to take photos.');
-          return;
-        }
-      } else {
-        const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
-        if (status !== 'granted') {
-          Alert.alert('Permission Required', 'Photo library permission is required to select images.');
           return;
         }
       }
@@ -1257,8 +1262,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               {
                 transform: [{
                   translateX: slideAnim.interpolate({
-                    inputRange: [0, 1, 2, 3],
-                    outputRange: [0, -screenWidth, -screenWidth * 2, -screenWidth * 3],
+                    inputRange: [0, 1, 2, 3, 4],
+                    outputRange: [0, -screenWidth, -screenWidth * 2, -screenWidth * 3, -screenWidth * 4],
                   })
                 }]
               }
@@ -1303,7 +1308,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <SettingItem
                   icon={<Bell size={20} color={colors.text.secondary} />}
                   title="Notifications"
-                  onPress={onNotifications}
+                  onPress={handleNotificationsPress}
                   isLast
                 />
               </Section>
@@ -1390,8 +1395,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               {
                 transform: [{
                   translateX: slideAnim.interpolate({
-                    inputRange: [0, 1, 2, 3],
-                    outputRange: [screenWidth, 0, -screenWidth, -screenWidth * 2], // Slide edit screen between screens
+                    inputRange: [0, 1, 2, 3, 4],
+                    outputRange: [screenWidth, 0, -screenWidth, -screenWidth * 2, -screenWidth * 3], // Slide edit screen between screens
                   })
                 }]
               }
@@ -1509,8 +1514,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               {
                 transform: [{
                   translateX: slideAnim.interpolate({
-                    inputRange: [0, 1, 2, 3],
-                    outputRange: [screenWidth * 2, screenWidth, 0, -screenWidth],
+                    inputRange: [0, 1, 2, 3, 4],
+                    outputRange: [screenWidth * 2, screenWidth, 0, -screenWidth, -screenWidth * 2],
                   })
                 }],
               },
@@ -1628,8 +1633,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               {
                 transform: [{
                   translateX: slideAnim.interpolate({
-                    inputRange: [0, 1, 2, 3],
-                    outputRange: [screenWidth * 3, screenWidth * 2, screenWidth, 0],
+                    inputRange: [0, 1, 2, 3, 4],
+                    outputRange: [screenWidth * 3, screenWidth * 2, screenWidth, 0, -screenWidth],
                   })
                 }],
               },
@@ -1665,6 +1670,43 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 onDismiss={handleBackToMainFromSubscription}
               />
             )}
+          </Animated.View>
+
+          <Animated.View
+            style={[
+              styles.screen,
+              {
+                transform: [{
+                  translateX: slideAnim.interpolate({
+                    inputRange: [0, 1, 2, 3, 4],
+                    outputRange: [screenWidth * 4, screenWidth * 3, screenWidth * 2, screenWidth, 0],
+                  })
+                }],
+              },
+            ]}
+          >
+            <View style={styles.header}>
+              <TouchableOpacity
+                style={styles.backButton}
+                onPress={handleBackToMainFromNotifications}
+                activeOpacity={0.7}
+                hitSlop={{ top: 15, bottom: 15, left: 15, right: 15 }}
+              >
+                <ChevronLeft size={28} color={colors.text.primary} strokeWidth={2} />
+              </TouchableOpacity>
+
+              <View style={styles.headerCenter}>
+                <Heading level={4} style={styles.headerTitle}>
+                  Notifications
+                </Heading>
+              </View>
+
+              <View style={styles.headerRight} />
+            </View>
+
+            <ScrollView style={styles.contentView} showsVerticalScrollIndicator={false}>
+              <NotificationSettingsContent userId={user?.id ?? null} />
+            </ScrollView>
           </Animated.View>
         </View>
       </View>

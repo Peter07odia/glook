@@ -18,7 +18,53 @@ import {
   FashionStyle,
 } from '../types/vision';
 import { STYLE_ONTOLOGY } from '../features/style/styleOntology';
-import type { OutfitItem, VisionReviewResult } from '../features/planner/types';
+import type {
+  OutfitCandidateVisionInput,
+  OutfitCandidateVisionRanking,
+  OutfitCandidateVisionScore,
+  OutfitItem,
+  VisionReviewResult,
+} from '../features/planner/types';
+
+export function normalizeCandidateVisionScores(
+  value: unknown,
+  allowedIds: string[],
+): OutfitCandidateVisionScore[] {
+  const raw = value && typeof value === 'object' && Array.isArray((value as { rankings?: unknown }).rankings)
+    ? (value as { rankings: unknown[] }).rankings
+    : [];
+  const allowed = new Set(allowedIds);
+
+  return raw.flatMap(entry => {
+    if (!entry || typeof entry !== 'object') return [];
+    const candidate = entry as Record<string, unknown>;
+    const id = typeof candidate.id === 'string' ? candidate.id : '';
+    if (!allowed.has(id)) return [];
+    const numericScore = Number(candidate.score);
+    const score = Number.isFinite(numericScore) ? Math.max(0, Math.min(1, numericScore)) : 0;
+    return [{
+      id,
+      accepted: candidate.accepted !== false && score >= 0.72,
+      score,
+      issues: Array.isArray(candidate.issues) ? candidate.issues.map(String).slice(0, 6) : [],
+      rationale: typeof candidate.rationale === 'string' ? candidate.rationale : undefined,
+    }];
+  });
+}
+
+export function normalizeOutfitVisionReview(value: unknown): VisionReviewResult {
+  const parsed = value && typeof value === 'object' ? value as Record<string, unknown> : {};
+  const numericScore = Number(parsed.score);
+  const score = Number.isFinite(numericScore) ? Math.max(0, Math.min(1, numericScore)) : 0;
+  const issues = Array.isArray(parsed.issues) ? parsed.issues.map(String).slice(0, 6) : [];
+  const hasHardMismatch = issues.some(issue => /(?:category|gender|formality|footwear|silhouette|occasion|layering)_mismatch/i.test(issue));
+  return {
+    accepted: parsed.accepted !== false && score >= 0.72 && !hasHardMismatch,
+    score,
+    issues,
+    rationale: typeof parsed.rationale === 'string' ? parsed.rationale : undefined,
+  };
+}
 
 /**
  * Builds a human/log-readable message for a failed gemini-chat proxy call.
@@ -572,17 +618,12 @@ Evaluate visual compatibility, proportions, color harmony, dress-code suitabilit
 {
   "accepted": true,
   "score": 0.0,
-  "issues": ["short issue codes"],
+  "issues": ["use category_mismatch, gender_mismatch, footwear_formality_mismatch, silhouette_mismatch, occasion_mismatch, layering_mismatch, or color_harmony_mismatch when applicable"],
   "rationale": "one concise explanation written for the user"
 }`;
       const text = await this.runPromptWithRetry(prompt, imageParts, 'weekly outfit review');
       const parsed = this.parseAIResponse<VisionReviewResult>(text, 'weekly outfit review');
-      return {
-        accepted: parsed.accepted !== false,
-        score: Math.max(0, Math.min(1, Number(parsed.score) || 0)),
-        issues: Array.isArray(parsed.issues) ? parsed.issues.map(String).slice(0, 6) : [],
-        rationale: typeof parsed.rationale === 'string' ? parsed.rationale : undefined,
-      };
+      return normalizeOutfitVisionReview(parsed);
     } catch (error) {
       logger.warn('Weekly outfit image review unavailable; using metadata fallback', {
         itemCount: imageItems.length,
@@ -593,6 +634,79 @@ Evaluate visual compatibility, proportions, color harmony, dress-code suitabilit
         issues: ['vision_review_unavailable'],
         rationale: 'Built from the available wardrobe pieces for this day.',
       };
+    }
+  }
+
+  /**
+   * Compare several replacement candidates against one outfit in a single
+   * multimodal request. This keeps visual matching accurate without making a
+   * separate AI request for every shopping result.
+   */
+  async rankCandidateItemsForOutfit(
+    baseItems: OutfitItem[],
+    candidates: OutfitCandidateVisionInput[],
+    contextText: string,
+  ): Promise<OutfitCandidateVisionRanking> {
+    const baseWithImages = baseItems.filter(item => Boolean(item.image)).slice(0, 3);
+    const candidatesWithImages = candidates.filter(candidate => Boolean(candidate.image)).slice(0, 6);
+    if (!baseWithImages.length || !candidatesWithImages.length) {
+      return { available: false, rankings: [] };
+    }
+
+    try {
+      const preparedBase = (await Promise.all(baseWithImages.map(async item => {
+        try {
+          return { item, image: { inlineData: await this.imageToBase64(item.image!) } };
+        } catch {
+          return null;
+        }
+      }))).filter((entry): entry is NonNullable<typeof entry> => Boolean(entry));
+      const preparedCandidates = (await Promise.all(candidatesWithImages.map(async candidate => {
+        try {
+          return { candidate, image: { inlineData: await this.imageToBase64(candidate.image!) } };
+        } catch {
+          return null;
+        }
+      }))).filter((entry): entry is NonNullable<typeof entry> => Boolean(entry));
+      if (!preparedBase.length || !preparedCandidates.length) {
+        return { available: false, rankings: [] };
+      }
+      const itemOrder = [
+        ...preparedBase.map((entry, index) => `image ${index + 1}: BASE ${entry.item.category || 'garment'} ${entry.item.name}`),
+        ...preparedCandidates.map((entry, index) => `image ${preparedBase.length + index + 1}: CANDIDATE id=${entry.candidate.id} ${entry.candidate.category || 'garment'} ${entry.candidate.name}`),
+      ].join('\n');
+      const prompt = `Rank each candidate as a replacement/addition for the SAME base outfit.
+${itemOrder}
+Context: ${contextText || 'No extra context'}.
+
+Judge the actual images. A candidate must match the requested category, gender presentation, formality, silhouette, color harmony, occasion, and practical styling. Reject athletic or comfort shoes for a dressy look even when the title is vague. Do not compare candidates to one another; evaluate how each works with the base outfit. Return JSON only:
+{
+  "rankings": [
+    {
+      "id": "exact candidate id",
+      "accepted": true,
+      "score": 0.0,
+      "issues": ["short_issue_code"],
+      "rationale": "one short reason"
+    }
+  ]
+}`;
+      const imageParts = [
+        ...preparedBase.map(entry => entry.image),
+        ...preparedCandidates.map(entry => entry.image),
+      ];
+      const text = await this.runPromptWithRetry(prompt, imageParts, 'planner candidate ranking');
+      const parsed = this.parseAIResponse<unknown>(text, 'planner candidate ranking');
+      const rankings = normalizeCandidateVisionScores(
+        parsed,
+        preparedCandidates.map(entry => entry.candidate.id),
+      );
+      return { available: rankings.length > 0, rankings };
+    } catch (error) {
+      logger.warn('Planner candidate visual ranking unavailable; using conservative metadata ranking', {
+        candidateCount: candidatesWithImages.length,
+      }, 'vision');
+      return { available: false, rankings: [] };
     }
   }
 

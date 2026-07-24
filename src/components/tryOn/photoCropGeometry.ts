@@ -21,9 +21,24 @@ export interface CropRect {
   height: number;
 }
 
+export interface CropSelection {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
 export function getCoverScale(image: Size, window: Size): number {
   'worklet';
   return Math.max(window.width / image.width, window.height / image.height);
+}
+
+export function fitImageWithin(image: Size, bounds: Size): Size {
+  const scale = Math.min(bounds.width / image.width, bounds.height / image.height);
+  return {
+    width: image.width * scale,
+    height: image.height * scale,
+  };
 }
 
 // Max translation on each axis is half the slack between the displayed image
@@ -49,24 +64,42 @@ export function computeCropRect(
   image: Size,
   window: Size
 ): CropRect {
-  const { x, y } = clampTranslation(transform, image, window);
-  const total = getCoverScale(image, window) * transform.scale;
-
-  // Displayed image top-left relative to the window's top-left.
-  const offsetX = (window.width - image.width * total) / 2 + x;
-  const offsetY = (window.height - image.height * total) / 2 + y;
-
-  // The window itself, mapped back into original image pixels.
-  const originX = Math.max(0, Math.round(-offsetX / total));
-  const originY = Math.max(0, Math.round(-offsetY / total));
-  const width = Math.min(
-    Math.round(window.width / total),
-    image.width - originX
+  return computeSelectionCropRect(
+    transform,
+    { x: 0, y: 0, width: window.width, height: window.height },
+    image,
+    window,
   );
-  const height = Math.min(
-    Math.round(window.height / total),
-    image.height - originY
+}
+
+export function computeSelectionCropRect(
+  transform: CropTransform,
+  selection: CropSelection,
+  image: Size,
+  stage: Size,
+): CropRect {
+  const { x, y } = clampTranslation(transform, image, stage);
+  const total = getCoverScale(image, stage) * transform.scale;
+
+  // The transformed image is centered inside the stage before translation.
+  const offsetX = (stage.width - image.width * total) / 2 + x;
+  const offsetY = (stage.height - image.height * total) / 2 + y;
+
+  const left = Math.max(0, Math.min(image.width - 1, Math.round((selection.x - offsetX) / total)));
+  const top = Math.max(0, Math.min(image.height - 1, Math.round((selection.y - offsetY) / total)));
+  const right = Math.max(
+    left + 1,
+    Math.min(image.width, Math.round((selection.x + selection.width - offsetX) / total)),
+  );
+  const bottom = Math.max(
+    top + 1,
+    Math.min(image.height, Math.round((selection.y + selection.height - offsetY) / total)),
   );
 
-  return { originX, originY, width, height };
+  return {
+    originX: left,
+    originY: top,
+    width: right - left,
+    height: bottom - top,
+  };
 }

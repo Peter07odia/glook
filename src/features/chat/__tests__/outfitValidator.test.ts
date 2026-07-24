@@ -19,6 +19,34 @@ describe('validateOutfit', () => {
     expect(result.missingSlots).toEqual([]);
   });
 
+  it('accepts compatible outerwear layered over a dress', () => {
+    const result = validateOutfit([
+      item('Emerald wrap dress'),
+      item('Cream tailored blazer'),
+      item('Nude heels'),
+    ]);
+    expect(result.missingSlots).toEqual([]);
+    expect(result.duplicateSlots).toEqual([]);
+  });
+
+  it('accepts a matching set as one coordinated top-and-bottom look', () => {
+    const result = validateOutfit([
+      { ...item('Knit matching set'), category: 'outfit_set' },
+      item('White sneakers'),
+    ]);
+    expect(result.missingSlots).toEqual([]);
+    expect(result.duplicateSlots).toEqual([]);
+  });
+
+  it('flags separate core pieces added beside a matching set', () => {
+    const result = validateOutfit([
+      { ...item('Knit matching set'), category: 'outfit_set' },
+      item('White tee'),
+      item('White sneakers'),
+    ]);
+    expect(result.duplicateSlots).toContain('conflicting core pieces');
+  });
+
   it('reports missing slots', () => {
     const result = validateOutfit([item('Black tee'), item('Denim jacket')]);
     expect(result.missingSlots).toEqual(['bottoms', 'shoes']);

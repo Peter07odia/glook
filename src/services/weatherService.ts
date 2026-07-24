@@ -6,11 +6,11 @@
 
 import * as Location from 'expo-location';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { supabase } from '../lib/supabase';
 
-const API_KEY = process.env.EXPO_PUBLIC_WEATHER_API_KEY || '';
-const BASE_URL = 'https://api.weatherapi.com/v1';
 const CACHE_KEY = 'weather_forecast_cache';
 const CACHE_TTL = 3 * 60 * 60 * 1000; // 3 hours
+const STALE_CACHE_TTL = 24 * 60 * 60 * 1000; // safe fallback for a temporary outage
 
 export interface DayForecast {
   date: string;         // "2026-03-16"
@@ -42,14 +42,9 @@ class WeatherService {
 
   /**
    * Get 7-day forecast. Returns cached data if fresh, otherwise fetches.
-   * Returns null if weather API key is not configured or location unavailable.
+   * Returns null if the server weather request is unavailable.
    */
   async getWeeklyForecast(): Promise<WeeklyForecast | null> {
-    if (!API_KEY) {
-      console.warn('WeatherAPI key not configured — skipping weather');
-      return null;
-    }
-
     const cached = await this.getCached();
     if (cached) return cached;
 
@@ -85,23 +80,29 @@ class WeatherService {
 
   private async doFetch(): Promise<WeeklyForecast | null> {
     try {
-      const location = await this.getLocation();
-      if (!location) return null;
+      const coordinates = await this.getCoordinates();
+      let result = await this.invokeWeather(coordinates);
 
-      const url = `${BASE_URL}/forecast.json?key=${API_KEY}&q=${location}&days=7&aqi=no&alerts=no`;
-
-      const response = await fetch(url, {
-        method: 'GET',
-        headers: { 'Accept': 'application/json' }
-      });
-
-      if (!response.ok) {
-        console.error('WeatherAPI error:', response.status, await response.text());
-        return null;
+      // A session can expire while the app is open. Refresh it once and retry
+      // instead of surfacing an optional weather request as a fatal red screen.
+      if (result.error && this.isAuthenticationError(result.error)) {
+        const refresh = await supabase.auth.refreshSession();
+        if (!refresh.error) {
+          result = await this.invokeWeather(coordinates);
+        }
       }
 
-      const data = await response.json();
-      const forecast = this.parseResponse(data);
+      const { data, error } = result;
+
+      if (error) {
+        return this.useStaleForecast(`function unavailable: ${error.message}`);
+      }
+
+      if (!data?.success || !data.weather) {
+        return this.useStaleForecast(`no forecast returned: ${data?.error || 'unknown response'}`);
+      }
+
+      const forecast = this.parseResponse(data.weather);
 
       // Cache result
       try {
@@ -113,9 +114,32 @@ class WeatherService {
 
       return forecast;
     } catch (error) {
-      console.error('Weather fetch failed:', error);
-      return null;
+      const message = error instanceof Error ? error.message : String(error);
+      return this.useStaleForecast(`request failed: ${message}`);
     }
+  }
+
+  private invokeWeather(coordinates: { latitude: number; longitude: number } | null) {
+    return supabase.functions.invoke('weather-forecast', {
+      body: coordinates ?? {},
+    });
+  }
+
+  private isAuthenticationError(error: unknown): boolean {
+    const candidate = error as { message?: string; context?: { status?: number } } | null;
+    const status = candidate?.context?.status;
+    const message = candidate?.message?.toLowerCase() || '';
+    return status === 401
+      || message.includes('401')
+      || message.includes('unauthorized')
+      || message.includes('jwt');
+  }
+
+  private async useStaleForecast(reason: string): Promise<WeeklyForecast | null> {
+    // Weather improves the plan but is not required to use the planner. Keep
+    // this diagnostic quiet in development and fall back to recent saved data.
+    console.log(`[Weather] ${reason}`);
+    return this.getCached(true);
   }
 
   private parseResponse(data: any): WeeklyForecast {
@@ -146,34 +170,37 @@ class WeatherService {
   }
 
   /**
-   * Get location string for WeatherAPI query.
-   * Tries GPS coordinates first, falls back to "auto:ip".
+   * Get coarse coordinates when permission is granted. When it is denied, the
+   * server function uses the request IP as a best-effort location fallback.
    */
-  private async getLocation(): Promise<string | null> {
+  private async getCoordinates(): Promise<{ latitude: number; longitude: number } | null> {
     try {
       const { status } = await Location.requestForegroundPermissionsAsync();
       if (status === 'granted') {
         const loc = await Location.getCurrentPositionAsync({
           accuracy: Location.Accuracy.Low
         });
-        return `${loc.coords.latitude},${loc.coords.longitude}`;
+        return {
+          latitude: loc.coords.latitude,
+          longitude: loc.coords.longitude,
+        };
       }
     } catch {
       // Location permission denied or unavailable
     }
 
-    // Fallback: IP-based geolocation (WeatherAPI supports this)
-    return 'auto:ip';
+    return null;
   }
 
-  private async getCached(): Promise<WeeklyForecast | null> {
+  private async getCached(allowStale = false): Promise<WeeklyForecast | null> {
     try {
       const raw = await AsyncStorage.getItem(CACHE_KEY);
       if (!raw) return null;
 
       const cache: WeatherCache = JSON.parse(raw);
-      if (Date.now() - cache.fetchedAt > CACHE_TTL) {
-        await AsyncStorage.removeItem(CACHE_KEY);
+      const age = Date.now() - cache.fetchedAt;
+      const maximumAge = allowStale ? STALE_CACHE_TTL : CACHE_TTL;
+      if (age > maximumAge) {
         return null;
       }
 

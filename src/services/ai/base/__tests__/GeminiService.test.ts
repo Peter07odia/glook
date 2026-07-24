@@ -82,6 +82,37 @@ describe('GeminiService transient capacity handling', () => {
     );
   });
 
+  it('forwards caller generation config such as a disabled thinking budget', async () => {
+    mockInvoke.mockResolvedValueOnce({
+      data: {
+        candidates: [{ content: { parts: [{ text: '{"days":[]}' }] }, finishReason: 'STOP' }],
+      },
+      error: null,
+    });
+
+    const { GeminiService } = require('../GeminiService');
+    const service = new GeminiService();
+
+    await expect(service.generateStructuredSingleTurn(
+      'Plan it',
+      { type: 'object' },
+      undefined,
+      6000,
+      { thinkingConfig: { thinkingBudget: 0 } },
+    )).resolves.toEqual({ days: [] });
+    expect(mockInvoke).toHaveBeenCalledWith(
+      'gemini-chat',
+      expect.objectContaining({
+        body: expect.objectContaining({
+          config: expect.objectContaining({
+            maxOutputTokens: 6000,
+            thinkingConfig: { thinkingBudget: 0 },
+          }),
+        }),
+      }),
+    );
+  });
+
   it('rejects malformed structured output', async () => {
     mockInvoke.mockResolvedValueOnce({
       data: { candidates: [{ content: { parts: [{ text: 'not json' }] } }] },

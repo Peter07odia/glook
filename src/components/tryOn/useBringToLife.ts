@@ -173,16 +173,35 @@ export function useBringToLife(args: UseBringToLifeArgs = {}) {
   const [progressLabel, setProgressLabel] = useState<string | null>(null);
   const [progressPercentage, setProgressPercentage] = useState(0);
   const activeRunIdRef = useRef(0);
+  const activeAbortControllerRef = useRef<AbortController | null>(null);
   const callbacksRef = useRef(args);
   callbacksRef.current = args;
+
+  const cancelBringToLife = useCallback(() => {
+    activeRunIdRef.current += 1;
+    activeAbortControllerRef.current?.abort();
+    activeAbortControllerRef.current = null;
+    setIsGeneratingVideo(false);
+    setProgressLabel(null);
+    setProgressPercentage(0);
+  }, []);
 
   const bringToLife = useCallback(
     async (input: BringToLifeInput) => {
       const runId = ++activeRunIdRef.current;
-      const isActiveRun = () => activeRunIdRef.current === runId && !input.signal?.aborted;
+      activeAbortControllerRef.current?.abort();
+      const abortController = new AbortController();
+      activeAbortControllerRef.current = abortController;
+      const relayExternalAbort = () => abortController.abort();
+      if (input.signal?.aborted) {
+        abortController.abort();
+      } else {
+        input.signal?.addEventListener('abort', relayExternalAbort, { once: true });
+      }
+      const isActiveRun = () => activeRunIdRef.current === runId && !abortController.signal.aborted;
       setIsGeneratingVideo(true);
       try {
-        return await runBringToLife(input, {
+        return await runBringToLife({ ...input, signal: abortController.signal }, {
           onUpgrade: () => {
             if (isActiveRun()) callbacksRef.current.onUpgrade?.();
           },
@@ -201,11 +220,23 @@ export function useBringToLife(args: UseBringToLifeArgs = {}) {
           showSuccessAlert: callbacksRef.current.showSuccessAlert,
         });
       } finally {
-        if (activeRunIdRef.current === runId) setIsGeneratingVideo(false);
+        input.signal?.removeEventListener('abort', relayExternalAbort);
+        if (activeRunIdRef.current === runId) {
+          activeAbortControllerRef.current = null;
+          setIsGeneratingVideo(false);
+          setProgressLabel(null);
+          setProgressPercentage(0);
+        }
       }
     },
     [],
   );
 
-  return { bringToLife, isGeneratingVideo, progressLabel, progressPercentage };
+  return {
+    bringToLife,
+    cancelBringToLife,
+    isGeneratingVideo,
+    progressLabel,
+    progressPercentage,
+  };
 }

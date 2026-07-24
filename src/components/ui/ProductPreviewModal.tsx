@@ -11,6 +11,7 @@ import {
 } from '../../services/garmentPreparationModel';
 import { googleCustomSearchService, type SearchResult } from '../../services/search';
 import { searchItemToWardrobeService } from '../../services/searchItemToWardrobeService';
+import { extractBrandFromText } from '../../services/brandExtraction';
 import {
   buildSimilarResultRows,
   getInspectorPresentation,
@@ -612,17 +613,6 @@ export default function ProductPreviewModal({
   };
 
   const extractActualBrand = (brand?: string, title?: string) => {
-    // List of known fashion brands to prioritize over colors/descriptors
-    const knownBrands = [
-      'Nike', 'Adidas', 'Zara', 'H&M', 'Forever 21', 'Calvin Klein', 'Tommy Hilfiger',
-      'Ralph Lauren', 'Levi\'s', 'Gap', 'Old Navy', 'Uniqlo', 'Mango', 'ASOS',
-      'Gucci', 'Louis Vuitton', 'Prada', 'Chanel', 'Dior', 'Versace', 'Armani',
-      'Michael Kors', 'Kate Spade', 'Coach', 'Tory Burch', 'Free People',
-      'Urban Outfitters', 'American Eagle', 'Hollister', 'Abercrombie', 'J.Crew',
-      'Banana Republic', 'Ann Taylor', 'Express', 'Victoria\'s Secret', 'Target',
-      'Walmart', 'Amazon', 'Shein', 'Fashion Nova', 'PrettyLittleThing', 'Boohoo'
-    ];
-    
     // Colors and descriptors that shouldn't be brands
     const colorDescriptors = [
       'black', 'white', 'red', 'blue', 'green', 'yellow', 'pink', 'purple',
@@ -636,41 +626,13 @@ export default function ProductPreviewModal({
       
       // If brand is a color/descriptor, try to extract real brand from title
       if (colorDescriptors.some(color => brandLower.includes(color))) {
-        if (title) {
-          // Look for known brands in the title
-          for (const knownBrand of knownBrands) {
-            if (title.toLowerCase().includes(knownBrand.toLowerCase())) {
-              return knownBrand;
-            }
-          }
-        }
-        // If no known brand found in title, return generic brand
-        return 'Fashion Item';
+        return extractBrandFromText(title || '') || 'Fashion Item';
       }
       
-      // Check if brand is a known brand
-      const matchedBrand = knownBrands.find(kb => 
-        brandLower.includes(kb.toLowerCase()) || kb.toLowerCase().includes(brandLower)
-      );
-      
-      if (matchedBrand) {
-        return matchedBrand;
-      }
-      
-      // Return original brand if it's not a color
-      return brand;
+      return extractBrandFromText(brand) || brand;
     }
     
-    // If no brand, try to extract from title
-    if (title) {
-      for (const knownBrand of knownBrands) {
-        if (title.toLowerCase().includes(knownBrand.toLowerCase())) {
-          return knownBrand;
-        }
-      }
-    }
-    
-    return 'Fashion Item';
+    return extractBrandFromText(title || '') || 'Fashion Item';
   };
 
   const renderSelectedPanel = () => {

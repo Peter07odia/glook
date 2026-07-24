@@ -1,5 +1,6 @@
 import { serve } from 'https://deno.land/std@0.177.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { sendExpoPushToUser } from '../_shared/push.ts';
 import {
   buildWidgetTryOnRequest,
   classifyTryOnStartFailure,
@@ -260,6 +261,7 @@ async function sendActionRequiredPush(serviceClient: any, userId: string, errorC
     title: 'Daily try-on needs attention',
     body,
     data: { source: 'daily_widget', errorCode },
+    preferenceKey: 'tryOnNeedsAction',
   });
 }
 
@@ -313,6 +315,7 @@ async function sendDueReadyNotifications(serviceClient: any, nowIso: string, bat
           ? `colorsoflife://tryon-result/${tryonResultId}${date ? `?date=${date}` : ''}`
           : 'colorsoflife://try-on',
       },
+      preferenceKey: 'dailyLookReady',
     });
 
     if (!delivered) {
@@ -325,45 +328,6 @@ async function sendDueReadyNotifications(serviceClient: any, nowIso: string, bat
   }
 
   return results;
-}
-
-async function sendExpoPushToUser(serviceClient: any, userId: string, message: {
-  title: string;
-  body: string;
-  data?: Record<string, unknown>;
-}) {
-  const { data: tokens } = await serviceClient
-    .from('user_push_tokens')
-    .select('expo_push_token')
-    .eq('user_id', userId)
-    .eq('enabled', true);
-
-  const pushTokens = (tokens || [])
-    .map((row: { expo_push_token?: string }) => row.expo_push_token)
-    .filter(Boolean);
-
-  if (pushTokens.length === 0) return true;
-
-  try {
-    const response = await fetch('https://exp.host/--/api/v2/push/send', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-      },
-      body: JSON.stringify(pushTokens.map((to: string) => ({
-        to,
-        title: message.title,
-        body: message.body,
-        data: message.data || {},
-      }))),
-    });
-    if (!response.ok) throw new Error(`Expo push returned HTTP ${response.status}`);
-    return true;
-  } catch (error) {
-    console.error('Failed to send Expo push:', error);
-    return false;
-  }
 }
 
 function json(payload: unknown, status = 200) {

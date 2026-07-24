@@ -48,7 +48,9 @@ interface HotspotImageViewProps {
   hideImage?: boolean;
 }
 
-const DOT_SIZE = 22;
+const DOT_SIZE = 16;
+const DOT_TOUCH_SIZE = 44;
+const DOT_HALO_SIZE = 34;
 
 export default function HotspotImageView({
   imageUrl,
@@ -238,8 +240,8 @@ function Dot({ leftPx, topPx, label, selected, muted, onPress }: DotProps) {
     return () => loop.stop();
   }, [pulse]);
 
-  const scale = pulse.interpolate({ inputRange: [0, 1], outputRange: [1, 1.18] });
-  const haloOpacity = pulse.interpolate({ inputRange: [0, 1], outputRange: [0.55, 0] });
+  const scale = pulse.interpolate({ inputRange: [0, 1], outputRange: [1, 1.12] });
+  const haloOpacity = pulse.interpolate({ inputRange: [0, 1], outputRange: [0.34, 0] });
 
   return (
     <TouchableOpacity
@@ -247,15 +249,16 @@ function Dot({ leftPx, topPx, label, selected, muted, onPress }: DotProps) {
       activeOpacity={0.8}
       accessibilityRole="button"
       accessibilityLabel={`Select ${label}`}
+      accessibilityState={{ selected }}
       style={[
         styles.dotWrap,
         muted && styles.dotWrapMuted,
         {
-          left: leftPx - DOT_SIZE,
-          top: topPx - DOT_SIZE,
+          left: leftPx - DOT_TOUCH_SIZE / 2,
+          top: topPx - DOT_TOUCH_SIZE / 2,
         },
       ]}
-      hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
     >
       <Animated.View
         style={[
@@ -275,14 +278,22 @@ function Dot({ leftPx, topPx, label, selected, muted, onPress }: DotProps) {
   );
 }
 
-function SelectionFrame({ x, y, w, h }: { x: number; y: number; w: number; h: number }) {
+function SelectionFrame({
+  x,
+  y,
+  w,
+  h,
+}: {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}) {
   return (
-    <View pointerEvents="none" style={[styles.selectionFrame, { left: x, top: y, width: w, height: h }]}>
-      <View style={[styles.corner, styles.cornerTopLeft]} />
-      <View style={[styles.corner, styles.cornerTopRight]} />
-      <View style={[styles.corner, styles.cornerBottomLeft]} />
-      <View style={[styles.corner, styles.cornerBottomRight]} />
-    </View>
+    <View
+      pointerEvents="none"
+      style={[styles.selectionFrame, { left: x, top: y, width: w, height: h }]}
+    />
   );
 }
 
@@ -304,53 +315,23 @@ const styles = StyleSheet.create({
   },
   inspectionWash: {
     position: 'absolute',
-    backgroundColor: 'rgba(17,24,39,0.56)',
+    backgroundColor: 'rgba(17,24,39,0.22)',
   },
   selectionFrame: {
     position: 'absolute',
-    backgroundColor: 'rgba(255,255,255,0.04)',
-  },
-  corner: {
-    position: 'absolute',
-    width: 22,
-    height: 22,
-    borderColor: '#FFFFFF',
-    shadowColor: '#FFFFFF',
-    shadowOpacity: 0.94,
+    borderWidth: 2,
+    borderColor: 'rgba(255,255,255,0.96)',
+    borderRadius: 12,
+    backgroundColor: 'rgba(255,255,255,0.06)',
+    shadowColor: '#111827',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.3,
     shadowRadius: 5,
-  },
-  cornerTopLeft: {
-    top: 0,
-    left: 0,
-    borderLeftWidth: 3,
-    borderTopWidth: 3,
-    borderTopLeftRadius: 5,
-  },
-  cornerTopRight: {
-    top: 0,
-    right: 0,
-    borderRightWidth: 3,
-    borderTopWidth: 3,
-    borderTopRightRadius: 5,
-  },
-  cornerBottomLeft: {
-    bottom: 0,
-    left: 0,
-    borderLeftWidth: 3,
-    borderBottomWidth: 3,
-    borderBottomLeftRadius: 5,
-  },
-  cornerBottomRight: {
-    bottom: 0,
-    right: 0,
-    borderRightWidth: 3,
-    borderBottomWidth: 3,
-    borderBottomRightRadius: 5,
   },
   dotWrap: {
     position: 'absolute',
-    width: DOT_SIZE * 2,
-    height: DOT_SIZE * 2,
+    width: DOT_TOUCH_SIZE,
+    height: DOT_TOUCH_SIZE,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -359,13 +340,13 @@ const styles = StyleSheet.create({
   },
   dotHalo: {
     position: 'absolute',
-    width: DOT_SIZE * 2,
-    height: DOT_SIZE * 2,
-    borderRadius: DOT_SIZE,
-    backgroundColor: 'rgba(17,24,39,0.34)',
+    width: DOT_HALO_SIZE,
+    height: DOT_HALO_SIZE,
+    borderRadius: DOT_HALO_SIZE / 2,
+    backgroundColor: 'rgba(17,24,39,0.26)',
   },
   dotHaloSelected: {
-    backgroundColor: 'rgba(255,255,255,0.72)',
+    backgroundColor: 'rgba(255,255,255,0.62)',
   },
   dot: {
     width: DOT_SIZE,

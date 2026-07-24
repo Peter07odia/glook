@@ -29,7 +29,7 @@ module.exports = ({ config }) => {
     expo: {
       name: "Glook",
       slug: "colorsoflife-mobile",
-      version: "8.0.2",
+      version: "8.0.3",
       orientation: "portrait",
       icon: "./assets/icon.png",
       userInterfaceStyle: "light",
@@ -45,11 +45,15 @@ module.exports = ({ config }) => {
       ],
       ios: {
         supportsTablet: true,
+        // Existing App Store versions support iPad. Keep that device support,
+        // but opt out of iPad multitasking because Glook is portrait-only.
+        requireFullScreen: true,
         bundleIdentifier: "com.colorsoflife.mobile",
         infoPlist: {
+          ITSAppUsesNonExemptEncryption: false,
           NSCameraUsageDescription: "Glook uses the camera to take photos of clothing for your wardrobe and virtual try-on.",
           NSPhotoLibraryUsageDescription: "Glook needs photo access to select clothing photos for your wardrobe and save try-on images.",
-          NSMicrophoneUsageDescription: "This app uses the microphone so you can talk to your AI stylist hands-free.",
+          NSLocationWhenInUseUsageDescription: "Glook uses your location while the app is open to provide weather-aware outfit suggestions.",
           CFBundleURLTypes: [
             {
               CFBundleURLName: "google-signin",
@@ -99,6 +103,7 @@ module.exports = ({ config }) => {
       },
       android: {
         package: "com.glook.mobile",
+        allowBackup: false,
         adaptiveIcon: {
           foregroundImage: "./assets/adaptive-icon.png",
           backgroundColor: "#7928CA"
@@ -140,6 +145,13 @@ module.exports = ({ config }) => {
             isAccessMediaLocationEnabled: false
           }
         ],
+        [
+          "expo-location",
+          {
+            locationWhenInUsePermission: "Allow Glook to use your location while the app is open for weather-aware outfit suggestions."
+          }
+        ],
+        "expo-asset",
         "expo-apple-authentication",
         "expo-notifications",
         "expo-font",
@@ -161,12 +173,6 @@ module.exports = ({ config }) => {
         // NOTE: Service role key must NEVER be in client bundle.
         // It is only used server-side in Supabase Edge Function secrets.
 
-        // Search Providers
-        braveApiKey: process.env.EXPO_PUBLIC_BRAVE_API_KEY,
-        googleShoppingApiKey: process.env.EXPO_PUBLIC_GOOGLE_SHOPPING_API_KEY,
-        googleSearchEngineId: process.env.EXPO_PUBLIC_GOOGLE_SEARCH_ENGINE_ID,
-        googleShoppingEnabled: process.env.EXPO_PUBLIC_GOOGLE_SHOPPING_ENABLED,
-
         // Google OAuth Configuration
         googleWebClientId:
           process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID ||
@@ -178,7 +184,6 @@ module.exports = ({ config }) => {
         appScheme,
 
         // AI feature config
-        geminiApiKey: process.env.EXPO_PUBLIC_GOOGLE_GEMINI_API_KEY,
         videoGenerationProvider: process.env.EXPO_PUBLIC_VIDEO_GENERATION_PROVIDER || 'veo',
       }
     }

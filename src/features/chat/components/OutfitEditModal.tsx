@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useCallback } from 'react';
+import React, { useState, useMemo, useCallback, useEffect } from 'react';
 import {
   Alert,
   View,
@@ -18,18 +18,33 @@ import { PlannedOutfit, OutfitItem } from '../../planner/types';
 import { OutfitCollage } from '../../planner/components/OutfitCollage';
 import { SavedWardrobeItem } from '../../../services/searchItemToWardrobeService';
 import { getDayNameForDate } from '../weeklyPlanParser';
-import { googleSearchService, SearchResult } from '../../../services/search/GoogleSearchService';
-import { braveSearchService } from '../../../services/search/BraveSearchService';
+import type { SearchResult } from '../../../services/search/GoogleSearchService';
 import { searchItemToWardrobeService } from '../../../services/searchItemToWardrobeService';
+import { outfitMatchingService } from '../../../services/outfitMatchingService';
 import { inferCategory, wardrobeItemCategory } from '../categoryInference';
+import { hydrateOutfitItemCategories } from '../enrichPlanItems';
+import { validateOutfit } from '../outfitValidator';
 import { AppSpinner } from '../../../components/ui/FashionLoader';
 
 // Maps validateOutfit's missingSlots words ('top' | 'bottoms' | 'shoes') to
 // WardrobeCategory values used by wardrobeItemCategory/getFilteredWardrobe.
 const SLOT_TO_CATEGORY: Record<string, string> = {
+  set: 'outfit_set',
+  dress: 'dresses',
   top: 'tops',
   bottoms: 'bottoms',
   shoes: 'footwear',
+  outerwear: 'outerwear',
+};
+
+const CATEGORY_DISPLAY: Record<string, string> = {
+  accessories: 'accessories',
+  bottoms: 'bottoms',
+  dresses: 'dresses',
+  footwear: 'shoes',
+  outfit_set: 'matching sets',
+  outerwear: 'outerwear',
+  tops: 'tops',
 };
 
 interface OutfitEditModalProps {
@@ -49,6 +64,7 @@ interface OutfitEditModalProps {
   onShopSimilar?: (item: OutfitItem) => void;
   onShopItem?: (item: OutfitItem) => void;
   onTryOnItem?: (item: OutfitItem) => void;
+  searchGenderToken?: 'men' | 'women' | null;
 }
 
 const OutfitEditModal: React.FC<OutfitEditModalProps> = ({
@@ -67,7 +83,8 @@ const OutfitEditModal: React.FC<OutfitEditModalProps> = ({
   onViewItem,
   onShopSimilar,
   onShopItem,
-  onTryOnItem
+  onTryOnItem,
+  searchGenderToken,
 }) => {
   const [expandedIndex, setExpandedIndex] = useState<number | null>(null);
   const [searchResults, setSearchResults] = useState<Record<number, SearchResult[]>>({});
@@ -75,21 +92,59 @@ const OutfitEditModal: React.FC<OutfitEditModalProps> = ({
   const [expandedAddSlot, setExpandedAddSlot] = useState<string | null>(null);
   const [addSearchResults, setAddSearchResults] = useState<Record<string, SearchResult[]>>({});
   const [searchingSlot, setSearchingSlot] = useState<string | null>(null);
+  const [wardrobeMatchResults, setWardrobeMatchResults] = useState<Record<string, SavedWardrobeItem[]>>({});
+  const [selectedWebResults, setSelectedWebResults] = useState<Record<number, SearchResult>>({});
+  const [matchQuality, setMatchQuality] = useState<Record<string, 'visual' | 'metadata'>>({});
   const dayName = getDayNameForDate(dateKey);
   const headerTitle = title || dayName;
+  const categoryAwareItems = useMemo(
+    () => hydrateOutfitItemCategories(outfit.items, wardrobeItems),
+    [outfit.items, wardrobeItems],
+  );
+  const liveValidation = useMemo(
+    () => validateOutfit(categoryAwareItems),
+    [categoryAwareItems],
+  );
+  const requiredMissingSlots = useMemo(
+    () => liveValidation.missingSlots.filter(slot => slot !== 'outerwear'),
+    [liveValidation.missingSlots],
+  );
+  const displayOutfit = useMemo(() => ({
+    ...outfit,
+    items: categoryAwareItems,
+    missingSlots: requiredMissingSlots.length ? requiredMissingSlots : undefined,
+    clashWarning: liveValidation.clashWarning || undefined,
+    duplicateSlots: liveValidation.duplicateSlots.length
+      ? liveValidation.duplicateSlots
+      : undefined,
+  }), [categoryAwareItems, liveValidation, outfit, requiredMissingSlots]);
+  const completionSlots = useMemo(() => {
+    return requiredMissingSlots.includes('top') && requiredMissingSlots.includes('bottoms')
+      ? ['set', 'dress', ...requiredMissingSlots]
+      : requiredMissingSlots;
+  }, [requiredMissingSlots]);
+  const showOptionalOuterwear = useMemo(() => {
+    const categories = categoryAwareItems.map(item => item.category || inferCategory(item.name));
+    const hasOuterwear = categories.includes('outerwear');
+    const hasLayerableBase = categories.some(category =>
+      category === 'dresses'
+      || category === 'outfit_set'
+      || category === 'tops',
+    );
+    return hasLayerableBase && !hasOuterwear;
+  }, [categoryAwareItems]);
 
-  const buildFindQuery = useCallback((target: string) => {
-    const context = [
-      outfit.occasions?.join(' '),
-      outfit.weatherNote,
-      outfit.items
-        .filter(item => item.name !== target)
-        .slice(0, 3)
-        .map(item => item.styleMetadata?.primaryColor || item.name)
-        .join(' '),
-    ].filter(Boolean).join(' ');
-    return `${target} ${context}`.trim();
-  }, [outfit.items, outfit.occasions, outfit.weatherNote]);
+  useEffect(() => {
+    setExpandedIndex(null);
+    setSearchResults({});
+    setSearchingIndex(null);
+    setExpandedAddSlot(null);
+    setAddSearchResults({});
+    setSearchingSlot(null);
+    setWardrobeMatchResults({});
+    setSelectedWebResults({});
+    setMatchQuality({});
+  }, [dateKey, visible]);
 
   const offerSaveToWardrobe = useCallback((result: SearchResult) => {
     Alert.alert(
@@ -117,38 +172,64 @@ const OutfitEditModal: React.FC<OutfitEditModalProps> = ({
     );
   }, []);
 
-  // Search for replacement items when "Find" is tapped on a suggestion
-  const handleFindItem = useCallback(async (index: number, itemName: string) => {
-    // Toggle off if already expanded
-    if (expandedIndex === index) {
-      setExpandedIndex(null);
-      return;
-    }
-    setExpandedIndex(index);
-
-    // Skip fetch if results are already cached for this index
-    if (searchResults[index]?.length) return;
-
+  const searchForItemIndex = useCallback(async (index: number, refresh = false) => {
+    const item = categoryAwareItems[index];
+    const expectedCategory = item?.category || inferCategory(item?.name || '');
+    if (!expectedCategory) return;
     setSearchingIndex(index);
     try {
-      // Try SerpAPI first (Google Shopping + Amazon), fall back to Brave Image Search
-      const query = buildFindQuery(itemName);
-      let results = await googleSearchService.searchFashionItems(query, { limit: 10 });
-      if (!results.length) {
-        console.log('⚠️ SerpAPI returned no results, falling back to Brave Search');
-        results = await braveSearchService.searchFashionItems(query, { limit: 10 });
-      }
-      setSearchResults(prev => ({ ...prev, [index]: results }));
+      const prior = searchResults[index] || [];
+      const response = await outfitMatchingService.findWebMatches({
+        outfit,
+        targetCategory: expectedCategory,
+        targetIndex: index,
+        genderToken: searchGenderToken,
+        wardrobeItems,
+        excludedProductKeys: refresh ? prior.map(result => result.productId || result.url || result.id) : [],
+        refresh,
+      });
+      setSearchResults(previous => ({ ...previous, [index]: response.results }));
+      setMatchQuality(previous => ({ ...previous, [`item:${index}`]: response.quality }));
     } catch (err) {
       console.error('Find item search failed:', err);
-      setSearchResults(prev => ({ ...prev, [index]: [] }));
+      setSearchResults(previous => ({ ...previous, [index]: [] }));
     } finally {
       setSearchingIndex(null);
     }
-  }, [buildFindQuery, expandedIndex, searchResults]);
+  }, [categoryAwareItems, outfit, searchGenderToken, searchResults, wardrobeItems]);
+
+  const handleFindItem = useCallback(async (index: number, _itemName?: string) => {
+    const item = categoryAwareItems[index];
+    const expectedCategory = item?.category || inferCategory(item?.name || '');
+    if (!expectedCategory) return;
+    setExpandedIndex(index);
+    setExpandedAddSlot(null);
+    // Opening Swap is not consent to run a web search. Start with owned
+    // wardrobe choices and make the separate Search web control deliberate.
+    setSearchResults(previous => {
+      const next = { ...previous };
+      delete next[index];
+      return next;
+    });
+    setSelectedWebResults(previous => {
+      const next = { ...previous };
+      delete next[index];
+      return next;
+    });
+
+    void outfitMatchingService.rankWardrobeMatches({
+      outfit,
+      targetCategory: expectedCategory,
+      targetIndex: index,
+      genderToken: searchGenderToken,
+    }, wardrobeItems).then(results => {
+      setWardrobeMatchResults(previous => ({ ...previous, [`item:${index}`]: results }));
+    });
+  }, [categoryAwareItems, outfit, searchGenderToken, wardrobeItems]);
 
   const handleSelectSearchResult = (itemIndex: number, result: SearchResult) => {
-    const category = outfit.items[itemIndex]?.category || inferCategory(outfit.items[itemIndex]?.name || result.title);
+    const category = categoryAwareItems[itemIndex]?.category
+      || inferCategory(categoryAwareItems[itemIndex]?.name || result.title);
     onSwapItem(itemIndex, {
       id: `search-${result.id}-${Date.now()}`,
       name: result.title,
@@ -161,29 +242,52 @@ const OutfitEditModal: React.FC<OutfitEditModalProps> = ({
       acceptedSuggestion: true,
       ownershipSource: 'accepted_suggestion',
     });
-    setExpandedIndex(null);
-    offerSaveToWardrobe(result);
+    setSelectedWebResults(previous => ({ ...previous, [itemIndex]: result }));
+    setExpandedIndex(itemIndex);
   };
 
   // Search the web for an item to fill a missing outfit slot. Keyed by slot
   // name (not index) so two missing slots never share search state.
-  const handleSearchForSlot = useCallback(async (slot: string) => {
+  const handleSearchForSlot = useCallback(async (slot: string, refresh = false) => {
     setSearchingSlot(slot);
     try {
-      const query = buildFindQuery(slot);
-      let results = await googleSearchService.searchFashionItems(query, { limit: 10 });
-      if (!results.length) {
-        console.log('⚠️ SerpAPI returned no results, falling back to Brave Search');
-        results = await braveSearchService.searchFashionItems(query, { limit: 10 });
-      }
-      setAddSearchResults(prev => ({ ...prev, [slot]: results }));
+      const expectedCategory = SLOT_TO_CATEGORY[slot] as OutfitItem['category'];
+      const prior = addSearchResults[slot] || [];
+      const response = await outfitMatchingService.findWebMatches({
+        outfit,
+        targetCategory: expectedCategory,
+        genderToken: searchGenderToken,
+        wardrobeItems,
+        excludedProductKeys: refresh ? prior.map(result => result.productId || result.url || result.id) : [],
+        refresh,
+      });
+      setAddSearchResults(previous => ({ ...previous, [slot]: response.results }));
+      setMatchQuality(previous => ({ ...previous, [`slot:${slot}`]: response.quality }));
     } catch (err) {
       console.error('Slot search failed:', err);
-      setAddSearchResults(prev => ({ ...prev, [slot]: [] }));
+      setAddSearchResults(previous => ({ ...previous, [slot]: [] }));
     } finally {
       setSearchingSlot(null);
     }
-  }, [buildFindQuery]);
+  }, [addSearchResults, outfit, searchGenderToken, wardrobeItems]);
+
+  const handleOpenSlot = useCallback((slot: string) => {
+    const expectedCategory = SLOT_TO_CATEGORY[slot] as OutfitItem['category'];
+    setExpandedAddSlot(slot);
+    setExpandedIndex(null);
+    setAddSearchResults(previous => {
+      const next = { ...previous };
+      delete next[slot];
+      return next;
+    });
+    void outfitMatchingService.rankWardrobeMatches({
+      outfit,
+      targetCategory: expectedCategory,
+      genderToken: searchGenderToken,
+    }, wardrobeItems).then(results => {
+      setWardrobeMatchResults(previous => ({ ...previous, [`slot:${slot}`]: results }));
+    });
+  }, [outfit, searchGenderToken, wardrobeItems]);
 
   // Select a web search result to fill a missing slot — appends as a new
   // outfit item (current outfit.items.length, read at click time) and saves
@@ -202,8 +306,17 @@ const OutfitEditModal: React.FC<OutfitEditModalProps> = ({
       acceptedSuggestion: true,
       ownershipSource: 'accepted_suggestion',
     });
+    setSearchResults(previous => ({
+      ...previous,
+      [addIndex]: addSearchResults[slot] || [],
+    }));
+    setSelectedWebResults(previous => ({ ...previous, [addIndex]: result }));
+    setMatchQuality(previous => ({
+      ...previous,
+      [`item:${addIndex}`]: matchQuality[`slot:${slot}`] || 'metadata',
+    }));
     setExpandedAddSlot(null);
-    offerSaveToWardrobe(result);
+    setExpandedIndex(addIndex);
   };
 
   // Filter wardrobe items by category when swapping. Uses the same category
@@ -230,7 +343,35 @@ const OutfitEditModal: React.FC<OutfitEditModalProps> = ({
       acceptedSuggestion: false,
       ownershipSource: 'owned',
     });
-    setExpandedIndex(null);
+    setSelectedWebResults(previous => {
+      const next = { ...previous };
+      delete next[itemIndex];
+      return next;
+    });
+    setExpandedIndex(itemIndex);
+  };
+
+  const handleSelectAddSlotWardrobe = (slot: string, wardrobeItem: SavedWardrobeItem) => {
+    const addIndex = outfit.items.length;
+    onSwapItem(addIndex, {
+      id: `wardrobe-${wardrobeItem.id}-${Date.now()}`,
+      name: wardrobeItem.name,
+      image: wardrobeItem.flat_lay_url || wardrobeItem.image_url || undefined,
+      brand: wardrobeItem.brand,
+      price: wardrobeItem.price,
+      wardrobeItemId: wardrobeItem.id,
+      source: 'wardrobe',
+      category: wardrobeItemCategory(wardrobeItem),
+      acceptedSuggestion: false,
+      ownershipSource: 'owned',
+    });
+    setSelectedWebResults(previous => {
+      const next = { ...previous };
+      delete next[addIndex];
+      return next;
+    });
+    setExpandedAddSlot(null);
+    setExpandedIndex(addIndex);
   };
 
   return (
@@ -246,7 +387,7 @@ const OutfitEditModal: React.FC<OutfitEditModalProps> = ({
 
         <ScrollView style={styles.body} contentContainerStyle={styles.bodyContent}>
           <OutfitCollage
-            outfit={outfit}
+            outfit={displayOutfit}
             dateLabel={dateKey}
             whiteBackground
             editMode
@@ -260,11 +401,14 @@ const OutfitEditModal: React.FC<OutfitEditModalProps> = ({
 
           <Text style={styles.sectionTitle}>Items</Text>
 
-          {outfit.items.map((item, index) => {
+          {categoryAwareItems.map((item, index) => {
             const isSuggestion = item.source === 'suggestion';
             const isExpanded = expandedIndex === index;
             const category = item.category || inferCategory(item.name);
-            const candidates = getFilteredWardrobe(category);
+            const candidates = wardrobeMatchResults[`item:${index}`] ?? getFilteredWardrobe(category);
+            const categoryDisplay = category ? CATEGORY_DISPLAY[category] : 'items';
+            const selectedWebResult = selectedWebResults[index];
+            const hasSearchedWeb = searchResults[index] !== undefined;
 
             return (
               <Swipeable
@@ -319,7 +463,7 @@ const OutfitEditModal: React.FC<OutfitEditModalProps> = ({
                     ) : (
                       <TouchableOpacity
                         style={[styles.actionButton, styles.swapButton]}
-                        onPress={() => setExpandedIndex(isExpanded ? null : index)}
+                        onPress={() => handleFindItem(index, item.name)}
                       >
                         <ArrowRightLeft size={14} color={colors.primary} />
                         <Text style={[styles.actionButtonText, styles.swapButtonText]}>Swap</Text>
@@ -350,7 +494,7 @@ const OutfitEditModal: React.FC<OutfitEditModalProps> = ({
                     ) : null}
                     <TouchableOpacity
                       style={styles.itemActionChip}
-                      onPress={() => isSuggestion ? handleFindItem(index, item.name) : setExpandedIndex(isExpanded ? null : index)}
+                      onPress={() => handleFindItem(index, item.name)}
                     >
                       <ArrowRightLeft size={13} color={colors.text.primary} />
                       <Text style={styles.itemActionChipText}>Swap</Text>
@@ -364,80 +508,19 @@ const OutfitEditModal: React.FC<OutfitEditModalProps> = ({
                   </View>
                 ) : null}
 
-                {isExpanded && isSuggestion && (
+                {isExpanded && (
                   <View style={styles.wardrobePicker}>
-                    {candidates.length ? (
-                      <>
-                        <Text style={styles.pickerLabel}>From your wardrobe</Text>
-                        <FlatList
-                          data={candidates}
-                          horizontal
-                          showsHorizontalScrollIndicator={false}
-                          keyExtractor={wi => wi.id}
-                          contentContainerStyle={styles.pickerList}
-                          renderItem={({ item: wi }) => (
-                            <TouchableOpacity
-                              style={styles.pickerItem}
-                              onPress={() => handleSelectReplacement(index, wi)}
-                            >
-                              <Image
-                                source={{ uri: wi.flat_lay_url || wi.image_url }}
-                                style={styles.pickerImage}
-                              />
-                              <Text style={styles.pickerName} numberOfLines={1}>{wi.name}</Text>
-                            </TouchableOpacity>
-                          )}
-                        />
-                      </>
-                    ) : null}
-                    <Text style={styles.pickerLabel}>
-                      Search results for "{item.name}"
-                    </Text>
-                    {searchingIndex === index ? (
-                      <View style={styles.searchLoading}>
-                        <AppSpinner size={16} color={colors.primary} />
-                        <Text style={styles.searchLoadingText}>Searching...</Text>
-                      </View>
-                    ) : searchResults[index]?.length ? (
-                      <FlatList
-                        data={searchResults[index]}
-                        horizontal
-                        showsHorizontalScrollIndicator={false}
-                        keyExtractor={sr => sr.id}
-                        contentContainerStyle={styles.pickerList}
-                        renderItem={({ item: sr }) => (
-                          <TouchableOpacity
-                            style={styles.pickerItem}
-                            onPress={() => handleSelectSearchResult(index, sr)}
-                          >
-                            {sr.image ? (
-                              <Image
-                                source={{ uri: sr.image }}
-                                style={styles.pickerImage}
-                              />
-                            ) : (
-                              <View style={[styles.pickerImage, styles.pickerImagePlaceholder]}>
-                                <Search size={16} color={colors.text.secondary} />
-                              </View>
-                            )}
-                            <Text style={styles.pickerName} numberOfLines={1}>{sr.title}</Text>
-                            {sr.price ? (
-                              <Text style={styles.pickerPrice}>{sr.price}</Text>
-                            ) : null}
-                          </TouchableOpacity>
-                        )}
-                      />
-                    ) : (
-                      <Text style={styles.noResults}>No results found</Text>
-                    )}
-                  </View>
-                )}
-
-                {isExpanded && !isSuggestion && (
-                  <View style={styles.wardrobePicker}>
-                    <Text style={styles.pickerLabel}>
-                      Choose replacement{category ? ` (${category})` : ''}
-                    </Text>
+                    <View style={styles.pickerHeaderRow}>
+                      <Text style={styles.pickerLabel}>From your wardrobe</Text>
+                      <TouchableOpacity
+                        style={styles.pickerTextButton}
+                        onPress={() => setExpandedIndex(null)}
+                        accessibilityRole="button"
+                        accessibilityLabel="Close replacement options"
+                      >
+                        <Text style={styles.pickerTextButtonText}>Done</Text>
+                      </TouchableOpacity>
+                    </View>
                     {candidates.length ? (
                       <FlatList
                         data={candidates}
@@ -449,6 +532,8 @@ const OutfitEditModal: React.FC<OutfitEditModalProps> = ({
                           <TouchableOpacity
                             style={styles.pickerItem}
                             onPress={() => handleSelectReplacement(index, wi)}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Use ${wi.name} from your wardrobe`}
                           >
                             <Image
                               source={{ uri: wi.flat_lay_url || wi.image_url }}
@@ -459,10 +544,80 @@ const OutfitEditModal: React.FC<OutfitEditModalProps> = ({
                         )}
                       />
                     ) : (
-                      <Text style={styles.noResults}>
-                        No {category ?? 'matching'} items in your wardrobe yet
-                      </Text>
+                      <Text style={styles.noResults}>No strong wardrobe matches found</Text>
                     )}
+
+                    <View style={styles.pickerHeaderRow}>
+                      <Text style={styles.pickerLabel}>Recommended {categoryDisplay} for this look</Text>
+                      <TouchableOpacity
+                        style={styles.refreshButton}
+                        onPress={() => searchForItemIndex(index, hasSearchedWeb)}
+                        disabled={searchingIndex === index}
+                        accessibilityRole="button"
+                        accessibilityLabel={`${hasSearchedWeb ? 'Refresh' : 'Search web for'} recommended ${categoryDisplay}`}
+                      >
+                        <Search size={13} color={colors.primary} />
+                        <Text style={styles.refreshButtonText}>{hasSearchedWeb ? 'Refresh' : 'Search web'}</Text>
+                      </TouchableOpacity>
+                    </View>
+                    {searchingIndex === index ? (
+                      <View style={styles.searchLoading}>
+                        <AppSpinner size={16} color={colors.primary} />
+                        <Text style={styles.searchLoadingText}>Finding matching options...</Text>
+                      </View>
+                    ) : searchResults[index]?.length ? (
+                      <>
+                        <FlatList
+                          data={searchResults[index]}
+                          horizontal
+                          showsHorizontalScrollIndicator={false}
+                          keyExtractor={sr => sr.id}
+                          contentContainerStyle={styles.pickerList}
+                          renderItem={({ item: sr }) => {
+                            const selected = selectedWebResult?.id === sr.id;
+                            return (
+                              <TouchableOpacity
+                                style={[styles.pickerItem, selected && styles.pickerItemSelected]}
+                                onPress={() => handleSelectSearchResult(index, sr)}
+                                accessibilityRole="button"
+                                accessibilityLabel={`Use ${sr.title}`}
+                              >
+                                <View>
+                                  {sr.image ? (
+                                    <Image source={{ uri: sr.image }} style={styles.pickerImage} />
+                                  ) : (
+                                    <View style={[styles.pickerImage, styles.pickerImagePlaceholder]}>
+                                      <Search size={16} color={colors.text.secondary} />
+                                    </View>
+                                  )}
+                                  {selected ? (
+                                    <View style={styles.selectedBadge}><Check size={11} color="#fff" /></View>
+                                  ) : null}
+                                </View>
+                                <Text style={styles.pickerName} numberOfLines={1}>{sr.title}</Text>
+                                {sr.price ? <Text style={styles.pickerPrice}>{sr.price}</Text> : null}
+                              </TouchableOpacity>
+                            );
+                          }}
+                        />
+                        {searchResults[index].length < 3 ? (
+                          <Text style={styles.qualityNote}>Only strong matches are shown.</Text>
+                        ) : null}
+                      </>
+                    ) : (
+                      <Text style={styles.noResults}>No strong matches found. Tap Refresh to try new options.</Text>
+                    )}
+                    {selectedWebResult ? (
+                      <TouchableOpacity
+                        style={styles.saveSelectedButton}
+                        onPress={() => offerSaveToWardrobe(selectedWebResult)}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Save ${selectedWebResult.title} to wardrobe`}
+                      >
+                        <Plus size={14} color={colors.primary} />
+                        <Text style={styles.saveSelectedButtonText}>Save selected item to wardrobe</Text>
+                      </TouchableOpacity>
+                    ) : null}
                   </View>
                 )}
                 </View>
@@ -470,123 +625,142 @@ const OutfitEditModal: React.FC<OutfitEditModalProps> = ({
             );
           })}
 
-          {outfit.missingSlots?.length ? (
+          {completionSlots.length || showOptionalOuterwear ? (
             <View style={styles.addSection}>
-              <Text style={styles.sectionTitle}>Complete the look</Text>
-              {outfit.missingSlots.map((slot) => {
+              {completionSlots.length ? (
+                <Text style={styles.sectionTitle}>Complete the look</Text>
+              ) : null}
+              {[...completionSlots, ...(showOptionalOuterwear ? ['outerwear'] : [])].map((slot) => {
                 const slotCategory = SLOT_TO_CATEGORY[slot];
                 const expanded = expandedAddSlot === slot;
-                const candidates = getFilteredWardrobe(slotCategory);
+                const candidates = wardrobeMatchResults[`slot:${slot}`] ?? getFilteredWardrobe(slotCategory);
                 const isSearching = searchingSlot === slot;
                 const slotSearchResults = addSearchResults[slot];
+                const isOptionalOuterwear = slot === 'outerwear';
+                const slotDisplay = CATEGORY_DISPLAY[slotCategory] || slot;
 
                 return (
-                  <View key={slot} style={styles.addRow}>
+                  <React.Fragment key={slot}>
+                  {isOptionalOuterwear ? (
+                    <View style={styles.optionalHeader}>
+                      <Text style={styles.optionalTitle}>Optional add</Text>
+                      <Text style={styles.optionalHint}>Add a matching outer layer when you want one.</Text>
+                    </View>
+                  ) : null}
+                  <View style={styles.addRow}>
                     <TouchableOpacity
                       style={styles.addButton}
                       onPress={() => {
-                        const next = expanded ? null : slot;
-                        setExpandedAddSlot(next);
-                        if (next) {
-                          setExpandedIndex(null);
-                        }
+                        if (expanded) setExpandedAddSlot(null);
+                        else handleOpenSlot(slot);
                       }}
                     >
                       <Plus size={15} color={colors.primary} />
-                      <Text style={styles.addButtonText}>Find {slot}</Text>
+                      <Text style={styles.addButtonText}>
+                        {slot === 'set'
+                          ? 'Find matching set'
+                          : isOptionalOuterwear
+                            ? 'Add matching outerwear'
+                            : `Find ${slot}`}
+                      </Text>
                     </TouchableOpacity>
                     {expanded ? (
                       <View style={styles.wardrobePicker}>
-                        {candidates.length ? (
-                          <>
-                            <Text style={styles.pickerLabel}>From your wardrobe</Text>
-                            <FlatList
-                              data={candidates}
-                              horizontal
-                              showsHorizontalScrollIndicator={false}
-                              keyExtractor={(wi) => wi.id}
-                              contentContainerStyle={styles.pickerList}
-                              renderItem={({ item: wi }) => (
-                                <TouchableOpacity
-                                  style={styles.pickerItem}
-                                  onPress={() => {
-                                    const addIndex = outfit.items.length;
-                                    onSwapItem(addIndex, {
-                                      id: `wardrobe-${wi.id}-${Date.now()}`,
-                                      name: wi.name,
-                                      image: wi.flat_lay_url || wi.image_url || undefined,
-                                      brand: wi.brand,
-                                      price: wi.price,
-                                      wardrobeItemId: wi.id,
-                                      source: 'wardrobe',
-                                      category: wardrobeItemCategory(wi),
-                                      acceptedSuggestion: false,
-                                      ownershipSource: 'owned',
-                                    });
-                                    setExpandedAddSlot(null);
-                                  }}
-                                >
-                                  <Image
-                                    source={{ uri: wi.flat_lay_url || wi.image_url }}
-                                    style={styles.pickerImage}
-                                  />
-                                  <Text style={styles.pickerName} numberOfLines={1}>{wi.name}</Text>
-                                </TouchableOpacity>
-                              )}
-                            />
-                          </>
-                        ) : (
+                        <View style={styles.pickerHeaderRow}>
+                          <Text style={styles.pickerLabel}>From your wardrobe</Text>
                           <TouchableOpacity
-                            style={styles.findFallback}
-                            onPress={() => handleSearchForSlot(slot)}
+                            style={styles.pickerTextButton}
+                            onPress={() => setExpandedAddSlot(null)}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Close ${slotDisplay} options`}
                           >
-                            <Search size={14} color={colors.primary} />
-                            <Text style={styles.findFallbackText}>
-                              No {slot} in your wardrobe — search the web
-                            </Text>
+                            <Text style={styles.pickerTextButtonText}>Done</Text>
                           </TouchableOpacity>
-                        )}
-
-                        {isSearching || slotSearchResults ? (
-                          <Text style={styles.pickerLabel}>Search results for "{slot}"</Text>
-                        ) : null}
-                        {isSearching ? (
-                          <View style={styles.searchLoading}>
-                            <AppSpinner size={16} color={colors.primary} />
-                            <Text style={styles.searchLoadingText}>Searching...</Text>
-                          </View>
-                        ) : slotSearchResults?.length ? (
+                        </View>
+                        {candidates.length ? (
                           <FlatList
-                            data={slotSearchResults}
+                            data={candidates}
                             horizontal
                             showsHorizontalScrollIndicator={false}
-                            keyExtractor={(sr) => sr.id}
+                            keyExtractor={(wi) => wi.id}
                             contentContainerStyle={styles.pickerList}
-                            renderItem={({ item: sr }) => (
+                            renderItem={({ item: wi }) => (
                               <TouchableOpacity
                                 style={styles.pickerItem}
-                                onPress={() => handleSelectAddSlotResult(slot, sr)}
+                                onPress={() => handleSelectAddSlotWardrobe(slot, wi)}
+                                accessibilityRole="button"
+                                accessibilityLabel={`Use ${wi.name} from your wardrobe`}
                               >
-                                {sr.image ? (
-                                  <Image source={{ uri: sr.image }} style={styles.pickerImage} />
-                                ) : (
-                                  <View style={[styles.pickerImage, styles.pickerImagePlaceholder]}>
-                                    <Search size={16} color={colors.text.secondary} />
-                                  </View>
-                                )}
-                                <Text style={styles.pickerName} numberOfLines={1}>{sr.title}</Text>
-                                {sr.price ? (
-                                  <Text style={styles.pickerPrice}>{sr.price}</Text>
-                                ) : null}
+                                <Image
+                                  source={{ uri: wi.flat_lay_url || wi.image_url }}
+                                  style={styles.pickerImage}
+                                />
+                                <Text style={styles.pickerName} numberOfLines={1}>{wi.name}</Text>
                               </TouchableOpacity>
                             )}
                           />
-                        ) : slotSearchResults ? (
-                          <Text style={styles.noResults}>No results found</Text>
+                        ) : (
+                          <Text style={styles.noResults}>No strong wardrobe matches found</Text>
+                        )}
+
+                        <View style={styles.pickerHeaderRow}>
+                          <Text style={styles.pickerLabel}>Recommended {slotDisplay} for this look</Text>
+                          <TouchableOpacity
+                            style={styles.refreshButton}
+                            onPress={() => handleSearchForSlot(slot, slotSearchResults !== undefined)}
+                            disabled={isSearching}
+                            accessibilityRole="button"
+                            accessibilityLabel={`${slotSearchResults === undefined ? 'Search web for' : 'Refresh'} ${slotDisplay}`}
+                          >
+                            <Search size={13} color={colors.primary} />
+                            <Text style={styles.refreshButtonText}>
+                              {slotSearchResults === undefined ? 'Search web' : 'Refresh'}
+                            </Text>
+                          </TouchableOpacity>
+                        </View>
+                        {isSearching ? (
+                          <View style={styles.searchLoading}>
+                            <AppSpinner size={16} color={colors.primary} />
+                            <Text style={styles.searchLoadingText}>Finding matching options...</Text>
+                          </View>
+                        ) : slotSearchResults?.length ? (
+                          <>
+                            <FlatList
+                              data={slotSearchResults}
+                              horizontal
+                              showsHorizontalScrollIndicator={false}
+                              keyExtractor={(sr) => sr.id}
+                              contentContainerStyle={styles.pickerList}
+                              renderItem={({ item: sr }) => (
+                                <TouchableOpacity
+                                  style={styles.pickerItem}
+                                  onPress={() => handleSelectAddSlotResult(slot, sr)}
+                                  accessibilityRole="button"
+                                  accessibilityLabel={`Use ${sr.title}`}
+                                >
+                                  {sr.image ? (
+                                    <Image source={{ uri: sr.image }} style={styles.pickerImage} />
+                                  ) : (
+                                    <View style={[styles.pickerImage, styles.pickerImagePlaceholder]}>
+                                      <Search size={16} color={colors.text.secondary} />
+                                    </View>
+                                  )}
+                                  <Text style={styles.pickerName} numberOfLines={1}>{sr.title}</Text>
+                                  {sr.price ? <Text style={styles.pickerPrice}>{sr.price}</Text> : null}
+                                </TouchableOpacity>
+                              )}
+                            />
+                            {slotSearchResults.length < 3 ? (
+                              <Text style={styles.qualityNote}>Only strong matches are shown.</Text>
+                            ) : null}
+                          </>
+                        ) : slotSearchResults !== undefined ? (
+                          <Text style={styles.noResults}>No strong matches found. Tap Refresh to try new options.</Text>
                         ) : null}
                       </View>
                     ) : null}
                   </View>
+                  </React.Fragment>
                 );
               })}
             </View>
@@ -746,7 +920,8 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
     paddingHorizontal: 12,
     borderRadius: 10,
-    backgroundColor: colors.primary
+    backgroundColor: colors.primary,
+    minHeight: 44,
   },
   actionButtonText: {
     fontSize: 12,
@@ -765,6 +940,39 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     gap: 8
   },
+  pickerHeaderRow: {
+    minHeight: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  pickerTextButton: {
+    minWidth: 52,
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pickerTextButtonText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: colors.primary,
+  },
+  refreshButton: {
+    minHeight: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    borderRadius: 12,
+    backgroundColor: 'rgba(0,0,0,0.04)',
+  },
+  refreshButtonText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: colors.primary,
+  },
   pickerLabel: {
     fontSize: 12,
     fontWeight: '600',
@@ -777,6 +985,11 @@ const styles = StyleSheet.create({
     width: 72,
     alignItems: 'center',
     gap: 4
+  },
+  pickerItemSelected: {
+    borderRadius: 12,
+    backgroundColor: 'rgba(121, 40, 202, 0.08)',
+    paddingVertical: 4,
   },
   pickerImage: {
     width: 64,
@@ -800,6 +1013,19 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center'
   },
+  selectedBadge: {
+    position: 'absolute',
+    right: -3,
+    top: -3,
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 2,
+    borderColor: '#fff',
+  },
   searchLoading: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -816,11 +1042,47 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     fontStyle: 'italic'
   },
+  qualityNote: {
+    fontSize: 11,
+    lineHeight: 16,
+    color: colors.text.secondary,
+    fontStyle: 'italic',
+  },
+  saveSelectedButton: {
+    minHeight: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    alignSelf: 'flex-start',
+    paddingHorizontal: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: colors.primary,
+  },
+  saveSelectedButtonText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: colors.primary,
+  },
   addSection: {
     gap: 12
   },
   addRow: {
     paddingHorizontal: 20
+  },
+  optionalHeader: {
+    paddingHorizontal: 20,
+    gap: 3,
+  },
+  optionalTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: colors.text.primary,
+  },
+  optionalHint: {
+    fontSize: 12,
+    color: colors.text.secondary,
   },
   addButton: {
     flexDirection: 'row',

@@ -1,6 +1,8 @@
 import {
   clampTranslation,
   computeCropRect,
+  computeSelectionCropRect,
+  fitImageWithin,
   getCoverScale,
 } from '../photoCropGeometry';
 
@@ -14,6 +16,19 @@ describe('getCoverScale', () => {
     expect(getCoverScale({ width: 2000, height: 1000 }, WINDOW)).toBe(0.4);
     // Same aspect: both sides bind equally.
     expect(getCoverScale({ width: 600, height: 800 }, WINDOW)).toBe(0.5);
+  });
+});
+
+describe('fitImageWithin', () => {
+  it('fits portrait and landscape images without changing their aspect ratio', () => {
+    expect(fitImageWithin({ width: 600, height: 1200 }, { width: 300, height: 400 })).toEqual({
+      width: 200,
+      height: 400,
+    });
+    expect(fitImageWithin({ width: 1200, height: 600 }, { width: 300, height: 400 })).toEqual({
+      width: 300,
+      height: 150,
+    });
   });
 });
 
@@ -94,5 +109,31 @@ describe('computeCropRect', () => {
     for (const value of Object.values(rect)) {
       expect(Number.isInteger(value)).toBe(true);
     }
+  });
+});
+
+describe('computeSelectionCropRect', () => {
+  const image = { width: 600, height: 800 };
+
+  it('maps independently adjusted edges to an arbitrary source crop', () => {
+    expect(
+      computeSelectionCropRect(
+        { scale: 1, translateX: 0, translateY: 0 },
+        { x: 60, y: 40, width: 180, height: 280 },
+        image,
+        WINDOW,
+      ),
+    ).toEqual({ originX: 120, originY: 80, width: 360, height: 560 });
+  });
+
+  it('accounts for photo zoom and pan as well as the free-form frame', () => {
+    expect(
+      computeSelectionCropRect(
+        { scale: 2, translateX: 150, translateY: 0 },
+        { x: 75, y: 100, width: 150, height: 200 },
+        image,
+        WINDOW,
+      ),
+    ).toEqual({ originX: 75, originY: 300, width: 150, height: 200 });
   });
 });

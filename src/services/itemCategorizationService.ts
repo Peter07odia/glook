@@ -53,6 +53,11 @@ const CATEGORY_SORT_ORDER: Record<CategoryType, number> = {
   accessories: 6
 };
 
+const asRecord = (value: unknown): Record<string, any> | null =>
+  value && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, any>
+    : null;
+
 class ItemCategorizationService {
   private categoryCache = new Map<string, string>();
 
@@ -238,7 +243,7 @@ class ItemCategorizationService {
       return null;
     }
 
-    return data?.style_attributes ?? null;
+    return asRecord(data?.style_attributes);
   }
 
   private buildUpdatedStyleAttributes(
@@ -573,15 +578,17 @@ class ItemCategorizationService {
       }
 
       // Merge the new category data with existing style_attributes
+      const currentStyleAttributes = asRecord(currentItem?.style_attributes) ?? {};
+      const currentExtraction = asRecord(currentStyleAttributes.extraction) ?? {};
       const updatedStyleAttributes = {
-        ...(currentItem?.style_attributes || {}),
+        ...currentStyleAttributes,
         categoryType: newCategoryType,
         extraction: newCategoryType === 'outfit_set'
           ? {
-              ...(currentItem?.style_attributes?.extraction || {}),
+              ...currentExtraction,
               kind: 'set',
             }
-          : currentItem?.style_attributes?.extraction,
+          : currentStyleAttributes.extraction,
         manualOverride: true,
         manualOverrideAt: new Date().toISOString(),
         manualOverrideBy: userId

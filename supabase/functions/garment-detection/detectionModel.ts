@@ -9,9 +9,16 @@ export type DetectedHotspot = {
   detectionVersion: number;
 };
 
-export const DETECTOR_VERSION = 3;
+export const DETECTOR_VERSION = 4;
 const CONFIDENCE_FLOOR = 0.4;
 const MAX_HOTSPOTS_PER_IMAGE = 5;
+const ACCESSORY_REFINEMENT_LABELS = new Set([
+  'accessory',
+  'belt',
+  'hat',
+  'jewelry',
+  'sunglasses',
+]);
 
 const LABEL_ALIASES: Record<string, string> = {
   loafer: 'shoes',
@@ -126,4 +133,34 @@ export function mergeSetValidationResults(
     ...validation,
     ...initial.filter((hotspot) => hotspot.kind !== 'set'),
   ].slice(0, MAX_HOTSPOTS_PER_IMAGE);
+}
+
+export function getAccessoryRefinementCandidates(
+  hotspots: DetectedHotspot[],
+): DetectedHotspot[] {
+  return hotspots.filter((hotspot) => ACCESSORY_REFINEMENT_LABELS.has(hotspot.label));
+}
+
+export function mergeAccessoryRefinementResults(
+  initial: DetectedHotspot[],
+  refinement: DetectedHotspot[],
+): DetectedHotspot[] {
+  const refinementsByLabel = new Map<string, DetectedHotspot[]>();
+  for (const hotspot of refinement) {
+    const queue = refinementsByLabel.get(hotspot.label) ?? [];
+    queue.push(hotspot);
+    refinementsByLabel.set(hotspot.label, queue);
+  }
+
+  return initial.map((hotspot) => {
+    if (!ACCESSORY_REFINEMENT_LABELS.has(hotspot.label)) return hotspot;
+    const refined = refinementsByLabel.get(hotspot.label)?.shift();
+    if (!refined) return hotspot;
+    return {
+      ...hotspot,
+      bbox: refined.bbox,
+      confidence: refined.confidence,
+      detectionVersion: DETECTOR_VERSION,
+    };
+  });
 }

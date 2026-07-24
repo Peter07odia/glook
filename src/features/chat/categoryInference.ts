@@ -5,6 +5,7 @@
  */
 
 import type { WardrobeCategory } from '../planner/types';
+import { detectOutfitSetFromText } from '../../services/itemSetDetection';
 export type { WardrobeCategory } from '../planner/types';
 
 export function inferCategory(name: string): WardrobeCategory | undefined {
@@ -15,7 +16,7 @@ export function inferCategory(name: string): WardrobeCategory | undefined {
   // ("Baggy Fit Jean", "Ankle Boot", "Leather Loafer"). 'flats' and 'oxfords'
   // stay plural-only: their singular ("flat", "oxford") is an adjective/shirt
   // word that would mis-match (e.g. "Oxford Shirt", "flat-front chino").
-  if (/\b(shoes?|sneakers?|boots?|sandals?|loafers?|heels?|flats|oxfords|trainers?)\b/.test(lower)) return 'footwear';
+  if (/\b(shoes?|sneakers?|boots?|sandals?|loafers?|heels?|flats|oxfords|trainers?|pumps?|mules?|slides?|slippers?|wedges?)\b/.test(lower)) return 'footwear';
   if (/\b(pants|jeans?|trousers?|chinos?|shorts|skirts?|leggings?|joggers?)\b/.test(lower)) return 'bottoms';
   if (/\b(shirt|top|blouse|tee|t-shirt|sweater|hoodie|polo|tank|turtleneck|camisole|bodysuit)\b/.test(lower)) return 'tops';
   if (/\b(bag|hat|cap|belt|scarf|watch|sunglasses|jewelry|necklace|bracelet|earrings?|purse|handbag|tote|clutch|gloves|tie)\b/.test(lower)) return 'accessories';
@@ -29,10 +30,25 @@ export function inferCategory(name: string): WardrobeCategory | undefined {
  */
 export function wardrobeItemCategory(item: {
   category_type?: string | null;
+  category_override?: string | null;
   name: string;
+  ai_analysis?: { description?: string | null } | null;
+  style_attributes?: Record<string, any> | null;
 }): WardrobeCategory | undefined {
   if (item.category_type && item.category_type !== 'outfit_set') {
     return item.category_type as WardrobeCategory;
   }
+
+  const explicitlyStoredAsSet = item.category_override === 'outfit_set'
+    || item.style_attributes?.extraction?.kind === 'set';
+  const textDetection = detectOutfitSetFromText({
+    name: item.name,
+    category: item.category_type,
+    description: item.ai_analysis?.description,
+  });
+  if (explicitlyStoredAsSet || textDetection.isSet) {
+    return 'outfit_set';
+  }
+
   return inferCategory(item.name);
 }

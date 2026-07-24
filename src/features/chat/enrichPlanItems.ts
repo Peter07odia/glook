@@ -161,8 +161,36 @@ export function enrichOutfitItems(
       image: match.flat_lay_url || match.image_url || undefined,
       brand: match.brand || rawBrand,
       price: match.price,
-      wardrobeItemId: match.id
+      wardrobeItemId: match.id,
+      // Preserve the wardrobe's stored/vision-backed category. Branded names
+      // such as "Air Jordan 4 Retro Travis Scott Cactus Jack" contain no
+      // generic shoe keyword, so name-only fallback inference cannot recover
+      // the footwear slot even though the matched wardrobe record can.
+      category: wardrobeItemCategory(match) || item.category || inferCategory(rawName),
     };
+  });
+}
+
+/**
+ * Repairs legacy/restored outfit snapshots that already have a wardrobe item
+ * id but were persisted before enrichment copied the wardrobe category.
+ */
+export function hydrateOutfitItemCategories(
+  items: OutfitItem[],
+  wardrobeItems: SavedWardrobeItem[],
+): OutfitItem[] {
+  const wardrobeById = new Map(wardrobeItems.map(item => [item.id, item]));
+
+  return items.map(item => {
+    if (item.category) return item;
+    const wardrobeItem = item.wardrobeItemId
+      ? wardrobeById.get(item.wardrobeItemId)
+      : undefined;
+    const category = wardrobeItem
+      ? wardrobeItemCategory(wardrobeItem)
+      : inferCategory(item.name);
+
+    return category ? { ...item, category } : item;
   });
 }
 

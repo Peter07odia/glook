@@ -2,7 +2,7 @@ import { validateOutfit } from '../features/chat/outfitValidator';
 import type { OutfitItem, PlannedOutfit, WardrobeCategory } from '../features/planner/types';
 
 const TRY_ON_CATEGORIES = new Set<WardrobeCategory>([
-  'tops', 'bottoms', 'dresses', 'outerwear', 'footwear',
+  'tops', 'bottoms', 'outfit_set', 'dresses', 'outerwear', 'footwear',
 ]);
 
 export interface WidgetTryOnSelection {

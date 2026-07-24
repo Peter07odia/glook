@@ -14,6 +14,11 @@ describe('ProductPreviewModal wardrobe editing contract', () => {
     expect(source).toContain("product.source === 'wardrobe'\n      ? (product.brand?.trim() || 'Unknown Brand')");
   });
 
+  it('uses the shared brand extractor instead of a modal-local brand list', () => {
+    expect(source).toContain("import { extractBrandFromText } from '../../services/brandExtraction';");
+    expect(source).not.toContain('const knownBrands = [');
+  });
+
   it('provides inline fields, dirty-close protection, and edit-mode footer actions', () => {
     expect(source).toContain('accessibilityLabel="Product name"');
     expect(source).toContain('accessibilityLabel="Brand name"');

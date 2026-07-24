@@ -60,7 +60,14 @@ import { UsageBalance } from '../../types/database.types';
 import { buildFullImagePreparationRequest } from '../../services/garmentPreparationModel';
 
 const { width: screenWidth } = Dimensions.get('window');
-const itemWidth = (screenWidth - 20) / 3; // 3 columns with minimal padding for TikTok-style
+const PROFILE_GRID_COLUMNS = 3;
+const PROFILE_GRID_HORIZONTAL_PADDING = 4;
+const PROFILE_GRID_GAP = 4;
+const itemWidth = (
+  screenWidth -
+  PROFILE_GRID_HORIZONTAL_PADDING * 2 -
+  PROFILE_GRID_GAP * (PROFILE_GRID_COLUMNS - 1)
+) / PROFILE_GRID_COLUMNS;
 
 type TabType = 'tryOn' | 'videos' | 'orders' | 'liked';
 
@@ -75,7 +82,7 @@ type ProfileScreenNavigationProp = StackNavigationProp<RootStackParamList>;
 export default function ProfileScreen() {
   const navigation = useNavigation<ProfileScreenNavigationProp>();
   const route = useRoute<RouteProp<RootTabParamList, 'Profile'>>();
-  const { shouldShowOnboarding, getOnboardingCompletionPercentage } = useUserStore();
+  const { shouldShowOnboarding } = useUserStore();
   const { hasNewResults, markResultsAsRead, getAndClearPendingResults } = useTryOnContext();
   const [activeTab, setActiveTab] = useState<TabType>('tryOn');
   const [profileDescription, setProfileDescription] = useState('Fashion enthusiast & style explorer');
@@ -867,18 +874,13 @@ export default function ProfileScreen() {
 
   // Settings modal handlers
   const handleNotifications = useCallback(() => {
-    const rawPercentage = getOnboardingCompletionPercentage();
-    const completionPercentage = Math.max(0, Math.min(100, rawPercentage));
-    const isComplete = completionPercentage === 100;
-
-    Alert.alert(
-      'Onboarding Status',
-      isComplete
-        ? '✅ Your profile setup is complete!\n\nYou can update your preferences in Edit Profile > Style & Preferences.'
-        : `⚠️ Your profile setup is ${completionPercentage}% complete.\n\nComplete your preferences in Edit Profile for better recommendations.`,
-      [{ text: 'OK' }]
-    );
-  }, [getOnboardingCompletionPercentage]);
+    if (!isAuthenticated) {
+      setShowSettingsModal(false);
+      setTimeout(() => {
+        setShowAuthModal(true);
+      }, 400);
+    }
+  }, [isAuthenticated]);
 
   const handleSubscription = useCallback(async () => {
     if (!isAuthenticated) {
@@ -1136,8 +1138,15 @@ export default function ProfileScreen() {
     );
   };
 
-  const renderContentItem = ({ item }: { item: ContentItem }) => (
-    <TouchableOpacity style={styles.contentItem}>
+  const renderContentItem = ({ item, index }: { item: ContentItem; index: number }) => (
+    <TouchableOpacity
+      style={[
+        styles.contentItem,
+        index % PROFILE_GRID_COLUMNS === PROFILE_GRID_COLUMNS - 1
+          ? styles.gridItemEnd
+          : styles.gridItemSpacing,
+      ]}
+    >
       <View style={styles.contentImageContainer}>
         <ImagePlaceholder
           style={styles.contentImage}
@@ -1192,7 +1201,12 @@ export default function ProfileScreen() {
 
   const renderTryOnItem = ({ item, index }: { item: TryOnResult; index: number }) => (
     <TouchableOpacity
-      style={styles.tryOnItem}
+      style={[
+        styles.tryOnItem,
+        index % PROFILE_GRID_COLUMNS === PROFILE_GRID_COLUMNS - 1
+          ? styles.gridItemEnd
+          : styles.gridItemSpacing,
+      ]}
       onPress={() => handleTryOnItemPress(item)}
     >
       <View style={styles.tryOnImageContainer}>
@@ -1326,10 +1340,15 @@ export default function ProfileScreen() {
     }
   }, [authUser?.id, selectedLikedItem?.id]);
 
-  const renderLikedItem = ({ item }: { item: LikedProfileItem }) => {
+  const renderLikedItem = ({ item, index }: { item: LikedProfileItem; index: number }) => {
     return (
       <TouchableOpacity
-        style={styles.tryOnItem}
+        style={[
+          styles.tryOnItem,
+          index % PROFILE_GRID_COLUMNS === PROFILE_GRID_COLUMNS - 1
+            ? styles.gridItemEnd
+            : styles.gridItemSpacing,
+        ]}
         onPress={() => handleLikedItemPress(item)}
       >
         <View style={styles.tryOnImageContainer}>
@@ -2008,10 +2027,16 @@ const styles = StyleSheet.create({
     backgroundColor: colors.background.main,
   },
   gridContainer: {
-    padding: 4,
+    padding: PROFILE_GRID_HORIZONTAL_PADDING,
   },
   gridRow: {
-    justifyContent: 'space-between',
+    justifyContent: 'flex-start',
+  },
+  gridItemSpacing: {
+    marginRight: PROFILE_GRID_GAP,
+  },
+  gridItemEnd: {
+    marginRight: 0,
   },
   gridSeparator: {
     height: 4,
@@ -2044,7 +2069,6 @@ const styles = StyleSheet.create({
     backgroundColor: colors.background.main,
     borderRadius: 4,
     overflow: 'hidden',
-    marginHorizontal: 2,
   },
 
   tryOnImageContainer: {

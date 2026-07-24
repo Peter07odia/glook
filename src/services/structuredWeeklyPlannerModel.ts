@@ -28,7 +28,7 @@ export interface RejectedStructuredItem {
 }
 
 const SINGLE_SLOT_CATEGORIES = new Set<WardrobeCategory>([
-  'bottoms', 'dresses', 'footwear', 'outerwear', 'tops',
+  'bottoms', 'dresses', 'footwear', 'outfit_set', 'outerwear', 'tops',
 ]);
 
 function extractStyleMetadata(item: SavedWardrobeItem) {
@@ -49,7 +49,7 @@ function extractStyleMetadata(item: SavedWardrobeItem) {
 export function buildWardrobePlanningCatalog(items: SavedWardrobeItem[]): WardrobePlanningItem[] {
   return items.flatMap(item => {
     const category = wardrobeItemCategory(item);
-    if (!category || item.category_type === 'outfit_set') return [];
+    if (!category) return [];
     return [{
       wardrobeItemId: item.id,
       name: item.name,
@@ -106,10 +106,13 @@ export function validateStructuredDaySelection(
       rejected.push({ wardrobeItemId: ref.wardrobeItemId, reason: 'duplicate_slot' });
       continue;
     }
-    const hasDress = seenSlots.has('dresses');
-    const conflictsWithDress = (ref.category === 'dresses' && (seenSlots.has('tops') || seenSlots.has('bottoms')))
-      || (hasDress && (ref.category === 'tops' || ref.category === 'bottoms'));
-    if (conflictsWithDress) {
+    const coreCompleteCategories = new Set<WardrobeCategory>(['dresses', 'outfit_set']);
+    const separateCoreCategories = new Set<WardrobeCategory>(['tops', 'bottoms']);
+    const hasCompleteCore = [...seenSlots].some(category => coreCompleteCategories.has(category));
+    const hasSeparateCore = [...seenSlots].some(category => separateCoreCategories.has(category));
+    const conflictsWithCompleteCore = (coreCompleteCategories.has(ref.category) && (hasCompleteCore || hasSeparateCore))
+      || (hasCompleteCore && separateCoreCategories.has(ref.category));
+    if (conflictsWithCompleteCore) {
       rejected.push({ wardrobeItemId: ref.wardrobeItemId, reason: 'conflicting_core_slot' });
       continue;
     }
@@ -137,7 +140,7 @@ export function applyWeeklyRepetitionPolicy(
   days: WeeklyPlanDraftDay[],
   protectedDates: ReadonlySet<string> = new Set(),
 ): WeeklyPlanDraftDay[] {
-  const limitedCategories = new Set<WardrobeCategory>(['tops', 'bottoms', 'dresses']);
+  const limitedCategories = new Set<WardrobeCategory>(['tops', 'bottoms', 'dresses', 'outfit_set']);
   const counts = new Map<string, number>();
   const signatures = new Set<string>();
 
@@ -173,7 +176,7 @@ export function applyWeeklyRepetitionPolicy(
       const nextCount = (counts.get(identity) || 0) + 1;
       counts.set(identity, nextCount);
       if (nextCount > 2) return false;
-      if (duplicateOutfit && !removedForDuplicate && (item.category === 'tops' || item.category === 'dresses')) {
+      if (duplicateOutfit && !removedForDuplicate && (item.category === 'tops' || item.category === 'dresses' || item.category === 'outfit_set')) {
         removedForDuplicate = true;
         return false;
       }

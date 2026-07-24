@@ -13,7 +13,7 @@ export interface Brand {
   // "Brand Name", "Logo Filename", "Public URL", "HTML Image Link".
   // Everything else here is aspirational/legacy — keep optional.
   id?: string;
-  'Brand Name': string;
+  'Brand Name': string | null;
   'Public URL': string | null;
   'Logo Filename'?: string | null;
   'HTML Image Link'?: string | null;
@@ -40,12 +40,7 @@ export async function fetchBrands(filters?: BrandFilters): Promise<Brand[]> {
   try {
     let query = supabase
       .from('brand')
-      .select('*');
-
-    // Apply filters
-    if (filters?.verified_only) {
-      query = query.eq('is_verified', true);
-    }
+      .select('"Brand Name", "Public URL"');
 
     if (filters?.search) {
       query = query.ilike('Brand Name', `%${filters.search}%`);
@@ -58,7 +53,7 @@ export async function fetchBrands(filters?: BrandFilters): Promise<Brand[]> {
       throw new Error(`Failed to fetch brands: ${error.message}`);
     }
 
-    return data || [];
+    return (data ?? []) as Brand[];
   } catch (error) {
     console.error('Brands service error:', error);
     throw error;
@@ -72,8 +67,8 @@ export async function fetchBrandById(id: string): Promise<Brand | null> {
   try {
     const { data, error } = await supabase
       .from('brand')
-      .select('*')
-      .eq('id', id)
+      .select('"Brand Name", "Public URL"')
+      .eq('Brand Name', id)
       .single();
 
     if (error) {
@@ -81,7 +76,7 @@ export async function fetchBrandById(id: string): Promise<Brand | null> {
       return null;
     }
 
-    return data;
+    return data as Brand;
   } catch (error) {
     console.error('Error in fetchBrandById:', error);
     return null;

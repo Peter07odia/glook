@@ -9,6 +9,7 @@ export type PersonalizationSurface =
   | 'feed'
   | 'discover'
   | 'similar'
+  | 'planner-match'
   | 'recommendation';
 
 export interface PersonalizationProfileSource {

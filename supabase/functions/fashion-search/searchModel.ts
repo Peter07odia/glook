@@ -1,5 +1,5 @@
 export type FashionSearchProvider = 'hasdata' | 'serpapi';
-export type FashionSearchSurface = 'search' | 'trending' | 'discover' | 'similar';
+export type FashionSearchSurface = 'search' | 'trending' | 'discover' | 'similar' | 'planner-match';
 export type FashionSearchEndpoint = 'images' | 'shopping';
 
 export interface UnifiedSearchItem {
@@ -165,6 +165,14 @@ export function resolveSearchEndpoint(_surface: FashionSearchSurface): FashionSe
   return 'shopping';
 }
 
+/**
+ * Broad cache fallback is safe only for browse feeds. An intent-driven search
+ * must never borrow the latest unrelated query merely to avoid an empty state.
+ */
+export function allowsBroadCacheFallback(surface: FashionSearchSurface): boolean {
+  return surface === 'discover' || surface === 'trending';
+}
+
 export function normalizeSerpGoogleImages(data: Record<string, unknown>, options: NormalizeOptions): UnifiedSearchItem[] {
   const items = readArray(data, 'images_results', 'image_results');
   return items
@@ -206,11 +214,16 @@ export function normalizeSerpGoogleShopping(data: Record<string, unknown>, optio
         brand: readString(item, 'brand') || merchant || extractBrand(title),
         merchant,
         image: readString(item, 'thumbnail'),
-        url: readString(item, 'link', 'product_link'),
+        // SerpAPI sometimes puts the same generic Google Shopping link on
+        // every card. Prefer the product-specific link and preserve the id so
+        // the deduper does not collapse a full shopping shelf into one item.
+        url: readString(item, 'product_link', 'link'),
         rating: readNumber(item, 'rating'),
         reviewCount: readNumber(item, 'reviews'),
         source: 'google_shopping',
         delivery: readString(item, 'delivery'),
+        productId: readString(item, 'product_id', 'productId'),
+        immersiveProductPageToken: readString(item, 'immersive_product_page_token', 'immersiveProductPageToken'),
       };
     })
     .filter((item) => Boolean(item.title && item.image && item.url))
@@ -248,7 +261,7 @@ export function normalizeSerpAmazon(data: Record<string, unknown>, options: Norm
 export function deduplicateResults(results: UnifiedSearchItem[]): UnifiedSearchItem[] {
   const seen = new Set<string>();
   return results.filter((item) => {
-    const seed = item.url || `${item.title}|${item.image}`;
+    const seed = item.productId || item.detailLookupUrl || item.url || `${item.title}|${item.image}`;
     const key = seed.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 80);
     if (!key || seen.has(key)) return false;
     seen.add(key);

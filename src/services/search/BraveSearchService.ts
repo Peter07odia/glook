@@ -8,6 +8,7 @@
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { SearchResult, SearchResponse } from './GoogleSearchService';
+import { serpAPISearchService } from './SerpAPISearchService';
 
 interface BraveImageResult {
   type: string;
@@ -46,18 +47,8 @@ interface BraveSearchResponse {
 }
 
 export class BraveSearchService {
-  private apiKey: string;
-  private baseUrl: string = 'https://api.search.brave.com/res/v1/images/search';
   private cacheEnabled: boolean = true;
   private cacheTTL: number = 3600000; // 1 hour
-
-  constructor() {
-    this.apiKey = process.env.EXPO_PUBLIC_BRAVE_API_KEY || '';
-
-    if (!this.apiKey) {
-      console.warn('⚠️ Brave API key not found in environment variables');
-    }
-  }
 
   /**
    * Main search method - matches GoogleSearchService.search() signature
@@ -115,82 +106,12 @@ export class BraveSearchService {
     startIndex: number,
     limit: number
   ): Promise<SearchResponse> {
-    const startTime = Date.now();
-
-    // Build API URL
-    const url = new URL(this.baseUrl);
-    url.searchParams.set('q', query);
-    url.searchParams.set('count', Math.min(limit, 20).toString()); // Max 20 per request
-    url.searchParams.set('safesearch', 'off'); // CRITICAL: Must be 'off' or 'strict', not 'moderate'
-
-    console.log('🔍 Brave API Request:', {
-      url: url.toString(),
-      query,
-      count: Math.min(limit, 20),
-      hasApiKey: !!this.apiKey,
-      apiKeyPrefix: this.apiKey ? this.apiKey.substring(0, 8) + '...' : 'missing'
+    // Compatibility path for older callers. Search credentials now stay in
+    // the fashion-search Edge Function instead of being bundled in the app.
+    return serpAPISearchService.search(query, startIndex, limit, {
+      cacheEnabled: false,
+      surface: 'chat-search',
     });
-
-    try {
-      const response = await fetch(url.toString(), {
-        method: 'GET',
-        headers: {
-          'Accept': 'application/json',
-          'Accept-Encoding': 'gzip',
-          'X-Subscription-Token': this.apiKey,
-        },
-      });
-
-      if (!response.ok) {
-        const errorText = await response.text();
-        console.error('❌ Brave API HTTP Error:', {
-          status: response.status,
-          statusText: response.statusText,
-          body: errorText
-        });
-        throw new Error(`Brave API error: ${response.status} ${response.statusText} - ${errorText}`);
-      }
-
-      const data: BraveSearchResponse = await response.json();
-      const responseTime = Date.now() - startTime;
-
-      // Debug: Log full raw API response to see EXACTLY what Brave returns
-      console.log('🔍 Brave API Full Response:', JSON.stringify(data, null, 2).substring(0, 500));
-
-      // Debug: Log parsed response summary
-      console.log('🔍 Brave API Response Summary:', {
-        query: data.query?.original,
-        resultsCount: data.results?.length || 0,
-        hasResults: Array.isArray(data.results),
-        responseKeys: Object.keys(data),
-        firstResultSample: data.results?.[0] ? {
-          title: data.results[0].title,
-          source: data.results[0].source,
-          hasImage: !!data.results[0].properties?.url
-        } : 'none'
-      });
-
-      // Transform Brave results to SearchResult format
-      const results = this.transformResults(data.results || []);
-
-      console.log(`✅ Brave Search: ${results.length} results in ${responseTime}ms`);
-
-      return {
-        query,
-        results,
-        totalResults: results.length,
-        hasMore: results.length >= limit,
-        currentStartIndex: startIndex,
-        nextStartIndex: startIndex + results.length,
-        stats: {
-          totalTime: responseTime,
-          productsDetected: results.length,
-        },
-      };
-    } catch (error) {
-      console.error('❌ Brave API call failed:', error);
-      throw error;
-    }
   }
 
   /**

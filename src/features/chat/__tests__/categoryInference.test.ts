@@ -38,8 +38,20 @@ describe('wardrobeItemCategory', () => {
     expect(wardrobeItemCategory({ category_type: 'bottoms', name: 'Weird jacket name' })).toBe('bottoms');
   });
 
-  it('ignores outfit_set and infers from name', () => {
+  it('repairs a wrongly stored outfit_set by inferring a single garment from its name', () => {
     expect(wardrobeItemCategory({ category_type: 'outfit_set', name: 'Blue baggy jeans' })).toBe('bottoms');
+  });
+
+  it('keeps a genuine coordinated set as one planner category', () => {
+    expect(wardrobeItemCategory({
+      category_type: 'outfit_set',
+      name: 'Soft hoodie and joggers matching set',
+    })).toBe('outfit_set');
+    expect(wardrobeItemCategory({
+      category_type: 'outfit_set',
+      category_override: 'outfit_set',
+      name: 'Coordinated look',
+    })).toBe('outfit_set');
   });
 
   it('infers from name when category_type missing', () => {

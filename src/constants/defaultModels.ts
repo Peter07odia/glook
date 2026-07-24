@@ -1,11 +1,9 @@
-import { ImageSourcePropType } from 'react-native';
-
 export interface DefaultModel {
   id: string;
   name: string;
   bodyType: string;
   gender: 'female' | 'male';
-  localPath: ImageSourcePropType;
+  localPath: number;
   description: string;
   avatar_type: 'generic';
   quality_score: number;

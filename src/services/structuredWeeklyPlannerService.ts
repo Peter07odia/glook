@@ -46,7 +46,22 @@ export interface StructuredWeeklyPlannerInput {
   weatherByDate?: Record<string, string | null | undefined>;
   preferenceText?: string | null;
   preservedOutfits?: Record<string, PlannedOutfit>;
+  /**
+   * Image review is expensive because it uploads every garment again. The
+   * mobile planner uses zero so it can return a useful week promptly from the
+   * wardrobe metadata it already has; callers can opt into a small review
+   * budget when an extra quality pass is appropriate.
+   */
+  visualReviewLimit?: number;
 }
+
+// These are hang safety valves, not pacing controls. With thinking disabled
+// the initial plan call measures ~3-6s, but the budget must still cover the
+// MAX_TOKENS doubling retry and the flash -> flash-lite fallback, each of
+// which is a full second generation.
+const INITIAL_PLAN_TIMEOUT_MS = 45_000;
+const VISUAL_REVIEW_TIMEOUT_MS = 12_000;
+const ALTERNATIVE_PLAN_TIMEOUT_MS = 18_000;
 
 const RESPONSE_SCHEMA: Record<string, unknown> = {
   type: 'object',
@@ -66,7 +81,7 @@ const RESPONSE_SCHEMA: Record<string, unknown> = {
                 wardrobeItemId: { type: 'string' },
                 category: {
                   type: 'string',
-                  enum: ['tops', 'bottoms', 'outerwear', 'dresses', 'footwear', 'accessories'],
+                  enum: ['tops', 'bottoms', 'outfit_set', 'outerwear', 'dresses', 'footwear', 'accessories'],
                 },
               },
               required: ['wardrobeItemId', 'category'],
@@ -138,13 +153,19 @@ export class StructuredWeeklyPlannerService {
 
   constructor(dependencies: StructuredWeeklyPlannerDependencies = {}) {
     this.generate = dependencies.generate || (async (prompt, schema) => {
-      const { GeminiService } = await import('./ai/base/GeminiService');
+      // Inline require keeps GeminiService lazy-loaded (as the previous
+      // dynamic import did) while staying runnable under jest.
+      const { GeminiService } = require('./ai/base/GeminiService') as typeof import('./ai/base/GeminiService');
       const gemini = new GeminiService();
       return gemini.generateStructuredSingleTurn<StructuredPlanResponse>(
         prompt,
         schema,
         'You are Glook weekly planner. Select only exact owned wardrobe IDs supplied in the catalog. Never invent shopping suggestions.',
         6000,
+        // ID selection against an explicit catalog does not benefit from
+        // model thinking, and dynamic thinking costs ~20s per weekly plan
+        // (measured ~23s thinking vs ~3s without on gemini-2.5-flash).
+        { thinkingConfig: { thinkingBudget: 0 } },
       );
     });
     this.review = dependencies.review || (async ({ items, contextText }) => (
@@ -160,7 +181,11 @@ export class StructuredWeeklyPlannerService {
     const catalog = buildWardrobePlanningCatalog(input.wardrobeItems);
     const prompt = this.buildPrompt(input, catalog, datesToGenerate);
     const response = datesToGenerate.length
-      ? await this.generate(prompt, RESPONSE_SCHEMA)
+      ? await this.withTimeout(
+        this.generate(prompt, RESPONSE_SCHEMA),
+        INITIAL_PLAN_TIMEOUT_MS,
+        'Weekly plan generation',
+      )
       : { days: [] };
     const expectedDates = new Set(datesToGenerate);
     const selections = new Map(
@@ -188,6 +213,8 @@ export class StructuredWeeklyPlannerService {
       : generatedDays.find(day => day.date === date) || { date, outfit: emptyOutfit(date) });
     let policyChecked = applyWeeklyRepetitionPolicy(combined, preservedDates);
 
+    const visualReviewLimit = Math.max(0, input.visualReviewLimit ?? 2);
+    let visualReviewsUsed = 0;
     for (let index = 0; index < policyChecked.length; index += 1) {
       const day = policyChecked[index];
       if (preserved[day.date]) continue;
@@ -197,19 +224,37 @@ export class StructuredWeeklyPlannerService {
         continue;
       }
 
+      if (visualReviewsUsed >= visualReviewLimit) {
+        day.outfit.rationale = 'Selected from your saved wardrobe details for this day.';
+        continue;
+      }
+
       const contextText = buildDayContext(input.context, day.date, input.weatherByDate?.[day.date]);
-      const firstReview = await this.review({ items: day.outfit.items, contextText });
+      visualReviewsUsed += 1;
+      const firstReview = await this.withTimeout(
+        this.review({ items: day.outfit.items, contextText }),
+        VISUAL_REVIEW_TIMEOUT_MS,
+        'Outfit image review',
+      );
       let selectedDay = day;
       let selectedReview = firstReview;
 
       if (!firstReview.accepted) {
-        const alternative = await this.generateAlternative(input, catalog, day, contextText);
-        if (alternative) {
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+          const alternative = await this.generateAlternative(
+            input,
+            catalog,
+            selectedDay,
+            contextText,
+            selectedReview,
+          );
+          if (!alternative) break;
           const alternativeReview = await this.review({ items: alternative.outfit.items, contextText });
-          if (alternativeReview.score > firstReview.score) {
+          if (alternativeReview.score > selectedReview.score) {
             selectedDay = alternative;
             selectedReview = alternativeReview;
           }
+          if (selectedReview.accepted) break;
         }
       }
 
@@ -258,7 +303,7 @@ Context for this session:\n${formatWeeklyPlanningContext(input.context)}
 Preference notes: ${input.preferenceText || 'none'}
 
 Precedence is strict: safety/weather, event requirements, travel/activity needs, work dress code, then personal preferences.
-Use owned items first and only. Return exact wardrobeItemId values from the catalog. Never invent an ID, item, or shopping suggestion. If the catalog cannot complete a day, omit the unavailable slot so the app can show an honest gap. Outerwear is conditional. Accessories are optional.
+Use owned items first and only. Return exact wardrobeItemId values from the catalog. Never invent an ID, item, or shopping suggestion. If the catalog cannot complete a day, omit the unavailable slot so the app can show an honest gap. An outfit_set is one coordinated top-and-bottom look: use it instead of a separate top, bottoms, or dress, then add footwear. Outerwear is conditional and may be paired with a dress, an outfit_set, or separate tops and bottoms when the weather, activity, or occasion calls for it. Accessories are optional.
 
 Daily requirements: ${JSON.stringify(dailyRequirements)}
 Owned wardrobe catalog: ${JSON.stringify(safeCatalog)}`;
@@ -269,14 +314,22 @@ Owned wardrobe catalog: ${JSON.stringify(safeCatalog)}`;
     catalog: WardrobePlanningItem[],
     current: WeeklyPlanDraftDay,
     contextText: string,
+    review: VisionReviewResult,
   ): Promise<WeeklyPlanDraftDay | null> {
     const currentIds = current.outfit.items.map(item => item.wardrobeItemId || item.id);
-    const prompt = `The visual review rejected this outfit for ${current.date}. Select one alternative from owned items only.
+    const prompt = `The visual review rejected this outfit for ${current.date}. Correct the incompatible slot using owned items only.
 Context: ${contextText}
-Avoid returning the identical set: ${JSON.stringify(currentIds)}
-Catalog: ${JSON.stringify(catalog.map(item => ({ wardrobeItemId: item.wardrobeItemId, category: item.category, name: item.name, styleMetadata: item.styleMetadata })))}.`;
+Visual review issues: ${JSON.stringify(review.issues)}
+Visual review explanation: ${review.rationale || 'The outfit did not meet the compatibility threshold.'}
+Current item IDs: ${JSON.stringify(currentIds)}
+Preserve compatible current items. Replace only the category implicated by the review when possible. Do not return the identical complete set.
+    Catalog: ${JSON.stringify(catalog.map(item => ({ wardrobeItemId: item.wardrobeItemId, category: item.category, name: item.name, styleMetadata: item.styleMetadata })))}.`;
     try {
-      const response = await this.generate(prompt, RESPONSE_SCHEMA);
+      const response = await this.withTimeout(
+        this.generate(prompt, RESPONSE_SCHEMA),
+        ALTERNATIVE_PLAN_TIMEOUT_MS,
+        'Outfit correction',
+      );
       const selection = response.days?.find(day => day.date === current.date) || response.days?.[0];
       if (!selection) return null;
       const result = validateStructuredDaySelection({ ...selection, date: current.date, rationale: undefined }, catalog);
@@ -286,6 +339,18 @@ Catalog: ${JSON.stringify(catalog.map(item => ({ wardrobeItemId: item.wardrobeIt
         : result.draft;
     } catch {
       return null;
+    }
+  }
+
+  private async withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
+    let timeoutId: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+      timeoutId = setTimeout(() => reject(new Error(`${label} took too long. Please try again.`)), timeoutMs);
+    });
+    try {
+      return await Promise.race([promise, timeout]);
+    } finally {
+      if (timeoutId) clearTimeout(timeoutId);
     }
   }
 }

@@ -19,6 +19,21 @@ const resolveTimezone = (timezone?: string) => {
   return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
 };
 
+const STORAGE_PUBLIC_PREFIX = '/storage/v1/object/public/';
+
+/** Same rewrite as widget-daily-look: serve our storage images through the
+ *  resize endpoint so the widget downloads widget-sized derivatives instead
+ *  of multi-megabyte try-on PNGs. External URLs pass through unchanged.
+ *  resize=contain is required — a single dimension center-crops and visibly
+ *  chops the sides off try-on heroes. */
+const widgetImageUrl = (url: string | null | undefined, width: number, height: number): string | null => {
+  if (!url || typeof url !== 'string') return url ?? null;
+  if (!url.includes(STORAGE_PUBLIC_PREFIX)) return url;
+  const transformed = url.replace(STORAGE_PUBLIC_PREFIX, '/storage/v1/render/image/public/');
+  const separator = transformed.includes('?') ? '&' : '?';
+  return `${transformed}${separator}width=${width}&height=${height}&resize=contain&quality=80`;
+};
+
 class PlannedOutfitService {
   async upsertApprovedOutfit({
     userId,
@@ -128,6 +143,79 @@ class PlannedOutfitService {
       status: job.status || null,
       errorCode: job.error_code || null,
     };
+  }
+
+  /**
+   * Pulls the day's plan + try-on job + generated result straight from the
+   * database and pushes the combined snapshot to the home-screen widget.
+   * The iOS widget extension fetches `widget-daily-look` itself on every
+   * timeline refresh, but Android RemoteViews only render what the app last
+   * pushed — so without this app-side sync the Android widget can never
+   * progress past "scheduled" to the finished try-on. Mirrors the status
+   * derivation in `supabase/functions/widget-daily-look/index.ts`.
+   */
+  async syncWidgetDailyLookSnapshot(input: { userId: string; dateKey: string }): Promise<void> {
+    const { data: planned, error: plannedError } = await (supabase as any)
+      .from('planned_outfits')
+      .select('id,date,outfit_snapshot,outfit_version,widget_tryon_enabled,scheduled_generation_at,reveal_at')
+      .eq('user_id', input.userId)
+      .eq('date', input.dateKey)
+      .maybeSingle();
+    // Keep the last snapshot on read failures so a flaky network doesn't
+    // blank a widget that was showing a valid look.
+    if (plannedError) return;
+
+    if (!planned) {
+      await setDailyFitWidgetSnapshot({
+        date: input.dateKey,
+        status: 'no_plan',
+        outfit: null,
+      });
+      return;
+    }
+
+    const { data: job } = await (supabase as any)
+      .from('widget_tryon_jobs')
+      .select('status,tryon_result_id')
+      .eq('planned_outfit_id', planned.id)
+      .eq('outfit_version', planned.outfit_version)
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    let resultImageUrl: string | null = null;
+    let resultStatus: string | null = null;
+    if (job?.tryon_result_id) {
+      const { data: result } = await (supabase as any)
+        .from('virtual_tryon_results')
+        .select('result_image_url,processing_status')
+        .eq('id', job.tryon_result_id)
+        .eq('user_id', input.userId)
+        .maybeSingle();
+      resultImageUrl = widgetImageUrl(result?.result_image_url || null, 640, 960);
+      resultStatus = result?.processing_status || null;
+    }
+
+    const status = resultImageUrl && resultStatus === 'completed'
+      ? 'ready'
+      : (job?.status || (planned.widget_tryon_enabled ? 'scheduled' : 'needs_action'));
+
+    const outfit = normalizePlannedOutfit(planned.outfit_snapshot as PlannedOutfit);
+    await setDailyFitWidgetSnapshot({
+      date: planned.date,
+      status,
+      outfit: {
+        ...outfit,
+        items: outfit.items.map((item) => ({
+          ...item,
+          image: item.image ? widgetImageUrl(item.image, 256, 256) ?? item.image : item.image,
+        })),
+      },
+      scheduledGenerationAt: planned.scheduled_generation_at,
+      revealAt: planned.reveal_at,
+      resultImageUrl,
+      tryonResultId: job?.tryon_result_id || null,
+    });
   }
 
   async requestWidgetTryOnRegeneration(input: { userId: string; dateKey: string }) {

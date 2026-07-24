@@ -83,7 +83,9 @@ export class AIDataService {
         );
       }
 
-      return data || [];
+      // The query guarantees completed rows; normalize the generated database
+      // shape at this service boundary for the narrower app model.
+      return (data ?? []) as unknown as UserAvatar[];
     } catch (error) {
       console.error('❌ Error fetching user avatars:', error);
       throw error instanceof AIDataServiceError ? error :
@@ -133,7 +135,7 @@ export class AIDataService {
         );
       }
 
-      return data;
+      return data as unknown as UserAvatar;
     } catch (error) {
       console.error('❌ Error fetching avatar by ID:', error);
       throw error instanceof AIDataServiceError ? error :
@@ -202,7 +204,7 @@ export class AIDataService {
         );
       }
 
-      return data || [];
+      return (data ?? []) as unknown as VirtualTryOnResult[];
     } catch (error) {
       console.error('❌ Error fetching try-on results:', error);
       throw error instanceof AIDataServiceError ? error :
@@ -239,7 +241,7 @@ export class AIDataService {
         );
       }
 
-      return data;
+      return data as unknown as VirtualTryOnResult;
     } catch (error) {
       console.error('❌ Error fetching try-on result by ID:', error);
       throw error instanceof AIDataServiceError ? error :

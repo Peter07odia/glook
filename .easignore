@@ -12,10 +12,49 @@ __tests__/
 coverage/
 .nyc_output/
 
+# Local secrets and machine-specific agent/tool state
+.env
+.env.*
+*.env
+*.key
+*.pem
+*.p12
+*.jks
+*credentials*
+*secrets*
+api-*.json
+*service-account*.json
+*service_account*.json
+*google-play*.json
+*play-console*.json
+.mcp.json
+.mcp.*
+.claude
+.claude/**
+.agents/
+.cursor/
+.superpowers/
+.worktrees
+.worktrees/**
+.xcodebuildmcp/
+.vercel/
+.expo/
+.cursor/
+.cursorrules
+.github/
+
 # Documentation & Markdown
 *.md
 docs/
 claudedocs/
+landing-page/
+scripts/
+supabase/
+docker/
+docker-compose.yml
+docker.env.example
+diagnostic-check.js
+playwright.config.js
 DUPLICATION_ANALYSIS_COMPREHENSIVE.md
 APP_STORE_FIX_SUMMARY.md
 EMMA_AI_SYSTEM_PROMPT.md
@@ -32,6 +71,18 @@ screenshots/
 !android/app/src/main/res/**
 !ios/**/*.png
 !ios/**/*.jpg
+# Store-listing and generation assets are not used by the mobile runtime.
+assets/store/
+assets/screenshots/
+assets/glook-style-assets/
+assets/welcome-screen.png
+assets/female.png
+assets/male.png
+assets/ChatGPT Image May 31, 2026, 05_24_03 PM.png
+assets/Screenshot 2026-06-29 at 1.04.48 AM.png
+assets/new default models/*
+!assets/new default models/Sabrina.png
+!assets/new default models/Carl.png
 
 # Playwright MCP
 .playwright-mcp/
@@ -42,6 +93,11 @@ android/app/build/
 android/.gradle/
 android/app/.cxx/
 ios/build/
+ios/Pods/
+ios/.symlinks/
+dist/
+tmp/
+output/
 *.log
 
 # Videos
@@ -59,7 +115,8 @@ coloroflifevideos/
 *~
 
 # Git
-.git/
+.git
+.git/**
 .gitignore
 
 # Misc

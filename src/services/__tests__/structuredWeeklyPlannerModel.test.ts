@@ -11,6 +11,14 @@ const wardrobe = [
   { id: 'bottom-1', name: 'Editor trouser', image_url: 'bottom.jpg', source_type: 'user_upload', category_type: 'bottoms' },
   { id: 'shoe-1', name: 'H&M Ladies Pointed Slingbacks', image_url: 'shoe.jpg', source_type: 'search', category_type: 'footwear' },
   { id: 'dress-1', name: 'Column dress', image_url: 'dress.jpg', source_type: 'search', category_type: 'dresses' },
+  {
+    id: 'set-1',
+    name: 'Knit top and trouser matching set',
+    image_url: 'set.jpg',
+    source_type: 'search',
+    category_type: 'outfit_set',
+    style_attributes: { extraction: { kind: 'set' } },
+  },
 ] as any;
 
 describe('structured weekly planner model', () => {
@@ -51,6 +59,37 @@ describe('structured weekly planner model', () => {
 
     expect(result.outfit.items).toEqual([]);
     expect(result.rejected[0].reason).toBe('unknown_id');
+  });
+
+  it('plans a genuine outfit set as the complete top-and-bottom core', () => {
+    const result = validateStructuredDaySelection({
+      date: '2026-06-29',
+      name: 'Coordinated set',
+      itemRefs: [
+        { wardrobeItemId: 'set-1', category: 'outfit_set' },
+        { wardrobeItemId: 'shoe-1', category: 'footwear' },
+      ],
+    }, buildWardrobePlanningCatalog(wardrobe));
+
+    expect(result.rejected).toEqual([]);
+    expect(result.outfit.items.map(item => item.category)).toEqual(['outfit_set', 'footwear']);
+    expect(result.outfit.missingSlots).toEqual([]);
+  });
+
+  it('rejects a separate top when an outfit set already fills the core', () => {
+    const result = validateStructuredDaySelection({
+      date: '2026-06-29',
+      name: 'Overfilled set',
+      itemRefs: [
+        { wardrobeItemId: 'set-1', category: 'outfit_set' },
+        { wardrobeItemId: 'top-1', category: 'tops' },
+      ],
+    }, buildWardrobePlanningCatalog(wardrobe));
+
+    expect(result.rejected).toContainEqual({
+      wardrobeItemId: 'top-1',
+      reason: 'conflicting_core_slot',
+    });
   });
 
   it('removes a third repeated core garment and exposes the resulting gap', () => {

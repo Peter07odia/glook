@@ -45,6 +45,21 @@ function ResumeHarness({ resultId, onHook, onSignal, ...callbacks }: ResumeHarne
   return null;
 }
 
+function CancelHarness({ onHook }: { onHook: (value: ReturnType<typeof useBringToLife>) => void }) {
+  const hook = useBringToLife();
+  onHook(hook);
+
+  useEffect(() => {
+    void hook.bringToLife({
+      resultId: 'r1',
+      imageUrl: null,
+      resumeOnly: true,
+    });
+  }, [hook.bringToLife]);
+
+  return null;
+}
+
 describe('runBringToLife', () => {
   beforeEach(() => {
     jest.clearAllMocks();
@@ -339,5 +354,33 @@ describe('useBringToLife identity', () => {
 
     await act(async () => renderer.unmount());
     expect(signals[1].signal.aborted).toBe(true);
+  });
+
+  it('exposes a cancel action that aborts foreground polling and releases loading state', async () => {
+    let pollAborted = false;
+    mockPoll.mockImplementation((_resultId, options) => new Promise((resolve) => {
+      options.signal.addEventListener('abort', () => {
+        pollAborted = true;
+        resolve(null);
+      }, { once: true });
+    }));
+    const hookSnapshots: Array<ReturnType<typeof useBringToLife>> = [];
+
+    await act(async () => {
+      create(React.createElement(CancelHarness, {
+        onHook: (value) => hookSnapshots.push(value),
+      }));
+      await Promise.resolve();
+    });
+
+    expect(hookSnapshots.at(-1)?.isGeneratingVideo).toBe(true);
+
+    await act(async () => {
+      hookSnapshots.at(-1)?.cancelBringToLife();
+      await Promise.resolve();
+    });
+
+    expect(pollAborted).toBe(true);
+    expect(hookSnapshots.at(-1)?.isGeneratingVideo).toBe(false);
   });
 });

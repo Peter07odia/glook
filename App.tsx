@@ -8,6 +8,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import 'react-native-gesture-handler';
 import 'react-native-reanimated';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
 import { RootNavigator } from './src/navigation/RootNavigator';
 import CustomSplashScreen from './src/components/SplashScreen';
@@ -27,6 +28,15 @@ import { LaunchAppState, resolveLaunchState, STORAGE_KEYS } from './src/lib/appL
 import { useAppFlowStore } from './src/lib/store/appFlowStore';
 import { RootStackParamList } from './src/types/navigation';
 import { widgetAutomationService } from './src/services/widgetAutomationService';
+
+Notifications.setNotificationHandler({
+  handleNotification: async () => ({
+    shouldPlaySound: true,
+    shouldSetBadge: true,
+    shouldShowBanner: true,
+    shouldShowList: true,
+  }),
+});
 
 const navigationLinking: LinkingOptions<RootStackParamList> = {
   prefixes: ['colorsoflife://'],
@@ -254,19 +264,27 @@ export default function App() {
   };
 
   return (
-    <EntryThemeProvider>
-      <SafeAreaProvider>
-        <ErrorBoundary
-          onError={(error, errorInfo) => {
-            console.error('🚨 Global Error Boundary caught error:', error, errorInfo);
-          }}
-          onRetry={() => {
-            setAppState('splash');
-          }}
-        >
-          {renderAppContent()}
-        </ErrorBoundary>
-      </SafeAreaProvider>
-    </EntryThemeProvider>
+    <GestureHandlerRootView style={styles.gestureRoot}>
+      <EntryThemeProvider>
+        <SafeAreaProvider>
+          <ErrorBoundary
+            onError={(error, errorInfo) => {
+              console.error('🚨 Global Error Boundary caught error:', error, errorInfo);
+            }}
+            onRetry={() => {
+              setAppState('splash');
+            }}
+          >
+            {renderAppContent()}
+          </ErrorBoundary>
+        </SafeAreaProvider>
+      </EntryThemeProvider>
+    </GestureHandlerRootView>
   );
 }
+
+const styles = RNStyleSheet.create({
+  gestureRoot: {
+    flex: 1,
+  },
+});

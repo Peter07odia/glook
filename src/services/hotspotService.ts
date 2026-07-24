@@ -26,6 +26,7 @@ import {
   type Hotspot,
   type HotspotDetectionSource,
 } from './hotspotModel';
+import { buildGarmentDetectionRequest } from '../../shared/garmentDetectionRequest';
 
 export type { Hotspot, HotspotBbox, HotspotKind, HotspotDetectionSource } from './hotspotModel';
 
@@ -76,11 +77,15 @@ async function readLocal(imageUrl: string): Promise<Hotspot[] | null> {
   }
 }
 
-async function writeLocal(imageUrl: string, hotspots: Hotspot[]): Promise<void> {
+async function writeLocal(
+  imageUrl: string,
+  hotspots: Hotspot[],
+  detectorVersion = CURRENT_DETECTOR_VERSION,
+): Promise<void> {
   try {
     const entry: LocalCacheEntry = {
       ts: Date.now(),
-      detectorVersion: CURRENT_DETECTOR_VERSION,
+      detectorVersion,
       hotspots,
     };
     await AsyncStorage.setItem(localCacheKey(imageUrl), JSON.stringify(entry));
@@ -106,7 +111,7 @@ async function readRemoteTable(imageUrls: string[]): Promise<Map<string, Hotspot
       return new Map();
     }
     const map = new Map<string, Hotspot[]>();
-    for (const row of (data ?? []) as Array<{ image_url: string; hotspots: Hotspot[]; detector_version?: number | null }>) {
+    for (const row of (data ?? []) as unknown as Array<{ image_url: string; hotspots: Hotspot[]; detector_version?: number | null }>) {
       if (isReusableDetectionVersion(row.detector_version)) {
         map.set(row.image_url, normalizeHotspots(row.hotspots ?? [], row.detector_version));
       }
@@ -123,7 +128,7 @@ async function invokeDetection(sources: HotspotDetectionSource[]): Promise<Detec
   if (!sources.length) return [];
   try {
     const { data, error } = await supabase.functions.invoke('garment-detection', {
-      body: { sources },
+      body: buildGarmentDetectionRequest(sources),
     });
     if (error) {
       console.warn('hotspotService: edge fn error', error.message);
@@ -200,7 +205,10 @@ class HotspotService {
     );
     for (const rec of detectionResults) {
       out.set(rec.imageUrl, filterSelectableHotspots(rec.hotspots));
-      writeLocal(rec.imageUrl, rec.hotspots); // cache raw — filter happens at read time
+      // Preserve the server's version in the local envelope. If an older
+      // deployed function answers during a rollout, the next read rejects
+      // it instead of accidentally blessing stale geometry as current.
+      writeLocal(rec.imageUrl, rec.hotspots, rec.detectorVersion);
     }
 
     // Any URL still missing → fill with empty so callers can rely on the key existing.

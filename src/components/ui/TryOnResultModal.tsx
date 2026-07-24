@@ -30,7 +30,7 @@ import Animated, {
   withSpring,
   withTiming,
 } from 'react-native-reanimated';
-import { Video as AVVideo } from 'expo-av';
+import { ResizeMode, Video as AVVideo } from 'expo-av';
 import * as MediaLibrary from 'expo-media-library';
 import * as FileSystem from 'expo-file-system/legacy'; // Using legacy API for downloadAsync
 import { Image as ExpoImage } from 'expo-image';
@@ -581,7 +581,7 @@ export default function TryOnResultModal({
                 source={{ uri: tryOnResult.result_video_url as string }}
                 style={styles.fullScreenImage}
                 useNativeControls
-                resizeMode="contain"
+                resizeMode={ResizeMode.CONTAIN}
                 shouldPlay
                 isLooping
               />

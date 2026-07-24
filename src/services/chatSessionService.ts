@@ -1,6 +1,7 @@
 import { supabase } from '../lib/supabase';
 import { ChatIntent, OutfitPlan } from '../types/chat';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import type { Json, Tables } from '../types/database.types';
 
 // Types for chat messages and sessions
 export interface ChatSessionMessage {
@@ -64,6 +65,25 @@ export interface UpdateSessionData {
   userContext?: any;
 }
 
+const asJson = (value: unknown): Json => value as Json;
+
+const parseMessages = (value: Json | null): ChatSessionMessage[] =>
+  Array.isArray(value) ? value as unknown as ChatSessionMessage[] : [];
+
+const normalizeChatSession = (row: Tables<'ai_chat_sessions'>): ChatSession => ({
+  id: row.id,
+  user_id: row.user_id ?? undefined,
+  session_topic: row.session_topic ?? undefined,
+  user_context: row.user_context ?? undefined,
+  messages: parseMessages(row.messages),
+  recommended_items: Array.isArray(row.recommended_items) ? row.recommended_items : undefined,
+  recommended_outfits: Array.isArray(row.recommended_outfits) ? row.recommended_outfits : undefined,
+  satisfaction_rating: row.satisfaction_rating ?? undefined,
+  session_duration_minutes: row.session_duration_minutes ?? undefined,
+  created_at: row.created_at ?? '',
+  updated_at: row.updated_at ?? '',
+});
+
 class ChatSessionService {
   private readonly STORAGE_KEY = 'current_chat_session_id';
   private currentSessionId: string | null = null;
@@ -93,10 +113,10 @@ class ChatSessionService {
       const sessionData = {
         user_id: data.userId || null,
         session_topic: data.sessionTopic || null,
-        user_context: data.userContext || {},
-        messages: data.initialMessage ? [data.initialMessage] : [],
-        recommended_items: [],
-        recommended_outfits: [],
+        user_context: asJson(data.userContext || {}),
+        messages: asJson(data.initialMessage ? [data.initialMessage] : []),
+        recommended_items: asJson([]),
+        recommended_outfits: asJson([]),
         satisfaction_rating: null,
         session_duration_minutes: null,
         created_at: new Date().toISOString(),
@@ -105,7 +125,7 @@ class ChatSessionService {
 
       const { data: session, error } = await supabase
         .from('ai_chat_sessions')
-        .insert([sessionData])
+        .insert(sessionData)
         .select()
         .single();
 
@@ -356,8 +376,9 @@ class ChatSessionService {
       if (error || !session) return;
 
       // Only generate topic if none exists and we have messages
-      if (!session.session_topic && session.messages?.length > 0) {
-        const topic = this.generateSessionTopic(session.messages);
+      const messages = parseMessages(session.messages);
+      if (!session.session_topic && messages.length > 0) {
+        const topic = this.generateSessionTopic(messages);
         await this.updateSession({
           sessionId: targetSessionId,
           sessionTopic: topic
@@ -386,7 +407,7 @@ class ChatSessionService {
         return { success: false, error: error.message };
       }
 
-      return { success: true, sessions: sessions || [] };
+      return { success: true, sessions: (sessions ?? []).map(normalizeChatSession) };
 
     } catch (error) {
       console.error('❌ Error fetching user sessions:', error);
@@ -419,7 +440,7 @@ class ChatSessionService {
         return { success: false, error: 'not_found' };
       }
 
-      return { success: true, session };
+      return { success: true, session: normalizeChatSession(session) };
 
     } catch (error) {
       console.error('❌ Error fetching session:', error);

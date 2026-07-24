@@ -1,7 +1,4 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import Constants from 'expo-constants';
-import * as Crypto from 'expo-crypto';
-import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 
 import { supabase } from '../lib/supabase';
@@ -12,11 +9,12 @@ import {
   setDailyFitWidgetSnapshot,
   setDailyFitWidgetWeather,
 } from './widgetBridge';
+import { plannedOutfitService } from './plannedOutfitService';
+import { pushNotificationService } from './pushNotificationService';
 import { weatherService } from './weatherService';
 import { buildDailyWeatherSnapshot } from './widgetWeather';
 
 const WIDGET_AUTOMATION_ENABLED_KEY = 'daily-widget-automation-enabled';
-const WIDGET_DEVICE_ID_KEY = 'daily-widget-device-id';
 const WIDGET_TOKEN_KEY = 'daily-widget-token';
 const WIDGET_ENDPOINT_KEY = 'daily-widget-endpoint';
 const WIDGET_USER_ID_KEY = 'daily-widget-user-id';
@@ -47,8 +45,8 @@ class WidgetAutomationService {
       throw new Error('Daily widget automation is not available on this platform.');
     }
 
-    const deviceId = await this.getOrCreateDeviceId();
-    const expoPushToken = await this.getExpoPushTokenIfAllowed();
+    const deviceId = await pushNotificationService.getOrCreateDeviceId();
+    const expoPushToken = await pushNotificationService.getExpoPushTokenIfAllowed();
     const { data, error } = await supabase.functions.invoke('widget-register-device', {
       body: {
         deviceId,
@@ -77,7 +75,7 @@ class WidgetAutomationService {
       supabaseUrl: process.env.EXPO_PUBLIC_SUPABASE_URL || null,
       userId: registeredUserId || null,
     });
-    await this.refreshWidget();
+    await this.refreshWidget(registeredUserId);
 
     return {
       widgetToken,
@@ -96,7 +94,12 @@ class WidgetAutomationService {
 
     const appGroupConfig = await getDailyFitWidgetConfiguration();
     const locallyEnabled = await this.isAutomationEnabled();
-    if (!locallyEnabled && !appGroupConfig.isConfigured) return;
+    if (!locallyEnabled && !appGroupConfig.isConfigured) {
+      // Automation is opt-in (planner toggle), but a widget the user already
+      // placed on the home screen should still reflect today's plan.
+      await this.refreshWidget(userId);
+      return;
+    }
     if (!locallyEnabled) {
       await AsyncStorage.setItem(WIDGET_AUTOMATION_ENABLED_KEY, 'true');
     }
@@ -120,7 +123,7 @@ class WidgetAutomationService {
       return;
     }
 
-    await this.refreshWidget();
+    await this.refreshWidget(userId);
   }
 
   async clearForSignedOutUser(): Promise<void> {
@@ -147,60 +150,39 @@ class WidgetAutomationService {
     });
   }
 
-  async refreshWidget(): Promise<void> {
-    if (isWidgetSupportedPlatform() && await this.isAutomationEnabled()) {
-      try {
-        const forecast = await weatherService.getWeeklyForecast();
-        const weather = buildDailyWeatherSnapshot(forecast, localDateKey(new Date()));
-        if (weather) await setDailyFitWidgetWeather({ ...weather });
-      } catch (error) {
-        console.warn('Widget weather refresh failed; keeping the last forecast.', {
-          message: error instanceof Error ? error.message : String(error),
-        });
+  async refreshWidget(userId?: string): Promise<void> {
+    if (isWidgetSupportedPlatform()) {
+      // The iOS widget re-fetches widget-daily-look itself on each timeline
+      // refresh, but the Android widget only renders what the app pushes —
+      // so pull the day's look (plan + finished try-on) and push it whenever
+      // we know who is signed in.
+      if (userId) {
+        try {
+          await plannedOutfitService.syncWidgetDailyLookSnapshot({
+            userId,
+            dateKey: localDateKey(new Date()),
+          });
+        } catch (error) {
+          console.warn('Widget daily look sync failed; keeping the last snapshot.', {
+            message: error instanceof Error ? error.message : String(error),
+          });
+        }
+      }
+      if (await this.isAutomationEnabled()) {
+        try {
+          const forecast = await weatherService.getWeeklyForecast();
+          const weather = buildDailyWeatherSnapshot(forecast, localDateKey(new Date()));
+          if (weather) await setDailyFitWidgetWeather({ ...weather });
+        } catch (error) {
+          console.warn('Widget weather refresh failed; keeping the last forecast.', {
+            message: error instanceof Error ? error.message : String(error),
+          });
+        }
       }
     }
     await reloadDailyFitWidget();
   }
 
-  private async getOrCreateDeviceId(): Promise<string> {
-    const existing = await AsyncStorage.getItem(WIDGET_DEVICE_ID_KEY);
-    if (existing) return existing;
-
-    const generated = typeof Crypto.randomUUID === 'function'
-      ? Crypto.randomUUID()
-      : `widget-device-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-    await AsyncStorage.setItem(WIDGET_DEVICE_ID_KEY, generated);
-    return generated;
-  }
-
-  private async getExpoPushTokenIfAllowed(): Promise<string | null> {
-    const existingPermissions = await Notifications.getPermissionsAsync();
-    let finalStatus = existingPermissions.status;
-
-    if (finalStatus !== 'granted') {
-      const requested = await Notifications.requestPermissionsAsync();
-      finalStatus = requested.status;
-    }
-
-    if (finalStatus !== 'granted') {
-      return null;
-    }
-
-    const projectId =
-      Constants.expoConfig?.extra?.eas?.projectId ||
-      Constants.easConfig?.projectId;
-    try {
-      const tokenResponse = await Notifications.getExpoPushTokenAsync(
-        projectId ? { projectId } : undefined
-      );
-      return tokenResponse.data;
-    } catch (error) {
-      console.warn('Push notifications unavailable; continuing widget setup without them.', {
-        message: error instanceof Error ? error.message : String(error),
-      });
-      return null;
-    }
-  }
 }
 
 const localDateKey = (date: Date): string => {

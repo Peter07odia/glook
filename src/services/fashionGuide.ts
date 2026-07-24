@@ -38,7 +38,7 @@ const RULES: FashionGuideRule[] = [
     citation: SOURCES.compatibility,
     priority: 100,
     classification: 'hard',
-    instruction: 'Use either one dress plus footwear, or one top plus one bottom plus footwear. Do not duplicate core slots.',
+    instruction: 'Use either one coordinated outfit set plus footwear, one dress plus footwear, or one top plus one bottom plus footwear. Do not duplicate core slots.',
   },
   {
     id: 'composition.accessories-optional',
@@ -54,7 +54,7 @@ const RULES: FashionGuideRule[] = [
     citation: SOURCES.capsule,
     priority: 94,
     classification: 'hard',
-    instruction: 'Tops, bottoms, and dresses may appear at most twice. Shoes and outerwear may repeat. Never repeat an identical complete outfit.',
+    instruction: 'Tops, bottoms, dresses, and outfit sets may appear at most twice. Shoes and outerwear may repeat. Never repeat an identical complete outfit.',
   },
   {
     id: 'weather.layering-conditional',
@@ -62,7 +62,7 @@ const RULES: FashionGuideRule[] = [
     citation: SOURCES.layering,
     priority: 90,
     classification: 'hard',
-    instruction: 'Outerwear is conditional on temperature, precipitation, wind, exposure, activity, dress code, and layering compatibility.',
+    instruction: 'Outerwear is conditional on temperature, precipitation, wind, exposure, activity, dress code, and layering compatibility. A compatible jacket, blazer, cardigan, or coat may be layered over a dress, an outfit set, or separates.',
   },
   {
     id: 'weather.outerwear-required',

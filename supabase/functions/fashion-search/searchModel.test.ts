@@ -4,9 +4,12 @@ import {
   normalizeHasDataImages,
   normalizeHasDataImmersiveProduct,
   normalizeHasDataShopping,
+  normalizeSerpGoogleShopping,
+  deduplicateResults,
   parseSerpApiKeys,
   resolveSearchEndpoint,
   scoreSearchResults,
+  allowsBroadCacheFallback,
 } from './searchModel';
 
 describe('fashion search model helpers', () => {
@@ -97,6 +100,37 @@ describe('fashion search model helpers', () => {
     });
   });
 
+  it('keeps distinct SerpAPI shopping cards when Google supplies one generic link', () => {
+    const results = normalizeSerpGoogleShopping({
+      shopping_results: [
+        {
+          title: 'Black pointed-toe pump',
+          source: 'Store One',
+          price: '$89.00',
+          thumbnail: 'https://images.example/pump.jpg',
+          link: 'https://shopping.google.com/generic',
+          product_link: 'https://store-one.example/pump',
+          product_id: 'pump-1',
+        },
+        {
+          title: 'Black ankle-strap heel',
+          source: 'Store Two',
+          price: '$99.00',
+          thumbnail: 'https://images.example/heel.jpg',
+          link: 'https://shopping.google.com/generic',
+          product_link: 'https://store-two.example/heel',
+          product_id: 'heel-2',
+        },
+      ],
+    }, { query: 'black dress heels', limit: 10 });
+
+    expect(deduplicateResults(results)).toHaveLength(2);
+    expect(results.map(item => item.url)).toEqual([
+      'https://store-one.example/pump',
+      'https://store-two.example/heel',
+    ]);
+  });
+
   it('builds stable cache keys that separate provider, surface, market, query, and limit', () => {
     const key = buildFashionSearchCacheKey({
       provider: 'hasdata',
@@ -166,6 +200,15 @@ describe('fashion search model helpers', () => {
     expect(resolveSearchEndpoint('search')).toBe('shopping');
     expect(resolveSearchEndpoint('trending')).toBe('shopping');
     expect(resolveSearchEndpoint('similar')).toBe('shopping');
+    expect(resolveSearchEndpoint('planner-match')).toBe('shopping');
+  });
+
+  it('never allows unrelated cache fallback for intent-driven searches', () => {
+    expect(allowsBroadCacheFallback('planner-match')).toBe(false);
+    expect(allowsBroadCacheFallback('search')).toBe(false);
+    expect(allowsBroadCacheFallback('similar')).toBe(false);
+    expect(allowsBroadCacheFallback('discover')).toBe(true);
+    expect(allowsBroadCacheFallback('trending')).toBe(true);
   });
 
   it('parses comma-separated SerpAPI keys while preserving fallback order', () => {

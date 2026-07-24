@@ -195,15 +195,17 @@ export class AccountDeletionService {
         }
 
         // Check the result from the RPC function
-        if (data && typeof data === 'object') {
-          if (data.success) {
+        if (data && typeof data === 'object' && !Array.isArray(data)) {
+          const succeeded = data.success === true;
+          const rpcError = typeof data.error === 'string' ? data.error : undefined;
+          if (succeeded) {
             details.authAccountDeleted = true;
             console.log('✅ Auth account deleted via RPC');
           } else {
-            console.error('❌ RPC returned error:', data.error);
+            console.error('❌ RPC returned error:', rpcError);
             return {
               success: false,
-              error: data.error || 'Failed to delete auth account',
+              error: rpcError || 'Failed to delete auth account',
               details,
             };
           }

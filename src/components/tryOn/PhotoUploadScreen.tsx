@@ -6,6 +6,7 @@ import {
   TouchableOpacity,
   Image,
   Alert,
+  Linking,
   Modal,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -45,6 +46,13 @@ const faceViewImage = require('../../../assets/face-view.jpg');
 const sideViewImage = require('../../../assets/side-view.png');
 const backViewImage = require('../../../assets/back-view.png');
 
+const showPermissionSettingsAlert = (message: string) => {
+  Alert.alert('Permission needed', `${message} Open Settings to allow access.`, [
+    { text: 'Cancel', style: 'cancel' },
+    { text: 'Open Settings', onPress: () => void Linking.openSettings() },
+  ]);
+};
+
 export function PhotoUploadScreen({ visible, onClose, onPhotosUploaded }: PhotoUploadScreenProps) {
   const [photos, setPhotos] = useState<PhotoSlot[]>([
     { id: 'front', title: 'Front View', image: null, example: frontViewImage, required: true },
@@ -75,7 +83,7 @@ export function PhotoUploadScreen({ visible, onClose, onPhotosUploaded }: PhotoU
       if (method === 'camera') {
         const { status } = await ImagePicker.requestCameraPermissionsAsync();
         if (status !== 'granted') {
-          Alert.alert('Permission needed', 'Camera access is required to take photos');
+          showPermissionSettingsAlert('Camera access is required to take photos.');
           return;
         }
 
@@ -85,13 +93,8 @@ export function PhotoUploadScreen({ visible, onClose, onPhotosUploaded }: PhotoU
           quality: 0.8,
         });
       } else {
-        // Request media library permissions for gallery access
-        const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
-        if (status !== 'granted') {
-          Alert.alert('Permission needed', 'Photo library access is required to select photos');
-          return;
-        }
-
+        // Modern iOS and Android photo pickers grant access only to the item
+        // the user selects, so full-library permission is not required here.
         result = await ImagePicker.launchImageLibraryAsync({
           mediaTypes: 'images',
           allowsEditing: false,
@@ -227,7 +230,7 @@ export function PhotoUploadScreen({ visible, onClose, onPhotosUploaded }: PhotoU
 
   return (
     <Modal visible={visible} animationType="slide" presentationStyle="pageSheet">
-      <ModalSwipeBackHandler enabled={true} threshold={100} onClose={onClose}>
+      <ModalSwipeBackHandler enabled={cropDraft === null} threshold={100} onClose={onClose}>
         <SafeAreaView style={styles.container}>
         {/* Header */}
         <View style={styles.header}>

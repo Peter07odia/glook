@@ -89,6 +89,7 @@ describe('WardrobeAddFlow', () => {
       allowsEditing: false,
       quality: 0.85,
     });
+    expect(mockRequestMediaLibraryPermissionsAsync).not.toHaveBeenCalled();
     expect(onEnqueue).toHaveBeenCalledWith([photo('single')], 'library');
     expect(onClose).toHaveBeenCalled();
   });

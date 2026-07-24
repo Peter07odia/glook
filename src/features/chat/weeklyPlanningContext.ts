@@ -23,7 +23,7 @@ export type WeeklyContextStep =
 export interface WeeklyContextSession {
   context: WeeklyPlanningContext;
   step: WeeklyContextStep;
-  pendingEvent?: string;
+  pendingEvent?: WeeklyEventType;
   pendingEventDays?: WeekdayKey[];
   pendingTravel?: WeeklyTravelType;
 }
@@ -604,7 +604,7 @@ export function applyWeeklyContextText(
   if (session.step === 'event-type') {
     return {
       handled: true,
-      session: { ...session, step: 'event-day', pendingEvent: text },
+      session: { ...session, step: 'event-day', pendingEvent: text as WeeklyEventType },
     };
   }
 
@@ -615,7 +615,7 @@ export function applyWeeklyContextText(
   if (session.step === 'topics' && isLikelyCustomEvent(rawText, text)) {
     return {
       handled: true,
-      session: { ...session, step: 'event-day', pendingEvent: text },
+      session: { ...session, step: 'event-day', pendingEvent: text as WeeklyEventType },
     };
   }
 

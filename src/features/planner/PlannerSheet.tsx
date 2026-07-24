@@ -18,6 +18,8 @@ import OutfitEditModal from '../chat/components/OutfitEditModal';
 import { validateOutfit } from '../chat/outfitValidator';
 import type { OutfitItem, PlannedOutfit } from './types';
 import { selectWidgetTryOnItems } from '../../services/widgetTryOnSelection';
+import { useUserStore } from '../../lib/store/userStore';
+import { buildPersonalizationProfile } from '../../lib/personalization';
 
 const formatReadableDate = (dateKey: string) => {
   const date = plannerDateUtils.parseDateKey(dateKey);
@@ -31,6 +33,11 @@ const formatReadableDate = (dateKey: string) => {
 const PlannerSheet = () => {
   const insets = useSafeAreaInsets();
   const { user } = useAuth();
+  const onboardingProfile = useUserStore(state => state.user);
+  const searchGenderToken = useMemo(
+    () => buildPersonalizationProfile(onboardingProfile).queryGenderToken,
+    [onboardingProfile],
+  );
 
   const {
     isOpen,
@@ -406,6 +413,7 @@ const PlannerSheet = () => {
             onSave={() => setIsEditingOutfit(false)}
             onSearchForItem={() => {}}
             isSaved
+            searchGenderToken={searchGenderToken}
           />
         ) : null}
       </SafeAreaView>

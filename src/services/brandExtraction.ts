@@ -17,7 +17,12 @@ const KNOWN_BRANDS: string[] = [
   "Levi's", 'Levi', 'Gap', 'Everlane', 'Reformation', 'Aritzia',
   'Lululemon', 'Patagonia', 'Carhartt', 'New Balance', 'Puma', 'Converse',
   'Vans', 'Timberland', 'Dr. Martens', 'Birkenstock', 'Ray-Ban',
+  'Louis Vuitton', 'Michael Kors', 'Kate Spade', 'Tory Burch',
+  'Free People', 'Urban Outfitters', 'American Eagle', 'J.Crew',
+  'Banana Republic', 'Ann Taylor', 'Victoria\'s Secret',
   'Abercrombie', 'Hollister', 'Forever 21', 'Shein', 'ASOS', 'Boohoo',
+  'Fashion Nova', 'PrettyLittleThing', 'Armani', 'Express',
+  'Old Navy', 'Target', 'Walmart', 'Amazon',
   'Massimo Dutti', 'Bershka', 'Pull & Bear', 'Anthropologie', 'Madewell',
 ];
 

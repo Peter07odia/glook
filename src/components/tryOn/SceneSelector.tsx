@@ -6,34 +6,37 @@
 import React from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, ScrollView, Image, ImageSourcePropType } from 'react-native';
 import { MapPin } from 'lucide-react-native';
+import { TRYON_SCENE_CATALOG } from '../../../shared/tryOnSceneCatalog';
 
 interface SceneOption {
+  id: string;
   name: string;
   image: ImageSourcePropType;
 }
 
-const SCENES: SceneOption[] = [
-  { name: 'Neutral Studio', image: require('../../../assets/scenes/neutral-studio.png') },
-  { name: 'Sunlit Loft Apartment', image: require('../../../assets/scenes/sunlit-loft-apartment.png') },
-  { name: 'Chic Boutique Fitting Room', image: require('../../../assets/scenes/chic-boutique-fitting-room.png') },
-  { name: 'Misty Mountain Morning', image: require('../../../assets/scenes/misty-mountain-morning.png') },
-  { name: 'Urban Street', image: require('../../../assets/scenes/urban-street.png') },
-  { name: 'Lush Garden', image: require('../../../assets/scenes/lush-garden.png') },
-  { name: 'Beach at Sunset', image: require('../../../assets/scenes/beach-at-sunset.png') },
-  { name: 'Modern Cafe', image: require('../../../assets/scenes/modern-cafe.png') },
-  { name: 'Rooftop Overlooking City', image: require('../../../assets/scenes/rooftop-overlooking-city.png') },
-  { name: 'Cozy Library', image: require('../../../assets/scenes/cozy-library.png') },
-  { name: 'Neon-lit Alleyway', image: require('../../../assets/scenes/neon-lit-alleyway.png') },
-  { name: 'Minimalist Art Gallery', image: require('../../../assets/scenes/minimalist-art-gallery.png') },
-  { name: 'Ancient Ruins', image: require('../../../assets/scenes/ancient-ruins.png') },
-  { name: 'Futuristic Cityscape', image: require('../../../assets/scenes/futuristic-cityscape.png') },
-  { name: 'Quaint European Village', image: require('../../../assets/scenes/quaint-european-village.png') },
-  { name: 'Snowy Mountain Peak', image: require('../../../assets/scenes/snowy-mountain-peak.png') },
-  { name: 'Rainy Downtown Street at Night', image: require('../../../assets/scenes/rainy-downtown-street-at-night.png') },
-  { name: 'Grand Staircase in a Parisian Building', image: require('../../../assets/scenes/grand-staircase-in-a-parisian-building.png') },
-  { name: 'Sun-drenched Moroccan Riad', image: require('../../../assets/scenes/sun-drenched-moroccan-riad.png') },
-  { name: 'Brutalist Concrete Architecture', image: require('../../../assets/scenes/brutalist-concrete-architecture.png') },
-];
+const SCENE_THUMBNAILS: Record<string, ImageSourcePropType> = {
+  'neutral-studio': require('../../../assets/scenes/neutral-studio.png'),
+  'soho-street': require('../../../assets/scenes/soho-street.png'),
+  'paris-cafe': require('../../../assets/scenes/paris-cafe.png'),
+  'dumbo-cobblestone': require('../../../assets/scenes/dumbo-cobblestone.png'),
+  'hotel-staircase': require('../../../assets/scenes/hotel-staircase.png'),
+  'boutique-street': require('../../../assets/scenes/boutique-street.png'),
+  'private-jet': require('../../../assets/scenes/private-jet.png'),
+  'santorini-steps': require('../../../assets/scenes/santorini-steps.png'),
+  'beach-boardwalk': require('../../../assets/scenes/beach-boardwalk.png'),
+  'amalfi-terrace': require('../../../assets/scenes/amalfi-terrace.png'),
+  'desert-palms': require('../../../assets/scenes/desert-palms.png'),
+  'flower-field': require('../../../assets/scenes/flower-field.png'),
+  'neon-crossing': require('../../../assets/scenes/neon-crossing.png'),
+  'rooftop-bar': require('../../../assets/scenes/rooftop-bar.png'),
+  'museum-steps': require('../../../assets/scenes/museum-steps.png'),
+};
+
+const SCENES: SceneOption[] = TRYON_SCENE_CATALOG.map((scene) => ({
+  id: scene.id,
+  name: scene.name,
+  image: SCENE_THUMBNAILS[scene.id],
+}));
 
 interface SceneSelectorProps {
   currentScene: string;
@@ -59,11 +62,11 @@ const SceneSelector: React.FC<SceneSelectorProps> = ({
         contentContainerStyle={styles.sceneRow}
       >
         {SCENES.map((scene) => {
-          const isActive = scene.name === currentScene;
+          const isActive = scene.id === currentScene;
           return (
             <TouchableOpacity
-              key={scene.name}
-              onPress={() => onSelectScene(scene.name)}
+              key={scene.id}
+              onPress={() => onSelectScene(scene.id)}
               disabled={isLoading || isActive}
               style={[
                 styles.sceneCard,

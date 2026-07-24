@@ -106,6 +106,7 @@ describe('try-on helpers', () => {
     expect(prompt).toContain('Output must match the first image dimensions exactly: 1200x1800.');
     expect(prompt).toContain('Subject should occupy roughly 55-65% of the image height');
     expect(prompt).toContain('camera positioned 10-15 feet away');
+    expect(prompt).toContain('BACKGROUND LOCK: Preserve the first image background exactly.');
   });
 
   it('emits a fit-reference role line and advances the image ordinal when a reference is present', () => {
@@ -266,6 +267,23 @@ describe('try-on helpers', () => {
     expect(prompt).not.toContain('Re-pose the person');
   });
 
+  it('locks base try-on output to the clean avatar background instead of inventing floor smears', () => {
+    const prompt = buildTryOnPrompt({
+      garments: [{ category: 'outfit_set', name: 'Coordinated green set' }],
+      baseFrame: { width: 1024, height: 1536 },
+      passIndex: 1,
+      passCount: 1,
+      baseImageRole: 'avatar_reference',
+    });
+
+    expect(prompt).toContain('BACKGROUND LOCK: Preserve the first image background exactly.');
+    expect(prompt).toContain('pure white edge to edge');
+    expect(prompt).toContain('Do not add gray/grey floor bands');
+    expect(prompt).toContain('shadow smears around the legs, feet, or image edges');
+    expect(prompt).toContain('otherwise preserve the first image\'s clean background without adding floor marks');
+    expect(prompt).not.toContain('Make the location feel physically real around the person with plausible ground contact, shadows, scale, and depth.');
+  });
+
   it('treats a coordinated outfit set as one combined garment input', () => {
     const prompt = buildTryOnPrompt({
       garments: [{ category: 'outfit_set', name: 'Coordinated linen set' }],
@@ -357,9 +375,9 @@ describe('try-on helpers', () => {
   });
 
   it('builds scene variation prompts with realistic wider camera composition', () => {
-    const prompt = buildTryOnVariationPrompt({ targetScene: 'Urban Street' });
+    const prompt = buildTryOnVariationPrompt({ targetScene: 'neutral-studio' });
 
-    expect(prompt).toContain('Generate the image in this new scene: "Urban Street"');
+    expect(prompt).toContain('Generate the image in this new scene: "neutral-studio"');
     expect(prompt).toContain('Subject should occupy roughly 55-65% of the image height');
     expect(prompt).toContain('camera positioned 10-15 feet away');
     expect(prompt).toContain('Make the location feel physically real around the person');
@@ -368,6 +386,28 @@ describe('try-on helpers', () => {
     expect(prompt).toContain('Cast natural contact shadows from the shoes onto the floor or street');
     expect(prompt).toContain('Match camera height, focal length, perspective lines, depth of field, and subject scale to the environment');
     expect(prompt).toContain('Relight the person and garments with the scene light direction, color temperature, and ambient bounce');
+    expect(prompt).not.toContain('The second image is the exact background environment');
+  });
+
+  it('locks fixed scene variations to the supplied plate and its placement metadata', () => {
+    const prompt = buildTryOnVariationPrompt({
+      targetScene: 'paris-cafe',
+      fixedScene: {
+        name: 'Parisian Café Terrace',
+        plateUrl: 'https://example.com/paris-cafe.png',
+        placement: 'standing on the open pavement in front of the terrace',
+        camera: 'standing eye level, 50 mm lens, warm late-afternoon light from the right',
+      },
+    });
+
+    expect(prompt).toContain('The second image is the exact background environment');
+    expect(prompt).toContain('standing on the open pavement in front of the terrace');
+    expect(prompt).toContain('standing eye level, 50 mm lens');
+    expect(prompt).toContain('Align both feet precisely to the visible ground plane');
+    expect(prompt).toContain('Cast natural contact shadows from the shoes onto the ground');
+    expect(prompt).toContain('The person from the first image is the only new foreground subject');
+    expect(prompt).toContain('Keep every background person already present in the plate exactly where they are');
+    expect(prompt).not.toContain('Generate the image in this new scene');
   });
 
   it('includes the body fidelity clause in variation prompts', () => {
@@ -511,7 +551,10 @@ describe('try-on helpers', () => {
     expect(indexSource).toContain("Deno.env.get('OPENAI_AVATAR_MODEL') || 'gpt-image-2'");
     expect(indexSource).toContain("Deno.env.get('OPENAI_AVATAR_SIZE') || '1024x1536'");
     expect(indexSource).toContain("Deno.env.get('OPENAI_AVATAR_QUALITY') || 'medium'");
-    expect(indexSource).toContain('await generateOpenAIAvatar({');
+    expect(indexSource).toContain('const generateAvatarAttempt = () => generateOpenAIAvatar({');
+    expect(indexSource).toContain('await generateAvatarAttempt()');
+    expect(indexSource).toContain('shouldPreferRetryIdentityAttempt(verdict, retryVerdict)');
+    expect(indexSource).toContain('face_reference_attached: attachedReferenceViews.face');
     expect(indexSource).toContain('await fetchOpenAICompatibleImageDataUrl(userPhotoUrl)');
 
     const avatarBlock = indexSource.slice(
@@ -519,6 +562,24 @@ describe('try-on helpers', () => {
       indexSource.indexOf("} else if (operation === 'virtual_tryon')"),
     );
     expect(avatarBlock).not.toContain('scoreAvatarAgainstSource({');
+  });
+
+  it('routes pose and scene variations through the main try-on model with 4K image config', () => {
+    const indexSource = fs.readFileSync(path.join(__dirname, 'index.ts'), 'utf8');
+    const variationBlock = indexSource.slice(
+      indexSource.indexOf("} else if (operation === 'generate_variation')"),
+      indexSource.indexOf('const variationImageData = extractFinalImageFromResponse(geminiResp);'),
+    );
+
+    expect(indexSource).toContain("Deno.env.get('GEMINI_POSE_SCENE_VARIATION_MODEL') || DEFAULT_TRYON_MODEL");
+    expect(variationBlock).toContain('const isPoseOrSceneVariation = !!targetPose || !!targetScene;');
+    expect(variationBlock).toContain('isPoseOrSceneVariation ? POSE_SCENE_VARIATION_MODEL : DEFAULT_VARIATION_MODEL');
+    expect(variationBlock).toContain('imageSize: isPoseOrSceneVariation ? HIGH_QUALITY_IMAGE_SIZE : undefined');
+    expect(variationBlock).toContain('const sceneDefinition = targetScene ? getTryOnScene(targetScene) : null;');
+    expect(variationBlock).toContain('await urlToBase64(sceneDefinition.plateUrl)');
+    expect(variationBlock).toContain('...(scenePlatePart ? [scenePlatePart] : [])');
+    expect(variationBlock).toContain('fixedScene: scenePlateBase64 ? sceneDefinition : null');
+    expect(variationBlock).not.toContain('Scene plate unavailable, falling back to text scene');
   });
 
   it('keeps the live-probed imageConfig shape for Gemini image options', () => {

@@ -617,8 +617,17 @@ class SupabaseEdgeFunctionService {
       let progressPercentage = 0;
       let currentStep = 'initializing';
       
-      if (tryOn.processing_metadata?.steps) {
-        const steps = tryOn.processing_metadata.steps;
+      const processingMetadata = tryOn.processing_metadata;
+      const steps = processingMetadata
+        && typeof processingMetadata === 'object'
+        && !Array.isArray(processingMetadata)
+        && processingMetadata.steps
+        && typeof processingMetadata.steps === 'object'
+        && !Array.isArray(processingMetadata.steps)
+          ? processingMetadata.steps
+          : null;
+
+      if (steps) {
         
         if (steps.avatar_validation === 'completed') progressPercentage = 25;
         if (steps.fal_tryon_processing === 'completed') progressPercentage = 60;

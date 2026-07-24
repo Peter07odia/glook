@@ -123,12 +123,6 @@ export const AddItemCard = forwardRef<AddItemCardHandle, AddItemCardProps>(funct
     if (processingRef.current) return;
 
     try {
-      const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
-      if (status !== 'granted') {
-        Alert.alert('Permission needed', 'Photo library access is required to add wardrobe items.');
-        return;
-      }
-
       const result = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: 'images',
         allowsEditing: false,

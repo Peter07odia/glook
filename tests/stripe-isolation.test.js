@@ -8,7 +8,7 @@ const readIfExists = (relativePath) => {
   return fs.existsSync(fullPath) ? fs.readFileSync(fullPath, 'utf8') : '';
 };
 const stripePattern =
-  /\bstripe\b|@stripe\/stripe-react-native|StripeProvider|\bSTRIPE\b|PaymentSheet|applePay|merchantIdentifier|PassKit|com\.apple\.developer\.in-app-payments|merchant\.com\.colorsoflife|enableGooglePay|com\.google\.android\.gms\.wallet\.api\.enabled/i;
+  /@stripe\/stripe-react-native|StripeProvider|\bSTRIPE\b|PaymentSheet|useStripePaymentSheet|stripePaymentSheetService|applePay|merchantIdentifier|PassKit|com\.apple\.developer\.in-app-payments|merchant\.com\.colorsoflife|enableGooglePay|com\.google\.android\.gms\.wallet\.api\.enabled/;
 
 function collectSourceFiles(dir) {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {

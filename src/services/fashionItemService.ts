@@ -73,6 +73,25 @@ export interface CreateFashionItemData {
   is_featured?: boolean;
 }
 
+const toStringArray = (value: unknown): string[] =>
+  Array.isArray(value)
+    ? value.filter((entry): entry is string => typeof entry === 'string')
+    : [];
+
+const normalizeFashionItem = (row: Record<string, any>): FashionItem => ({
+  ...row,
+  id: String(row.id),
+  name: String(row.name),
+  description: typeof row.description === 'string' ? row.description : undefined,
+  price: typeof row.price === 'number' ? row.price : undefined,
+  brand_id: typeof row.brand_id === 'string' ? row.brand_id : undefined,
+  category_id: typeof row.category_id === 'string' ? row.category_id : undefined,
+  images: toStringArray(row.images),
+  tags: toStringArray(row.tags),
+  is_active: row.is_active !== false,
+  created_at: typeof row.created_at === 'string' ? row.created_at : '',
+});
+
 class FashionItemService {
   
   /**
@@ -121,9 +140,9 @@ class FashionItemService {
         if (!error && data && data.length > 0) {
           console.log('✅ Also fetched database items:', data.length);
           // Add database items to the list, avoiding duplicates
-          const dbItems = data.filter(dbItem => 
+          const dbItems = data.filter(dbItem =>
             !allItems.some(demoItem => demoItem.name === dbItem.name)
-          );
+          ).map(normalizeFashionItem);
           allItems = [...allItems, ...dbItems];
         } else if (error) {
           console.log('ℹ️ Database fetch failed, using demo items only:', error.message);
@@ -164,7 +183,10 @@ class FashionItemService {
         throw new Error(error.message);
       }
 
-      return data?.map(fav => fav.fashion_items).filter(Boolean) || [];
+      return data
+        ?.map(fav => fav.fashion_items)
+        .filter((item): item is NonNullable<typeof item> => Boolean(item))
+        .map(normalizeFashionItem) || [];
     } catch (error) {
       console.error('Failed to get user favorites:', error);
       return [];
@@ -480,7 +502,7 @@ class FashionItemService {
       }
 
       console.log('Created new fashion item:', data?.id);
-      return data;
+      return data ? normalizeFashionItem(data) : null;
     } catch (error) {
       console.error('Failed to create fashion item:', error);
       return null;
@@ -509,7 +531,7 @@ class FashionItemService {
         throw new Error(error.message);
       }
 
-      return data || [];
+      return (data ?? []).map(normalizeFashionItem);
     } catch (error) {
       console.error('Failed to get fashion items by category:', error);
       return [];
@@ -540,7 +562,7 @@ class FashionItemService {
         throw new Error(error.message);
       }
 
-      return data;
+      return data ? normalizeFashionItem(data) : null;
     } catch (error) {
       console.error('Failed to get fashion item by ID:', error);
       return null;

@@ -209,4 +209,132 @@ describe('plannedOutfitService', () => {
       errorCode: 'OUTFIT_CHANGED_AFTER_GENERATION',
     });
   });
+
+  describe('syncWidgetDailyLookSnapshot', () => {
+    const mockPlannedMaybeSingle = jest.fn();
+    const mockJobMaybeSingle = jest.fn();
+    const mockResultMaybeSingle = jest.fn();
+    const { setDailyFitWidgetSnapshot } = jest.requireMock('../widgetBridge');
+
+    beforeEach(() => {
+      mockFrom.mockImplementation(((table: string) => {
+        if (table === 'planned_outfits') {
+          return {
+            select: () => ({ eq: () => ({ eq: () => ({ maybeSingle: mockPlannedMaybeSingle }) }) }),
+          };
+        }
+        if (table === 'widget_tryon_jobs') {
+          return {
+            select: () => ({
+              eq: () => ({
+                eq: () => ({
+                  order: () => ({ limit: () => ({ maybeSingle: mockJobMaybeSingle }) }),
+                }),
+              }),
+            }),
+          };
+        }
+        if (table === 'virtual_tryon_results') {
+          return {
+            select: () => ({ eq: () => ({ eq: () => ({ maybeSingle: mockResultMaybeSingle }) }) }),
+          };
+        }
+        throw new Error(`unexpected table ${table}`);
+      }) as never);
+    });
+
+    it('pushes a ready snapshot with the widget-sized try-on image once the job completes', async () => {
+      mockPlannedMaybeSingle.mockResolvedValue({
+        data: {
+          id: 'planned-1',
+          date: '2026-07-10',
+          outfit_snapshot: outfit,
+          outfit_version: 1,
+          widget_tryon_enabled: true,
+          scheduled_generation_at: '2026-07-10T07:25:04.524Z',
+          reveal_at: '2026-07-10T04:00:00.000Z',
+        },
+        error: null,
+      });
+      mockJobMaybeSingle.mockResolvedValue({
+        data: { status: 'ready', tryon_result_id: 'tryon-1' },
+        error: null,
+      });
+      mockResultMaybeSingle.mockResolvedValue({
+        data: {
+          result_image_url:
+            'https://proj.supabase.co/storage/v1/object/public/tryon-results/hero.png',
+          processing_status: 'completed',
+        },
+        error: null,
+      });
+
+      await plannedOutfitService.syncWidgetDailyLookSnapshot({
+        userId: 'user-1',
+        dateKey: '2026-07-10',
+      });
+
+      expect(setDailyFitWidgetSnapshot).toHaveBeenCalledWith(
+        expect.objectContaining({
+          date: '2026-07-10',
+          status: 'ready',
+          tryonResultId: 'tryon-1',
+          resultImageUrl:
+            'https://proj.supabase.co/storage/v1/render/image/public/tryon-results/hero.png?width=640&height=960&resize=contain&quality=80',
+        })
+      );
+    });
+
+    it('pushes needs_action when there is no job and widget try-on is disabled', async () => {
+      mockPlannedMaybeSingle.mockResolvedValue({
+        data: {
+          id: 'planned-1',
+          date: '2026-07-10',
+          outfit_snapshot: outfit,
+          outfit_version: 1,
+          widget_tryon_enabled: false,
+          scheduled_generation_at: null,
+          reveal_at: null,
+        },
+        error: null,
+      });
+      mockJobMaybeSingle.mockResolvedValue({ data: null, error: null });
+
+      await plannedOutfitService.syncWidgetDailyLookSnapshot({
+        userId: 'user-1',
+        dateKey: '2026-07-10',
+      });
+
+      expect(setDailyFitWidgetSnapshot).toHaveBeenCalledWith(
+        expect.objectContaining({ status: 'needs_action', resultImageUrl: null })
+      );
+    });
+
+    it('pushes no_plan when no outfit is planned for the day', async () => {
+      mockPlannedMaybeSingle.mockResolvedValue({ data: null, error: null });
+
+      await plannedOutfitService.syncWidgetDailyLookSnapshot({
+        userId: 'user-1',
+        dateKey: '2026-07-10',
+      });
+
+      expect(setDailyFitWidgetSnapshot).toHaveBeenCalledWith(
+        expect.objectContaining({ status: 'no_plan', outfit: null })
+      );
+    });
+
+    it('keeps the previous snapshot when the plan query fails', async () => {
+      mockPlannedMaybeSingle.mockResolvedValue({
+        data: null,
+        error: { message: 'network down' },
+      });
+
+      await plannedOutfitService.syncWidgetDailyLookSnapshot({
+        userId: 'user-1',
+        dateKey: '2026-07-10',
+      });
+
+      expect(setDailyFitWidgetSnapshot).not.toHaveBeenCalled();
+    });
+  });
 });

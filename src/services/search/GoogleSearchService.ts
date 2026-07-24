@@ -41,6 +41,8 @@ export interface SearchResult {
   delivery?: string;
   isCollection?: boolean;
   genderSignal?: ItemTarget;
+  /** Trusted only as a shortlist hint; visual/category review must still confirm it. */
+  plannerCategoryHint?: string;
   personalizationDebug?: {
     originalQuery?: string;
     appliedQuery?: string;
@@ -70,6 +72,15 @@ export interface SearchOptions {
   includePricing?: boolean;
   personalization?: PersonalizationProfile | null;
   surface?: PersonalizationSurface;
+  /** Force the Edge Function to bypass its exact-query cache. */
+  cacheMode?: 'default' | 'refresh';
+  /** Structured intent used by planner matching and server diagnostics. */
+  matchContext?: {
+    category?: string;
+    gender?: 'men' | 'women' | null;
+    occasion?: string;
+    formality?: string;
+  };
   discoverPool?: {
     category: string;
     segmentKey: string;

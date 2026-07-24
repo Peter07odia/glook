@@ -29,7 +29,7 @@ export class NetworkDebugger {
       console.log('📶 Network State:', {
         connected: netState.isConnected,
         type: netState.type,
-        strength: netState.details?.strength || 'unknown'
+        strength: netState.type === 'wifi' ? netState.details.strength : 'unknown'
       });
     } catch (error) {
       console.error('Failed to check network state:', error);
@@ -44,9 +44,9 @@ export class NetworkDebugger {
 }
 
 // Development-only network monitoring
-if (__DEV__) {
+if (__DEV__ && process.env.NODE_ENV !== 'test') {
   // Check network health every 30 seconds
   setInterval(() => {
     NetworkDebugger.checkNetworkHealth();
   }, 30000);
-} 
+}

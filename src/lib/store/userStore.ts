@@ -94,8 +94,13 @@ export interface UserState {
   refreshProfile: () => Promise<User | null>;
 }
 
+type PersistedUserState = Pick<
+  UserState,
+  'user' | 'preferences' | 'onboardingProgress'
+>;
+
 export const useUserStore = create<UserState>()(
-  persist(
+  persist<UserState, [], [], PersistedUserState>(
     (set) => ({
       user: null,
       onboardingProgress: {},
@@ -257,6 +262,15 @@ export const useUserStore = create<UserState>()(
             : undefined;
 
           const favoriteColors = extractFavoriteColors(profile);
+          const normalizedGender = normalizeProfileGender(profile?.gender ?? undefined);
+          const appGender = normalizedGender && [
+            'male',
+            'female',
+            'non-binary',
+            'prefer-not-to-say',
+          ].includes(normalizedGender)
+            ? normalizedGender as User['gender']
+            : undefined;
 
           const onboardingCompleted = profile ? hasCompletedOnboarding(profile) : false;
 
@@ -268,7 +282,7 @@ export const useUserStore = create<UserState>()(
               authUser.email?.split('@')[0] ||
               'Guest User',
             email: profile?.email ?? authUser.email ?? undefined,
-            gender: normalizeProfileGender(profile?.gender ?? undefined) ?? undefined,
+            gender: appGender,
             styles: stylePrefs.styles ?? [],
             favoriteColors,
             brands,

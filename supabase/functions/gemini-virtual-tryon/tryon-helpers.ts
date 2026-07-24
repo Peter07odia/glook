@@ -88,7 +88,7 @@ const REALISTIC_FULL_BODY_COMPOSITION = `Composition requirements:
 - Subject should occupy roughly 55-65% of the image height, with visible space above the head, below the feet, and around both sides.
 - Use an eye-level or slight waist-level camera positioned 10-15 feet away with a natural lens perspective.
 - Keep the complete body visible from head to feet without enlarged head, torso, legs, or shoes.
-- Make the location feel physically real around the person with plausible ground contact, shadows, scale, and depth.
+- When a real scene change is explicitly requested, make the location feel physically real around the person with plausible ground contact, shadows, scale, and depth; otherwise preserve the first image's clean background without adding floor marks, gray bands, smudges, wall seams, or vignettes.
 - Match camera height, focal length, perspective lines, depth of field, and subject scale to the environment.`;
 
 export const TRYON_FACE_FIDELITY_CLAUSE =
@@ -104,6 +104,11 @@ export const TRYON_BODY_FIDELITY_CLAUSE =
   'covered in the first image (for example bare legs under a dress or skirt, or bare arms), render those limbs ' +
   'at the volume the covered silhouette implies — the hips and thighs must stay as full as the first image shows. ' +
   'Do not slim the body, narrow the hips, thin the legs, or reshape the person toward a standard fashion-model body.';
+
+export const TRYON_BACKGROUND_LOCK_CLAUSE =
+  'BACKGROUND LOCK: Preserve the first image background exactly. If it is a clean white avatar canvas, keep it ' +
+  'pure white edge to edge. Do not add gray/grey floor bands, dirty or scuffed patches, stains, wall seams, ' +
+  'rectangular panels, vignettes, or shadow smears around the legs, feet, or image edges.';
 
 function categoryOrder(category: TryOnCategory): number {
   const index = LAYER_ORDER.indexOf(category);
@@ -591,10 +596,11 @@ Editing requirements:
 ${identityPreservationLine}
 - ${TRYON_FACE_FIDELITY_CLAUSE}
 - ${TRYON_BODY_FIDELITY_CLAUSE}
+- ${TRYON_BACKGROUND_LOCK_CLAUSE}
 - Preserve any garment already visible in the first image unless it is explicitly replaced by a garment reference in this pass.
 - Same-category garment references are replacements, not overlays: tops replace tops, bottoms replace bottoms, dresses replace both top and bottom, shoes replace shoes, and outfit sets replace every covered base garment.
 - Output must match the first image dimensions exactly: ${baseFrame.width}x${baseFrame.height}. Do not rotate or change aspect ratio.
-- Maintain photorealistic texture, seams, folds, drape, shadows, and lighting continuity.
+- Maintain photorealistic garment texture, seams, folds, drape, body shading, and lighting continuity on the person and garments.
 - Layer garments in this exact order when relevant: outfit_set -> dress -> bottom -> top -> outerwear -> shoes -> bag/accessory.
 - For this pass, the garments to apply are: ${passItemList}.
 - Stable layer order for the garments in this pass: ${layerSequence}.
@@ -612,6 +618,7 @@ export function buildTryOnVariationPrompt({
   targetColor,
   targetCategory,
   targetItemName,
+  fixedScene,
 }: {
   targetPose?: string | null;
   targetScene?: string | null;
@@ -619,6 +626,12 @@ export function buildTryOnVariationPrompt({
   targetColor?: string | null;
   targetCategory?: string | null;
   targetItemName?: string | null;
+  fixedScene?: {
+    name: string;
+    placement: string;
+    camera: string;
+    plateUrl?: string | null;
+  } | null;
 }): string {
   let prompt = `You are an expert fashion photographer AI. Take this image and regenerate it with the following modifications.
 
@@ -641,7 +654,18 @@ export function buildTryOnVariationPrompt({
     prompt += `\n\n${REALISTIC_FULL_BODY_COMPOSITION}`;
   }
 
-  if (targetScene) {
+  if (targetScene && fixedScene?.plateUrl) {
+    prompt += `\n**Fixed Scene Plate:** Use the supplied second image as the exact scene plate for "${fixedScene.name}".
+- The second image is the exact background environment. Recreate this environment faithfully as the photo's location.
+- Place the person from the first image into it, ${fixedScene.placement}.
+- Match the plate's camera: ${fixedScene.camera}.
+- Align both feet precisely to the visible ground plane and preserve believable scale, perspective, horizon, and lens geometry.
+- Cast natural contact shadows from the shoes onto the ground and add physically consistent ambient occlusion.
+- Relight the person and garments to match the plate's light direction, color temperature, contrast, and ambient bounce.
+- The person from the first image is the only new foreground subject. Do not add, remove, move, sharpen, redraw, or invent people in the background.
+- Keep every background person already present in the plate exactly where they are, including their original blur, scale, pose, and lack of facial detail.
+- Integrate the person as one coherent photograph; do not make them look pasted onto the plate.`;
+  } else if (targetScene) {
     prompt += `\n**Scene Change:** Generate the image in this new scene: "${targetScene}"
 - Regenerate the whole image as one coherent photograph in the new environment while preserving the person's identity, pose, outfit, and garment details
 - Keep the person and clothing identical

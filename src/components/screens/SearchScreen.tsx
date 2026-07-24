@@ -11,6 +11,8 @@ import {
   Alert,
   Dimensions,
   Image,
+  Keyboard,
+  Pressable,
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -22,7 +24,11 @@ import VisualResultCard from '../ui/VisualResultCard';
 import HotspotImageView from '../ui/HotspotImageView';
 import ProductPreviewModal from '../ui/ProductPreviewModal';
 import { shouldEnableHotspotInspection } from '../ui/inspectorState';
-import { SearchEmptyState, NoResultsEmptyState } from '../ui/EmptyStates';
+import {
+  SearchEmptyState,
+  SearchHistoryDropdown,
+  NoResultsEmptyState,
+} from '../ui/EmptyStates';
 import { AppSpinner, LoadingStateBlock, ProductGridSkeleton } from '../ui/FashionLoader';
 import Toast from '../ui/Toast';
 // Search provider toggle removed — SerpAPI is the sole provider
@@ -284,6 +290,8 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
   };
 
   const handleImageSearchPress = () => {
+    Keyboard.dismiss();
+    setIsSearchInputFocused(false);
     Alert.alert('Search by photo', 'Find products that match a photo.', [
       { text: 'Take Photo', onPress: () => runImageSearch('camera') },
       { text: 'Choose from Library', onPress: () => runImageSearch('library') },
@@ -625,10 +633,15 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
             <SearchIcon color={colors.text.secondary} size={20} style={styles.searchIcon} />
             <TextInput
               style={styles.searchInput}
-              placeholder="Search for fashion..."
+              placeholder="Search styles, brands, or items"
+              placeholderTextColor={colors.text.tertiary}
               value={searchQuery}
               onChangeText={setSearchQuery}
-              onSubmitEditing={() => handleSearch(searchQuery)}
+              onSubmitEditing={() => {
+                Keyboard.dismiss();
+                setIsSearchInputFocused(false);
+                handleSearch(searchQuery);
+              }}
               onFocus={() => setIsSearchInputFocused(true)}
               onBlur={() => setIsSearchInputFocused(false)}
               returnKeyType="search"
@@ -640,12 +653,36 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
                 accessibilityRole="button"
                 accessibilityLabel="Search by photo"
               >
-                <Camera size={20} color={colors.primary} />
+                <Camera size={17} color={colors.primary} />
+                <AppText style={styles.searchActionLabel}>Photo</AppText>
               </TouchableOpacity>
             </View>
           </View>
         )}
       </View>
+      )}
+
+      {!isPhotoSearch && !isTrending && isSearchInputFocused && recentSearches.length > 0 && (
+        <>
+          <Pressable
+            style={styles.searchHistoryDismissLayer}
+            onPress={() => {
+              Keyboard.dismiss();
+              setIsSearchInputFocused(false);
+            }}
+            accessibilityRole="button"
+            accessibilityLabel="Close recent searches"
+          />
+          <SearchHistoryDropdown
+            recentSearches={recentSearches}
+            onSearchSelect={(query) => {
+              Keyboard.dismiss();
+              setIsSearchInputFocused(false);
+              setSearchQuery(query);
+              handleSearch(query);
+            }}
+          />
+        </>
       )}
 
       {/* Glook Finder body — photo behind, results sheet scrolls over it */}
@@ -766,7 +803,7 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
         />
       ) : (
         <SearchEmptyState
-          recentSearches={recentSearches}
+          onPhotoSearch={handleImageSearchPress}
           onTrendingSearch={(query) => {
             setSearchQuery(query);
             handleSearch(query);
@@ -918,9 +955,28 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   searchActionButton: {
-    padding: 8,
-    borderRadius: 8,
-    backgroundColor: colors.background.main,
+    minHeight: 36,
+    paddingLeft: 11,
+    paddingRight: 4,
+    borderLeftWidth: 1,
+    borderLeftColor: colors.border.light,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+  },
+  searchActionLabel: {
+    color: colors.primary,
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  searchHistoryDismissLayer: {
+    position: 'absolute',
+    top: 64,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    zIndex: 20,
   },
   containerDark: {
     backgroundColor: FINDER_BACKDROP,

@@ -1,9 +1,8 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-const mockGetPermissionsAsync = jest.fn();
-const mockRequestPermissionsAsync = jest.fn();
-const mockGetExpoPushTokenAsync = jest.fn();
 const mockInvoke = jest.fn();
+const mockGetOrCreateDeviceId = jest.fn();
+const mockGetExpoPushTokenIfAllowed = jest.fn();
 const mockSetDailyFitWidgetConfiguration = jest.fn();
 const mockGetDailyFitWidgetConfiguration = jest.fn();
 const mockSetDailyFitWidgetSnapshot = jest.fn();
@@ -12,24 +11,16 @@ const mockReloadDailyFitWidget = jest.fn();
 const mockGetWeeklyForecast = jest.fn();
 const mockBuildDailyWeatherSnapshot = jest.fn();
 
-jest.mock('expo-notifications', () => ({
-  getPermissionsAsync: mockGetPermissionsAsync,
-  requestPermissionsAsync: mockRequestPermissionsAsync,
-  getExpoPushTokenAsync: mockGetExpoPushTokenAsync,
-}));
-
-jest.mock('expo-constants', () => ({
-  expoConfig: { extra: { eas: { projectId: 'test-project-id' } } },
-  easConfig: null,
-}));
-
-jest.mock('expo-crypto', () => ({
-  randomUUID: jest.fn(() => 'test-widget-device-id'),
-}));
-
 jest.mock('../../lib/supabase', () => ({
   supabase: {
     functions: { invoke: mockInvoke },
+  },
+}));
+
+jest.mock('../pushNotificationService', () => ({
+  pushNotificationService: {
+    getOrCreateDeviceId: mockGetOrCreateDeviceId,
+    getExpoPushTokenIfAllowed: mockGetExpoPushTokenIfAllowed,
   },
 }));
 
@@ -45,6 +36,14 @@ jest.mock('../weatherService', () => ({
   weatherService: { getWeeklyForecast: mockGetWeeklyForecast },
 }));
 
+const mockSyncWidgetDailyLookSnapshot = jest.fn();
+
+jest.mock('../plannedOutfitService', () => ({
+  plannedOutfitService: {
+    syncWidgetDailyLookSnapshot: mockSyncWidgetDailyLookSnapshot,
+  },
+}));
+
 jest.mock('../widgetWeather', () => ({
   buildDailyWeatherSnapshot: mockBuildDailyWeatherSnapshot,
 }));
@@ -53,12 +52,12 @@ describe('widgetAutomationService', () => {
   beforeEach(async () => {
     jest.clearAllMocks();
     await AsyncStorage.clear();
-    mockGetPermissionsAsync.mockResolvedValue({ status: 'granted' });
+    mockGetOrCreateDeviceId.mockResolvedValue('test-widget-device-id');
+    mockGetExpoPushTokenIfAllowed.mockResolvedValue('ExponentPushToken[test]');
     mockGetDailyFitWidgetConfiguration.mockResolvedValue({
       isConfigured: true,
       userId: 'current-user',
     });
-    mockGetExpoPushTokenAsync.mockResolvedValue({ data: 'ExponentPushToken[test]' });
     mockGetWeeklyForecast.mockResolvedValue({ days: [] });
     mockBuildDailyWeatherSnapshot.mockReturnValue({
       date: '2026-06-28',
@@ -79,9 +78,7 @@ describe('widgetAutomationService', () => {
   });
 
   it('registers and refreshes the widget when push token creation fails', async () => {
-    mockGetExpoPushTokenAsync.mockRejectedValue(
-      new Error('no valid "aps-environment" entitlement string found for application'),
-    );
+    mockGetExpoPushTokenIfAllowed.mockResolvedValue(null);
     const { widgetAutomationService } = require('../widgetAutomationService');
 
     await expect(widgetAutomationService.enableForUser()).resolves.toEqual({
@@ -195,5 +192,44 @@ describe('widgetAutomationService', () => {
 
     expect(mockInvoke).not.toHaveBeenCalled();
     await expect(AsyncStorage.getItem('daily-widget-automation-enabled')).resolves.toBeNull();
+  });
+
+  it('pushes the day look on refresh for a signed-in user', async () => {
+    mockSyncWidgetDailyLookSnapshot.mockResolvedValue(undefined);
+    const { widgetAutomationService } = require('../widgetAutomationService');
+
+    await widgetAutomationService.refreshWidget('current-user');
+
+    expect(mockSyncWidgetDailyLookSnapshot).toHaveBeenCalledWith({
+      userId: 'current-user',
+      dateKey: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+    });
+    expect(mockReloadDailyFitWidget).toHaveBeenCalled();
+  });
+
+  it('still syncs the day look for an on-screen widget when automation is not enabled', async () => {
+    mockGetDailyFitWidgetConfiguration.mockResolvedValue({
+      isConfigured: false,
+      userId: null,
+    });
+    mockSyncWidgetDailyLookSnapshot.mockResolvedValue(undefined);
+    const { widgetAutomationService } = require('../widgetAutomationService');
+
+    await widgetAutomationService.syncForAuthenticatedUser('current-user');
+
+    expect(mockInvoke).not.toHaveBeenCalled();
+    expect(mockSyncWidgetDailyLookSnapshot).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: 'current-user' })
+    );
+    expect(mockReloadDailyFitWidget).toHaveBeenCalled();
+  });
+
+  it('keeps the widget refresh alive when the day look sync fails', async () => {
+    mockSyncWidgetDailyLookSnapshot.mockRejectedValue(new Error('network down'));
+    const { widgetAutomationService } = require('../widgetAutomationService');
+
+    await expect(widgetAutomationService.refreshWidget('current-user')).resolves.toBeUndefined();
+
+    expect(mockReloadDailyFitWidget).toHaveBeenCalled();
   });
 });

@@ -48,6 +48,7 @@ api-*.json
 
 # MCP Configuration with credentials (use templates instead)
 .claude/mcp_config.json
+.claude/worktrees/
 .mcp.json
 # Keep template versions
 !.claude/mcp_config.template.json
@@ -90,6 +91,7 @@ SECURITY_BACKUP_*.md
 
 # Generated artifacts (dev runs, testing)
 /tmp/
+/output/
 /screenshots/
 
 # Local n8n development data (use backup scripts to preserve)

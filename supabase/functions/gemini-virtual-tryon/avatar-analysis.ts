@@ -222,3 +222,24 @@ Rules:
 - Keep confidence between 0 and 1.
 - reupload_reason must be short and user-friendly when image_quality is "fail" or "warn".`;
 }
+
+export interface AvatarIdentityAttemptVerdict {
+  samePerson: boolean;
+  confidence: number;
+  validated: boolean;
+}
+
+/**
+ * Decide whether an avatar regeneration attempt should replace the first
+ * attempt after identity validation. Prefers a validated verdict, then a
+ * same-person verdict, then the higher confidence; keeps the first attempt
+ * on exact ties.
+ */
+export function shouldPreferRetryIdentityAttempt(
+  first: AvatarIdentityAttemptVerdict,
+  retry: AvatarIdentityAttemptVerdict,
+): boolean {
+  if (retry.validated !== first.validated) return retry.validated;
+  if (retry.samePerson !== first.samePerson) return retry.samePerson;
+  return retry.confidence > first.confidence;
+}

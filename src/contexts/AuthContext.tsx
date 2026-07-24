@@ -15,7 +15,7 @@ import {
 } from '../services/profileService';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as FileSystem from 'expo-file-system/legacy';
-import { AppState, Platform } from 'react-native';
+import { AppState } from 'react-native';
 import Constants from 'expo-constants';
 import * as Linking from 'expo-linking';
 import { OAuthService, OAuthProvider } from '../services/oauthService';
@@ -23,6 +23,7 @@ import { validateEnvironment, logValidationResults } from '../lib/validateEnviro
 import { AccountDeletionService, AccountDeletionResult } from '../services/accountDeletionService';
 import { usePlannerStore } from '../lib/store/plannerStore';
 import { widgetAutomationService } from '../services/widgetAutomationService';
+import { pushNotificationService } from '../services/pushNotificationService';
 
 const AVATAR_MIME_TYPES: Record<string, string> = {
   jpg: 'image/jpeg',
@@ -216,25 +217,40 @@ export function AuthProvider({ children }: AuthProviderProps) {
   useEffect(() => {
     if (loading) return;
 
-    const widgetSync = user?.id
-      ? widgetAutomationService.syncForAuthenticatedUser(user.id)
-      : widgetAutomationService.clearForSignedOutUser();
-    void widgetSync.catch((error) => {
-      console.warn('Widget account synchronization failed.', {
+    if (user?.id) {
+      void pushNotificationService.syncForAuthenticatedUser(user.id).catch((error) => {
+        console.warn('Push notification synchronization failed.', {
+          message: error instanceof Error ? error.message : String(error),
+        });
+      });
+
+      void widgetAutomationService.syncForAuthenticatedUser(user.id).catch((error) => {
+        console.warn('Widget account synchronization failed.', {
+          message: error instanceof Error ? error.message : String(error),
+        });
+      });
+      return;
+    }
+
+    void widgetAutomationService.clearForSignedOutUser().catch((error) => {
+      console.warn('Widget sign-out cleanup failed.', {
         message: error instanceof Error ? error.message : String(error),
       });
     });
   }, [loading, user?.id]);
 
-  // WidgetKit throttles timeline refreshes on physical devices, so the widget
-  // can keep rendering a stale "Scheduled" state long after the try-on is
-  // ready. App-initiated reloads bypass that budget; refresh every foreground.
+  // iOS: WidgetKit throttles timeline refreshes on physical devices, so the
+  // widget can keep rendering a stale "Scheduled" state long after the try-on
+  // is ready; app-initiated reloads bypass that budget. Android: the widget
+  // never fetches on its own — the app pushing the day's look on foreground
+  // is its only way to receive the finished try-on. Refresh every foreground.
   useEffect(() => {
-    if (Platform.OS !== 'ios' || !user?.id) return;
+    if (!user?.id) return;
+    const userId = user.id;
 
     const subscription = AppState.addEventListener('change', (state) => {
       if (state !== 'active') return;
-      void widgetAutomationService.refreshWidget().catch((error) => {
+      void widgetAutomationService.refreshWidget(userId).catch((error) => {
         console.warn('Widget foreground refresh failed.', {
           message: error instanceof Error ? error.message : String(error),
         });
@@ -363,6 +379,11 @@ export function AuthProvider({ children }: AuthProviderProps) {
   const signOut = async () => {
     try {
       setLoading(true);
+      await pushNotificationService.disableForCurrentUser().catch((error) => {
+        console.warn('Push notification sign-out cleanup failed.', {
+          message: error instanceof Error ? error.message : String(error),
+        });
+      });
       const { error } = await supabase.auth.signOut();
 
       if (error) {

@@ -91,16 +91,6 @@ export function WardrobeAddFlow({ visible, onClose, onEnqueue }: WardrobeAddFlow
 
   const openLibrary = async (multiple: boolean) => {
     try {
-      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-      if (permission.status !== 'granted') {
-        showPermissionMessage(
-          'Photo access needed',
-          'Allow photo access to choose items for your wardrobe.',
-          permission.canAskAgain,
-        );
-        return;
-      }
-
       const result = await ImagePicker.launchImageLibraryAsync(multiple ? {
         ...PICKER_BASE_OPTIONS,
         allowsMultipleSelection: true,

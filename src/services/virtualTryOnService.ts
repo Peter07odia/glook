@@ -1432,7 +1432,7 @@ class VirtualTryOnService {
         throw new Error(error.message);
       }
 
-      return data || [];
+      return (data ?? []) as unknown as UserAvatar[];
     } catch (error) {
       console.error('Failed to get user avatars:', error);
       return [];
@@ -1460,7 +1460,7 @@ class VirtualTryOnService {
         throw new Error(error.message);
       }
 
-      return data;
+      return data as unknown as UserAvatar | null;
     } catch (error) {
       console.error('Failed to get primary avatar:', error);
       return null;

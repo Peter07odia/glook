@@ -25,12 +25,13 @@ export function mapFashionSearchResults(
     const isImageResult = source === 'google_images';
     const rawUrl = (item.url as string) || '';
     const rawImage = (item.image as string) || '';
+    const rawProductId = (item.productId as string) || '';
     // Image-source results frequently repeat the same page URL across many
     // images scraped from one article. Fold image URL + index into the hash
     // so FlatList keyExtractor never sees duplicates.
     const idSeed = isImageResult
       ? `${rawUrl}|${rawImage}|${index}`
-      : rawUrl || `${query}_${index}`;
+      : rawProductId || rawUrl || `${query}_${index}`;
     const rawBrand = (item.brand as string | undefined) ?? '';
     return {
       id: `serp_${hashString(idSeed)}`,
@@ -95,7 +96,14 @@ export class SerpAPISearchService {
     console.log(`🔍 SerpAPI search: "${query}" (limit=${limit}, surface=${surface})`);
 
     const { data, error } = await supabase.functions.invoke('fashion-search', {
-      body: { query, num: limit, surface, discoverPool: options?.discoverPool },
+      body: {
+        query,
+        num: limit,
+        surface,
+        cacheMode: options?.cacheMode ?? (cacheEnabled ? 'default' : 'refresh'),
+        matchContext: options?.matchContext,
+        discoverPool: options?.discoverPool,
+      },
     });
 
     if (error) {

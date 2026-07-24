@@ -9,6 +9,7 @@ import {
   parseSerpApiKeys,
   resolveSearchEndpoint,
   scoreSearchResults,
+  allowsBroadCacheFallback,
   type FashionSearchProvider,
   type FashionSearchSurface,
   type UnifiedSearchItem,
@@ -48,6 +49,13 @@ interface SearchRequest {
   num?: number
   surface?: FashionSearchSurface
   market?: string
+  cacheMode?: 'default' | 'refresh'
+  matchContext?: {
+    category?: string
+    gender?: 'men' | 'women' | null
+    occasion?: string
+    formality?: string
+  }
   discoverPool?: {
     category?: string
     segmentKey?: string
@@ -90,6 +98,8 @@ function getCacheTtlMs(surface: FashionSearchSurface): number {
       return 7 * 24 * 60 * 60 * 1000
     case 'trending':
       return 24 * 60 * 60 * 1000
+    case 'planner-match':
+      return 6 * 60 * 60 * 1000
     case 'similar':
       return 12 * 60 * 60 * 1000
     case 'search':
@@ -281,6 +291,8 @@ async function readBestFallbackCache(
   }
   if (exact.error) console.warn('fashion_search_cache fallback exact read failed:', exact.error.message)
 
+  if (!allowsBroadCacheFallback(surface)) return null
+
   const latest = await serviceClient
     .from('fashion_search_cache')
     .select('results')
@@ -434,6 +446,7 @@ Deno.serve(async (req: Request) => {
     const surface = body?.surface ?? 'search'
     const num = Math.min(Math.max(Number(body?.num ?? 20), 1), 60)
     const market = (body?.market ?? DEFAULT_MARKET).trim().toLowerCase()
+    const refreshCache = body?.cacheMode === 'refresh'
     if (!query || typeof query !== 'string') {
       return new Response(
         JSON.stringify({ success: false, error: 'Missing required field: query' }),
@@ -443,7 +456,7 @@ Deno.serve(async (req: Request) => {
 
     const provider = resolveProvider()
     const cacheKey = buildFashionSearchCacheKey({ provider, surface, market, query, limit: num })
-    const cached = await readExactCache(serviceClient, cacheKey, surface, num)
+    const cached = refreshCache ? null : await readExactCache(serviceClient, cacheKey, surface, num)
     if (cached?.length) {
       if (surface === 'discover' && body.discoverPool) {
         await writeDiscoverPool(serviceClient, {

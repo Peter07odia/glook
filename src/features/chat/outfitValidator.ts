@@ -24,7 +24,7 @@ export function validateOutfit(items: OutfitItem[]): OutfitValidation {
   const categories = new Set(inferred.filter(Boolean));
 
   const missingSlots: string[] = [];
-  if (!categories.has('dresses')) {
+  if (!categories.has('dresses') && !categories.has('outfit_set')) {
     if (!categories.has('tops')) missingSlots.push('top');
     if (!categories.has('bottoms')) missingSlots.push('bottoms');
   }
@@ -37,9 +37,17 @@ export function validateOutfit(items: OutfitItem[]): OutfitValidation {
   const duplicateSlots: string[] = [];
   if (count('bottoms') > 1) duplicateSlots.push(`${count('bottoms')} bottoms`);
   if (count('dresses') > 1) duplicateSlots.push(`${count('dresses')} dresses`);
+  if (count('outfit_set') > 1) duplicateSlots.push(`${count('outfit_set')} matching sets`);
   if (count('footwear') > 1) duplicateSlots.push(`${count('footwear')} pairs of shoes`);
   if (count('tops') > 2) duplicateSlots.push(`${count('tops')} tops`);
   if (bagCount > 1) duplicateSlots.push(`${bagCount} bags`);
+  const hasCompleteCore = categories.has('dresses') || categories.has('outfit_set');
+  if (hasCompleteCore && (categories.has('tops') || categories.has('bottoms'))) {
+    duplicateSlots.push('conflicting core pieces');
+  }
+  if (categories.has('dresses') && categories.has('outfit_set')) {
+    duplicateSlots.push('dress and matching set');
+  }
 
   return {
     missingSlots,

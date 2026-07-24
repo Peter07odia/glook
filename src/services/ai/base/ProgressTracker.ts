@@ -60,9 +60,6 @@ export class ProgressTracker {
       // Log progress
       this.logProgress(update);
 
-      // Update database for persistence (optional)
-      await this.persistProgress(update);
-
     } catch (error) {
       console.error('❌ Failed to update progress:', error);
       // Don't throw - progress updates shouldn't break the main flow
@@ -195,32 +192,6 @@ export class ProgressTracker {
     } else if (progress % 20 === 0 || progress > 90) {
       // Log every 20% or near completion
       console.log(`⏳ ${operationType} [${operationId}]: ${progress}% - ${message}`);
-    }
-  }
-
-  /**
-   * Persist progress to database (optional for recovery)
-   */
-  private async persistProgress(update: ProgressUpdate): Promise<void> {
-    try {
-      // Only persist significant milestones to avoid database spam
-      if (update.progress === -1 || update.progress === 100 || update.progress % 25 === 0) {
-        await supabase
-          .from('ai_processing_progress')
-          .upsert({
-            operation_id: update.operationId,
-            operation_type: update.operationType,
-            progress_percentage: update.progress,
-            status_message: update.message,
-            metadata: update.metadata,
-            updated_at: new Date(update.timestamp).toISOString()
-          }, {
-            onConflict: 'operation_id'
-          });
-      }
-    } catch (error) {
-      // Ignore persistence errors - they shouldn't break progress updates
-      console.warn('⚠️ Failed to persist progress:', error.message);
     }
   }
 

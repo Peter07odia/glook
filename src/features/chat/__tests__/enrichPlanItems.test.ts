@@ -1,7 +1,14 @@
-import { enrichOutfitItems, pickBestSearchResult, mergeEnrichedOutfits, enrichWeeklyPlanSuggestions } from '../enrichPlanItems';
+import {
+  enrichOutfitItems,
+  hydrateOutfitItemCategories,
+  pickBestSearchResult,
+  mergeEnrichedOutfits,
+  enrichWeeklyPlanSuggestions,
+} from '../enrichPlanItems';
 import { OutfitItem, PlannedOutfit } from '../../planner/types';
 import { SavedWardrobeItem } from '../../../services/searchItemToWardrobeService';
 import { googleSearchService } from '../../../services/search/GoogleSearchService';
+import { validateOutfit } from '../outfitValidator';
 
 jest.mock('../../../services/search/GoogleSearchService', () => ({
   googleSearchService: { searchFashionItems: jest.fn() },
@@ -93,6 +100,47 @@ describe('enrichOutfitItems', () => {
 
     expect(result.source).toBe('wardrobe');
     expect(result.wardrobeItemId).toBe('tee-123');
+  });
+
+  it('preserves footwear for branded shoe names that contain no shoe keyword', () => {
+    const airJordanName = 'Air Jordan 4 Retro Travis Scott Cactus Jack';
+    const wardrobe = [
+      wardrobeItem({
+        id: 'air-jordan-4',
+        name: airJordanName,
+        brand: 'Air Jordan 4',
+        category_type: 'footwear',
+      }),
+    ];
+
+    const [result] = enrichOutfitItems([planItem(airJordanName)], wardrobe);
+    const validation = validateOutfit([
+      { ...planItem('American Eagle Standard Fit T-Shirt'), category: 'tops' },
+      { ...planItem('RSQ Mens Ultra Baggy Jeans'), category: 'bottoms' },
+      result,
+    ]);
+
+    expect(result.category).toBe('footwear');
+    expect(validation.missingSlots).toEqual([]);
+  });
+
+  it('repairs a restored Air Jordan snapshot from its wardrobe item id', () => {
+    const airJordanName = 'Air Jordan 4 Retro Travis Scott Cactus Jack';
+    const wardrobe = [
+      wardrobeItem({
+        id: 'air-jordan-4',
+        name: airJordanName,
+        category_type: 'footwear',
+      }),
+    ];
+    const legacySnapshot = {
+      ...planItem(airJordanName),
+      wardrobeItemId: 'air-jordan-4',
+    };
+
+    const [result] = hydrateOutfitItemCategories([legacySnapshot], wardrobe);
+
+    expect(result.category).toBe('footwear');
   });
 
   it('does not set wardrobeItemId when an item is downgraded to a suggestion', () => {

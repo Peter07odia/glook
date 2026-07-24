@@ -364,6 +364,10 @@ type DiscoverPoolRow = {
 
 let sharedPoolUnavailable = false;
 
+// Keep the shared-pool query isolated so provider results remain a safe
+// fallback if the live database is temporarily unavailable.
+const discoverPoolTable = () => supabase.from('discover_feed_pool');
+
 class DiscoverFeedService {
   private fetchInProgress: Promise<Record<DiscoverCategory, SearchResult[]>> | null = null;
   private categoryFetches = new Map<DiscoverCategory, Promise<SearchResult[]>>();
@@ -529,8 +533,7 @@ class DiscoverFeedService {
   private async readSharedPool(category: DiscoverCategory, segmentKey: string): Promise<SearchResult[]> {
     if (sharedPoolUnavailable) return [];
     try {
-      const { data, error } = await supabase
-        .from('discover_feed_pool')
+      const { data, error } = await discoverPoolTable()
         .select('item')
         .eq('category', category)
         .eq('market', MARKET)
@@ -549,7 +552,7 @@ class DiscoverFeedService {
       }
 
       return deduplicateByUrl(
-        ((data ?? []) as DiscoverPoolRow[])
+        ((data ?? []) as unknown as DiscoverPoolRow[])
           .map((row) => row.item)
           .filter((item): item is SearchResult => Boolean(item?.url && item?.image)),
       );

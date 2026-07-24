@@ -6,7 +6,11 @@
 
 import { searchItemToWardrobeService, SavedWardrobeItem } from './searchItemToWardrobeService';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import type { ItemTarget } from '../lib/personalization';
+import {
+  inferGenderSignalFromText,
+  normalizeItemTarget,
+  type ItemTarget,
+} from '../lib/personalization';
 
 const CACHE_KEY = 'wardrobe_context_cache';
 const CACHE_TTL = 10 * 60 * 1000; // 10 minutes
@@ -78,14 +82,22 @@ function extractMetadataForItem(item: any): string {
   return parts.length > 0 ? ` [${parts.join(', ')}]` : '';
 }
 
-/** True when an item is allowed under the gender filter (unknown/missing always allowed). */
+/**
+ * True when an item is allowed under the gender filter. If old wardrobe data
+ * has no stored target, explicit words such as "Men's" or "Women's" in its
+ * title are used before treating it as genuinely unknown.
+ */
 export function isGenderAllowed(
   gender: string | undefined | null,
-  allowed: ItemTarget[] | undefined
+  allowed: readonly ItemTarget[] | undefined,
+  ...textFragments: Array<string | null | undefined>
 ): boolean {
   if (!allowed) return true;
-  const g = (gender || 'unknown') as ItemTarget;
-  return g === 'unknown' || allowed.includes(g);
+  const storedTarget = normalizeItemTarget(gender);
+  const effectiveTarget = storedTarget === 'unknown'
+    ? inferGenderSignalFromText(...textFragments)
+    : storedTarget;
+  return effectiveTarget === 'unknown' || allowed.includes(effectiveTarget);
 }
 
 /** Pure prompt-text builder. Exported for testing and reuse. */
@@ -96,7 +108,12 @@ export function formatRichSummary(
   if (!items.length) return 'User has no wardrobe items saved yet.';
 
   const allowed = options.allowedGenders;
-  const visible = items.filter(item => isGenderAllowed(item.gender_target, allowed));
+  const visible = items.filter(item => isGenderAllowed(
+    item.gender_target,
+    allowed,
+    item.name,
+    item.ai_analysis?.description,
+  ));
 
   if (!visible.length) return 'User has no wardrobe items saved yet.';
 
@@ -191,7 +208,12 @@ class WardrobeContextService {
     try {
       const items = await searchItemToWardrobeService.getWardrobeItems(userId);
       return items
-        .filter(item => isGenderAllowed(item.gender_target, options.allowedGenders))
+        .filter(item => isGenderAllowed(
+          item.gender_target,
+          options.allowedGenders,
+          item.name,
+          item.ai_analysis?.description,
+        ))
         .map(item => {
           const cat = item.style_attributes?.categorization;
           return {

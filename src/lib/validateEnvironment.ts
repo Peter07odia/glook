@@ -7,18 +7,15 @@ export interface EnvironmentConfig {
     anonKey: string;
   };
   google: {
-    apiKey: string;
-    searchEngineId: string;
-    enabled: boolean;
     webClientId: string;
     iosClientId: string;
     androidClientId: string;
   };
-  brave: {
-    apiKey: string;
+  search: {
+    serverManaged: boolean;
   };
   weather: {
-    apiKey: string;
+    serverManaged: boolean;
   };
 }
 
@@ -51,26 +48,6 @@ export function validateEnvironment(): ValidationResult {
     errors.push('EXPO_PUBLIC_SUPABASE_ANON_KEY appears to be invalid');
   }
 
-  const googleApiKey = process.env.EXPO_PUBLIC_GOOGLE_SHOPPING_API_KEY || '';
-  const googleEngineId = process.env.EXPO_PUBLIC_GOOGLE_SEARCH_ENGINE_ID || '';
-  const googleEnabled = process.env.EXPO_PUBLIC_GOOGLE_SHOPPING_ENABLED === 'true';
-
-  if (!googleApiKey) {
-    warnings.push('Missing legacy EXPO_PUBLIC_GOOGLE_SHOPPING_API_KEY - active search is handled by the fashion-search Edge Function');
-  } else if (!googleApiKey.startsWith('AIza')) {
-    warnings.push('EXPO_PUBLIC_GOOGLE_SHOPPING_API_KEY format is unusual');
-  } else if (isPlaceholder(googleApiKey)) {
-    warnings.push('EXPO_PUBLIC_GOOGLE_SHOPPING_API_KEY appears to be a placeholder');
-  }
-
-  if (!googleEngineId) {
-    warnings.push('Missing legacy EXPO_PUBLIC_GOOGLE_SEARCH_ENGINE_ID - active search is handled by the fashion-search Edge Function');
-  }
-
-  if (!googleEnabled) {
-    warnings.push('Google Shopping search is disabled');
-  }
-
   const googleWebClientId =
     process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID ||
     process.env.EXPO_PUBLIC_GOOGLE_CLIENT_ID ||
@@ -96,34 +73,21 @@ export function validateEnvironment(): ValidationResult {
     warnings.push('EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID appears to be invalid');
   }
 
-  const braveApiKey = process.env.EXPO_PUBLIC_BRAVE_API_KEY || '';
-  if (!braveApiKey) {
-    warnings.push('Missing EXPO_PUBLIC_BRAVE_API_KEY - Brave search fallback unavailable');
-  }
-
-  const weatherApiKey = process.env.EXPO_PUBLIC_WEATHER_API_KEY || '';
-  if (!weatherApiKey) {
-    warnings.push('Missing EXPO_PUBLIC_WEATHER_API_KEY - weather-aware planning unavailable');
-  }
-
   const config: Partial<EnvironmentConfig> = {
     supabase: {
       url: supabaseUrl,
       anonKey: supabaseAnonKey,
     },
     google: {
-      apiKey: googleApiKey,
-      searchEngineId: googleEngineId,
-      enabled: googleEnabled,
       webClientId: googleWebClientId,
       iosClientId: googleIosClientId,
       androidClientId: googleAndroidClientId,
     },
-    brave: {
-      apiKey: braveApiKey,
+    search: {
+      serverManaged: true,
     },
     weather: {
-      apiKey: weatherApiKey,
+      serverManaged: true,
     },
   };
 
@@ -152,10 +116,9 @@ export function logValidationResults(result: ValidationResult): void {
 
   console.log('\n📊 Configuration Summary:');
   console.log(`  Supabase: ${result.config.supabase?.url ? '✅' : '❌'}`);
-  console.log(`  Google Search: ${result.config.google?.apiKey ? '✅' : '❌'}`);
+  console.log(`  Search: ${result.config.search?.serverManaged ? '✅ Server-managed' : '❌'}`);
   console.log(`  Google OAuth: ${result.config.google?.webClientId ? '✅' : '❌'}`);
-  console.log(`  Brave Search: ${result.config.brave?.apiKey ? '✅' : '⚠️'}`);
-  console.log(`  Weather: ${result.config.weather?.apiKey ? '✅' : '⚠️'}`);
+  console.log(`  Weather: ${result.config.weather?.serverManaged ? '✅ Server-managed' : '⚠️'}`);
   console.log('');
 }
 
@@ -177,15 +140,14 @@ export function validateService(service: keyof EnvironmentConfig): boolean {
 
   switch (service) {
     case 'google':
-      return !!(serviceConfig as EnvironmentConfig['google'])?.apiKey?.startsWith('AIza') &&
-        !!(serviceConfig as EnvironmentConfig['google'])?.searchEngineId;
+      return !!(serviceConfig as EnvironmentConfig['google'])?.webClientId;
+    case 'search':
+      return !!(serviceConfig as EnvironmentConfig['search'])?.serverManaged;
     case 'supabase':
       return !!(serviceConfig as EnvironmentConfig['supabase'])?.url?.startsWith('https://') &&
         !!(serviceConfig as EnvironmentConfig['supabase'])?.anonKey?.startsWith('eyJ');
-    case 'brave':
-      return !!(serviceConfig as EnvironmentConfig['brave'])?.apiKey;
     case 'weather':
-      return !!(serviceConfig as EnvironmentConfig['weather'])?.apiKey;
+      return !!(serviceConfig as EnvironmentConfig['weather'])?.serverManaged;
     default:
       return !!serviceConfig;
   }

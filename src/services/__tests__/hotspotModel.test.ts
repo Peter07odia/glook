@@ -5,8 +5,8 @@ import {
 } from '../hotspotModel';
 
 describe('hotspot detection versioning', () => {
-  it('invalidates version 2 thumbnail-space detections', () => {
-    expect(CURRENT_DETECTOR_VERSION).toBe(3);
+  it('invalidates detections created before compact-accessory refinement', () => {
+    expect(CURRENT_DETECTOR_VERSION).toBe(4);
   });
 
   it('requires new detection for legacy cache rows', () => {

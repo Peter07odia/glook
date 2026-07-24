@@ -69,4 +69,11 @@ describe('isGenderAllowed', () => {
     expect(isGenderAllowed('female', allowed as any)).toBe(true);
     expect(isGenderAllowed('unisex', allowed as any)).toBe(true);
   });
+
+  it('uses explicit title wording when an older item has no saved gender', () => {
+    const allowed = ['female', 'unisex', 'unknown'] as const;
+    expect(isGenderAllowed('unknown', allowed, "H&M Men's Hoodie and Joggers Set")).toBe(false);
+    expect(isGenderAllowed(undefined, allowed, "Women's Linen Matching Set")).toBe(true);
+    expect(isGenderAllowed('unknown', allowed, 'Minimal Knit Co-ord')).toBe(true);
+  });
 });

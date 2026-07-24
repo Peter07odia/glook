@@ -55,21 +55,29 @@ Photo search (reverse image search via SerpAPI Google Lens) works but has two ga
   credits instead of 1–2, in exchange for exact-match hits and lower latency
   (parallel instead of sequential worst case).
 
-### 2. Client: Glook Finder hero card
+### 2. Client: Glook Finder photo mode (Google Lens layout)
 
 `src/components/screens/SearchScreen.tsx` — photo-search mode only
-(`queryImageUri != null`):
+(`queryImageUri != null`). Revised 2026-07-24 after on-device review: the
+first pinned-hero layout was replaced with the full Lens pattern.
 
-- Replace the `queryImageChip` row with a hero card:
-  - Header row: "Glook Finder" label + ✕ clear button (reuses
-    `clearImageSearch`).
-  - Photo on a dark (near-black) rounded card with a soft drop shadow,
-    ~1/3 screen height, image contained within.
-  - `HotspotImageView` renders the photo with hotspot dots. After
-    `searchByImageUri` returns `uploadedImageUrl`, call
-    `hotspotService` detection for that URL in the background; dots fade in
-    when detection lands. Detection failure or zero hotspots → plain photo,
-    no error surfaced. `onHotspotPress` is not wired (decorative).
+- The search bar and back arrow are replaced by a dark title bar: centered
+  "Glook Finder", ✕ on the right (reuses `clearImageSearch`; clearing
+  returns to the normal search screen).
+- The query photo renders on a dark full-screen backdrop (`#0B0F1A`),
+  absolutely positioned in the top ~42% of the screen.
+  `HotspotImageView` overlays hotspot dots: after `searchByImageUri`
+  returns `uploadedImageUrl`, `hotspotService` detection runs in the
+  background; dots fade in when it lands. Detection failure or zero
+  hotspots → plain photo, no error surfaced. `onHotspotPress` is not
+  wired (decorative).
+- Results live in a white rounded-top sheet that scrolls OVER the photo:
+  a transparent ScrollView whose content starts `FINDER_SHEET_TOP` below
+  the header, so scrolling drags the sheet up across the photo — no
+  bottom-sheet library. The sheet contains a drag-handle bar, a compact
+  pill with the query thumbnail ("Matches for your photo"), then the
+  masonry results (or the loading skeleton / empty message while
+  searching).
 - Detection state lives in SearchScreen alongside `queryImageUri` and is
   cleared by `clearImageSearch`.
 

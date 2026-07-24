@@ -10,6 +10,7 @@ import {
   RefreshControl,
   Alert,
   Dimensions,
+  Image,
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -66,18 +67,23 @@ const TRENDING_PAGE_SIZE = 8;
 // full ceiling rather than a small page.
 const SEARCH_RESULT_LIMIT = 60;
 
-// Glook Finder (photo search) layout. The hero card mirrors Google Lens:
-// the query photo on a dark rounded card, capped to roughly a third of the
-// screen so results stay above the fold. Results reuse the Discover
+// Glook Finder (photo search) layout, mirroring Google Lens: the query
+// photo sits full-bleed on a dark backdrop under a centered title bar (no
+// search bar), and results live in a white rounded-top sheet that slides
+// up OVER the photo as you scroll. The sheet effect is a transparent
+// ScrollView whose content starts FINDER_SHEET_TOP below the header; the
+// photo is absolutely positioned behind it. Results reuse the Discover
 // two-column masonry geometry.
 const SCREEN_WIDTH = Dimensions.get('window').width;
 const SCREEN_HEIGHT = Dimensions.get('window').height;
 const MASONRY_GAP = 10;
 const MASONRY_SIDE_PADDING = 16;
 const MASONRY_CARD_WIDTH = (SCREEN_WIDTH - MASONRY_SIDE_PADDING * 2 - MASONRY_GAP) / 2;
-const FINDER_CARD_PADDING = 12;
-const FINDER_MAX_IMAGE_WIDTH = SCREEN_WIDTH - 16 * 2 - FINDER_CARD_PADDING * 2;
-const FINDER_MAX_IMAGE_HEIGHT = Math.round(SCREEN_HEIGHT * 0.3);
+// Where the results sheet rests initially — the photo owns the area above.
+const FINDER_SHEET_TOP = Math.round(SCREEN_HEIGHT * 0.42);
+const FINDER_MAX_IMAGE_WIDTH = SCREEN_WIDTH - 48;
+const FINDER_MAX_IMAGE_HEIGHT = FINDER_SHEET_TOP - 24;
+const FINDER_BACKDROP = '#0B0F1A';
 
 export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
   const navigation = useNavigation();
@@ -589,8 +595,22 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
   }, []);
 
   return (
-    <SafeAreaView style={styles.container}>
-      {/* Header */}
+    <SafeAreaView style={[styles.container, isPhotoSearch && styles.containerDark]}>
+      {/* Header — photo mode mirrors Google Lens: centered title, no search bar */}
+      {isPhotoSearch ? (
+        <View style={styles.finderHeaderBar}>
+          <View style={styles.finderHeaderSide} />
+          <AppText style={styles.finderHeaderTitle}>Glook Finder</AppText>
+          <TouchableOpacity
+            style={styles.finderHeaderSide}
+            onPress={clearImageSearch}
+            accessibilityRole="button"
+            accessibilityLabel="Close photo search"
+          >
+            <X size={22} color="#FFFFFF" />
+          </TouchableOpacity>
+        </View>
+      ) : (
       <View style={styles.header}>
         <TouchableOpacity style={styles.backButton} onPress={() => onClose ? onClose() : navigation.goBack()}>
           <ArrowLeft size={24} color={colors.primary} />
@@ -626,35 +646,66 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
           </View>
         )}
       </View>
+      )}
 
-      {/* Glook Finder hero card — Lens-style presentation of the query photo */}
-      {queryImageUri && (
-        <View style={styles.finderSection}>
-          <View style={styles.finderHeader}>
-            <AppText style={styles.finderTitle}>Glook Finder</AppText>
-            <TouchableOpacity
-              style={styles.finderClose}
-              onPress={clearImageSearch}
-              accessibilityRole="button"
-              accessibilityLabel="Clear photo search"
-            >
-              <X size={18} color={colors.text.secondary} />
-            </TouchableOpacity>
-          </View>
-          <View style={styles.finderCard}>
+      {/* Glook Finder body — photo behind, results sheet scrolls over it */}
+      {isPhotoSearch ? (
+        <View style={styles.finderBody}>
+          <View style={styles.finderPhotoArea} pointerEvents="none">
             <HotspotImageView
-              imageUrl={queryImageUri}
+              imageUrl={queryImageUri ?? undefined}
               hotspots={queryImageHotspots}
               aspectRatio={finderSize.width / finderSize.height}
               onNaturalSizeResolved={handleFinderNaturalSize}
               style={{ width: finderSize.width }}
             />
           </View>
+          <ScrollView
+            style={styles.finderScroll}
+            contentContainerStyle={styles.finderScrollContent}
+            showsVerticalScrollIndicator={false}
+          >
+            <View style={styles.finderSheet}>
+              <View style={styles.finderSheetHandle} />
+              <View style={styles.finderQueryPill}>
+                {queryImageUri ? (
+                  <Image source={{ uri: queryImageUri }} style={styles.finderQueryThumb} />
+                ) : null}
+                <AppText style={styles.finderQueryPillLabel} numberOfLines={1}>
+                  Matches for your photo
+                </AppText>
+              </View>
+              {isSearching ? (
+                <LoadingStateBlock message="Finding matches for your photo...">
+                  <ProductGridSkeleton />
+                </LoadingStateBlock>
+              ) : hasSearched && searchResults.length === 0 ? (
+                <View style={styles.searchLoadingContainer}>
+                  <AppText style={styles.searchLoadingText}>
+                    We couldn't find matches for this photo. Try a clearer shot of the garment.
+                  </AppText>
+                </View>
+              ) : (
+                <View style={styles.finderMasonryRow}>
+                  {masonryColumns.map((column, columnIndex) => (
+                    <View key={`finder-column-${columnIndex}`} style={styles.finderMasonryColumn}>
+                      {column.map((item) => (
+                        <PhotoMatchCard
+                          key={item.id}
+                          item={item}
+                          onPress={handleItemPress}
+                          onLike={handleItemSave}
+                          isLiked={savedItemIds.has(item.id)}
+                        />
+                      ))}
+                    </View>
+                  ))}
+                </View>
+              )}
+            </View>
+          </ScrollView>
         </View>
-      )}
-
-      {/* Conditional Rendering */}
-      {(isSearching || isTrendingLoading) ? (
+      ) : (isSearching || isTrendingLoading) ? (
         <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 40 }}>
           <LoadingStateBlock message={isTrending ? 'Loading trending items...' : 'Finding the best items for you...'}>
             <ProductGridSkeleton />
@@ -667,33 +718,9 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
               No trending items available right now. Pull down to refresh.
             </AppText>
           </View>
-        ) : isPhotoSearch ? (
-          <View style={styles.searchLoadingContainer}>
-            <AppText style={styles.searchLoadingText}>
-              We couldn't find matches for this photo. Try a clearer shot of the garment.
-            </AppText>
-          </View>
         ) : (
           <NoResultsEmptyState query={searchQuery} onRetry={() => handleSearch(searchQuery)} />
         )
-      ) : hasSearched && searchResults.length > 0 && isPhotoSearch ? (
-        <ScrollView style={styles.resultsGrid} contentContainerStyle={styles.finderMasonryContent}>
-          <View style={styles.finderMasonryRow}>
-            {masonryColumns.map((column, columnIndex) => (
-              <View key={`finder-column-${columnIndex}`} style={styles.finderMasonryColumn}>
-                {column.map((item) => (
-                  <PhotoMatchCard
-                    key={item.id}
-                    item={item}
-                    onPress={handleItemPress}
-                    onLike={handleItemSave}
-                    isLiked={savedItemIds.has(item.id)}
-                  />
-                ))}
-              </View>
-            ))}
-          </View>
-        </ScrollView>
       ) : hasSearched && searchResults.length > 0 ? (
         <FlatList
           data={displayedResults}
@@ -895,40 +922,88 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     backgroundColor: colors.background.main,
   },
-  finderSection: {
-    marginHorizontal: 16,
-    marginTop: 12,
+  containerDark: {
+    backgroundColor: FINDER_BACKDROP,
   },
-  finderHeader: {
+  finderHeaderBar: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 8,
-    paddingHorizontal: 4,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    backgroundColor: FINDER_BACKDROP,
   },
-  finderTitle: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: colors.text.primary,
-  },
-  finderClose: {
-    padding: 4,
-  },
-  finderCard: {
+  finderHeaderSide: {
+    width: 32,
     alignItems: 'center',
-    padding: FINDER_CARD_PADDING,
-    borderRadius: 24,
-    backgroundColor: '#111827',
-    shadowColor: '#111827',
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.28,
-    shadowRadius: 14,
-    elevation: 8,
+    justifyContent: 'center',
   },
-  finderMasonryContent: {
+  finderHeaderTitle: {
+    flex: 1,
+    textAlign: 'center',
+    fontSize: 18,
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
+  finderBody: {
+    flex: 1,
+    backgroundColor: FINDER_BACKDROP,
+  },
+  finderPhotoArea: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    height: FINDER_SHEET_TOP + 32,
+    alignItems: 'center',
+    justifyContent: 'flex-start',
+    paddingTop: 4,
+  },
+  finderScroll: {
+    flex: 1,
+    backgroundColor: 'transparent',
+  },
+  finderScrollContent: {
+    paddingTop: FINDER_SHEET_TOP,
+  },
+  finderSheet: {
+    minHeight: SCREEN_HEIGHT,
+    backgroundColor: colors.background.main,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
     paddingHorizontal: MASONRY_SIDE_PADDING,
-    paddingTop: 12,
     paddingBottom: 40,
+  },
+  finderSheetHandle: {
+    alignSelf: 'center',
+    width: 44,
+    height: 5,
+    borderRadius: 3,
+    marginTop: 10,
+    marginBottom: 10,
+    backgroundColor: 'rgba(17,24,39,0.18)',
+  },
+  finderQueryPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    alignSelf: 'stretch',
+    paddingVertical: 6,
+    paddingHorizontal: 8,
+    borderRadius: 28,
+    backgroundColor: colors.background.off,
+    marginBottom: 14,
+  },
+  finderQueryThumb: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    backgroundColor: FINDER_BACKDROP,
+  },
+  finderQueryPillLabel: {
+    flex: 1,
+    fontSize: 15,
+    color: colors.text.secondary,
   },
   finderMasonryRow: {
     flexDirection: 'row',

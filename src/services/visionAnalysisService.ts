@@ -141,7 +141,9 @@ IF YOU SEE A BIKINI, SWIMSUIT, BRA, BRALETTE, OR UNDERGARMENT → NEVER CLASSIFY
   "occasions": ["casual", "work", "business", "evening", "formal", "party", "wedding", "date", "workout", "beach", "travel"],
   "description": "detailed description of the item",
   "confidence": 0.0-1.0,
-  "brandHints": ["visible brand names or logos"],
+  "brandHints": ["exact visible brand text only; empty when no brand is legible"],
+  "brandConfidence": 0.0-1.0,
+  "brandEvidence": "label|logo|printed_text|none",
   "fitType": "slim|regular|oversized|fitted",
   "genderTarget": "male|female|unisex|unknown",
   "seasons": ["spring", "summer", "fall", "winter"],
@@ -172,6 +174,14 @@ PHOTO STYLE CLASSIFICATION RULES:
 - "detail_closeup": Tight crop focusing on fabric details or small portion of the item
 - "unknown": Any other scenario or when you are uncertain
 - Make your best determination and set photoStyleConfidence accordingly
+
+PRODUCT IDENTITY RULES:
+- subCategory must identify the garment specifically (for example "denim trucker jacket", not "fashion item" or "outerwear")
+- description must be one factual 12-35 word sentence covering the visible color, garment type, material or texture, fit, and distinguishing construction details
+- Never use generic descriptions such as "a fashionable item" or "an item from your wardrobe"
+- Only return a brand when exact brand text is visibly readable on a label, logo, or print
+- Never infer a brand from design, aesthetic, color, or similarity to a known product
+- When no exact brand is readable, return brandHints=[], brandConfidence=0, and brandEvidence="none"
 
 Be specific and accurate about dress types and layering. If you're unsure about something, indicate lower confidence or omit the field.`,
 
@@ -212,6 +222,71 @@ Be specific and accurate about dress types and layering. If you're unsure about 
 Consider color theory, style matching, and current fashion trends. Be specific with search queries.`,
 };
 
+const FASHION_ITEM_RESPONSE_SCHEMA: Record<string, unknown> = {
+  type: 'object',
+  properties: {
+    category: {
+      type: 'string',
+      enum: ['tops', 'bottoms', 'shoes', 'accessories', 'outerwear', 'dress', 'activewear', 'swimwear', 'loungewear', 'undergarments', 'unknown'],
+    },
+    subCategory: { type: 'string' },
+    photoStyle: {
+      type: 'string',
+      enum: ['flat_lay', 'on_model', 'mannequin', 'hanger', 'folded', 'detail_closeup', 'unknown'],
+    },
+    photoStyleConfidence: { type: 'number', minimum: 0, maximum: 1 },
+    dressType: {
+      type: 'string',
+      enum: ['maxi', 'midi', 'mini', 'shirt-dress', 'wrap', 'bodycon', 'a-line', 'slip', 'tank-dress', 'sundress', 'formal', 'casual', 'not-applicable'],
+    },
+    colors: {
+      type: 'object',
+      properties: {
+        primary: { type: 'string' },
+        secondary: { type: 'string' },
+        accents: { type: 'array', items: { type: 'string' } },
+        colorFamily: { type: 'string', enum: ['warm', 'cool', 'neutral'] },
+      },
+      required: ['primary'],
+    },
+    styles: { type: 'array', items: { type: 'string', enum: VISION_STYLE_IDS } },
+    materials: { type: 'array', items: { type: 'string' } },
+    patterns: { type: 'array', items: { type: 'string' } },
+    occasions: { type: 'array', items: { type: 'string' } },
+    description: { type: 'string' },
+    confidence: { type: 'number', minimum: 0, maximum: 1 },
+    brandHints: { type: 'array', items: { type: 'string' } },
+    brandConfidence: { type: 'number', minimum: 0, maximum: 1 },
+    brandEvidence: {
+      type: 'string',
+      enum: ['label', 'logo', 'printed_text', 'none'],
+    },
+    fitType: { type: 'string' },
+    genderTarget: { type: 'string', enum: ['male', 'female', 'unisex', 'unknown'] },
+    seasons: { type: 'array', items: { type: 'string', enum: ['spring', 'summer', 'fall', 'winter'] } },
+    layeringAttributes: {
+      type: 'object',
+      properties: {
+        canLayerOver: { type: 'boolean' },
+        canLayerUnder: { type: 'boolean' },
+        layeringCategory: { type: 'string', enum: ['base', 'mid', 'outer', 'standalone'] },
+        layeringReasoning: { type: 'string' },
+      },
+    },
+  },
+  required: [
+    'category',
+    'subCategory',
+    'colors',
+    'styles',
+    'description',
+    'confidence',
+    'brandHints',
+    'brandConfidence',
+    'brandEvidence',
+  ],
+};
+
 class VisionAnalysisService {
   private static readonly GENERATION_CONFIG = {
     temperature: VISION_CONFIG.TEMPERATURE,
@@ -220,18 +295,26 @@ class VisionAnalysisService {
     maxOutputTokens: 2048,
   };
 
+  private static readonly FASHION_ITEM_GENERATION_CONFIG = {
+    ...VisionAnalysisService.GENERATION_CONFIG,
+    temperature: 0.2,
+    responseMimeType: 'application/json',
+    responseSchema: FASHION_ITEM_RESPONSE_SCHEMA,
+  };
+
   /** Calls Gemini through the authenticated gemini-chat proxy (the client
    *  no longer holds a Gemini API key). */
   private async generateViaProxy(
     modelName: string,
     prompt: string,
     imageParts: Array<{ inlineData: { data: string; mimeType: string } }>,
+    generationConfig: Record<string, unknown> = VisionAnalysisService.GENERATION_CONFIG,
   ): Promise<string> {
     const { data, error } = await supabase.functions.invoke('gemini-chat', {
       body: {
         model: modelName,
         contents: [{ role: 'user', parts: [{ text: prompt }, ...imageParts] }],
-        config: VisionAnalysisService.GENERATION_CONFIG,
+        config: generationConfig,
       },
     });
     if (error) {
@@ -324,7 +407,8 @@ class VisionAnalysisService {
   private async runPromptWithRetry(
     prompt: string,
     imagePart: { inlineData: { data: string; mimeType: string } } | Array<{ inlineData: { data: string; mimeType: string } }>,
-    analysisType: string
+    analysisType: string,
+    generationConfig: Record<string, unknown> = VisionAnalysisService.GENERATION_CONFIG,
   ): Promise<string> {
     const modelNames = [VISION_CONFIG.MODEL, ...VISION_CONFIG.FALLBACK_MODELS];
     let lastError: any = null;
@@ -346,6 +430,7 @@ class VisionAnalysisService {
               modelName,
               prompt,
               Array.isArray(imagePart) ? imagePart : [imagePart],
+              generationConfig,
             ),
             VISION_CONFIG.TIMEOUT_MS,
             { analysisType, modelName, attempt: attempt + 1 },
@@ -507,7 +592,12 @@ class VisionAnalysisService {
         },
       };
 
-      const text = await this.runPromptWithRetry(PROMPTS.FASHION_ITEM, imagePart, 'fashion item');
+      const text = await this.runPromptWithRetry(
+        PROMPTS.FASHION_ITEM,
+        imagePart,
+        'fashion item',
+        VisionAnalysisService.FASHION_ITEM_GENERATION_CONFIG,
+      );
 
       logger.info('Received Gemini response', {
         textLength: text.length,
@@ -518,7 +608,11 @@ class VisionAnalysisService {
       const analysisResult = this.parseAIResponse<VisionAnalysisResult>(text, 'fashion item');
 
       // Validate required fields
-      if (!analysisResult.category || !analysisResult.description) {
+      if (
+        !analysisResult.category
+        || !analysisResult.subCategory?.trim()
+        || !analysisResult.description?.trim()
+      ) {
         throw new Error('Invalid analysis result: missing required fields');
       }
 

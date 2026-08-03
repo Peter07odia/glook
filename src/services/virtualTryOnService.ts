@@ -1,6 +1,11 @@
 import { supabase } from '../lib/supabase';
 import { getCurrentUser } from '../lib/supabase';
-import { SUBSCRIPTION_TIERS, getTierIntroTryOnCredits, SubscriptionTierKey } from '../constants/subscriptions';
+import {
+  SUBSCRIPTION_TIERS,
+  getTierIntroTryOnCredits,
+  SubscriptionTierKey,
+} from '../constants/subscriptions';
+import { internalTestEntitlementService } from './internalTestEntitlementService';
 import type { GarmentPreparationRequest, PreparedGarmentAsset } from './garmentPreparationModel';
 import {
   buildVideoCheckRequest,
@@ -560,6 +565,15 @@ class VirtualTryOnService {
         console.error('Profile fetch error:', profileError);
         // Don't block on profile error - let server handle it
         return { hasCredits: true, message: 'Credit check skipped' };
+      }
+
+      if (await internalTestEntitlementService.hasUnlimitedGenerationAccess(userId)) {
+        return {
+          hasCredits: true,
+          message: 'Unlimited internal test access',
+          remainingCredits: Number.POSITIVE_INFINITY,
+          tier: 'pro',
+        };
       }
 
       const subscriptionTier: SubscriptionTierKey =

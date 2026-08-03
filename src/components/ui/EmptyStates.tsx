@@ -190,14 +190,16 @@ function SearchEmptyState({
 }
 
 function SearchHistoryDropdown({
+  top,
   recentSearches,
   onSearchSelect,
 }: {
+  top: number;
   recentSearches: string[];
   onSearchSelect?: (query: string) => void;
 }) {
   return (
-    <View style={styles.searchHistoryDropdown}>
+    <View style={[styles.searchHistoryDropdown, { top }]}>
       <View style={styles.searchHistoryDropdownHeader}>
         <AppText variant="small" style={styles.searchHistoryDropdownTitle}>
           Recent searches
@@ -313,7 +315,6 @@ const styles = StyleSheet.create({
   },
   searchHistoryDropdown: {
     position: 'absolute',
-    top: 64,
     left: 64,
     right: 16,
     zIndex: 30,

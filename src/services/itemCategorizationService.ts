@@ -4,7 +4,11 @@ import { visionAnalysisService } from './visionAnalysisService';
 import { FashionCategory, VisionAnalysisResult } from '../types/vision';
 import { ItemTarget, normalizeItemTarget } from '../lib/personalization';
 import { detectOutfitSetFromText } from './itemSetDetection';
-import { looksLikeJunkName, buildItemDisplayName } from './wardrobeNameUtils';
+import {
+  looksLikeJunkName,
+  buildItemDisplayName,
+  getConfidentVisibleBrand,
+} from './wardrobeNameUtils';
 
 export type CategoryType = 'outfit_set' | 'tops' | 'bottoms' | 'outerwear' | 'dresses' | 'footwear' | 'accessories';
 
@@ -102,10 +106,15 @@ class ItemCategorizationService {
       }
 
       const updatedStyleAttributes = this.buildUpdatedStyleAttributes(styleAttributes, analysis, mapping);
+      const detectedBrand = getConfidentVisibleBrand(analysis);
+      if (detectedBrand && !updatedStyleAttributes.brand) {
+        updatedStyleAttributes.brand = detectedBrand;
+      }
 
       const updatePayload: Record<string, any> = {
         style_attributes: updatedStyleAttributes,
         gender_target: genderTarget,
+        description: analysis.description.trim(),
       };
 
       if (options.renameIfJunk && looksLikeJunkName(options.renameIfJunk.currentName)) {
@@ -288,6 +297,8 @@ class ItemCategorizationService {
       seasons: analysis.seasons,
       fitType: analysis.fitType,
       brandHints: analysis.brandHints,
+      brandConfidence: analysis.brandConfidence,
+      brandEvidence: analysis.brandEvidence,
       description: analysis.description,
       dressType: analysis.dressType,
       photoStyle: analysis.photoStyle,

@@ -1,6 +1,8 @@
 export interface WardrobeUploadOptions {
   objectId?: string;
   mimeType?: string;
+  width?: number;
+  height?: number;
 }
 
 export interface WardrobeUploadMetadata {

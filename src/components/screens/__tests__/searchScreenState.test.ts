@@ -5,10 +5,19 @@ import {
   mergeLikedProfileItems,
   removeLikedProfileItem,
   resolveFinderImageSize,
+  shouldShowRecentSearches,
   toggleLikedId,
 } from '../searchScreenState';
 
 describe('search screen state helpers', () => {
+  it('shows search history only while the focused field is empty', () => {
+    expect(shouldShowRecentSearches(true, '', 2)).toBe(true);
+    expect(shouldShowRecentSearches(true, '   ', 2)).toBe(true);
+    expect(shouldShowRecentSearches(true, 'dress', 2)).toBe(false);
+    expect(shouldShowRecentSearches(false, '', 2)).toBe(false);
+    expect(shouldShowRecentSearches(true, '', 0)).toBe(false);
+  });
+
   it('reveals trending results in fixed show-more pages', () => {
     const results = Array.from({ length: 18 }, (_, index) => ({ id: `item-${index}` }));
 

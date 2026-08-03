@@ -9,6 +9,8 @@ export interface WidgetTryOnSelection {
   items: OutfitItem[];
   canGenerate: boolean;
   missingSlots: string[];
+  duplicateSlots: string[];
+  missingImageItems: string[];
 }
 
 export function selectWidgetTryOnItems(outfit: PlannedOutfit): WidgetTryOnSelection {
@@ -18,10 +20,18 @@ export function selectWidgetTryOnItems(outfit: PlannedOutfit): WidgetTryOnSelect
     return item.source === 'suggestion' && item.acceptedSuggestion === true;
   });
   const validation = validateOutfit(items);
+  const missingImageItems = items
+    .filter(item => typeof item.image !== 'string' || item.image.trim().length === 0)
+    .map(item => item.name || 'Unnamed item');
   return {
     items,
-    canGenerate: validation.missingSlots.length === 0 && validation.duplicateSlots.length === 0,
+    canGenerate:
+      validation.missingSlots.length === 0
+      && validation.duplicateSlots.length === 0
+      && missingImageItems.length === 0,
     missingSlots: validation.missingSlots,
+    duplicateSlots: validation.duplicateSlots,
+    missingImageItems,
   };
 }
 

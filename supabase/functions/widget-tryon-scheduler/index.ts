@@ -4,6 +4,7 @@ import { sendExpoPushToUser } from '../_shared/push.ts';
 import {
   buildWidgetTryOnRequest,
   classifyTryOnStartFailure,
+  getActionRequiredNotificationBody,
   hasValidInternalSecret,
   isEligibleWidgetAvatar,
   isReadyNotificationDue,
@@ -251,15 +252,9 @@ async function markJob(serviceClient: any, jobId: string, status: string, option
 }
 
 async function sendActionRequiredPush(serviceClient: any, userId: string, errorCode: string) {
-  const body = errorCode === 'TRYON_LIMIT_EXCEEDED' || errorCode === 'NO_USAGE_BALANCE'
-    ? 'Your planned look needs a try-on credit before it can be generated.'
-    : errorCode === 'MISSING_PRIMARY_CUSTOM_AVATAR'
-      ? "Add a primary custom avatar to generate today's widget try-on."
-      : "One item in today's planned look needs an image before try-on.";
-
   await sendExpoPushToUser(serviceClient, userId, {
     title: 'Daily try-on needs attention',
-    body,
+    body: getActionRequiredNotificationBody(errorCode),
     data: { source: 'daily_widget', errorCode },
     preferenceKey: 'tryOnNeedsAction',
   });

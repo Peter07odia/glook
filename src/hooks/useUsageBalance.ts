@@ -1,7 +1,13 @@
 import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
-import { SUBSCRIPTION_TIERS, SubscriptionTierKey, getTierIntroTryOnCredits } from '../constants/subscriptions';
+import {
+  INTERNAL_TEST_CREDIT_DISPLAY_TOTAL,
+  SUBSCRIPTION_TIERS,
+  SubscriptionTierKey,
+  getTierIntroTryOnCredits,
+} from '../constants/subscriptions';
+import { internalTestEntitlementService } from '../services/internalTestEntitlementService';
 
 export interface UsageBalanceData {
   // Credits
@@ -89,8 +95,10 @@ export function useUsageBalance(): UseUsageBalanceReturn {
         intro_period_expires_at?: string | null;
       } | null;
 
+      const hasUnlimitedAccess = await internalTestEntitlementService
+        .hasUnlimitedGenerationAccess(authUser.id);
       const subscriptionTier: SubscriptionTierKey =
-        profileRow?.subscription_tier === 'pro' ? 'pro' : 'free';
+        hasUnlimitedAccess || profileRow?.subscription_tier === 'pro' ? 'pro' : 'free';
       const introPeriodExpiresAt = profileRow?.intro_period_expires_at;
       const isIntroPeriod = introPeriodExpiresAt
         ? new Date(introPeriodExpiresAt) > new Date()
@@ -124,25 +132,31 @@ export function useUsageBalance(): UseUsageBalanceReturn {
       } | null;
 
       // Calculate credits (use usage_balances if exists, otherwise tier defaults)
-      const tryOnCreditsTotal = usageRow?.tryon_credits_total && usageRow.tryon_credits_total > 0
+      const tryOnCreditsTotal = hasUnlimitedAccess
+        ? INTERNAL_TEST_CREDIT_DISPLAY_TOTAL
+        : usageRow?.tryon_credits_total && usageRow.tryon_credits_total > 0
         ? usageRow.tryon_credits_total
         : getTierIntroTryOnCredits(subscriptionTier, isIntroPeriod);
 
-      const tryOnCreditsUsed = usageRow?.tryon_credits_used ?? 0;
+      const tryOnCreditsUsed = hasUnlimitedAccess ? 0 : usageRow?.tryon_credits_used ?? 0;
       const tryOnCreditsRemaining = Math.max(tryOnCreditsTotal - tryOnCreditsUsed, 0);
 
-      const videoCreditsTotal = usageRow?.video_credits_total && usageRow.video_credits_total > 0
+      const videoCreditsTotal = hasUnlimitedAccess
+        ? INTERNAL_TEST_CREDIT_DISPLAY_TOTAL
+        : usageRow?.video_credits_total && usageRow.video_credits_total > 0
         ? usageRow.video_credits_total
         : tierConfig.monthlyVideoCredits;
 
-      const videoCreditsUsed = usageRow?.video_credits_used ?? 0;
+      const videoCreditsUsed = hasUnlimitedAccess ? 0 : usageRow?.video_credits_used ?? 0;
       const videoCreditsRemaining = Math.max(videoCreditsTotal - videoCreditsUsed, 0);
 
-      const variationCreditsTotal = typeof usageRow?.variation_credits_total === 'number'
+      const variationCreditsTotal = hasUnlimitedAccess
+        ? INTERNAL_TEST_CREDIT_DISPLAY_TOTAL
+        : typeof usageRow?.variation_credits_total === 'number'
         ? usageRow.variation_credits_total
         : tierConfig.monthlyVariationCredits;
 
-      const variationCreditsUsed = usageRow?.variation_credits_used ?? 0;
+      const variationCreditsUsed = hasUnlimitedAccess ? 0 : usageRow?.variation_credits_used ?? 0;
       const variationCreditsRemaining = Math.max(variationCreditsTotal - variationCreditsUsed, 0);
 
       // Calculate usage percentage (0-1)

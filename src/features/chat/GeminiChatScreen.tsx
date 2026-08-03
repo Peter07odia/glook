@@ -950,7 +950,12 @@ const GeminiChatScreen: React.FC = () => {
 
       const uploadedUrl = await searchItemToWardrobeService.uploadLocalImageToStorage(
         asset.uri,
-        `chat-image-${Date.now()}.jpg`
+        `chat-image-${Date.now()}.jpg`,
+        {
+          mimeType: asset.mimeType || undefined,
+          width: asset.width,
+          height: asset.height,
+        },
       );
 
       const visionResponse = await visionAnalysisService.analyzeFashionItem(asset.uri);

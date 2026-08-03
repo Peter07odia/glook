@@ -68,7 +68,12 @@ export const AddItemCard = forwardRef<AddItemCardHandle, AddItemCardProps>(funct
       pipelineLog('Uploading image to Supabase storage');
       const uploadedUrl = await searchItemToWardrobeService.uploadLocalImageToStorage(
         asset.uri,
-        asset.fileName || `wardrobe-item-${Date.now()}.jpg`
+        asset.fileName || `wardrobe-item-${Date.now()}.jpg`,
+        {
+          mimeType: asset.mimeType || undefined,
+          width: asset.width,
+          height: asset.height,
+        },
       );
 
       if (!uploadedUrl) {
@@ -92,12 +97,7 @@ export const AddItemCard = forwardRef<AddItemCardHandle, AddItemCardProps>(funct
         throw new Error(saveResult.message || 'Failed to save item');
       }
 
-      pipelineLog('Wardrobe pipeline completed successfully', { itemId: saveResult.itemId });
-      onItemCompleted?.(tempId);
-      onItemAdded();
-
       void Promise.allSettled([
-        searchItemToWardrobeService.categorizeSavedWardrobeItem(saveResult.itemId, uploadedUrl),
         garmentPreparationService.prepare({
           ...buildFullImagePreparationRequest({
             sourceImageUrl: uploadedUrl,
@@ -107,9 +107,20 @@ export const AddItemCard = forwardRef<AddItemCardHandle, AddItemCardProps>(funct
           }),
           fashionItemId: saveResult.itemId,
         }),
-      ]).then((results) => {
-        pipelineLog('Background uploaded-item preparation settled', results);
-      });
+      ]).then(results => pipelineLog('Background uploaded-item preparation settled', results));
+
+      pipelineLog('Identifying uploaded wardrobe item', { itemId: saveResult.itemId });
+      await Promise.allSettled([
+        searchItemToWardrobeService.categorizeSavedWardrobeItem(
+          saveResult.itemId,
+          uploadedUrl,
+          asset.fileName || 'Uploaded Fashion Item',
+        ),
+      ]);
+
+      pipelineLog('Wardrobe pipeline completed successfully', { itemId: saveResult.itemId });
+      onItemCompleted?.(tempId);
+      onItemAdded();
     } catch (error) {
       pipelineLog('Wardrobe pipeline error', error);
       const message = error instanceof Error ? error.message : 'Unable to process this item.';

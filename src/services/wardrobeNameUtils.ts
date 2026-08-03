@@ -76,7 +76,7 @@ export function looksLikeJunkName(name: string): boolean {
   if (letters.length > 8 && !/[a-z]/.test(n) && n.split(/\s+/).length >= 3) return true;
 
   // Placeholder/default names from upload or generation flows
-  if (/^(untitled|new item|image|item|my fashion item)\s*\d*$/i.test(n)) return true;
+  if (/^(untitled|new item|image|item|fashion item|my fashion item|uploaded fashion item|user uploaded fashion item)\s*\d*$/i.test(n)) return true;
 
   return false;
 }
@@ -96,7 +96,48 @@ export function buildItemDisplayName(
   const parts: string[] = [];
   if (analysis.colors?.primary) parts.push(analysis.colors.primary);
   if (brand) parts.push(brand);
+  if (analysis.fitType && !/^(regular|standard)$/i.test(analysis.fitType)) {
+    parts.push(analysis.fitType);
+  }
+  const primaryMaterial = analysis.materials?.[0]?.trim();
+  if (primaryMaterial && !garment.toLowerCase().includes(primaryMaterial.toLowerCase())) {
+    parts.push(primaryMaterial);
+  }
   parts.push(garment);
 
   return toTitleCase(parts.join(' ').replace(/\s+/g, ' ').trim());
+}
+
+const UNKNOWN_BRAND_VALUES = new Set([
+  'unknown',
+  'unknown brand',
+  'fashion item',
+  'unbranded',
+  'none',
+  'n/a',
+]);
+
+export const MIN_VISIBLE_BRAND_CONFIDENCE = 0.75;
+
+/**
+ * Accept a brand only when vision found visible label/logo text with enough
+ * confidence. A garment's overall aesthetic is never evidence of its brand.
+ */
+export function getConfidentVisibleBrand(
+  analysis: VisionAnalysisResult,
+): string | null {
+  const candidate = analysis.brandHints
+    ?.map(value => value.trim())
+    .find(value => (
+      value.length >= 2
+      && value.length <= 60
+      && !UNKNOWN_BRAND_VALUES.has(value.toLowerCase())
+    ));
+  const confidence = Number(analysis.brandConfidence);
+  const hasVisibleEvidence = analysis.brandEvidence === 'label'
+    || analysis.brandEvidence === 'logo'
+    || analysis.brandEvidence === 'printed_text';
+
+  if (!candidate || !hasVisibleEvidence || !Number.isFinite(confidence)) return null;
+  return confidence >= MIN_VISIBLE_BRAND_CONFIDENCE ? candidate : null;
 }

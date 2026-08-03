@@ -75,21 +75,41 @@ export function resolveCreditTotalForTier(
   return Math.max(currentTotal ?? 0, currentUsed ?? 0, defaultTotal);
 }
 
-async function getUserSubscriptionTier(
+interface UserCreditEntitlement {
+  tier: 'free' | 'pro';
+  unlimited: boolean;
+}
+
+async function getUserCreditEntitlement(
   supabaseClient: any,
   userId: string,
-): Promise<'free' | 'pro'> {
-  const { data, error } = await supabaseClient
+): Promise<UserCreditEntitlement> {
+  const { data: internalEntitlement, error: entitlementError } = await supabaseClient
+    .from('internal_test_entitlements')
+    .select('unlimited_generation')
+    .eq('user_id', userId)
+    .maybeSingle();
+
+  if (entitlementError) {
+    console.warn('⚠️ Failed to fetch internal test entitlement:', entitlementError.message);
+  }
+
+  const { data: profile, error: profileError } = await supabaseClient
     .from('profiles')
     .select('subscription_tier')
     .eq('id', userId)
     .maybeSingle();
 
-  if (error) {
-    console.warn('⚠️ Failed to fetch profile subscription tier:', error.message);
+  if (profileError) {
+    console.warn('⚠️ Failed to fetch profile subscription tier:', profileError.message);
   }
 
-  return normalizeSubscriptionTier((data as { subscription_tier?: string | null } | null)?.subscription_tier);
+  return {
+    tier: normalizeSubscriptionTier(
+      (profile as { subscription_tier?: string | null } | null)?.subscription_tier,
+    ),
+    unlimited: internalEntitlement?.unlimited_generation === true,
+  };
 }
 
 async function consumeCredit(
@@ -99,7 +119,19 @@ async function consumeCredit(
 ): Promise<CreditReservation> {
   const nowIso = new Date().toISOString();
   const columns = FIELD_COLUMNS[field];
-  const subscriptionTier = await getUserSubscriptionTier(supabaseClient, userId);
+  const entitlement = await getUserCreditEntitlement(supabaseClient, userId);
+  const subscriptionTier = entitlement.tier;
+
+  if (entitlement.unlimited) {
+    return {
+      tier: 'pro',
+      field,
+      remainingCredits: TEST_MODE_FALLBACK_CREDITS,
+      introPeriodActive: false,
+      creditsUsed: 0,
+      creditsTotal: TEST_MODE_FALLBACK_CREDITS,
+    };
+  }
 
   const { data: usage, error } = await supabaseClient
     .from('usage_balances')

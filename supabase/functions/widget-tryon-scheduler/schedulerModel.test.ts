@@ -1,6 +1,7 @@
 import {
   buildWidgetTryOnRequest,
   classifyTryOnStartFailure,
+  getActionRequiredNotificationBody,
   hasValidInternalSecret,
   isEligibleWidgetAvatar,
   isReadyNotificationDue,
@@ -51,8 +52,32 @@ describe('widget try-on scheduler model', () => {
     })).toEqual({
       valid: false,
       errorCode: 'MISSING_ITEM_IMAGE',
-      errorMessage: 'Shoes is missing an image for widget try-on.',
+      errorMessage: 'Widget try-on needs a usable image for Shoes.',
     });
+  });
+
+  it('accepts a matching set and shoes as a complete try-on outfit', () => {
+    const snapshot = {
+      name: 'Green set',
+      items: [
+        { id: 'set-1', name: 'Green shirt and shorts set', category: 'outfit_set', source: 'wardrobe', image: 'https://example.com/set.png' },
+        { id: 'shoe-1', name: 'Wallabee shoes', category: 'footwear', source: 'wardrobe', image: 'https://example.com/shoes.png' },
+      ],
+    };
+
+    expect(validateWidgetOutfitItems(snapshot)).toEqual({ valid: true });
+
+    const request = buildWidgetTryOnRequest({
+      userId: 'user-1',
+      jobId: 'job-1',
+      plannedOutfitId: 'planned-1',
+      outfitVersion: 1,
+      date: '2026-08-01',
+      avatar: { id: 'avatar-1', avatar_url: 'https://example.com/avatar.png' },
+      outfitSnapshot: snapshot,
+    });
+
+    expect(request.clothingItems.map(item => item.category)).toEqual(['outfit_set', 'shoes']);
   });
 
   it('builds the internal Gemini try-on request with widget metadata', () => {
@@ -123,6 +148,13 @@ describe('widget try-on scheduler model', () => {
       valid: false,
       errorCode: 'INCOMPLETE_CORE_OUTFIT',
     });
+  });
+
+  it('uses failure-specific action-required notification copy', () => {
+    expect(getActionRequiredNotificationBody('INCOMPLETE_CORE_OUTFIT')).toContain('matching set or dress');
+    expect(getActionRequiredNotificationBody('INVALID_OUTFIT_SNAPSHOT')).toContain('save it again');
+    expect(getActionRequiredNotificationBody('MISSING_PRIMARY_CUSTOM_AVATAR')).toContain('primary custom avatar');
+    expect(getActionRequiredNotificationBody('TRYON_DAILY_RATE_LIMIT')).toContain('limit has been reached');
   });
 
   it('classifies credit failures as action-required and provider failures as retryable', () => {

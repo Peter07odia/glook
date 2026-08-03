@@ -40,4 +40,9 @@ describe('WardrobeScreen Smart Grid integration', () => {
     expect(source).toContain('Unable to refresh your wardrobe');
     expect(source).toContain('onPress={onRefresh}');
   });
+
+  it('does not show or auto-run the retired legacy wardrobe cleanup', () => {
+    expect(source).not.toContain('Some items need names or categories cleaned up');
+    expect(source).not.toContain('wardrobeCleanupService');
+  });
 });

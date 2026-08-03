@@ -82,14 +82,14 @@ export function validateWidgetOutfitItems(outfitSnapshot: OutfitSnapshot | null 
   }
 
   const categories = new Set(items.map(item => normalizeTryOnCategory(item.categoryType || item.category || item.name || '')).filter(Boolean));
-  const hasCore = categories.has('dress')
-    ? categories.has('shoes')
-    : categories.has('top') && categories.has('bottom') && categories.has('shoes');
+  const hasOnePieceCore = categories.has('dress') || categories.has('outfit_set');
+  const hasSeparateCore = categories.has('top') && categories.has('bottom');
+  const hasCore = (hasOnePieceCore || hasSeparateCore) && categories.has('shoes');
   if (!hasCore) {
     return {
       valid: false,
       errorCode: 'INCOMPLETE_CORE_OUTFIT',
-      errorMessage: 'Approved outfit is missing a required top, bottom, dress, or footwear slot.',
+      errorMessage: describeMissingCoreOutfit(categories),
     };
   }
 
@@ -99,7 +99,7 @@ export function validateWidgetOutfitItems(outfitSnapshot: OutfitSnapshot | null 
     return {
       valid: false,
       errorCode: 'MISSING_ITEM_IMAGE',
-      errorMessage: `${name} is missing an image for widget try-on.`,
+      errorMessage: `Widget try-on needs a usable image for ${name}.`,
     };
   }
 
@@ -167,10 +167,60 @@ export function selectWidgetTryOnSnapshotItems(outfitSnapshot: OutfitSnapshot | 
   const items = Array.isArray(outfitSnapshot?.items) ? outfitSnapshot!.items! : [];
   return items.filter(item => {
     const category = normalizeTryOnCategory(item.categoryType || item.category || item.name || '');
-    if (!category || category === 'bag' || category === 'outfit_set') return false;
+    if (!category || category === 'bag') return false;
     if (item.source === 'suggestion') return item.acceptedSuggestion === true;
     return item.source === 'wardrobe' || item.ownershipSource === 'owned' || Boolean(item.wardrobeItemId);
   });
+}
+
+export function getActionRequiredNotificationBody(errorCode: string): string {
+  if (errorCode === 'TRYON_LIMIT_EXCEEDED' || errorCode === 'NO_USAGE_BALANCE') {
+    return 'Your planned look needs a try-on credit before it can be generated.';
+  }
+  if (errorCode === 'MISSING_PRIMARY_CUSTOM_AVATAR') {
+    return "Choose or create a primary custom avatar before today's planned try-on can run.";
+  }
+  if (errorCode === 'TRYON_DAILY_RATE_LIMIT') {
+    return "Today's try-on limit has been reached. Your planned look is still saved.";
+  }
+  if (errorCode === 'TRYON_HOURLY_RATE_LIMIT') {
+    return 'Too many try-ons were requested recently. Wait a little while before trying again.';
+  }
+  if (errorCode === 'INCOMPLETE_CORE_OUTFIT') {
+    return 'Complete the look with a matching set or dress, or a top and bottoms, plus shoes.';
+  }
+  if (errorCode === 'INVALID_OUTFIT_SNAPSHOT') {
+    return 'This planned outfit could not be read. Open it in the planner and save it again.';
+  }
+  return "One item in today's planned look needs a usable image before try-on.";
+}
+
+function describeMissingCoreOutfit(categories: Set<string>): string {
+  const hasOnePieceCore = categories.has('dress') || categories.has('outfit_set');
+  const hasTop = categories.has('top');
+  const hasBottom = categories.has('bottom');
+  const hasShoes = categories.has('shoes');
+
+  if (!hasOnePieceCore && !hasTop && !hasBottom) {
+    return hasShoes
+      ? 'Approved outfit needs a matching set or dress, or both a top and bottoms.'
+      : 'Approved outfit needs a matching set or dress, or both a top and bottoms, plus shoes.';
+  }
+
+  const missing: string[] = [];
+  if (!hasOnePieceCore) {
+    if (!hasTop) missing.push('a top');
+    if (!hasBottom) missing.push('bottoms');
+  }
+  if (!hasShoes) missing.push('shoes');
+
+  return `Approved outfit is missing ${formatReadableList(missing)}.`;
+}
+
+function formatReadableList(values: string[]): string {
+  if (values.length <= 1) return values[0] || 'required clothing';
+  if (values.length === 2) return `${values[0]} and ${values[1]}`;
+  return `${values.slice(0, -1).join(', ')}, and ${values[values.length - 1]}`;
 }
 
 function getItemImageUrl(item: OutfitItem): string | null {

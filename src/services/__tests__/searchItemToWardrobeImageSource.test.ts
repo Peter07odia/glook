@@ -2,15 +2,16 @@ const mockGetSession = jest.fn();
 const mockStorageFrom = jest.fn();
 const mockUpload = jest.fn();
 const mockGetPublicUrl = jest.fn();
+const mockPrepareWardrobeImageUpload = jest.fn();
 
 jest.mock('../../lib/supabase', () => ({
   getCurrentUser: jest.fn(),
   supabase: {
     auth: {
-      getSession: mockGetSession,
+      getSession: (...args: unknown[]) => mockGetSession(...args),
     },
     storage: {
-      from: mockStorageFrom,
+      from: (...args: unknown[]) => mockStorageFrom(...args),
     },
     from: jest.fn(),
   },
@@ -30,6 +31,11 @@ jest.mock('../itemCategorizationService', () => ({
 
 jest.mock('../garmentPreparationService', () => ({
   garmentPreparationService: {},
+}));
+
+jest.mock('../wardrobeImageUploadPreparation', () => ({
+  EMERGENCY_WARDROBE_UPLOAD_BYTES: 900_000,
+  prepareWardrobeImageUpload: (...args: unknown[]) => mockPrepareWardrobeImageUpload(...args),
 }));
 
 import { searchItemToWardrobeService } from '../searchItemToWardrobeService';
@@ -54,6 +60,13 @@ describe('searchItemToWardrobeService try-on image sources', () => {
     mockUpload.mockResolvedValue({ data: { path: 'tryon-source-item-1.png' }, error: null });
     mockGetPublicUrl.mockReturnValue({
       data: { publicUrl: 'https://jiwiclemrwjojoewmcnc.supabase.co/storage/v1/object/public/search-images/tryon-source-item-1.png' },
+    });
+    mockPrepareWardrobeImageUpload.mockResolvedValue({
+      bytes: new Uint8Array(4),
+      fileName: 'photo.jpg',
+      contentType: 'image/jpeg',
+      optimized: false,
+      originalByteLength: 4,
     });
     const mockFetch = jest.fn().mockResolvedValue({
       ok: true,
@@ -108,5 +121,44 @@ describe('searchItemToWardrobeService try-on image sources', () => {
     await expect(
       searchItemToWardrobeService.ensureTryOnImageUrl('https://www.express.com/broken.png', 'item-1'),
     ).resolves.toBeNull();
+  });
+
+  it('recompresses and retries a wardrobe upload after a storage 413', async () => {
+    mockPrepareWardrobeImageUpload
+      .mockResolvedValueOnce({
+        bytes: new Uint8Array(1_600_000),
+        fileName: 'camera.jpg',
+        contentType: 'image/jpeg',
+        optimized: true,
+        originalByteLength: 8_000_000,
+      })
+      .mockResolvedValueOnce({
+        bytes: new Uint8Array(800_000),
+        fileName: 'camera.jpg',
+        contentType: 'image/jpeg',
+        optimized: true,
+        originalByteLength: 8_000_000,
+      });
+    mockUpload
+      .mockResolvedValueOnce({
+        data: null,
+        error: { statusCode: 413, message: 'The object exceeded the maximum allowed size' },
+      })
+      .mockResolvedValueOnce({ data: { path: 'user-1/import-1.jpg' }, error: null });
+
+    const result = await searchItemToWardrobeService.uploadLocalImageToStorage(
+      'file://camera.png',
+      'camera.png',
+      { objectId: 'import-1', mimeType: 'image/png', width: 4000, height: 5000 },
+    );
+
+    expect(result).toContain('tryon-source-item-1.png');
+    expect(mockPrepareWardrobeImageUpload).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ imageUri: 'file://camera.png', width: 4000, height: 5000 }),
+      900_000,
+    );
+    expect(mockUpload).toHaveBeenCalledTimes(2);
+    expect(mockUpload.mock.calls[1][1]).toHaveLength(800_000);
   });
 });

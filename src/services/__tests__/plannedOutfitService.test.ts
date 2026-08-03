@@ -49,6 +49,7 @@ const outfit: PlannedOutfit = {
       id: 'trouser-1',
       name: 'Trousers',
       source: 'wardrobe',
+      image: 'https://img.example/trousers.png',
       wardrobeItemId: 'wardrobe-trouser-1',
       category: 'bottoms',
     },
@@ -56,6 +57,7 @@ const outfit: PlannedOutfit = {
       id: 'shoe-1',
       name: 'Loafers',
       source: 'wardrobe',
+      image: 'https://img.example/shoes.png',
       wardrobeItemId: 'wardrobe-shoe-1',
       category: 'footwear',
     },
@@ -197,7 +199,11 @@ describe('plannedOutfitService', () => {
     mockStateJobEqPlanned.mockReturnValue({ eq: mockStateJobEqVersion });
     mockStateJobEqVersion.mockReturnValue({ maybeSingle: mockStateJobSingle });
     mockStateJobSingle.mockResolvedValue({
-      data: { status: 'needs_action', error_code: 'OUTFIT_CHANGED_AFTER_GENERATION' },
+      data: {
+        status: 'needs_action',
+        error_code: 'OUTFIT_CHANGED_AFTER_GENERATION',
+        error_message: 'The outfit changed after generation.',
+      },
       error: null,
     });
 
@@ -207,6 +213,7 @@ describe('plannedOutfitService', () => {
     })).resolves.toEqual({
       status: 'needs_action',
       errorCode: 'OUTFIT_CHANGED_AFTER_GENERATION',
+      errorMessage: 'The outfit changed after generation.',
     });
   });
 

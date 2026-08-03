@@ -1,4 +1,9 @@
-import { cleanSearchTitle, looksLikeJunkName, buildItemDisplayName } from '../wardrobeNameUtils';
+import {
+  cleanSearchTitle,
+  looksLikeJunkName,
+  buildItemDisplayName,
+  getConfidentVisibleBrand,
+} from '../wardrobeNameUtils';
 
 describe('cleanSearchTitle', () => {
   it('truncates at SEO separators and strips site suffixes', () => {
@@ -62,6 +67,8 @@ describe('looksLikeJunkName', () => {
   it('detects placeholder names', () => {
     expect(looksLikeJunkName('Untitled')).toBe(true);
     expect(looksLikeJunkName('New Item 3')).toBe(true);
+    expect(looksLikeJunkName('Fashion Item')).toBe(true);
+    expect(looksLikeJunkName('Uploaded Fashion Item')).toBe(true);
   });
 });
 
@@ -101,7 +108,50 @@ describe('buildItemDisplayName', () => {
     expect(buildItemDisplayName(analysis, 'Dior')).toBe('Beige Dior T-shirt');
   });
 
+  it('adds specific fit and material descriptors without duplicating the garment name', () => {
+    const analysis: any = {
+      category: 'outerwear',
+      subCategory: 'denim trucker jacket',
+      colors: { primary: 'light blue' },
+      materials: ['denim'],
+      fitType: 'oversized',
+      description: 'A light blue oversized denim trucker jacket.',
+      styles: [],
+      confidence: 0.95,
+    };
+
+    expect(buildItemDisplayName(analysis)).toBe('Light Blue Oversized Denim Trucker Jacket');
+  });
+
   it('returns null when analysis has no category', () => {
     expect(buildItemDisplayName({ colors: {} } as any)).toBeNull();
+  });
+});
+
+describe('getConfidentVisibleBrand', () => {
+  it('accepts a confidently read label brand', () => {
+    expect(getConfidentVisibleBrand({
+      brandHints: ["Rolla's"],
+      brandConfidence: 0.94,
+      brandEvidence: 'label',
+    } as any)).toBe("Rolla's");
+  });
+
+  it('rejects guessed, low-confidence, and generic brands', () => {
+    expect(getConfidentVisibleBrand({
+      brandHints: ['Levi\'s'],
+      brandConfidence: 0.94,
+      brandEvidence: 'none',
+    } as any)).toBeNull();
+    expect(getConfidentVisibleBrand({
+      brandHints: ['Levi\'s'],
+      brandConfidence: 0.4,
+      brandEvidence: 'logo',
+    } as any)).toBeNull();
+    expect(getConfidentVisibleBrand({
+      brandHints: ['Unknown Brand'],
+      brandConfidence: 0.99,
+      brandEvidence: 'label',
+    } as any)).toBeNull();
   });
 });

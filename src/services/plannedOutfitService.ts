@@ -14,6 +14,12 @@ export interface UpsertApprovedOutfitInput {
   now?: Date;
 }
 
+export interface WidgetTryOnJobState {
+  status: string | null;
+  errorCode: string | null;
+  errorMessage: string | null;
+}
+
 const resolveTimezone = (timezone?: string) => {
   if (timezone) return timezone;
   return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
@@ -119,29 +125,27 @@ class PlannedOutfitService {
     }, {});
   }
 
-  async getWidgetTryOnState(input: { userId: string; dateKey: string }): Promise<{
-    status: string | null;
-    errorCode: string | null;
-  }> {
+  async getWidgetTryOnState(input: { userId: string; dateKey: string }): Promise<WidgetTryOnJobState> {
     const { data: planned, error: plannedError } = await (supabase as any)
       .from('planned_outfits')
       .select('id,outfit_version')
       .eq('user_id', input.userId)
       .eq('date', input.dateKey)
       .maybeSingle();
-    if (plannedError || !planned) return { status: null, errorCode: null };
+    if (plannedError || !planned) return { status: null, errorCode: null, errorMessage: null };
 
     const { data: job, error: jobError } = await (supabase as any)
       .from('widget_tryon_jobs')
-      .select('status,error_code')
+      .select('status,error_code,error_message')
       .eq('planned_outfit_id', planned.id)
       .eq('outfit_version', planned.outfit_version)
       .maybeSingle();
-    if (jobError || !job) return { status: null, errorCode: null };
+    if (jobError || !job) return { status: null, errorCode: null, errorMessage: null };
 
     return {
       status: job.status || null,
       errorCode: job.error_code || null,
+      errorMessage: job.error_message || null,
     };
   }
 

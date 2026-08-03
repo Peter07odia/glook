@@ -6,9 +6,9 @@ describe('widget try-on selection', () => {
       name: 'Complete look',
       createdAt: 1,
       items: [
-        { id: 'top', name: 'Top', source: 'wardrobe', wardrobeItemId: 'top', category: 'tops' },
-        { id: 'bottom', name: 'Trousers', source: 'wardrobe', wardrobeItemId: 'bottom', category: 'bottoms' },
-        { id: 'shoe', name: 'Slingbacks', source: 'suggestion', acceptedSuggestion: true, category: 'footwear' },
+        { id: 'top', name: 'Top', source: 'wardrobe', wardrobeItemId: 'top', category: 'tops', image: 'top.png' },
+        { id: 'bottom', name: 'Trousers', source: 'wardrobe', wardrobeItemId: 'bottom', category: 'bottoms', image: 'bottom.png' },
+        { id: 'shoe', name: 'Slingbacks', source: 'suggestion', acceptedSuggestion: true, category: 'footwear', image: 'shoe.png' },
         { id: 'bag', name: 'Tote', source: 'wardrobe', wardrobeItemId: 'bag', category: 'accessories' },
         { id: 'coat', name: 'Coat suggestion', source: 'suggestion', acceptedSuggestion: false, category: 'outerwear' },
       ],
@@ -23,12 +23,40 @@ describe('widget try-on selection', () => {
       name: 'Dress look',
       createdAt: 1,
       items: [
-        { id: 'dress', name: 'Dress', source: 'wardrobe', wardrobeItemId: 'dress', category: 'dresses' },
-        { id: 'shoe', name: 'Shoe', source: 'wardrobe', wardrobeItemId: 'shoe', category: 'footwear' },
+        { id: 'dress', name: 'Dress', source: 'wardrobe', wardrobeItemId: 'dress', category: 'dresses', image: 'dress.png' },
+        { id: 'shoe', name: 'Shoe', source: 'wardrobe', wardrobeItemId: 'shoe', category: 'footwear', image: 'shoe.png' },
       ],
     } as any);
 
     expect(result.canGenerate).toBe(true);
+  });
+
+  it('allows a matching set and footwear as a complete core outfit', () => {
+    const result = selectWidgetTryOnItems({
+      name: 'Set look',
+      createdAt: 1,
+      items: [
+        { id: 'set', name: 'Shirt and shorts set', source: 'wardrobe', wardrobeItemId: 'set', category: 'outfit_set', image: 'set.png' },
+        { id: 'shoe', name: 'Wallabee shoes', source: 'wardrobe', wardrobeItemId: 'shoe', category: 'footwear', image: 'shoe.png' },
+      ],
+    } as any);
+
+    expect(result.canGenerate).toBe(true);
+    expect(result.items.map(item => item.id)).toEqual(['set', 'shoe']);
+  });
+
+  it('reports the exact planned item that has no try-on image', () => {
+    const result = selectWidgetTryOnItems({
+      name: 'Missing image',
+      createdAt: 1,
+      items: [
+        { id: 'dress', name: 'Black dress', source: 'wardrobe', wardrobeItemId: 'dress', category: 'dresses', image: 'dress.png' },
+        { id: 'shoe', name: 'Leather shoes', source: 'wardrobe', wardrobeItemId: 'shoe', category: 'footwear' },
+      ],
+    } as any);
+
+    expect(result.canGenerate).toBe(false);
+    expect(result.missingImageItems).toEqual(['Leather shoes']);
   });
 
   it('blocks generation when a required core slot is missing', () => {

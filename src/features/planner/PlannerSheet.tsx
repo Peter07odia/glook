@@ -1,7 +1,7 @@
 import React, { useCallback, useMemo, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Modal, View, StyleSheet, ScrollView, Text, TouchableOpacity, Switch } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { RefreshCw, Trash2 } from 'lucide-react-native';
+import { AlertTriangle, RefreshCw, Trash2 } from 'lucide-react-native';
 
 import { usePlannerStore, plannerDateUtils } from '../../lib/store/plannerStore';
 import { useAuth } from '../../contexts/AuthContext';
@@ -12,7 +12,7 @@ import { OutfitCollage } from './components/OutfitCollage';
 import { CalendarDayEntry } from './calendarUtils';
 import { enrichOutfitItems } from '../chat/enrichPlanItems';
 import { searchItemToWardrobeService, SavedWardrobeItem } from '../../services/searchItemToWardrobeService';
-import { plannedOutfitService } from '../../services/plannedOutfitService';
+import { plannedOutfitService, type WidgetTryOnJobState } from '../../services/plannedOutfitService';
 import { widgetAutomationService } from '../../services/widgetAutomationService';
 import OutfitEditModal from '../chat/components/OutfitEditModal';
 import { validateOutfit } from '../chat/outfitValidator';
@@ -20,6 +20,10 @@ import type { OutfitItem, PlannedOutfit } from './types';
 import { selectWidgetTryOnItems } from '../../services/widgetTryOnSelection';
 import { useUserStore } from '../../lib/store/userStore';
 import { buildPersonalizationProfile } from '../../lib/personalization';
+import {
+  describeWidgetTryOnSelectionIssue,
+  describeWidgetTryOnState,
+} from '../../services/widgetTryOnMessages';
 
 const formatReadableDate = (dateKey: string) => {
   const date = plannerDateUtils.parseDateKey(dateKey);
@@ -61,10 +65,11 @@ const PlannerSheet = () => {
   const [widgetAutomationEnabled, setWidgetAutomationEnabled] = useState(false);
   const [selectedWidgetTryOnEnabled, setSelectedWidgetTryOnEnabled] = useState(false);
   const [widgetToggleBusy, setWidgetToggleBusy] = useState(false);
-  const [widgetTryOnState, setWidgetTryOnState] = useState<{
-    status: string | null;
-    errorCode: string | null;
-  }>({ status: null, errorCode: null });
+  const [widgetTryOnState, setWidgetTryOnState] = useState<WidgetTryOnJobState>({
+    status: null,
+    errorCode: null,
+    errorMessage: null,
+  });
   const [isEditingOutfit, setIsEditingOutfit] = useState(false);
   const enrichedDates = useRef<Set<string>>(new Set());
 
@@ -135,7 +140,7 @@ const PlannerSheet = () => {
 
   const refreshWidgetTryOnState = useCallback(async () => {
     if (!isOpen || !user?.id || !selectedOutfit) {
-      setWidgetTryOnState({ status: null, errorCode: null });
+      setWidgetTryOnState({ status: null, errorCode: null, errorMessage: null });
       return;
     }
     const state = await plannedOutfitService.getWidgetTryOnState({
@@ -157,6 +162,11 @@ const PlannerSheet = () => {
     const canGenerate = selectWidgetTryOnItems(selectedOutfit).canGenerate;
     setSelectedWidgetTryOnEnabled(Boolean((selectedOutfit.widgetTryOnEnabled ?? widgetAutomationEnabled) && canGenerate));
   }, [selectedOutfit, widgetAutomationEnabled]);
+
+  const widgetTryOnIssue = useMemo(
+    () => describeWidgetTryOnState(widgetTryOnState),
+    [widgetTryOnState],
+  );
 
   const handleSelectDate = useCallback((dateKey: string, meta: CalendarDayEntry) => {
     if (meta.isPlaceholder || !meta.date) return;
@@ -188,11 +198,9 @@ const PlannerSheet = () => {
     }
     if (enabled) {
       const selection = selectWidgetTryOnItems(selectedOutfit);
-      if (!selection.canGenerate) {
-        Alert.alert(
-          'Complete the core outfit first',
-          `Add ${selection.missingSlots.join(' and ')} before enabling automated widget try-on.`,
-        );
+      const issue = describeWidgetTryOnSelectionIssue(selection);
+      if (issue) {
+        Alert.alert(issue.title, issue.message);
         return;
       }
     }
@@ -215,6 +223,7 @@ const PlannerSheet = () => {
         outfit: updatedOutfit,
         widgetTryOnEnabled: enabled,
       });
+      await refreshWidgetTryOnState();
     } catch (error) {
       setSelectedWidgetTryOnEnabled(previousValue);
       Alert.alert(
@@ -229,6 +238,7 @@ const PlannerSheet = () => {
     selectedDate,
     selectedWidgetTryOnEnabled,
     setOutfitForDate,
+    refreshWidgetTryOnState,
     user?.id,
     widgetAutomationEnabled,
   ]);
@@ -371,6 +381,15 @@ const PlannerSheet = () => {
                     />
                   )}
                 </View>
+                {widgetTryOnIssue ? (
+                  <View style={styles.widgetTryOnIssueCard} accessibilityRole="alert">
+                    <AlertTriangle size={18} color="#9A6700" />
+                    <View style={styles.widgetTryOnIssueCopy}>
+                      <Text style={styles.widgetTryOnIssueTitle}>{widgetTryOnIssue.title}</Text>
+                      <Text style={styles.widgetTryOnIssueMessage}>{widgetTryOnIssue.message}</Text>
+                    </View>
+                  </View>
+                ) : null}
                 {widgetTryOnState.errorCode === 'OUTFIT_CHANGED_AFTER_GENERATION' ? (
                   <TouchableOpacity
                     style={styles.updateTryOnButton}
@@ -520,6 +539,32 @@ const styles = StyleSheet.create({
     fontSize: 12,
     lineHeight: 17,
     color: colors.text.secondary
+  },
+  widgetTryOnIssueCard: {
+    marginHorizontal: 16,
+    marginTop: 8,
+    padding: 12,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: 'rgba(154, 103, 0, 0.24)',
+    backgroundColor: 'rgba(255, 248, 225, 0.9)',
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 10,
+  },
+  widgetTryOnIssueCopy: {
+    flex: 1,
+  },
+  widgetTryOnIssueTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#6B4E00',
+  },
+  widgetTryOnIssueMessage: {
+    marginTop: 3,
+    fontSize: 12,
+    lineHeight: 17,
+    color: '#6B4E00',
   },
   updateTryOnButton: {
     marginHorizontal: 16,

@@ -24,7 +24,7 @@ import {
   useRoute,
 } from '@react-navigation/native';
 import { BlurView } from 'expo-blur';
-import { AlertTriangle, RotateCcw, Sparkles, X } from 'lucide-react-native';
+import { AlertTriangle, RotateCcw, X } from 'lucide-react-native';
 
 import { wardrobePalette } from '../../constants/wardrobePalette';
 import { useAuth } from '../../contexts/AuthContext';
@@ -47,8 +47,6 @@ import { searchItemToWardrobeService } from '../../services/searchItemToWardrobe
 import { wardrobeBulkService } from '../../services/wardrobeBulkService';
 import { wardrobeItemDetailsService } from '../../services/wardrobeItemDetailsService';
 import type { WardrobeDetailsUpdate } from '../../features/wardrobe/wardrobeItemDetails';
-import { wardrobeCleanupService } from '../../services/wardrobeCleanupService';
-import { looksLikeJunkName } from '../../services/wardrobeNameUtils';
 import type { RootTabParamList } from '../../types/navigation';
 import FeatureTip from '../tutorial/FeatureTip';
 import ProductPreviewModal from '../ui/ProductPreviewModal';
@@ -75,6 +73,14 @@ function PendingItemCard({
 }) {
   const overlayOpacity = useRef(new Animated.Value(1)).current;
   const glowOpacity = useRef(new Animated.Value(0)).current;
+  const isProcessing = ['queued', 'uploading', 'saving', 'identifying'].includes(item.status);
+  const progressLabel = item.status === 'queued'
+    ? 'Waiting to add'
+    : item.status === 'identifying'
+      ? 'Identifying item'
+      : item.status === 'saving'
+        ? 'Saving to wardrobe'
+        : 'Uploading photo';
 
   useEffect(() => {
     if (item.status === 'completed') {
@@ -87,14 +93,14 @@ function PendingItemCard({
   }, [item.status, overlayOpacity]);
 
   useEffect(() => {
-    if (!['queued', 'uploading', 'saving'].includes(item.status)) return undefined;
+    if (!isProcessing) return undefined;
     const pulse = Animated.loop(Animated.sequence([
       Animated.timing(glowOpacity, { toValue: 1, duration: 1100, useNativeDriver: true }),
       Animated.timing(glowOpacity, { toValue: 0, duration: 1100, useNativeDriver: true }),
     ]));
     pulse.start();
     return () => pulse.stop();
-  }, [glowOpacity, item.status]);
+  }, [glowOpacity, isProcessing]);
 
   const borderColor = glowOpacity.interpolate({
     inputRange: [0, 1],
@@ -106,16 +112,10 @@ function PendingItemCard({
       <Image source={{ uri: item.asset.uri }} style={styles.pendingImage} resizeMode="contain" />
       <Animated.View style={[styles.pendingOverlay, { opacity: overlayOpacity }]}>
         <BlurView intensity={76} tint="dark" style={StyleSheet.absoluteFill} />
-        {item.status === 'queued' || item.status === 'uploading' || item.status === 'saving' ? (
+        {isProcessing ? (
           <View style={styles.pendingContent}>
             <ActivityIndicator color={wardrobePalette.white} />
-            <Text style={styles.pendingText}>
-              {item.status === 'queued'
-                ? 'Waiting to add'
-                : item.status === 'saving'
-                  ? 'Saving to wardrobe'
-                  : 'Uploading photo'}
-            </Text>
+            <Text style={styles.pendingText}>{progressLabel}</Text>
           </View>
         ) : null}
         {item.status === 'failed' ? (
@@ -187,7 +187,6 @@ export default function WardrobeScreen() {
   const [bulkError, setBulkError] = useState<string | null>(null);
 
   const [addFlowVisible, setAddFlowVisible] = useState(false);
-  const [cleanupProgress, setCleanupProgress] = useState<{ done: number; total: number } | null>(null);
   const [selectedProduct, setSelectedProduct] = useState<any>(null);
   const [selectedDetailsItem, setSelectedDetailsItem] = useState<WardrobeItemViewModel | null>(null);
 
@@ -206,7 +205,6 @@ export default function WardrobeScreen() {
       setLoadError(null);
       const loadedItems = await searchItemToWardrobeService.getWardrobeItems(authUser.id);
       setWardrobeItems(loadedItems.map(normalizeWardrobeItem));
-      void wardrobeCleanupService.autoCleanupOnce(authUser.id);
     } catch {
       setLoadError('Unable to refresh your wardrobe. Check your connection and try again.');
     } finally {
@@ -408,20 +406,6 @@ export default function WardrobeScreen() {
     void loadItems();
   }, [authUser?.id, loadItems, selectedDetailsItem]);
 
-  const handleCleanupWardrobe = useCallback(async () => {
-    if (!authUser?.id || wardrobeCleanupService.isRunning()) return;
-    setCleanupProgress({ done: 0, total: 0 });
-    try {
-      const result = await wardrobeCleanupService.cleanupWardrobe(
-        authUser.id,
-        (done, total) => setCleanupProgress({ done, total }),
-      );
-      if (result && result.updated > 0) await loadItems();
-    } finally {
-      setCleanupProgress(null);
-    }
-  }, [authUser?.id, loadItems]);
-
   const handleMoveCategory = useCallback(async (category: CategoryType) => {
     if (!authUser?.id || selectedIds.size === 0) return;
     const ids = [...selectedIds];
@@ -506,10 +490,6 @@ export default function WardrobeScreen() {
       : { ...current, [key]: (current[key] as string[]).filter(entry => entry !== value) });
   }, []);
 
-  const showCleanup = wardrobeItems.some(item => (
-    looksLikeJunkName(item.name) || item.category === 'uncategorized'
-  ));
-
   const listHeader = (
     <>
       {loadError ? (
@@ -575,19 +555,6 @@ export default function WardrobeScreen() {
             <X size={16} color={wardrobePalette.ink} />
           </TouchableOpacity>
         </View>
-      ) : null}
-
-      {cleanupProgress ? (
-        <View style={styles.cleanupBanner}>
-          <Text style={styles.cleanupText}>
-            Organizing wardrobe {cleanupProgress.total ? `${cleanupProgress.done}/${cleanupProgress.total}` : ''}
-          </Text>
-        </View>
-      ) : showCleanup ? (
-        <TouchableOpacity style={styles.cleanupBanner} onPress={handleCleanupWardrobe}>
-          <Sparkles size={15} color={wardrobePalette.ink} />
-          <Text style={styles.cleanupText}>Some items need names or categories cleaned up</Text>
-        </TouchableOpacity>
       ) : null}
 
       {pendingItems.length > 0 ? (
@@ -771,8 +738,6 @@ const styles = StyleSheet.create({
   importBannerTitle: { color: wardrobePalette.ink, fontSize: 12, fontWeight: '800' },
   importBannerBody: { color: wardrobePalette.muted, fontSize: 10, marginTop: 2 },
   importBannerDismiss: { alignItems: 'center', height: 40, justifyContent: 'center', width: 40 },
-  cleanupBanner: { alignItems: 'center', backgroundColor: wardrobePalette.surface, borderRadius: 13, flexDirection: 'row', gap: 7, justifyContent: 'center', marginBottom: 10, minHeight: 44, paddingHorizontal: 12 },
-  cleanupText: { color: wardrobePalette.muted, fontSize: 11, fontWeight: '700', textAlign: 'center' },
   loadErrorBanner: { alignItems: 'center', backgroundColor: wardrobePalette.dangerSurface, borderColor: wardrobePalette.dangerBorder, borderRadius: 13, borderWidth: 1, flexDirection: 'row', gap: 7, marginBottom: 10, minHeight: 46, paddingHorizontal: 11 },
   loadErrorText: { color: wardrobePalette.dangerDark, flex: 1, fontSize: 10, fontWeight: '600' },
   loadErrorRetry: { alignItems: 'center', justifyContent: 'center', minHeight: 44, paddingHorizontal: 5 },

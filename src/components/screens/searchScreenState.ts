@@ -12,6 +12,14 @@ export interface LikedProfileItem {
   discount?: number;
 }
 
+export function shouldShowRecentSearches(
+  isInputFocused: boolean,
+  query: string,
+  recentSearchCount: number,
+): boolean {
+  return isInputFocused && query.trim().length === 0 && recentSearchCount > 0;
+}
+
 export function coercePrice(value: unknown): number | undefined {
   if (typeof value === 'number') {
     return Number.isFinite(value) ? value : undefined;

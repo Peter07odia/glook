@@ -34,12 +34,12 @@ describe('Search empty state discovery experience', () => {
     const emptyStateSection = emptyStateSource.slice(emptyStateStart, historyDropdownStart);
 
     expect(emptyStateSection).not.toContain('Recent searches');
-    expect(searchScreenSource).toContain(
-      'isSearchInputFocused && recentSearches.length > 0',
-    );
+    expect(searchScreenSource).toContain('shouldShowRecentSearches(');
     expect(searchScreenSource).toContain('<SearchHistoryDropdown');
     expect(emptyStateSource).toContain('Recent searches');
     expect(emptyStateSource).toContain("position: 'absolute'");
+    expect(searchScreenSource).toContain('safeAreaInsets.top + SEARCH_HEADER_HEIGHT');
+    expect(searchScreenSource).toContain('top={searchHistoryTop}');
     expect(searchScreenSource).toContain('searchHistoryDismissLayer');
     expect(searchScreenSource).toContain('setIsSearchInputFocused(false)');
 

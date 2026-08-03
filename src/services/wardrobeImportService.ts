@@ -11,13 +11,17 @@ interface WardrobeImportDependencies {
   uploadLocalImageToStorage: (
     imageUri: string,
     fileName: string,
-    options?: { objectId?: string; mimeType?: string },
+    options?: { objectId?: string; mimeType?: string; width?: number; height?: number },
   ) => Promise<string | null>;
   saveUserUploadedItem: (
     item: any,
     options?: { skipFlatLayTrigger?: boolean; skipCategorization?: boolean },
   ) => Promise<{ success: boolean; message: string; itemId?: string }>;
-  categorizeSavedWardrobeItem: (fashionItemId: string, imageUrl: string) => Promise<void>;
+  categorizeSavedWardrobeItem: (
+    fashionItemId: string,
+    imageUrl: string,
+    currentName?: string,
+  ) => Promise<void>;
   prepare: (request: any) => Promise<any>;
 }
 
@@ -41,6 +45,8 @@ export const createWardrobeImportService = (
       {
         objectId: entry.importId,
         mimeType: entry.asset.mimeType || undefined,
+        width: entry.asset.width,
+        height: entry.asset.height,
       },
     );
     if (!uploadedUrl) {
@@ -64,7 +70,6 @@ export const createWardrobeImportService = (
 
     const itemId = saveResult.itemId;
     void Promise.allSettled([
-      dependencies.categorizeSavedWardrobeItem(itemId, uploadedUrl),
       dependencies.prepare({
         ...buildFullImagePreparationRequest({
           sourceImageUrl: uploadedUrl,
@@ -74,6 +79,13 @@ export const createWardrobeImportService = (
         }),
         fashionItemId: itemId,
       }),
+    ]);
+
+    // Keep the pending card visible until identity metadata has settled. The
+    // queue's persistence revision then reloads the enriched database record.
+    onStage('identifying');
+    await Promise.allSettled([
+      dependencies.categorizeSavedWardrobeItem(itemId, uploadedUrl, fileName),
     ]);
 
     return { itemId };
@@ -87,8 +99,8 @@ export const wardrobeImportService = createWardrobeImportService({
   saveUserUploadedItem: (item, options) => (
     searchItemToWardrobeService.saveUserUploadedItem(item, options)
   ),
-  categorizeSavedWardrobeItem: (fashionItemId, imageUrl) => (
-    searchItemToWardrobeService.categorizeSavedWardrobeItem(fashionItemId, imageUrl)
+  categorizeSavedWardrobeItem: (fashionItemId, imageUrl, currentName) => (
+    searchItemToWardrobeService.categorizeSavedWardrobeItem(fashionItemId, imageUrl, currentName)
   ),
   prepare: request => garmentPreparationService.prepare(request),
 });

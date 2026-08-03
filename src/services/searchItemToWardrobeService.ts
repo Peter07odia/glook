@@ -11,6 +11,10 @@ import { detectOutfitSetFromText } from './itemSetDetection';
 import { cleanSearchTitle, looksLikeJunkName } from './wardrobeNameUtils';
 import { extractBrandFromText } from './brandExtraction';
 import { buildWardrobeUploadMetadata, type WardrobeUploadOptions } from './wardrobeUploadModel';
+import {
+  EMERGENCY_WARDROBE_UPLOAD_BYTES,
+  prepareWardrobeImageUpload,
+} from './wardrobeImageUploadPreparation';
 
 const pipelineLogsEnabled = process.env.EXPO_PUBLIC_ENABLE_PIPELINE_LOGS === 'true'
   || process.env.EXPO_PUBLIC_ENABLE_VERBOSE_LOGS === 'true';
@@ -258,37 +262,66 @@ class SearchItemToWardrobeService {
         expiresAt: session.expires_at
       }, 'wardrobe');
 
-      // Read the local file
-      const response = await fetch(imageUri);
-      if (!response.ok) {
-        throw new Error(`Failed to read local image: ${response.status}`);
-      }
-
-      // Convert to Uint8Array for React Native compatibility
-      const arrayBuffer = await response.arrayBuffer();
-      const uint8Array = new Uint8Array(arrayBuffer);
-
-      const uploadMetadata = buildWardrobeUploadMetadata(session.user.id, fileName, options);
+      const preparationInput = {
+        imageUri,
+        fileName,
+        mimeType: options?.mimeType,
+        width: options?.width,
+        height: options?.height,
+      };
+      let preparedImage = await prepareWardrobeImageUpload(preparationInput);
+      let uploadMetadata = buildWardrobeUploadMetadata(session.user.id, preparedImage.fileName, {
+        ...options,
+        mimeType: preparedImage.contentType,
+      });
 
       logger.info('Uploading user image to Supabase storage', {
         fileName: uploadMetadata.objectPath,
-        size: uint8Array.length,
+        size: preparedImage.bytes.length,
+        originalSize: preparedImage.originalByteLength,
+        optimized: preparedImage.optimized,
         sessionId: session.user.id
       }, 'wardrobe');
 
       // Upload to user-wardrobe-items bucket
-      const { data, error } = await supabase.storage
+      let { data, error } = await supabase.storage
         .from('user-wardrobe-items')
-        .upload(uploadMetadata.objectPath, uint8Array, {
+        .upload(uploadMetadata.objectPath, preparedImage.bytes, {
           contentType: uploadMetadata.contentType,
           cacheControl: '3600',
           upsert: false
         });
 
+      const uploadTooLarge = Number((error as any)?.statusCode) === 413
+        || /exceeded the maximum allowed size/i.test(error?.message || '');
+      if (error && uploadTooLarge && preparedImage.bytes.length > EMERGENCY_WARDROBE_UPLOAD_BYTES) {
+        logger.warn('Wardrobe image exceeded storage limit; retrying with stronger compression', {
+          originalSize: preparedImage.originalByteLength,
+          attemptedSize: preparedImage.bytes.length,
+        }, 'wardrobe');
+        preparedImage = await prepareWardrobeImageUpload(
+          preparationInput,
+          EMERGENCY_WARDROBE_UPLOAD_BYTES,
+        );
+        uploadMetadata = buildWardrobeUploadMetadata(session.user.id, preparedImage.fileName, {
+          ...options,
+          mimeType: preparedImage.contentType,
+        });
+        ({ data, error } = await supabase.storage
+          .from('user-wardrobe-items')
+          .upload(uploadMetadata.objectPath, preparedImage.bytes, {
+            contentType: uploadMetadata.contentType,
+            cacheControl: '3600',
+            upsert: false,
+          }));
+      }
+
       if (error) {
         logger.error('Failed to upload user image to storage', {
           error: error.message,
           statusCode: (error as any).statusCode,
+          attemptedSize: preparedImage.bytes.length,
+          originalSize: preparedImage.originalByteLength,
           details: error
         }, 'wardrobe');
         return null;
@@ -1140,7 +1173,10 @@ class SearchItemToWardrobeService {
       // Upload image to storage (or reuse existing reference)
       let uploadedImageUrl = item.uploadedImageUrl || null;
       if (!uploadedImageUrl) {
-        uploadedImageUrl = await this.uploadLocalImageToStorage(item.imageUri, item.fileName);
+        uploadedImageUrl = await this.uploadLocalImageToStorage(item.imageUri, item.fileName, {
+          width: item.width,
+          height: item.height,
+        });
       }
 
       if (!uploadedImageUrl) {
@@ -1295,7 +1331,8 @@ class SearchItemToWardrobeService {
             data.id,
             uploadedImageUrl,
             {
-              existingStyleAttributes: fashionItemData.style_attributes
+              existingStyleAttributes: fashionItemData.style_attributes,
+              renameIfJunk: { currentName: itemName },
             }
           );
         } catch (categorizationError) {
@@ -1445,8 +1482,14 @@ class SearchItemToWardrobeService {
     }, { skipFlatLayTrigger: true, skipCategorization: true });
   }
 
-  async categorizeSavedWardrobeItem(fashionItemId: string, imageUrl: string): Promise<void> {
-    await itemCategorizationService.categorizeAndUpdateFashionItem(fashionItemId, imageUrl);
+  async categorizeSavedWardrobeItem(
+    fashionItemId: string,
+    imageUrl: string,
+    currentName = 'Fashion Item',
+  ): Promise<void> {
+    await itemCategorizationService.categorizeAndUpdateFashionItem(fashionItemId, imageUrl, {
+      renameIfJunk: { currentName },
+    });
   }
 
   async retryWardrobePreparation(item: SavedWardrobeItem): Promise<void> {

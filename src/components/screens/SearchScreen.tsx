@@ -15,7 +15,7 @@ import {
   Pressable,
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Search as SearchIcon, Camera, X, ArrowLeft, TrendingUp, Heart } from 'lucide-react-native';
 
 // UI Components
@@ -53,6 +53,7 @@ import {
   getNextVisibleTrendingCount,
   getVisibleTrendingResults,
   resolveFinderImageSize,
+  shouldShowRecentSearches,
   toggleLikedId,
 } from './searchScreenState';
 import {
@@ -66,6 +67,7 @@ interface SearchScreenProps {
 }
 
 const TRENDING_PAGE_SIZE = 8;
+const SEARCH_HEADER_HEIGHT = 64;
 
 // SerpAPI returns all results in a single call (hasMore is always false), so
 // the initial request size is the ONLY lever on how many products the user
@@ -92,6 +94,7 @@ const FINDER_MAX_IMAGE_HEIGHT = FINDER_SHEET_TOP - 24;
 const FINDER_BACKDROP = '#0B0F1A';
 
 export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
+  const safeAreaInsets = useSafeAreaInsets();
   const navigation = useNavigation();
   const route = useRoute<RouteProp<RootStackParamList, 'SearchScreen'>>();
   const mode = route.params?.mode ?? 'search';
@@ -601,6 +604,12 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
       resolveFinderImageSize(width, height, FINDER_MAX_IMAGE_WIDTH, FINDER_MAX_IMAGE_HEIGHT),
     );
   }, []);
+  const searchHistoryTop = safeAreaInsets.top + SEARCH_HEADER_HEIGHT;
+  const showRecentSearches = shouldShowRecentSearches(
+    isSearchInputFocused,
+    searchQuery,
+    recentSearches.length,
+  );
 
   return (
     <SafeAreaView style={[styles.container, isPhotoSearch && styles.containerDark]}>
@@ -662,10 +671,10 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
       </View>
       )}
 
-      {!isPhotoSearch && !isTrending && isSearchInputFocused && recentSearches.length > 0 && (
+      {!isPhotoSearch && !isTrending && showRecentSearches && (
         <>
           <Pressable
-            style={styles.searchHistoryDismissLayer}
+            style={[styles.searchHistoryDismissLayer, { top: searchHistoryTop }]}
             onPress={() => {
               Keyboard.dismiss();
               setIsSearchInputFocused(false);
@@ -674,6 +683,7 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
             accessibilityLabel="Close recent searches"
           />
           <SearchHistoryDropdown
+            top={searchHistoryTop}
             recentSearches={recentSearches}
             onSearchSelect={(query) => {
               Keyboard.dismiss();
@@ -972,7 +982,6 @@ const styles = StyleSheet.create({
   },
   searchHistoryDismissLayer: {
     position: 'absolute',
-    top: 64,
     right: 0,
     bottom: 0,
     left: 0,

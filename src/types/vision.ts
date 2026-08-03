@@ -94,6 +94,10 @@ export interface VisionAnalysisResult {
   confidence: number;
   /** Detected brand (if visible) */
   brandHints?: string[];
+  /** Confidence that the first brand hint is exact, visibly supported text (0-1) */
+  brandConfidence?: number;
+  /** Visible evidence used to identify the brand; "none" means it was not readable */
+  brandEvidence?: 'label' | 'logo' | 'printed_text' | 'none';
   /** Fit type (e.g., 'slim', 'regular', 'oversized', 'fitted') */
   fitType?: string;
   /** Gender target (if determinable) */

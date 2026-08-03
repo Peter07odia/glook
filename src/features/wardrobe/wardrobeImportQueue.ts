@@ -1,8 +1,8 @@
 import type { ImagePickerAsset } from 'expo-image-picker';
 
 export type WardrobeImportSource = 'camera' | 'library' | 'bulk';
-export type WardrobeImportStatus = 'queued' | 'uploading' | 'saving' | 'completed' | 'failed';
-export type WardrobeImportStage = Extract<WardrobeImportStatus, 'uploading' | 'saving'>;
+export type WardrobeImportStatus = 'queued' | 'uploading' | 'saving' | 'identifying' | 'completed' | 'failed';
+export type WardrobeImportStage = Extract<WardrobeImportStatus, 'uploading' | 'saving' | 'identifying'>;
 
 export interface WardrobeImportEntry {
   importId: string;
@@ -126,7 +126,7 @@ export class WardrobeImportQueue {
 
   dismiss(importId: string): void {
     const entry = this.entries.find(candidate => candidate.importId === importId);
-    if (!entry || entry.status === 'uploading' || entry.status === 'saving') return;
+    if (!entry || entry.status === 'uploading' || entry.status === 'saving' || entry.status === 'identifying') return;
     this.entries = this.entries.filter(candidate => candidate.importId !== importId);
     this.emit();
   }
@@ -212,7 +212,10 @@ export class WardrobeImportQueue {
       const completed = batch.completedIds.size;
       const failed = batch.failedIds.size;
       const active = entries.filter(entry => (
-        entry.status === 'queued' || entry.status === 'uploading' || entry.status === 'saving'
+        entry.status === 'queued'
+        || entry.status === 'uploading'
+        || entry.status === 'saving'
+        || entry.status === 'identifying'
       )).length;
       return {
         batchId: batch.batchId,

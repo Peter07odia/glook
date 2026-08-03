@@ -36,11 +36,16 @@ describe('wardrobeImportService', () => {
     const result = await service.importAsset(entry, stage => stages.push(stage));
 
     expect(result).toEqual({ itemId: 'fashion-item-1' });
-    expect(stages).toEqual(['uploading', 'saving']);
+    expect(stages).toEqual(['uploading', 'saving', 'identifying']);
     expect(uploadLocalImageToStorage).toHaveBeenCalledWith(
       'file://coat.png',
       'coat.png',
-      { objectId: 'import-stable-123', mimeType: 'image/png' },
+      {
+        objectId: 'import-stable-123',
+        mimeType: 'image/png',
+        width: 1000,
+        height: 1400,
+      },
     );
     expect(saveUserUploadedItem).toHaveBeenCalledWith(expect.objectContaining({
       imageUri: 'file://coat.png',
@@ -51,12 +56,42 @@ describe('wardrobeImportService', () => {
     expect(categorizeSavedWardrobeItem).toHaveBeenCalledWith(
       'fashion-item-1',
       'https://storage/coat.png',
+      'coat.png',
     );
     expect(prepare).toHaveBeenCalledWith(expect.objectContaining({
       fashionItemId: 'fashion-item-1',
       sourceImageUrl: 'https://storage/coat.png',
       sourceType: 'user_upload',
     }));
+  });
+
+  it('does not reveal the persisted item until identification settles', async () => {
+    let finishIdentification!: () => void;
+    const identification = new Promise<void>(resolve => {
+      finishIdentification = resolve;
+    });
+    const service = createWardrobeImportService({
+      uploadLocalImageToStorage: jest.fn().mockResolvedValue('https://storage/coat.png'),
+      saveUserUploadedItem: jest.fn().mockResolvedValue({
+        success: true,
+        message: 'saved',
+        itemId: 'fashion-item-1',
+      }),
+      categorizeSavedWardrobeItem: jest.fn().mockReturnValue(identification),
+      prepare: jest.fn().mockResolvedValue(undefined),
+    });
+    let completed = false;
+
+    const importPromise = service.importAsset(entry, jest.fn()).then(() => {
+      completed = true;
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(completed).toBe(false);
+    finishIdentification();
+    await importPromise;
+    expect(completed).toBe(true);
   });
 
   it('does not save when upload fails', async () => {

@@ -5,7 +5,7 @@
   "rewrites": [
     {
       "source": "/((?!.*\\.(?:html|css|js|png|jpg|jpeg|gif|svg|mp4|webm|ico|woff|woff2|ttf|eot|json|webp|avif)$).*)",
-      "destination": "/index.html"
+      "destination": "/"
     }
   ],
   "headers": [
@@ -19,7 +19,7 @@
       ]
     },
     {
-      "source": "/(.*).html",
+      "source": "/:page(contact|terms|privacy|feedback|partners)",
       "headers": [
         {
           "key": "Cache-Control",
@@ -45,5 +45,19 @@
         }
       ]
     }
-  ]
+  ],
+  "redirects": [
+    {
+      "source": "/about.html",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/about",
+      "destination": "/",
+      "permanent": true
+    }
+  ],
+  "cleanUrls": true,
+  "trailingSlash": false
 }

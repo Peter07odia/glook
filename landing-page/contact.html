@@ -3,108 +3,89 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Contact Us • Glook</title>
+  <title>Contact Glook | Let's talk</title>
+  <meta name="description" content="A question, an idea, or something not quite right? Get in touch with the Glook team for support, feedback, partnerships, and press.">
+  <meta name="theme-color" content="#ffffff">
+  <link rel="icon" type="image/png" sizes="32x32" href="./assets/glook-favicon-32.png">
+  <link rel="icon" type="image/png" sizes="16x16" href="./assets/glook-favicon-16.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="./assets/glook-favicon-180.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./styles.css">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400..700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./home.css?v=9">
+  <link rel="stylesheet" href="./contact.css?v=1">
 </head>
-<body>
-  <main class="static-page">
-    <div class="container">
-      <div class="static-page-nav">
-        <a href="./index.html" class="static-back-link">← Back to homepage</a>
-        <span class="static-page-subtitle">We're here to help</span>
+<body class="contact-page">
+  <nav class="nav is-scrolled" aria-label="Glook home">
+    <div class="wrap nav-inner">
+      <a href="./" class="nav-brand" aria-label="Glook home"><img src="./assets/glook-wordmark.png" alt="Glook" class="nav-wordmark"></a>
+    </div>
+  </nav>
+
+  <main class="wrap contact-main">
+    <div class="contact-intro contact-enter">
+      <h1>Let's <span class="grad">talk.</span></h1>
+      <p class="contact-lead">A question, an idea, or something not quite right? We're here to help.</p>
+
+      <div class="contact-email">
+        <p>Prefer email?</p>
+        <a href="mailto:support@glook.store">support@glook.store <span aria-hidden="true">↗</span></a>
       </div>
 
-      <header class="static-page-header">
-        <h1 class="static-page-title">Contact Glook</h1>
-        <p class="static-page-subtitle">
-          Whether you have product questions, partnership ideas, or need support, you can reach the team
-          using the channels below. We aim to respond within 1–2 business days.
-        </p>
-      </header>
-
-      <section class="static-section">
-        <h2>Talk with the Team</h2>
-        <div class="static-card-grid">
-          <div class="static-card">
-            <h3>Product & Support</h3>
-            <p>Email us at <a href="mailto:support@glook.store">support@glook.store</a> for help with accounts,
-              avatar creation, or virtual try-ons.</p>
-          </div>
-          <div class="static-card">
-            <h3>Partnerships</h3>
-            <p>Interested in collaborating or featuring your brand? Contact <a href="mailto:partners@glook.store">partners@glook.store</a>.</p>
-          </div>
-          <div class="static-card">
-            <h3>Press & Media</h3>
-            <p>For interviews, press kits, or media opportunities reach out to <a href="mailto:press@glook.store">press@glook.store</a>.</p>
-          </div>
-        </div>
-      </section>
-
-      <section class="static-section">
-        <h2>Send Us Your Feedback</h2>
-        <p>Share ideas, report issues, or let us know how we can improve Glook. Fill out the form below and our team will follow up shortly.</p>
-        <div class="static-form-card">
-          <form class="static-form" action="https://formsubmit.co/support@glook.store" method="POST">
-            <input type="text" name="_honey" style="display:none">
-            <input type="hidden" name="_subject" value="New feedback from Glook website">
-
-            <div class="static-form-row">
-              <div class="static-form-group">
-                <label for="feedback-name">Full Name</label>
-                <input class="static-input" type="text" id="feedback-name" name="name" placeholder="Jamie Lawson" required>
-              </div>
-              <div class="static-form-group">
-                <label for="feedback-email">Email Address</label>
-                <input class="static-input" type="email" id="feedback-email" name="email" placeholder="you@example.com" required>
-              </div>
-            </div>
-
-            <div class="static-form-row">
-              <div class="static-form-group">
-                <label for="feedback-topic">Topic</label>
-                <select class="static-select" id="feedback-topic" name="topic" required>
-                  <option value="">Select an option</option>
-                  <option value="product-feedback">Product feedback</option>
-                  <option value="bug-report">Bug report</option>
-                  <option value="feature-request">Feature request</option>
-                  <option value="partnership">Partnership inquiry</option>
-                  <option value="other">Other</option>
-                </select>
-              </div>
-              <div class="static-form-group">
-                <label for="feedback-company">Company (optional)</label>
-                <input class="static-input" type="text" id="feedback-company" name="company" placeholder="Brand or organization">
-              </div>
-            </div>
-
-            <div class="static-form-group">
-              <label for="feedback-message">How can we help?</label>
-              <textarea class="static-textarea" id="feedback-message" name="message" placeholder="Tell us how we can make your style journey better..." required></textarea>
-            </div>
-
-            <button type="submit" class="static-submit">Submit Feedback</button>
-          </form>
-        </div>
-      </section>
-
-      <section class="static-section">
-        <h2>Office Hours</h2>
-        <p>Our distributed team operates Monday through Friday, 9am–6pm EST, with limited weekend coverage for urgent issues.</p>
-      </section>
-
-      <section class="static-section">
-        <h2>Connect on Social</h2>
-        <ul class="static-contact-list">
-          <li><strong>Instagram:</strong> <a href="https://instagram.com/glookfashion" target="_blank" rel="noopener">@glookfashion</a></li>
-          <li><strong>Twitter:</strong> <a href="https://twitter.com/glookfashion" target="_blank" rel="noopener">@glookfashion</a></li>
-          <li><strong>LinkedIn:</strong> <a href="https://linkedin.com/company/glook" target="_blank" rel="noopener">Glook</a></li>
-        </ul>
-      </section>
+      <div class="contact-other">
+        <div><h2>Work with Glook</h2><a href="mailto:partners@glook.store">partners@glook.store</a></div>
+        <div><h2>Press &amp; media</h2><a href="mailto:press@glook.store">press@glook.store</a></div>
+      </div>
+      <p class="contact-faq">Looking for a quick answer? <a href="./#faq">Visit the FAQs <span aria-hidden="true">↗</span></a></p>
     </div>
+
+    <section class="contact-panel contact-enter" aria-labelledby="message-title">
+      <h2 id="message-title">What's on your mind?</h2>
+      <form class="contact-form" action="https://formsubmit.co/support@glook.store" method="POST">
+        <div hidden><label>Leave this empty<input type="text" name="_honey" tabindex="-1" autocomplete="off"></label></div>
+        <input type="hidden" name="_subject" value="New message from Glook website">
+        <div class="contact-fields">
+          <div class="contact-field">
+            <label for="contact-name">Your name</label>
+            <input id="contact-name" name="name" type="text" autocomplete="name" placeholder="Your name" maxlength="120" required>
+          </div>
+          <div class="contact-field">
+            <label for="contact-email">Email address</label>
+            <input id="contact-email" name="email" type="email" autocomplete="email" placeholder="you@example.com" maxlength="254" required>
+          </div>
+        </div>
+        <div class="contact-field">
+          <label for="contact-topic">What can we help with?</label>
+          <select id="contact-topic" name="topic" required>
+            <option value="" disabled selected>Choose a topic</option>
+            <option value="support">Help with Glook</option>
+            <option value="bug-report">Report a problem</option>
+            <option value="product-feedback">Feedback or an idea</option>
+            <option value="partnership">Working together</option>
+            <option value="press">Press &amp; media</option>
+            <option value="other">Something else</option>
+          </select>
+        </div>
+        <div class="contact-field">
+          <label for="contact-message">Your message</label>
+          <textarea id="contact-message" name="message" placeholder="Tell us a little more…" rows="5" maxlength="4000" required></textarea>
+        </div>
+        <div class="contact-form-bottom">
+          <button type="submit">Send message <span aria-hidden="true">↗</span></button>
+          <a href="/privacy">How we handle your information</a>
+        </div>
+      </form>
+    </section>
   </main>
+
+  <footer class="footer">
+    <div class="wrap footer-inner">
+      <nav class="footer-legal" aria-label="Legal"><a href="/privacy">Privacy</a><a href="/terms">Terms</a></nav>
+      <nav class="footer-social" aria-label="Follow Glook">
+        <a href="https://www.instagram.com/glookapp/" target="_blank" rel="noopener noreferrer" aria-label="Glook on Instagram (@glookapp)" title="Instagram · @glookapp"><img src="./assets/instagram.svg" alt="" width="22" height="22"></a>
+        <a href="https://www.tiktok.com/@glookapp" target="_blank" rel="noopener noreferrer" aria-label="Glook on TikTok (@glookapp)" title="TikTok · @glookapp"><img src="./assets/tiktok.svg" alt="" width="20" height="22"></a>
+      </nav>
+    </div>
+  </footer>
 </body>
 </html>

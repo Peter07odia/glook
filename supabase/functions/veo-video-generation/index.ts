@@ -1,9 +1,12 @@
 /**
- * Veo Video Generation Edge Function
+ * Try-on Video Generation Edge Function (Gemini Omni Flash)
+ *
+ * The function name and veo_* / google_veo metadata are kept because released
+ * app versions poll on them; veo_operation_name now holds the Omni interaction id.
  *
  * Two-phase design to avoid client timeouts:
- *   action: 'start' — Starts a Veo job, saves the operation name to DB, returns immediately.
- *   action: 'check' — Polls the Veo operation once, and if done, downloads + uploads the video.
+ *   action: 'start' — Starts a background interaction, saves its id to DB, returns immediately.
+ *   action: 'check' — Polls the interaction once, and if done, stores the video.
  *
  * Requires GEMINI_API_KEY in Supabase Edge Function secrets.
  */
@@ -19,17 +22,21 @@ import {
 } from './video-director.ts';
 import { analyzeVideoSource } from './video-analysis-client.ts';
 import {
-  buildVeoPayload,
-  resolveVeoProviderCostBoundary,
-  resolveVeoRuntimeConfig,
-} from './veo-request.ts';
+  buildOmniHeaders,
+  buildOmniInteractionPayload,
+  decodeBase64Video,
+  OMNI_INTERACTIONS_URL,
+  parseOmniInteraction,
+  resolveOmniRuntimeConfig,
+  resolveVideoProviderCostBoundary,
+} from './omni-request.ts';
 import {
   buildVideoSourceMetadata,
   canonicalizeVideoSource,
   normalizeOptionalString,
 } from './video-source.ts';
 import {
-  isValidVeoOperationName,
+  isValidVideoOperationName,
   signOperationRecoveryToken,
   verifyOperationRecoveryToken,
 } from './operation-recovery.ts';
@@ -40,7 +47,6 @@ const corsHeaders = {
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
 };
 
-const GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta';
 type SupabaseAdminClient = SupabaseClient<any, any, any>;
 
 interface JsonError extends Error {
@@ -167,33 +173,15 @@ const imageUrlToBase64 = async (imageUrl: string): Promise<{ mimeType: string; d
 };
 
 // ---------------------------------------------------------------------------
-// Extract video URI from Veo operation response
-// ---------------------------------------------------------------------------
-const extractVideoUri = (payload: Record<string, any>): string | null => {
-  const samples = payload?.response?.generateVideoResponse?.generatedSamples;
-  if (Array.isArray(samples) && typeof samples[0]?.video?.uri === 'string') {
-    return samples[0].video.uri;
-  }
-  const videos = payload?.response?.generatedVideos;
-  if (Array.isArray(videos) && typeof videos[0]?.video?.uri === 'string') {
-    return videos[0].video.uri;
-  }
-  return null;
-};
-
-// ---------------------------------------------------------------------------
-// ACTION: start — submit Veo job and return immediately
+// ACTION: start — submit the video job and return immediately
 // ---------------------------------------------------------------------------
 const handleStart = async (
   supabaseAdmin: SupabaseAdminClient,
   userId: string,
   body: Record<string, any>,
 ) => {
-  const config = resolveVeoRuntimeConfig({
-    VEO_VIDEO_MODEL: Deno.env.get('VEO_VIDEO_MODEL'),
-    VEO_VIDEO_RESOLUTION: Deno.env.get('VEO_VIDEO_RESOLUTION'),
-    VEO_VIDEO_ASPECT_RATIO: Deno.env.get('VEO_VIDEO_ASPECT_RATIO'),
-    VEO_VIDEO_DURATION_SECONDS: Deno.env.get('VEO_VIDEO_DURATION_SECONDS'),
+  const config = resolveOmniRuntimeConfig({
+    OMNI_VIDEO_MODEL: Deno.env.get('OMNI_VIDEO_MODEL'),
   });
   const tryOnResultId = normalizeOptionalString(body.tryOnResultId);
   const requestedImageUrl = normalizeOptionalString(body.imageUrl);
@@ -227,36 +215,36 @@ const handleStart = async (
       throw createJsonError('Selected variation was not found', 404, 'VARIATION_NOT_FOUND');
     }
     variation = variationRow;
+  }
 
-    const { data: baseVariationRow, error: baseVariationError } = await supabaseAdmin
-      .from('virtual_tryon_variations')
-      .select('image_url, created_at')
-      .eq('tryon_result_id', tryOnResultId)
-      .eq('user_id', userId)
-      .eq('variation_type', 'base')
-      .order('created_at', { ascending: true })
-      .limit(1)
-      .maybeSingle();
-    if (baseVariationError) {
+  const { data: baseVariationRow, error: baseVariationError } = await supabaseAdmin
+    .from('virtual_tryon_variations')
+    .select('image_url, created_at')
+    .eq('tryon_result_id', tryOnResultId)
+    .eq('user_id', userId)
+    .eq('variation_type', 'base')
+    .order('created_at', { ascending: true })
+    .limit(1)
+    .maybeSingle();
+  if (baseVariationError) {
+    throw createJsonError(
+      'Failed to resolve the original try-on image',
+      500,
+      'BASE_VARIATION_LOOKUP_FAILED',
+    );
+  }
+  if (baseVariationRow) {
+    canonicalBaseImageUrl = normalizeOptionalString(baseVariationRow.image_url);
+    if (!canonicalBaseImageUrl) {
       throw createJsonError(
-        'Failed to resolve the original try-on image',
-        500,
-        'BASE_VARIATION_LOOKUP_FAILED',
+        'Original try-on image is invalid',
+        400,
+        'BASE_VARIATION_SOURCE_INVALID',
       );
     }
-    if (baseVariationRow) {
-      canonicalBaseImageUrl = normalizeOptionalString(baseVariationRow.image_url);
-      if (!canonicalBaseImageUrl) {
-        throw createJsonError(
-          'Original try-on image is invalid',
-          400,
-          'BASE_VARIATION_SOURCE_INVALID',
-        );
-      }
-    }
-    // Legacy rows may predate base snapshots. Only in that case retain the
-    // prior parent-row fallback; canonical base snapshots always take priority.
   }
+  // Legacy rows may predate base snapshots. Only in that case retain the
+  // prior parent-row fallback; canonical base snapshots always take priority.
 
   const canonicalSource = canonicalizeVideoSource({
     requestedImageUrl,
@@ -346,7 +334,7 @@ const handleStart = async (
     const analysisDurationMs = Date.now() - analysisStartedAt;
     const preset = selectVideoPreset(analysis, tryOnResultId + ':' + imageUrl);
     const prompt = buildFashionVideoPrompt(preset.id);
-    const veoPayload = buildVeoPayload({ prompt, image: imageData, config });
+    const omniPayload = buildOmniInteractionPayload({ prompt, image: imageData, config });
 
     await patchMetadata(supabaseAdmin, tryOnResultId, userId, {
       video_analysis_model: analysisModel,
@@ -358,18 +346,15 @@ const handleStart = async (
       video_analysis_duration_ms: analysisDurationMs,
     }, {}, true);
 
-    const startResp = await fetch(`${GEMINI_BASE_URL}/models/${config.model}:predictLongRunning`, {
+    const startResp = await fetch(OMNI_INTERACTIONS_URL, {
       method: 'POST',
-      headers: {
-        'x-goog-api-key': geminiApiKey,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(veoPayload),
+      headers: buildOmniHeaders(geminiApiKey),
+      body: JSON.stringify(omniPayload),
     });
     // HTTP success is the conservative provider-cost boundary. Once crossed,
-    // malformed JSON or a missing operation name may still represent a
+    // malformed JSON or a missing interaction id may still represent a
     // billable/running job, so the reservation must not be refunded.
-    providerAccepted = resolveVeoProviderCostBoundary(startResp.ok).providerAccepted;
+    providerAccepted = resolveVideoProviderCostBoundary(startResp.ok).providerAccepted;
 
     if (!startResp.ok) {
       const errBody = await startResp.text();
@@ -385,7 +370,7 @@ const handleStart = async (
       }, { processing_status: 'failed', error_message: msg }, true);
 
       throw createJsonError(
-        `Veo API error: ${msg}`,
+        `Video API error: ${msg}`,
         502,
         'VEO_START_FAILED',
         errBody,
@@ -393,9 +378,9 @@ const handleStart = async (
     }
 
     const startData = await startResp.json();
-    operationName = String(startData?.name || '').trim();
-    if (!isValidVeoOperationName(operationName)) {
-      throw createJsonError('Veo did not return a valid operation name', 502, 'VEO_OPERATION_NAME_INVALID');
+    operationName = String(startData?.id || '').trim();
+    if (!isValidVideoOperationName(operationName)) {
+      throw createJsonError('Video provider did not return a valid interaction id', 502, 'VEO_OPERATION_NAME_INVALID');
     }
   } catch (error) {
     const failureMessage = error instanceof Error && error.message.trim()
@@ -413,7 +398,7 @@ const handleStart = async (
 
     if (
       videoReservation
-      && resolveVeoProviderCostBoundary(providerAccepted).shouldRefundReservation
+      && resolveVideoProviderCostBoundary(providerAccepted).shouldRefundReservation
     ) {
       try {
         await refundVideoCredit(supabaseAdmin, videoReservation);
@@ -441,7 +426,7 @@ const handleStart = async (
     });
     return jsonResponse({
       success: true,
-      message: 'Veo video generation started; operation recovery required',
+      message: 'Video generation started; operation recovery required',
       data: {
         tryOnResultId,
         operationName,
@@ -454,13 +439,13 @@ const handleStart = async (
 
   return jsonResponse({
     success: true,
-    message: 'Veo video generation started',
+    message: 'Video generation started',
     data: { tryOnResultId, operationName, status: 'processing', operationPersisted: true },
   });
 };
 
 // ---------------------------------------------------------------------------
-// ACTION: check — poll the Veo operation once; if done, download + upload
+// ACTION: check — poll the video job once; if done, store the video
 // ---------------------------------------------------------------------------
 const handleCheck = async (
   supabaseAdmin: SupabaseAdminClient,
@@ -497,7 +482,7 @@ const handleCheck = async (
   if (!operationName) {
     const recoveryOperationName = body.operationName;
     const recoveryToken = body.recoveryToken;
-    if (!isValidVeoOperationName(recoveryOperationName)) {
+    if (!isValidVideoOperationName(recoveryOperationName)) {
       throw createJsonError('A valid recovery operation is required', 400, 'INVALID_RECOVERY_OPERATION');
     }
     if (typeof recoveryToken !== 'string' || !recoveryToken) {
@@ -533,82 +518,54 @@ const handleCheck = async (
     throw createJsonError('GEMINI_API_KEY not configured', 500, 'GEMINI_ENV_MISSING');
   }
 
-  // Poll the operation once
-  const opResp = await fetch(`${GEMINI_BASE_URL}/${operationName}`, {
-    headers: { 'x-goog-api-key': geminiApiKey },
+  // Poll the interaction once
+  const opResp = await fetch(`${OMNI_INTERACTIONS_URL}/${operationName}`, {
+    headers: buildOmniHeaders(geminiApiKey),
   });
 
   if (!opResp.ok) {
     const errBody = await opResp.text();
-    throw createJsonError('Failed to check Veo operation', 502, 'VEO_POLL_FAILED', errBody);
+    throw createJsonError('Failed to check video generation', 502, 'VEO_POLL_FAILED', errBody);
   }
 
-  const opData = (await opResp.json()) as Record<string, any>;
+  const interaction = parseOmniInteraction(await opResp.json());
 
-  if (!opData.done) {
+  if (interaction.state === 'processing') {
     return jsonResponse({
       success: true,
       data: { tryOnResultId, status: 'processing' },
     });
   }
 
-  // Operation finished — check for error
-  if (opData.error) {
-    const errMsg = opData.error.message || 'Veo operation failed';
+  if (interaction.state === 'failed') {
     await patchMetadata(supabaseAdmin, tryOnResultId, userId, {
       video_generation_status: 'failed',
-      video_generation_error: errMsg,
-      veo_error_code: opData.error.code,
-    }, { processing_status: 'failed', error_message: errMsg });
+      video_generation_error: interaction.message,
+      veo_error_code: interaction.code,
+    }, { processing_status: 'failed', error_message: interaction.message });
 
     return jsonResponse({
       success: false,
-      error: errMsg,
+      error: interaction.message,
       data: { tryOnResultId, status: 'failed' },
     });
   }
 
-  // Check for RAI / safety filter
-  const genVideoResp = opData?.response?.generateVideoResponse;
-  if (genVideoResp?.raiMediaFilteredCount) {
-    const reasons = genVideoResp.raiMediaFilteredReasons?.join('; ') ?? 'Content was filtered by safety policy';
-    await patchMetadata(supabaseAdmin, tryOnResultId, userId, {
-      video_generation_status: 'failed',
-      video_generation_error: reasons,
-    }, { processing_status: 'failed', error_message: reasons });
-
-    return jsonResponse({
-      success: false,
-      error: reasons,
-      code: 'VEO_SAFETY_FILTER',
-      data: { tryOnResultId, status: 'failed' },
+  let videoBytes: ArrayBuffer | Uint8Array;
+  let contentType = interaction.video.mimeType;
+  if (interaction.video.data) {
+    videoBytes = decodeBase64Video(interaction.video.data);
+  } else {
+    const videoResp = await fetch(interaction.video.uri as string, {
+      headers: { 'x-goog-api-key': geminiApiKey },
+      redirect: 'follow',
     });
+    if (!videoResp.ok) {
+      throw createJsonError('Failed to download generated video', 502, 'VEO_DOWNLOAD_FAILED');
+    }
+    contentType = videoResp.headers.get('content-type') || contentType;
+    videoBytes = await videoResp.arrayBuffer();
   }
-
-  // Extract video URI
-  const videoUri = extractVideoUri(opData);
-  if (!videoUri) {
-    const errMsg = 'Veo completed but no video URI was returned';
-    console.error('Unexpected Veo response shape for completed operation');
-    await patchMetadata(supabaseAdmin, tryOnResultId, userId, {
-      video_generation_status: 'failed',
-      video_generation_error: errMsg,
-    }, { processing_status: 'failed', error_message: errMsg });
-
-    throw createJsonError(errMsg, 502, 'VEO_VIDEO_URI_MISSING');
-  }
-
-  // Download the video
-  const videoResp = await fetch(videoUri, {
-    headers: { 'x-goog-api-key': geminiApiKey },
-    redirect: 'follow',
-  });
-  if (!videoResp.ok) {
-    throw createJsonError('Failed to download generated video', 502, 'VEO_DOWNLOAD_FAILED');
-  }
-
-  const contentType = videoResp.headers.get('content-type') || 'video/mp4';
-  const videoBytes = await videoResp.arrayBuffer();
   const filePath = `${userId}/videos/veo-${tryOnResultId}-${Date.now()}.mp4`;
 
   const { error: uploadError } = await supabaseAdmin.storage
@@ -626,7 +583,7 @@ const handleCheck = async (
     video_generation_status: 'completed',
     video_generation_error: null,
     video_completed_at: new Date().toISOString(),
-    veo_source_video_uri: videoUri,
+    veo_source_video_uri: interaction.video.uri,
     result_video_storage_path: filePath,
   }, {
     processing_status: 'completed',

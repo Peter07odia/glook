@@ -107,7 +107,12 @@ export const canonicalizeVideoSource = (
       message: 'Try-on result does not have an image source',
     };
   }
-  if (requestedImageUrl !== parentImageUrl) {
+  // A pose, scene, or color change replaces the parent image, so the user's
+  // original look is only recorded on the owned base variation.
+  const sourceImageUrl = requestedImageUrl === parentImageUrl || requestedImageUrl === canonicalBaseImageUrl
+    ? requestedImageUrl
+    : null;
+  if (!sourceImageUrl) {
     return {
       ok: false,
       code: 'VIDEO_SOURCE_MISMATCH',
@@ -118,8 +123,8 @@ export const canonicalizeVideoSource = (
   return {
     ok: true,
     source: {
-      imageUrl: parentImageUrl,
-      originalImageUrl: parentImageUrl,
+      imageUrl: sourceImageUrl,
+      originalImageUrl: sourceImageUrl,
       variationId: null,
       variationType: null,
       variationValue: null,

@@ -115,6 +115,38 @@ describe('video source canonicalization', () => {
     });
   });
 
+  it('accepts the original image after a variation replaced the parent image', () => {
+    expect(canonicalizeVideoSource({
+      requestedImageUrl: 'https://images/base.png',
+      parentImageUrl: 'https://images/latest-pose.png',
+      canonicalBaseImageUrl: 'https://images/base.png',
+      variation: null,
+    })).toEqual({
+      ok: true,
+      source: {
+        imageUrl: 'https://images/base.png',
+        originalImageUrl: 'https://images/base.png',
+        variationId: null,
+        variationType: null,
+        variationValue: null,
+        variationLabel: null,
+      },
+    });
+  });
+
+  it('still rejects an arbitrary image when a base image exists', () => {
+    expect(canonicalizeVideoSource({
+      requestedImageUrl: 'https://attacker.invalid/image.png',
+      parentImageUrl: 'https://images/latest-pose.png',
+      canonicalBaseImageUrl: 'https://images/base.png',
+      variation: null,
+    })).toEqual({
+      ok: false,
+      code: 'VIDEO_SOURCE_MISMATCH',
+      message: 'Requested image does not match the try-on result',
+    });
+  });
+
   it('rejects an arbitrary image when no variation is selected', () => {
     expect(canonicalizeVideoSource({
       requestedImageUrl: 'https://attacker.invalid/image.png',

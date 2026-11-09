@@ -207,7 +207,8 @@ describe('image-aware fashion video director', () => {
     const prompt = buildFashionVideoPrompt(presetId);
     const blocks = prompt.split('\n\n');
 
-    expect(blocks).toHaveLength(5);
+    expect(blocks).toHaveLength(6);
+    expect(blocks[5]).toBe('Audio: Completely silent video with no audio. No music, no dialogue, no speech, no sound effects, no ambient sound.');
     expect(blocks[0]).toBe('Shot contract: Single continuous 8-second luxury fashion lookbook shot.');
     expect(blocks[1]).toBe(`Subject motion: ${expectedPresetText[presetId].motion}`);
     expect(blocks[2]).toBe(`Camera: ${expectedPresetText[presetId].camera}`);

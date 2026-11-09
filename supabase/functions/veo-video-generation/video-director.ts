@@ -172,5 +172,6 @@ export const buildFashionVideoPrompt = (presetId: VideoPresetId): string => {
     `Camera: ${preset.camera}`,
     'Fidelity: Preserve the exact identity, face, expression, body proportions, hairstyle, skin tone, garment construction, fit, length, colors, patterns, footwear, scene, and lighting from the source image.',
     'Avoid: walking unless explicitly directed, spinning, 360-degree rotation, warped limbs or hands, extra fingers, sliding or floating feet, face morphing, body deformation, garment changes, camera shake, rapid zoom, cuts, shot changes, reframing, cropped head, or cropped feet.',
+    'Audio: Completely silent video with no audio. No music, no dialogue, no speech, no sound effects, no ambient sound.',
   ].join('\n\n');
 };

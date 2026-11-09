@@ -1,5 +1,5 @@
 import {
-  isValidVeoOperationName,
+  isValidVideoOperationName,
   signOperationRecoveryToken,
   verifyOperationRecoveryToken,
 } from './operation-recovery';
@@ -39,12 +39,13 @@ describe('operation recovery tokens', () => {
   });
 
   it.each([
-    ['operations/veo-123', true],
-    ['publishers/google/operations/veo-123', false],
-    ['operations/', false],
-    [' operations/veo-123', false],
+    ['v1_ChdJbnRlcmFjdGlvbi0xMjM', true],
+    ['operations/veo-123', false],
+    ['../files/secret', false],
+    ['.hidden', false],
+    [' v1_abc', false],
     ['', false],
-  ])('validates expected operation resource shape for %p', (operationName, expected) => {
-    expect(isValidVeoOperationName(operationName)).toBe(expected);
+  ])('validates expected interaction id shape for %p', (operationName, expected) => {
+    expect(isValidVideoOperationName(operationName)).toBe(expected);
   });
 });

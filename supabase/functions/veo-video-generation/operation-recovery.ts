@@ -54,9 +54,10 @@ const importHmacKey = (secret: string, usage: KeyUsage[]): Promise<CryptoKey> =>
 const hasCompleteBinding = (binding: OperationRecoveryBinding): boolean =>
   Boolean(binding.userId && binding.tryOnResultId && binding.operationName);
 
-export const isValidVeoOperationName = (operationName: unknown): operationName is string =>
+// Operation names are Omni interaction ids, which are used as a URL path segment.
+export const isValidVideoOperationName = (operationName: unknown): operationName is string =>
   typeof operationName === 'string'
-  && /^(?:models\/[A-Za-z0-9._-]+\/)?operations\/[A-Za-z0-9._~-]+$/u.test(operationName);
+  && /^[A-Za-z0-9][A-Za-z0-9._~-]*$/u.test(operationName);
 
 export async function signOperationRecoveryToken(
   secret: string,

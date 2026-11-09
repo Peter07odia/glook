@@ -611,6 +611,20 @@ ${REALISTIC_FULL_BODY_COMPOSITION}
 - Return only the final edited image. No text.`;
 }
 
+// Video generation rejected the small images from the default variation path,
+// so anything a user can animate must use the high quality path.
+export function shouldUseHighQualityVariation({
+  targetPose,
+  targetScene,
+  targetColor,
+}: {
+  targetPose?: string | null;
+  targetScene?: string | null;
+  targetColor?: string | null;
+}): boolean {
+  return !!targetPose || !!targetScene || !!targetColor;
+}
+
 export function buildTryOnVariationPrompt({
   targetPose,
   targetScene,

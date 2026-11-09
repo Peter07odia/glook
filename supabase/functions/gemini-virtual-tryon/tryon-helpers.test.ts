@@ -4,6 +4,7 @@ import {
   buildQueuedTryOnMetadata,
   buildTryOnPrompt,
   buildTryOnVariationPrompt,
+  shouldUseHighQualityVariation,
   checkFetchedImageResponse,
   extractFinalImageFromResponse,
   planTryOnPasses,
@@ -572,9 +573,9 @@ describe('try-on helpers', () => {
     );
 
     expect(indexSource).toContain("Deno.env.get('GEMINI_POSE_SCENE_VARIATION_MODEL') || DEFAULT_TRYON_MODEL");
-    expect(variationBlock).toContain('const isPoseOrSceneVariation = !!targetPose || !!targetScene;');
-    expect(variationBlock).toContain('isPoseOrSceneVariation ? POSE_SCENE_VARIATION_MODEL : DEFAULT_VARIATION_MODEL');
-    expect(variationBlock).toContain('imageSize: isPoseOrSceneVariation ? HIGH_QUALITY_IMAGE_SIZE : undefined');
+    expect(variationBlock).toContain('const isHighQualityVariation = shouldUseHighQualityVariation({ targetPose, targetScene, targetColor });');
+    expect(variationBlock).toContain('isHighQualityVariation ? POSE_SCENE_VARIATION_MODEL : DEFAULT_VARIATION_MODEL');
+    expect(variationBlock).toContain('imageSize: isHighQualityVariation ? HIGH_QUALITY_IMAGE_SIZE : undefined');
     expect(variationBlock).toContain('const sceneDefinition = targetScene ? getTryOnScene(targetScene) : null;');
     expect(variationBlock).toContain('await urlToBase64(sceneDefinition.plateUrl)');
     expect(variationBlock).toContain('...(scenePlatePart ? [scenePlatePart] : [])');
@@ -787,5 +788,19 @@ describe('checkFetchedImageResponse', () => {
         byteLength: 1024,
       }),
     ).toBeNull();
+  });
+});
+
+describe('shouldUseHighQualityVariation', () => {
+  it.each([
+    [{ targetPose: 'hands in pockets' }],
+    [{ targetScene: 'soho-street' }],
+    [{ targetColor: '#C8A27A' }],
+  ])('routes %j to the high quality variation path', (input) => {
+    expect(shouldUseHighQualityVariation(input)).toBe(true);
+  });
+
+  it('keeps an angle-only variation on the default path', () => {
+    expect(shouldUseHighQualityVariation({ targetAngle: 'side view' } as never)).toBe(false);
   });
 });

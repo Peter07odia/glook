@@ -26,6 +26,7 @@ import {
   buildQueuedTryOnMetadata,
   buildTryOnPrompt,
   buildTryOnVariationPrompt,
+  shouldUseHighQualityVariation,
   checkFetchedImageResponse,
   extractFinalImageFromResponse,
   planTryOnPasses,
@@ -1770,16 +1771,16 @@ serve(async (req)=>{
       const scenePlateBase64 = sceneDefinition?.plateUrl
         ? await urlToBase64(sceneDefinition.plateUrl)
         : null;
-      const isPoseOrSceneVariation = !!targetPose || !!targetScene;
-      const variationFrame = isPoseOrSceneVariation ? getImageDimensionsFromBase64(baseImageBase64) : null;
+      const isHighQualityVariation = shouldUseHighQualityVariation({ targetPose, targetScene, targetColor });
+      const variationFrame = isHighQualityVariation ? getImageDimensionsFromBase64(baseImageBase64) : null;
       const variationAspectRatio = variationFrame?.width && variationFrame?.height
         ? mapAspectRatioForGemini(variationFrame.width, variationFrame.height)
         : null;
-      const variationModel = isPoseOrSceneVariation ? POSE_SCENE_VARIATION_MODEL : DEFAULT_VARIATION_MODEL;
+      const variationModel = isHighQualityVariation ? POSE_SCENE_VARIATION_MODEL : DEFAULT_VARIATION_MODEL;
       console.log('🧭 Variation model routing:', {
-        isPoseOrSceneVariation,
+        isHighQualityVariation,
         model: variationModel,
-        imageSize: isPoseOrSceneVariation ? HIGH_QUALITY_IMAGE_SIZE : null,
+        imageSize: isHighQualityVariation ? HIGH_QUALITY_IMAGE_SIZE : null,
         aspectRatio: variationAspectRatio,
       });
       const baseImagePart = createImagePart(baseImageBase64);
@@ -1809,7 +1810,7 @@ serve(async (req)=>{
         candidateCount: 1,
         temperature: 0.1,
         aspectRatio: variationAspectRatio || undefined,
-        imageSize: isPoseOrSceneVariation ? HIGH_QUALITY_IMAGE_SIZE : undefined
+        imageSize: isHighQualityVariation ? HIGH_QUALITY_IMAGE_SIZE : undefined
       });
       const variationImageData = extractFinalImageFromResponse(geminiResp);
       // Upload variation to Supabase Storage

@@ -1,73 +1,74 @@
 import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import {
-  InlineCanvasVideo,
-  formatPlaybackTime,
-  getRelativeSeekPosition,
-} from '../InlineCanvasVideo';
+import { InlineCanvasVideo } from '../InlineCanvasVideo';
 
 jest.mock('expo-av', () => {
   const React = require('react');
   return {
-    ResizeMode: { COVER: 'cover' },
+    ResizeMode: { CONTAIN: 'contain' },
     Video: React.forwardRef((props: Record<string, unknown>, _ref: unknown) =>
       React.createElement('MockVideo', props)),
   };
 });
+
+const renderVideo = (uri = 'https://videos/look.mp4') => {
+  let renderer!: ReactTestRenderer;
+  act(() => {
+    renderer = create(<InlineCanvasVideo uri={uri} onError={jest.fn()} />);
+  });
+  return renderer;
+};
+
+const videoSurface = (renderer: ReactTestRenderer) =>
+  renderer.root.findByProps({ testID: 'inline-canvas-video-surface' });
+
+// One pressable appears as several test-renderer nodes, so count each label once.
+const labelsOf = (renderer: ReactTestRenderer) => Array.from(new Set(renderer.root
+  .findAll(node => typeof node.props.accessibilityLabel === 'string')
+  .map(node => node.props.accessibilityLabel)));
 
 describe('InlineCanvasVideo', () => {
   beforeEach(() => {
     (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
   });
 
-  it('formats playback time and clamps relative seeking', () => {
-    expect(formatPlaybackTime(65_000)).toBe('1:05');
-    expect(formatPlaybackTime(undefined)).toBe('0:00');
-    expect(getRelativeSeekPosition(75_000, 10_000, 80_000)).toBe(80_000);
-    expect(getRelativeSeekPosition(5_000, -10_000, 80_000)).toBe(0);
-  });
+  it('shows the whole video, muted and looping, without zooming', () => {
+    const video = videoSurface(renderVideo());
 
-  it('keeps every playback control visible outside the cropped video surface', () => {
-    let renderer!: ReactTestRenderer;
-    act(() => {
-      renderer = create(<InlineCanvasVideo uri="https://videos/look.mp4" onError={jest.fn()} />);
-    });
-
-    const labels = renderer.root
-      .findAll(node => typeof node.props.accessibilityLabel === 'string')
-      .map(node => node.props.accessibilityLabel);
-
-    expect(labels).toEqual(expect.arrayContaining([
-      'Seek video',
-      'Rewind 10 seconds',
-      'Pause video',
-      'Forward 10 seconds',
-      'Unmute video',
-      'Enter fullscreen',
-    ]));
-
-    const video = renderer.root.findByProps({ testID: 'inline-canvas-video-surface' });
+    expect(video.props.resizeMode).toBe('contain');
     expect(video.props.useNativeControls).toBe(false);
     expect(video.props.shouldPlay).toBe(true);
     expect(video.props.isLooping).toBe(true);
     expect(video.props.isMuted).toBe(true);
+    expect(JSON.stringify(video.props.style)).not.toContain('scale');
   });
 
-  it('hides and restores controls when the video surface is tapped', () => {
-    let renderer!: ReactTestRenderer;
+  it('removes the seek, sound, and fullscreen controls', () => {
+    const labels = labelsOf(renderVideo());
+
+    expect(labels).toEqual(['Pause video']);
+  });
+
+  it('pauses on tap and plays again on the next tap', () => {
+    const renderer = renderVideo();
+
+    act(() => renderer.root.findByProps({ accessibilityLabel: 'Pause video' }).props.onPress());
+    expect(videoSurface(renderer).props.shouldPlay).toBe(false);
+    expect(labelsOf(renderer)).toEqual(['Play video']);
+
+    act(() => renderer.root.findByProps({ accessibilityLabel: 'Play video' }).props.onPress());
+    expect(videoSurface(renderer).props.shouldPlay).toBe(true);
+    expect(labelsOf(renderer)).toEqual(['Pause video']);
+  });
+
+  it('starts playing again when a different video loads', () => {
+    const renderer = renderVideo();
+    act(() => renderer.root.findByProps({ accessibilityLabel: 'Pause video' }).props.onPress());
+
     act(() => {
-      renderer = create(<InlineCanvasVideo uri="https://videos/look.mp4" onError={jest.fn()} />);
+      renderer.update(<InlineCanvasVideo uri="https://videos/other.mp4" onError={jest.fn()} />);
     });
 
-    const toggle = renderer.root.findByProps({ accessibilityLabel: 'Toggle video controls' });
-    expect(renderer.root.findAllByProps({ accessibilityLabel: 'Rewind 10 seconds' }).length)
-      .toBeGreaterThan(0);
-
-    act(() => toggle.props.onPress());
-    expect(renderer.root.findAllByProps({ accessibilityLabel: 'Rewind 10 seconds' })).toHaveLength(0);
-
-    act(() => renderer.root.findByProps({ accessibilityLabel: 'Toggle video controls' }).props.onPress());
-    expect(renderer.root.findAllByProps({ accessibilityLabel: 'Rewind 10 seconds' }).length)
-      .toBeGreaterThan(0);
+    expect(videoSurface(renderer).props.shouldPlay).toBe(true);
   });
 });

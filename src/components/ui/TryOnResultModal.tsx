@@ -584,6 +584,7 @@ export default function TryOnResultModal({
                 resizeMode={ResizeMode.CONTAIN}
                 shouldPlay
                 isLooping
+                isMuted
               />
               <View style={styles.videoIconBadge}>
                 <Play size={16} color="#fff" fill="#fff" />

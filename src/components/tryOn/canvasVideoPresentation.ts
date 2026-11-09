@@ -10,8 +10,7 @@ type CanvasVideoResult = {
   variations?: CanvasVariation[] | null;
 };
 
-export const CANVAS_VIDEO_RESIZE_MODE = 'cover' as const;
-export const CANVAS_VIDEO_CONTENT_SCALE = 1.13;
+export const CANVAS_VIDEO_RESIZE_MODE = 'contain' as const;
 
 const nonEmptyString = (value: unknown): string | null =>
   typeof value === 'string' && value.trim() ? value.trim() : null;

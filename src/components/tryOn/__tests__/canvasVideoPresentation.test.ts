@@ -1,5 +1,4 @@
 import {
-  CANVAS_VIDEO_CONTENT_SCALE,
   CANVAS_VIDEO_RESIZE_MODE,
   getPlayableCanvasVideoUrl,
   mergeRefreshedCanvasVideoResult,
@@ -15,9 +14,8 @@ const result = (overrides: Record<string, unknown> = {}) => ({
 });
 
 describe('canvas video presentation', () => {
-  it('fills the canvas instead of letterboxing the video', () => {
-    expect(CANVAS_VIDEO_RESIZE_MODE).toBe('cover');
-    expect(CANVAS_VIDEO_CONTENT_SCALE).toBeGreaterThan(1.1);
+  it('fits the whole video so the head and feet are never cropped', () => {
+    expect(CANVAS_VIDEO_RESIZE_MODE).toBe('contain');
   });
 
   it('plays a video when its selected source URL is active on the canvas', () => {

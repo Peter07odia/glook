@@ -71,4 +71,13 @@ describe('InlineCanvasVideo', () => {
 
     expect(videoSurface(renderer).props.shouldPlay).toBe(true);
   });
+
+  it('reports readiness only when the player can display a frame of the requested video', () => {
+    const onReady = jest.fn();
+    let renderer!: ReactTestRenderer;
+    act(() => { renderer = create(<InlineCanvasVideo uri="ready.mp4" onError={jest.fn()} onReady={onReady} />); });
+    expect(onReady).not.toHaveBeenCalled();
+    act(() => videoSurface(renderer).props.onReadyForDisplay());
+    expect(onReady).toHaveBeenCalledWith('ready.mp4');
+  });
 });

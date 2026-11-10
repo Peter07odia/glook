@@ -1,3 +1,4 @@
+import { debugLog } from '../../lib/debugLogging';
 import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
 import {
   View,
@@ -46,7 +47,7 @@ import {
 } from 'lucide-react-native';
 import * as FileSystem from 'expo-file-system';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { useFocusEffect, useNavigation, useRoute, RouteProp, type NavigationProp } from '@react-navigation/native';
+import { useFocusEffect, useIsFocused, useNavigation, useRoute, RouteProp, type NavigationProp } from '@react-navigation/native';
 import type { RootTabParamList } from '../../types/navigation';
 import FeatureTip from '../tutorial/FeatureTip';
 import { fashionItemService } from '../../services/fashionItemService';
@@ -66,6 +67,9 @@ import { Button } from '../ui/Button';
 import { Heading, AppText } from '../ui/Typography';
 import { AddItemCard } from '../ui/AddItemCard';
 import { AppSpinner } from '../ui/FashionLoader';
+import { TryOnLoadingExperience } from '../tryOn/TryOnLoadingOverlay';
+import { useCanvasActionLoading } from '../tryOn/useCanvasActionLoading';
+import { preloadTryOnImage, updateTryOnLoadingPhase, waitForTryOnLoadingResult, type TryOnLoadingSession, type TryOnLoadingPhase } from '../tryOn/tryOnLoadingModel';
 import { colors } from '../../constants/colors';
 import { useTryOnContext } from '../../contexts/TryOnContext';
 import { supabaseEdgeFunctionService } from '../../lib/services/supabaseEdgeFunctionService';
@@ -96,6 +100,17 @@ import {
   mergeRefreshedCanvasVideoResult,
 } from '../tryOn/canvasVideoPresentation';
 import { InlineCanvasVideo } from '../tryOn/InlineCanvasVideo';
+import {
+  MAX_ACCESSORIES,
+  addAccessoryToList,
+  getAccessoryLabel,
+  getAccessoryType,
+  hasRemovedCommittedAccessory,
+  isAccessoryLimitReached,
+  isAccessoryOnCanvas,
+  removeAccessoryFromList,
+} from '../tryOn/accessorySlots';
+import { markImageLoadFinished, markImageLoadStarted } from '../tryOn/wardrobeImageLoading';
 import { rebuildOutfitFromClothingData } from '../tryOn/rebuildOutfitFromResult';
 import { shouldResumePendingVeoResult } from '../../services/videoGenerationRequest';
 import SceneSelector from '../tryOn/SceneSelector';
@@ -108,21 +123,6 @@ const DEFAULT_AVATAR_SELECTION_KEY = 'tryOnDefaultAvatarSelection';
 
 // Use fashionItemService to load real database items
 // Note: wardrobeItems state moved inside component
-
-const TRY_ON_PROCESSING_MESSAGES = [
-  'Styling your try-on...',
-  'Fitting the item to your model...',
-  'Your result will appear in a few seconds...',
-  'Preparing your look...',
-  'Finishing the final details...',
-];
-
-const LONG_TRY_ON_PROCESSING_MESSAGES = [
-  'Building a full outfit takes longer.',
-  'We’re preserving each piece clearly, so this can take 1-3 minutes.',
-  'You can leave this screen and we’ll show the result when it’s ready.',
-  'Keeping the full outfit sharp and aligned...',
-];
 
 // Avatar creation runs ~35-70s (Gemini 3 Pro 4K gen ~32s each, up to 2 attempts,
 // plus analysis/validation/upload). Messages advance on a timer to track the real
@@ -138,20 +138,8 @@ const AVATAR_PROCESSING_MESSAGES = [
 ];
 const AVATAR_PROCESSING_MESSAGE_INTERVAL_MS = 9000; // ~9s per message across the window
 
-const TRY_ON_RESULT_POLL_ATTEMPTS = 60; // 60 * 1s = 1 minute foreground wait
-
-const getRandomTryOnProcessingMessageIndex = (currentIndex?: number, messageCount = TRY_ON_PROCESSING_MESSAGES.length) => {
-  if (messageCount <= 1) {
-    return 0;
-  }
-
-  let nextIndex = Math.floor(Math.random() * messageCount);
-  while (nextIndex === currentIndex) {
-    nextIndex = Math.floor(Math.random() * messageCount);
-  }
-
-  return nextIndex;
-};
+const TRY_ON_RESULT_POLL_ATTEMPTS = 60; // One observation window; long jobs keep the same result ID.
+const AVATAR_IMAGE_FRAME = { width: '90%', height: '85%', borderRadius: 28 } as const;
 
 // Sample current outfit state
 const initialOutfitState = {
@@ -315,6 +303,7 @@ interface VirtualChangingRoomScreenProps {
 
 export default function VirtualChangingRoomScreen({ userHasAvatar = false }: VirtualChangingRoomScreenProps) {
   const insets = useSafeAreaInsets();
+  const isTryOnScreenFocused = useIsFocused();
   
   // Try-on context
   const {
@@ -440,6 +429,10 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
   const [currentColor, setCurrentColor] = useState("#FFFFFF");
   const [isGeneratingVariation, setIsGeneratingVariation] = useState(false);
   const [variationStatus, setVariationStatus] = useState<string | null>(null);
+  const canvasActionLoading = useCanvasActionLoading();
+  const { start: startCanvasAction, setPhase: setCanvasActionPhase, finish: finishCanvasAction, cancel: cancelCanvasAction, isCurrent: isCanvasActionCurrent } = canvasActionLoading;
+  const pendingCanvasVideoRef = useRef<{ id: number; url: string } | null>(null);
+  const readyCanvasVideoUrlRef = useRef<string | null>(null);
 
   // View All Avatars Modal State
   const [showAllAvatarsModal, setShowAllAvatarsModal] = useState(false);
@@ -613,35 +606,18 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
   const loadWardrobeItems = useCallback(async () => {
     try {
       if (!authUser?.id) {
-        console.log('No authenticated user, loading empty wardrobe');
+        debugLog('No authenticated user, loading empty wardrobe');
         setWardrobeItems([]);
         return;
       }
 
       const items = await searchItemToWardrobeService.getWardrobeItems(authUser.id);
-      console.log('✅ Loaded wardrobe items from Supabase for try-on:', items.length);
-      console.log('📦 Wardrobe items details:', items.map(item => ({
-        id: item.id,
-        name: item.name,
-        image_url: item.image_url,
-        price: item.price
-      })));
 
       // Convert to format expected by the UI
       const formattedItems = items.map(item => {
         const preferredImage = item.flat_lay_url || item.image_url;
         const categoryFromDb = mapCategoryTypeToTryOnCategory(item.category_type);
         const resolvedCategory = categoryFromDb || inferCategoryFromName(item.name);
-
-        if (item.category_type) {
-          console.log('📂 Resolved wardrobe category', {
-            itemId: item.id,
-            itemName: item.name,
-            databaseCategory: item.category_type,
-            resolvedCategory,
-            categorySource: categoryFromDb ? 'database' : 'fallback'
-          });
-        }
 
         return {
           id: item.id,
@@ -683,7 +659,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
     setRefreshingWardrobe(true);
     try {
       await loadWardrobeItems();
-      console.log('✅ Wardrobe items refreshed via pull-to-refresh');
+      debugLog('✅ Wardrobe items refreshed via pull-to-refresh');
     } catch (error) {
       console.error('❌ Error refreshing wardrobe:', error);
     } finally {
@@ -1000,18 +976,23 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
       return next;
     }
     if (normalizedCategory === 'accessories') {
-      next.accessories = [item];
+      next.accessories = addAccessoryToList(
+        Array.isArray(baseOutfit?.accessories) ? baseOutfit.accessories : [],
+        item,
+        getItemKey,
+      );
       return next;
     }
     next[normalizedCategory || category] = item;
     return next;
   };
 
-  const removeCategoryFromOutfit = (baseOutfit: any, category: string) => {
+  const removeCategoryFromOutfit = (baseOutfit: any, category: string, item?: any) => {
     const next = { ...baseOutfit };
     const normalizedCategory = normalizeCategoryId(category);
     if (normalizedCategory === 'accessories') {
-      next.accessories = [];
+      const accessories = Array.isArray(baseOutfit?.accessories) ? baseOutfit.accessories : [];
+      next.accessories = item ? removeAccessoryFromList(accessories, item, getItemKey) : [];
       return next;
     }
     next[normalizedCategory || category] = null;
@@ -1188,7 +1169,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
 
   // Debug logging for button activation
   useEffect(() => {
-    console.log('🔴 Try-on button state:', {
+    debugLog('🔴 Try-on button state:', {
       hasClothesForTryOn,
       hasDraftChanges,
       totalSelectedItems,
@@ -1208,7 +1189,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
   useEffect(() => {
     const newCount = Math.min(totalSelectedItems, 3);
 
-    console.log('🔄 Outfit changed, updating try-on context:', {
+    debugLog('🔄 Outfit changed, updating try-on context:', {
       hasClothesForTryOn,
       totalSelectedItems,
       newCount,
@@ -1224,7 +1205,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
 
     // CRITICAL: Only update if the count actually changed to prevent infinite loops
     if (prevCountRef.current !== newCount) {
-      console.log('📊 Updating clothes count:', prevCountRef.current, '→', newCount);
+      debugLog('📊 Updating clothes count:', prevCountRef.current, '→', newCount);
       prevCountRef.current = newCount;
       setSelectedClothesCount(newCount);
     }
@@ -1286,12 +1267,12 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
             setAvatarSettings({ selectedId: defaultModelConstantId, selectedType: 'default' });
             setDefaultAvatarType('default');
             setDefaultModelId(defaultModelConstantId);
-            console.log('✅ Auto-selected primary default model for try-on:', defaultModelConstantId);
+            debugLog('✅ Auto-selected primary default model for try-on:', defaultModelConstantId);
           } else if (preferredUserAvatar) {
             setAvatarSettings({ selectedId: preferredUserAvatar.id, selectedType: 'user' });
             setDefaultAvatarType('user');
             setDefaultModelId(preferredUserAvatar.id);
-            console.log('✅ Auto-selected primary user avatar for try-on:', preferredUserAvatar.id);
+            debugLog('✅ Auto-selected primary user avatar for try-on:', preferredUserAvatar.id);
           } else if (!cachedSelection?.selectedId) {
             setAvatarSettings({ selectedId: DEFAULT_MODEL_FALLBACK_ID, selectedType: 'default' });
             setDefaultAvatarType('default');
@@ -1433,7 +1414,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
           ? avatar.id === avatarId
           : avatar.id === persistedDefaultAvatarId || getDefaultModelConstantId(avatar) === avatarId,
       })));
-      console.log('✅ Set default avatar:', avatarId, avatarType);
+      debugLog('✅ Set default avatar:', avatarId, avatarType);
     } catch (error) {
       console.error('Failed to set default avatar:', error);
       Alert.alert('Error', 'Failed to set default avatar. Please try again.');
@@ -1528,12 +1509,12 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
 
     attemptAvatarSwitch(avatar.id, selectedType);
     setShowAllAvatarsModal(false);
-    console.log('Selected avatar from modal:', avatar.id, 'Type:', selectedType);
+    debugLog('Selected avatar from modal:', avatar.id, 'Type:', selectedType);
   };
 
   // One-shot outfit staging workflow
   const handleTryOnItem = (item: any) => {
-    console.log('🎯 Item selected for one-shot outfit staging:', {
+    debugLog('🎯 Item selected for one-shot outfit staging:', {
       id: item.id,
       name: item.name,
       category: item.category,
@@ -1553,6 +1534,20 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
       ...item,
       category
     };
+    if (
+      normalizeCategoryId(category) === 'accessories'
+      && isAccessoryLimitReached(
+        Array.isArray(draftOutfit.accessories) ? draftOutfit.accessories : [],
+        stagedItem,
+        getItemKey,
+      )
+    ) {
+      Alert.alert(
+        'Accessory limit reached',
+        `You can wear up to ${MAX_ACCESSORIES} accessories at once. Remove one to add another.`,
+      );
+      return;
+    }
     const nextDraft = applyItemToOutfit(draftOutfit, category, stagedItem);
     const draftChanged = !areOutfitsEquivalent(nextDraft, committedOutfit);
 
@@ -1564,7 +1559,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
     });
     setShowOutfitFloatingCard(true);
 
-    console.log('✅ Item staged in outfit draft:', {
+    debugLog('✅ Item staged in outfit draft:', {
       category,
       itemName: item.name,
       draftChanged,
@@ -1573,13 +1568,13 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
   };
 
   // NEW: Remove item with pending vs committed logic
-  const handleRemoveItem = (category: string) => {
-    console.log('🗑️ Removing item from category:', category);
-    const nextDraft = removeCategoryFromOutfit(draftOutfit, category);
+  const handleRemoveItem = (category: string, item?: any) => {
+    debugLog('🗑️ Removing item from category:', category);
+    const nextDraft = removeCategoryFromOutfit(draftOutfit, category, item);
     const draftChanged = !areOutfitsEquivalent(nextDraft, committedOutfit);
 
     setDraftOutfit(nextDraft);
-    if (pendingItem?.category === category) {
+    if (pendingItem?.category === category && (!item || getItemKey(pendingItem.item) === getItemKey(item))) {
       setPendingItem(null);
     }
     setShowOutfitFloatingCard(hasAnyOutfitItems(nextDraft));
@@ -1590,7 +1585,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
       setSelectedColorForExpansion(null);
     }
 
-    console.log('✅ Category removed from draft outfit:', {
+    debugLog('✅ Category removed from draft outfit:', {
       category,
       draftChanged,
       draftSignature: getOutfitSignature(nextDraft)
@@ -1599,7 +1594,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
 
   // Reset all try-on state and clear canvas
   const handleResetTryOn = () => {
-    console.log('🔄 Resetting try-on screen - clearing all state');
+    debugLog('🔄 Resetting try-on screen - clearing all state');
 
     // Clear committed outfit
     setCommittedOutfit(initialOutfitState);
@@ -1618,12 +1613,16 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
     setSelectedColorForExpansion(null);
 
     // Clear processing states
-    setIsProcessingTryOn(false);
-    setShowTryOnLoadingModal(false);
+    finishTryOnLoading();
+    cancelCanvasAction();
+    pendingCanvasVideoRef.current = null;
+    cancelBringToLife();
+    setIsGeneratingVariation(false);
+    setVariationStatus(null);
     setTryOnStep('idle');
-    applyAttemptRef.current = 0;
+    applyAttemptRef.current += 1; // Invalidate any result still arriving from the old request.
 
-    console.log('✅ Try-on screen reset complete');
+    debugLog('✅ Try-on screen reset complete');
   };
 
   const handleSavePreparedResultInput = async () => {
@@ -1654,7 +1653,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
   const handleColorChangeForLayer = async (newColor: string, targetLayerKey: string) => {
     const resolvedLayer = resolveOutfitLayer(committedOutfit, targetLayerKey);
 
-    console.log('🎨 Color change requested for layer:', {
+    debugLog('🎨 Color change requested for layer:', {
       layerKey: targetLayerKey,
       category: resolvedLayer?.category,
       newColor,
@@ -1674,7 +1673,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
 
     // Check if item already has this color
     if (targetItem.selectedColor === newColor) {
-      console.log('ℹ️ Item already has this color, skipping');
+      debugLog('ℹ️ Item already has this color, skipping');
       return;
     }
 
@@ -1688,7 +1687,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
       return;
     }
 
-    if (isGeneratingVariation) {
+    if (isCanvasBusy) {
       return;
     }
 
@@ -1696,7 +1695,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
       return;
     }
 
-    console.log('🚀 Generating scoped color variation:', {
+    debugLog('🚀 Generating scoped color variation:', {
       baseResultId: canvasTryOnResult.id,
       targetCategory,
       targetItemName: targetItem.name || targetItem.title,
@@ -1705,6 +1704,8 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
     });
 
     // Show variation loading overlay (matches pose/scene change UX)
+    const loadingId = startCanvasAction('color', getCanvasActionItems([targetItem]));
+    const resultId = canvasTryOnResult.id;
     setIsGeneratingVariation(true);
     setVariationStatus(`Changing ${displayName.toLowerCase()} to ${getColorName(newColor)}...`);
     setIsLeftSidebarCollapsed(true);
@@ -1726,8 +1727,9 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
       if (!updatedResult || !updatedResult.result_image_url) {
         throw new Error('Color variation generation failed - no result returned');
       }
+      if (!canApplyCanvasAction(loadingId, resultId)) return;
 
-      console.log('✅ Scoped color variation generated:', {
+      debugLog('✅ Scoped color variation generated:', {
         resultId: updatedResult.id,
         hasImage: !!updatedResult.result_image_url,
         category: targetCategory
@@ -1755,15 +1757,19 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
       }
 
       // Hide variation loading overlay
+      await completeCanvasActionImage(loadingId, updatedResult.result_image_url);
+      if (!isCanvasActionCurrent(loadingId)) return;
       setIsGeneratingVariation(false);
       setVariationStatus(null);
 
-      console.log('✅ Color change complete for layer:', {
+      debugLog('✅ Color change complete for layer:', {
         category: targetCategory,
         newColor: getColorName(newColor)
       });
 
     } catch (error) {
+      if (!canApplyCanvasAction(loadingId, resultId)) return;
+      finishCanvasAction(loadingId);
       console.error('❌ Color variation error:', error);
 
       // Reset variation loading overlay
@@ -1781,13 +1787,53 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
   // Additional virtual try-on state (isProcessingTryOn and tryOnResults moved up earlier)
   const [showTryOnLoadingModal, setShowTryOnLoadingModal] = useState(false);
   const [isLoadingModalMinimized, setIsLoadingModalMinimized] = useState(false);
-  const [isLongTryOnPath, setIsLongTryOnPath] = useState(false);
   const [tryOnStep, setTryOnStep] = useState<'idle' | 'validating_avatar' | 'processing_image' | 'generating_video' | 'finalizing' | 'complete'>('idle');
-  const [tryOnProcessingMessageIndex, setTryOnProcessingMessageIndex] = useState(0);
-  const activeTryOnProcessingMessages = isLongTryOnPath
-    ? LONG_TRY_ON_PROCESSING_MESSAGES
-    : TRY_ON_PROCESSING_MESSAGES;
-  const tryOnPulseOpacity = useRef(new Animated.Value(0.55)).current;
+  const [tryOnLoadingSession, setTryOnLoadingSession] = useState<TryOnLoadingSession | null>(null);
+  const tryOnViewMounted = useRef(true);
+  useEffect(() => {
+    tryOnViewMounted.current = true;
+    return () => { tryOnViewMounted.current = false; };
+  }, []);
+  const setLoadingPhase = useCallback((attemptId: number, phase: TryOnLoadingPhase) => {
+    setTryOnLoadingSession(current => current?.id === attemptId
+      ? updateTryOnLoadingPhase(current, phase, Date.now()) : current);
+  }, []);
+  const finishTryOnLoading = useCallback(() => {
+    setIsProcessingTryOn(false);
+    setContextIsProcessing(false);
+    setShowTryOnLoadingModal(false);
+    setIsLoadingModalMinimized(false);
+    setTryOnLoadingSession(null);
+  }, [setContextIsProcessing]);
+  const minimizeTryOnLoading = useCallback(() => {
+    setShowTryOnLoadingModal(false);
+    setIsLoadingModalMinimized(true);
+  }, []);
+
+  const getCanvasActionItems = (items?: any[]) => (items ?? Object.values(committedOutfit).flatMap(value => Array.isArray(value) ? value : value ? [value] : []))
+    .slice(0, 8).map((item: any) => ({
+      name: item.name || item.title || 'Clothing item',
+      label: item.analysisSubCategory || getCategoryDisplayName(item.category || item.categoryType || ''),
+      imageUrl: item.flatLayUrl || item.flat_lay_url || item.imageUrl || item.image || item.image_url || '',
+    }));
+  const canApplyCanvasAction = (id: number, resultId: string) => {
+    if (!isCanvasActionCurrent(id)) return false;
+    if (canvasTryOnResultIdRef.current === resultId) return true;
+    finishCanvasAction(id);
+    setIsGeneratingVariation(false);
+    setVariationStatus(null);
+    return false;
+  };
+  const completeCanvasActionImage = async (id: number, imageUrl: string) => {
+    try {
+      await canvasActionLoading.completeImage(id, () => Image.prefetch(imageUrl));
+    } catch (error) {
+      if (!isCanvasActionCurrent(id)) return;
+      console.warn('Canvas changes saved, but the image could not load:', error);
+      finishCanvasAction(id);
+      Alert.alert('Your changes are saved', 'The photo could not load just now. Open Profile to view your saved look.');
+    }
+  };
 
   // Add missing ref for try-on polling state
   const initialCheckCompleteRef = useRef(false);
@@ -1795,7 +1841,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
   // Add result display validation
   useEffect(() => {
     if (tryOnResults) {
-      console.log('🎯 RESULT VALIDATION - TryOnResults state updated:', {
+      debugLog('🎯 RESULT VALIDATION - TryOnResults state updated:', {
         id: tryOnResults.id,
         hasImageUrl: !!tryOnResults.result_image_url,
         imageUrl: tryOnResults.result_image_url?.substring(0, 50) + '...',
@@ -1804,52 +1850,15 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
         timestamp: new Date().toISOString()
       });
     } else {
-      console.log('🚨 RESULT DEBUG - TryOnResults is NULL/UNDEFINED at:', new Date().toISOString());
+      debugLog('🚨 RESULT DEBUG - TryOnResults is NULL/UNDEFINED at:', new Date().toISOString());
     }
   }, [tryOnResults]);
   const [tryOnCurrentStep, setTryOnCurrentStep] = useState('');
 
-  useEffect(() => {
-    if (!showTryOnLoadingModal) {
-      return;
-    }
-
-    setTryOnProcessingMessageIndex(getRandomTryOnProcessingMessageIndex(undefined, activeTryOnProcessingMessages.length));
-
-    const messageTimer = setInterval(() => {
-      setTryOnProcessingMessageIndex((current) =>
-        getRandomTryOnProcessingMessageIndex(current, activeTryOnProcessingMessages.length)
-      );
-    }, 5200);
-
-    const pulseAnimation = Animated.loop(
-      Animated.sequence([
-        Animated.timing(tryOnPulseOpacity, {
-          toValue: 0.32,
-          duration: 950,
-          useNativeDriver: true,
-        }),
-        Animated.timing(tryOnPulseOpacity, {
-          toValue: 0.82,
-          duration: 950,
-          useNativeDriver: true,
-        }),
-      ])
-    );
-
-    pulseAnimation.start();
-
-    return () => {
-      clearInterval(messageTimer);
-      pulseAnimation.stop();
-      tryOnPulseOpacity.setValue(0.55);
-    };
-  }, [showTryOnLoadingModal, tryOnPulseOpacity, activeTryOnProcessingMessages.length]);
-  
   // Handle closing the loading modal and activating profile badge
   const handleCloseLoadingModal = () => {
     // Don't allow closing the modal while processing - user must wait
-    console.log('🚫 Cannot close loading modal while try-on is processing');
+    debugLog('🚫 Cannot close loading modal while try-on is processing');
     return;
 
     // Old logic removed - modal stays until completion
@@ -1864,8 +1873,8 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
   };
 
   // Handle try-on result display
-  const handleTryOnResult = (tryOnResult: any) => {
-    console.log('🎯 Handling try-on result:', {
+  const handleTryOnResult = (tryOnResult: any, attemptId?: number) => {
+    debugLog('🎯 Handling try-on result:', {
       id: tryOnResult?.id,
       status: tryOnResult?.processing_status,
       hasImage: !!tryOnResult?.result_image_url,
@@ -1877,29 +1886,44 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
     if (initialTimeoutRef.current) {
       clearTimeout(initialTimeoutRef.current);
       initialTimeoutRef.current = null;
-      console.log('🧹 Cleared initial timeout after successful result');
+      debugLog('🧹 Cleared initial timeout after successful result');
     }
     if (pollTimeoutRef.current) {
       clearTimeout(pollTimeoutRef.current);
       pollTimeoutRef.current = null;
-      console.log('🧹 Cleared poll timeout after successful result');
+      debugLog('🧹 Cleared poll timeout after successful result');
     }
 
     // Update state with results
     setTryOnResults(tryOnResult);
     setCanvasTryOnResult(tryOnResult); // CRITICAL FIX: Also update canvas display
     setTryOnStep('complete');
-    setIsProcessingTryOn(false);
-    setContextIsProcessing(false);
-    setShowTryOnLoadingModal(false);
-    setIsLoadingModalMinimized(false);
+    if (attemptId === undefined) {
+      // Opening an existing Profile result does not run the loading experience.
+      finishTryOnLoading();
+      cancelCanvasAction();
+      pendingCanvasVideoRef.current = null;
+      cancelBringToLife();
+      setIsGeneratingVariation(false);
+      setVariationStatus(null);
+    } else {
+      setLoadingPhase(attemptId, 'saving');
+      void preloadTryOnImage(() => Image.prefetch(tryOnResult.result_image_url)).then(() => {
+        if (tryOnViewMounted.current && applyAttemptRef.current === attemptId) setLoadingPhase(attemptId, 'done');
+      }).catch(error => {
+        if (!tryOnViewMounted.current || applyAttemptRef.current !== attemptId) return;
+        console.warn('Try-on saved, but result image could not be downloaded:', error);
+        finishTryOnLoading();
+        Alert.alert('Your look is saved', 'The photo could not load just now. Open Profile to view your saved look.');
+      });
+    }
 
     // Add to context for profile badge
     if (tryOnResult && addPendingResult) {
       addPendingResult(tryOnResult);
     }
 
-    console.log('✅ Try-on result handling completed with timeout cleanup');
+    debugLog('✅ Try-on result handling completed with timeout cleanup');
   };
 
   const resolveColorName = useCallback((hex?: string | null) => {
@@ -2046,61 +2070,102 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
   // After a video is generated, re-fetch the result so the canvas reflects it.
   // Guarded on the id still matching so we don't clobber a different result the
   // user may have navigated to in the meantime.
-  const refreshCanvasResultVideo = useCallback(async () => {
-    const id = canvasTryOnResultIdRef.current;
-    if (!id) return;
+  const refreshCanvasResultVideo = useCallback(async (id: string, loadingId: number) => {
     try {
       const refreshed = await virtualTryOnService.getTryOnResult(id);
-      if (refreshed && canApplyCanvasVideoRefresh(id, canvasTryOnResultIdRef.current, refreshed.id)) {
+      if (!isCanvasActionCurrent(loadingId)) return;
+      if (refreshed?.result_video_url && canApplyCanvasVideoRefresh(id, canvasTryOnResultIdRef.current, refreshed.id)) {
+        pendingCanvasVideoRef.current = { id: loadingId, url: refreshed.result_video_url };
+        setCanvasActionPhase(loadingId, 'saving');
         setCanvasTryOnResult(current =>
           current?.id === id
             ? mergeRefreshedCanvasVideoResult(current, refreshed)
             : current,
         );
+        if (readyCanvasVideoUrlRef.current === refreshed.result_video_url) {
+          pendingCanvasVideoRef.current = null;
+          setCanvasActionPhase(loadingId, 'done');
+        }
+      } else {
+        cancelCanvasAction(loadingId);
       }
     } catch (err) {
       console.warn('Bring-to-life refresh failed', err);
+      cancelCanvasAction(loadingId);
     }
-  }, []);
+  }, [isCanvasActionCurrent, setCanvasActionPhase, cancelCanvasAction]);
 
   const {
     bringToLife,
     cancelBringToLife,
     isGeneratingVideo: isCanvasVideoLoading,
-    progressLabel: canvasVideoProgressLabel,
   } = useBringToLife({
     onUpgrade: openUpgradePaywall,
-    onVideoGenerated: refreshCanvasResultVideo,
     showSuccessAlert: false,
   });
   const handleDismissCanvasVideoProgress = useCallback(() => {
     cancelBringToLife();
-  }, [cancelBringToLife]);
+    pendingCanvasVideoRef.current = null;
+    cancelCanvasAction();
+  }, [cancelBringToLife, cancelCanvasAction]);
+  const handleCanvasVideoReady = useCallback((uri: string) => {
+    readyCanvasVideoUrlRef.current = uri;
+    const pending = pendingCanvasVideoRef.current;
+    if (pending?.url === uri && isCanvasActionCurrent(pending.id)) {
+      pendingCanvasVideoRef.current = null;
+      setCanvasActionPhase(pending.id, 'done');
+    }
+  }, [isCanvasActionCurrent, setCanvasActionPhase]);
+
+  useEffect(() => {
+    const loading = canvasActionLoading.session;
+    if (loading?.kind !== 'video' || loading.phase !== 'saving') return;
+    const timer = setTimeout(() => {
+      if (!isCanvasActionCurrent(loading.id)) return;
+      const pending = pendingCanvasVideoRef.current;
+      if (pending?.id !== loading.id) return;
+      pendingCanvasVideoRef.current = null;
+      setFailedCanvasVideoUrl(pending.url);
+      cancelCanvasAction(loading.id);
+      Alert.alert('Your video is saved', 'The video could not load just now. Open Profile to try playing it again.');
+    }, 15000);
+    return () => clearTimeout(timer);
+  }, [canvasActionLoading.session?.id, canvasActionLoading.session?.kind, canvasActionLoading.session?.phase, isCanvasActionCurrent, cancelCanvasAction]);
+
   const handleCanvasBringToLife = useCallback(() => {
     const result = canvasTryOnResult;
-    if (!result?.result_image_url || isCanvasVideoLoading) return;
+    if (!result?.result_image_url || isCanvasVideoLoading || isGeneratingVariation || isProcessingTryOn || canvasActionLoading.session) return;
     setIsLeftSidebarCollapsed(true);
     setIsRightSidebarCollapsed(true);
     setFailedCanvasVideoUrl(null);
+    const loadingId = startCanvasAction('video', [{ imageUrl: result.result_image_url, name: 'Your look' }]);
     void bringToLife({
       resultId: result.id,
       imageUrl: result.result_image_url,
+    }).then(async outcome => {
+      if (!isCanvasActionCurrent(loadingId)) return;
+      if (outcome === 'completed') await refreshCanvasResultVideo(result.id, loadingId);
+      else cancelCanvasAction(loadingId);
     });
-  }, [bringToLife, canvasTryOnResult, isCanvasVideoLoading]);
+  }, [bringToLife, canvasTryOnResult, isCanvasVideoLoading, isGeneratingVariation, isProcessingTryOn, canvasActionLoading.session, startCanvasAction, isCanvasActionCurrent, refreshCanvasResultVideo, cancelCanvasAction]);
   const resumedVideoIdsRef = useRef(new Set<string>());
 
   useEffect(() => {
     const result = canvasTryOnResult;
-    if (!result || !shouldResumePendingVeoResult(result, resumedVideoIdsRef.current)) return;
+    if (!result || canvasActionLoading.session || !shouldResumePendingVeoResult(result, resumedVideoIdsRef.current)) return;
     const controller = new AbortController();
     resumedVideoIdsRef.current.add(result.id);
+    const loadingId = startCanvasAction('video', [{ imageUrl: result.result_image_url ?? '', name: 'Your look' }]);
     void bringToLife({
       resultId: result.id,
       imageUrl: result.result_image_url ?? null,
       resumeOnly: true,
       signal: controller.signal,
-    }).then((outcome) => {
+    }).then(async (outcome) => {
       if (shouldReleaseAutoResume(outcome)) resumedVideoIdsRef.current.delete(result.id);
+      if (!isCanvasActionCurrent(loadingId)) return;
+      if (outcome === 'completed') await refreshCanvasResultVideo(result.id, loadingId);
+      else cancelCanvasAction(loadingId);
     });
     return () => controller.abort();
   }, [
@@ -2108,13 +2173,18 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
     canvasTryOnResult?.processing_metadata?.video_generation_status,
     canvasTryOnResult?.processing_metadata?.veo_operation_name,
     bringToLife,
+    startCanvasAction, isCanvasActionCurrent, refreshCanvasResultVideo, cancelCanvasAction,
   ]);
+
+  const isCanvasBusy = isProcessingTryOn || isGeneratingVariation || isCanvasVideoLoading || !!canvasActionLoading.session;
+  const canvasLoadingSession = canvasActionLoading.session ?? tryOnLoadingSession;
 
   // One-shot outfit apply: stage all categories first, then run a single generation
   const handleVirtualTryOn = async () => {
+    if (isCanvasBusy) return;
     const applyStartedAt = Date.now();
     const logTryOnTiming = (stage: string, data: Record<string, unknown> = {}) => {
-      console.log('⏱️ Try-on timing:', {
+      debugLog('⏱️ Try-on timing:', {
         stage,
         elapsedMs: Date.now() - applyStartedAt,
         timestamp: new Date().toISOString(),
@@ -2180,7 +2250,13 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
 
     // Composite try-on: reuse previous result as base when only adding new items
     const hasRemovals = Object.keys(committedOutfit).some(cat => {
-      if (cat === 'accessories') return false;
+      if (cat === 'accessories') {
+        return hasRemovedCommittedAccessory(
+          Array.isArray(committedOutfit.accessories) ? committedOutfit.accessories : [],
+          draftSnapshot.accessories,
+          getItemKey,
+        );
+      }
       const was = (committedOutfit as any)[cat];
       const now = (draftSnapshot as any)[cat];
       return !!was && !now;
@@ -2190,7 +2266,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
       && hasAnyOutfitItems(committedOutfit)
       && !hasRemovals;
 
-    console.log('🚀 Applying outfit:', {
+    debugLog('🚀 Applying outfit:', {
       attemptNumber,
       isComposite,
       hasRemovals,
@@ -2205,7 +2281,18 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
     });
 
     setIsProcessingTryOn(true);
-    setIsLongTryOnPath(isLongPathRequest);
+    setContextIsProcessing(true);
+    setTryOnLoadingSession({
+      id: attemptNumber,
+      startedAt: applyStartedAt,
+      phase: 'preparing',
+      phaseStartedAt: applyStartedAt,
+      items: preflightItems.slice(0, 8).map((item: any) => ({
+        name: item.name || item.title || 'Clothing item',
+        label: item.analysisSubCategory || getCategoryDisplayName(item.category || item.categoryType || ''),
+        imageUrl: item.flatLayUrl || item.flat_lay_url || item.imageUrl || item.image || item.image_url || '',
+      })),
+    });
     setShowTryOnLoadingModal(true);
     setTryOnStep('validating_avatar');
     setTryOnCurrentStep(isLongPathRequest ? 'Building full outfit...' : 'Applying staged outfit...');
@@ -2226,7 +2313,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
         const selectedAvatar = userAvatars.find(avatar => avatar.id === avatarSettings.selectedId);
         avatarUrl = selectedAvatar?.avatar_url || selectedAvatar?.original_image_url || '';
       } else {
-        console.log('🔄 Resolving default model through service:', selectedAvatarId);
+        debugLog('🔄 Resolving default model through service:', selectedAvatarId);
         const defaultModelAvatar = await defaultModelService.getDefaultModelById(userId, selectedAvatarId);
 
         if (!defaultModelAvatar) {
@@ -2235,7 +2322,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
 
         avatarId = defaultModelAvatar.id;
         avatarUrl = defaultModelAvatar.avatar_url || defaultModelAvatar.original_image_url || '';
-        console.log('✅ Resolved default model for try-on:', avatarId);
+        debugLog('✅ Resolved default model for try-on:', avatarId);
       }
       logTryOnTiming('avatar_resolved', {
         avatarId,
@@ -2246,7 +2333,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
       // In composite mode, override avatarUrl with previous canvas result
       if (isComposite) {
         avatarUrl = canvasTryOnResult!.result_image_url;
-        console.log('🎨 Composite try-on: using previous result as base image');
+        debugLog('🎨 Composite try-on: using previous result as base image');
       }
 
       let outfitEntries: Array<{ category: string; item: any }> = [];
@@ -2270,15 +2357,21 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
       // In composite mode, only send new/changed items not already on the canvas
       if (isComposite) {
         outfitEntries = outfitEntries.filter(({ category, item }) => {
+          if (category === 'accessories') {
+            return !isAccessoryOnCanvas(
+              Array.isArray(committedOutfit.accessories) ? committedOutfit.accessories : [],
+              item,
+              getItemKey,
+            );
+          }
           const committedItem = (committedOutfit as any)[category];
           if (!committedItem) return true;
           return getItemKey(committedItem) !== getItemKey(item);
         });
 
         if (outfitEntries.length === 0) {
-          console.log('No new items to apply in composite mode, skipping');
-          setIsProcessingTryOn(false);
-          setShowTryOnLoadingModal(false);
+          debugLog('No new items to apply in composite mode, skipping');
+          finishTryOnLoading();
           return;
         }
       }
@@ -2365,7 +2458,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
 
         // Visible gate diagnostic so the dual-reference decision is observable
         // in the Metro/device console without needing edge-function logs.
-        console.log('🧵 [dual-ref gate]', {
+        debugLog('🧵 [dual-ref gate]', {
           item: item?.name || item?.title || category,
           hasFlatLay,
           inputSource,
@@ -2381,6 +2474,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
         return {
           category,
           categoryType: normalizedCategory,
+          accessoryType: category === 'accessories' ? getAccessoryType(item) : undefined,
           imageUrl: tryOnImageUrl,
           name: item?.name || item?.title || 'Clothing Item',
           itemId,
@@ -2395,7 +2489,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
         };
       }));
 
-      console.log('🎬 Draft outfit prepared for one-shot apply:', selectedItems.map(item => ({
+      debugLog('🎬 Draft outfit prepared for one-shot apply:', selectedItems.map(item => ({
         name: item.name,
         category: item.category,
         imageSource: item.inputSource,
@@ -2436,6 +2530,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
       // betray the user's own identity. This drops 3-8s per try-on for the
       // common default-model path while preserving the validator for user
       // avatars where identity drift would actually break trust.
+      setLoadingPhase(attemptNumber, 'creating');
       const result = await virtualTryOnService.startVirtualTryOn({
         avatarId,
         avatarUrl,
@@ -2454,6 +2549,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
           name: item.name,
           category: item.category,
           categoryType: (item.categoryType || item.category) as any,
+          accessoryType: item.accessoryType,
           inputSource: item.inputSource,
           inputDimensions: item.inputDimensions,
           preparedAsset: item.preparedAsset,
@@ -2484,18 +2580,23 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
         throw new Error('Try-on request did not return a result ID');
       }
 
-      console.log('🎯 One-shot apply request submitted successfully:', result.tryonResultId);
+      debugLog('🎯 One-shot apply request submitted successfully:', result.tryonResultId);
       setTryOnCurrentStep(result.background ? 'Generating your try-on...' : 'Fetching result from database...');
+      if (!result.background && result.processingStatus !== 'processing') setLoadingPhase(attemptNumber, 'saving');
 
       try {
-        console.log('📥 Waiting for try-on result:', {
+        debugLog('📥 Waiting for try-on result:', {
           tryonResultId: result.tryonResultId,
           background: result.background,
           processingStatus: result.processingStatus,
         });
         const dbResult = result.background || result.processingStatus === 'processing'
-          ? await virtualTryOnService.pollTryOnResult(result.tryonResultId, TRY_ON_RESULT_POLL_ATTEMPTS)
+          ? await waitForTryOnLoadingResult(
+              () => virtualTryOnService.pollTryOnResult(result.tryonResultId, TRY_ON_RESULT_POLL_ATTEMPTS),
+              () => tryOnViewMounted.current && applyAttemptRef.current === attemptNumber,
+            )
           : await virtualTryOnService.getTryOnResult(result.tryonResultId);
+        if (!tryOnViewMounted.current || applyAttemptRef.current !== attemptNumber) return;
         logTryOnTiming('db_result_returned', {
           found: !!dbResult,
           status: dbResult?.processing_status,
@@ -2507,11 +2608,11 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
           handleTryOnResult({
             ...dbResult,
             clothing_item_data: dbResult.clothing_item_data || selectedItems,
-          });
+          }, attemptNumber);
           setCommittedOutfit(draftSnapshot);
           setPendingItem(null);
           setShowOutfitFloatingCard(false);
-          console.log('✅ One-shot outfit apply completed and committed');
+          debugLog('✅ One-shot outfit apply completed and committed');
         } else if (dbResult?.processing_status === 'failed') {
           const metadata = dbResult.processing_metadata || {};
           const asyncJob = metadata.async_job || {};
@@ -2524,12 +2625,13 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
           }
           throw requestError;
         } else {
-          const requestError: any = new Error('Try-on is taking longer than expected.');
-          requestError.code = 'EDGE_FUNCTION_TIMEOUT';
-          requestError.status = 504;
-          throw requestError;
+          // The server owns the job and saves its result to Profile. A long
+          // observation window is not proof that generation failed.
+          if (tryOnViewMounted.current && applyAttemptRef.current === attemptNumber) finishTryOnLoading();
         }
       } catch (error) {
+        if (!tryOnViewMounted.current || applyAttemptRef.current !== attemptNumber) return;
+        setLoadingPhase(attemptNumber, 'failed');
         console.error('❌ Error fetching one-shot try-on result:', error);
         setIsProcessingTryOn(false);
         setContextIsProcessing(false);
@@ -2571,6 +2673,8 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
         pollTimeoutRef.current = null;
       }
 
+      if (!tryOnViewMounted.current || applyAttemptRef.current !== attemptNumber) return;
+      setLoadingPhase(attemptNumber, 'failed');
       setIsProcessingTryOn(false);
       setContextIsProcessing(false);
       setTryOnStep('idle');
@@ -2579,16 +2683,18 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
 
       presentTryOnError(ux);
 
-      console.log('Enhanced error details:', { code, status, fallback, full: error });
+      debugLog('Enhanced error details:', { code, status, fallback, full: error });
     }
   };
 
   // NEW: Handle pose variation with Gemini
   const handlePoseChange = async (newPose: string) => {
-    if (!canvasTryOnResult?.result_image_url || isGeneratingVariation) return;
+    if (!canvasTryOnResult?.result_image_url || isCanvasBusy) return;
     if (!ensureVariationAccess()) return;
 
     const previousPose = currentPose;
+    const resultId = canvasTryOnResult.id;
+    const loadingId = startCanvasAction('pose', getCanvasActionItems());
     setIsGeneratingVariation(true);
     setVariationStatus('Changing pose...');
     setIsLeftSidebarCollapsed(true);
@@ -2598,11 +2704,12 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
       // Expand a terse selector label into the explicit pose description the
       // image model needs (falls back to the label itself when unmapped).
       const poseDirective = POSE_PROMPT_DESCRIPTIONS[newPose] || newPose;
-      console.log('🎭 Generating pose variation:', newPose, '→', poseDirective);
+      debugLog('🎭 Generating pose variation:', newPose, '→', poseDirective);
       const result = await virtualTryOnService.generatePoseVariation(
         canvasTryOnResult.id,
         poseDirective
       );
+      if (!canApplyCanvasAction(loadingId, resultId)) return;
 
       if (result.success && result.variationImageUrl) {
         if (result.baseVariation) {
@@ -2623,11 +2730,14 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
           }, { setAsActive: true });
         }
         setCurrentPose(newPose);
-        console.log('✅ Pose variation applied successfully');
+        await completeCanvasActionImage(loadingId, result.variationImageUrl);
+        debugLog('✅ Pose variation applied successfully');
       } else {
         throw new Error(result.error || 'Failed to generate pose variation');
       }
     } catch (error) {
+      if (!canApplyCanvasAction(loadingId, resultId)) return;
+      finishCanvasAction(loadingId);
       console.error('❌ Pose variation failed:', error);
       const message = error instanceof Error && error.message
         ? error.message
@@ -2635,28 +2745,33 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
       Alert.alert('Error', message);
       setCurrentPose(previousPose);
     } finally {
-      setIsGeneratingVariation(false);
-      setVariationStatus(null);
+      if (isCanvasActionCurrent(loadingId)) {
+        setIsGeneratingVariation(false);
+        setVariationStatus(null);
+      }
     }
   };
 
   // NEW: Handle scene variation with Gemini
   const handleSceneChange = async (newScene: string) => {
-    if (!canvasTryOnResult?.result_image_url || isGeneratingVariation) return;
+    if (!canvasTryOnResult?.result_image_url || isCanvasBusy) return;
     if (!ensureVariationAccess()) return;
 
     const previousScene = currentScene;
+    const resultId = canvasTryOnResult.id;
+    const loadingId = startCanvasAction('location', getCanvasActionItems());
     setIsGeneratingVariation(true);
     setVariationStatus('Switching scene...');
     setIsLeftSidebarCollapsed(true);
     setIsRightSidebarCollapsed(true);
 
     try {
-      console.log('🎬 Generating scene variation:', newScene);
+      debugLog('🎬 Generating scene variation:', newScene);
       const result = await virtualTryOnService.generateSceneVariation(
         canvasTryOnResult.id,
         newScene
       );
+      if (!canApplyCanvasAction(loadingId, resultId)) return;
 
       if (result.success && result.variationImageUrl) {
         if (result.baseVariation) {
@@ -2677,11 +2792,14 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
           }, { setAsActive: true });
         }
         setCurrentScene(newScene);
-        console.log('✅ Scene variation applied successfully');
+        await completeCanvasActionImage(loadingId, result.variationImageUrl);
+        debugLog('✅ Scene variation applied successfully');
       } else {
         throw new Error(result.error || 'Failed to generate scene variation');
       }
     } catch (error) {
+      if (!canApplyCanvasAction(loadingId, resultId)) return;
+      finishCanvasAction(loadingId);
       console.error('❌ Scene variation failed:', error);
       const message = error instanceof Error && error.message
         ? error.message
@@ -2689,17 +2807,21 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
       Alert.alert('Error', message);
       setCurrentScene(previousScene);
     } finally {
-      setIsGeneratingVariation(false);
-      setVariationStatus(null);
+      if (isCanvasActionCurrent(loadingId)) {
+        setIsGeneratingVariation(false);
+        setVariationStatus(null);
+      }
     }
   };
 
   // NEW: Handle color variation with Gemini
   const handleColorChange = async (newColor: string) => {
-    if (!canvasTryOnResult?.result_image_url || isGeneratingVariation) return;
+    if (!canvasTryOnResult?.result_image_url || isCanvasBusy) return;
     if (!ensureVariationAccess()) return;
 
     const previousColor = currentColor;
+    const resultId = canvasTryOnResult.id;
+    const loadingId = startCanvasAction('color', getCanvasActionItems());
     setIsGeneratingVariation(true);
     setVariationStatus('Updating colors...');
     setIsLeftSidebarCollapsed(true);
@@ -2708,12 +2830,13 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
     const colorInfo = COLOR_SWATCHES.find(option => option.hex === newColor);
 
     try {
-      console.log('🎨 Generating color variation:', newColor);
+      debugLog('🎨 Generating color variation:', newColor);
       const result = await virtualTryOnService.generateColorVariation(
         canvasTryOnResult.id,
         newColor,
         { colorName: colorInfo?.name }
       );
+      if (!canApplyCanvasAction(loadingId, resultId)) return;
 
       if (result && result.result_image_url) {
         // Create a variation record for the new color
@@ -2729,11 +2852,14 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
         }, { setAsActive: true });
         
         setCurrentColor(newColor);
-        console.log('✅ Color variation applied successfully');
+        await completeCanvasActionImage(loadingId, result.result_image_url);
+        debugLog('✅ Color variation applied successfully');
       } else {
         throw new Error('Failed to generate color variation');
       }
     } catch (error) {
+      if (!canApplyCanvasAction(loadingId, resultId)) return;
+      finishCanvasAction(loadingId);
       console.error('❌ Color variation failed:', error);
       // resolveVariationError surfaces actionable messages via TryOnServiceError;
       // generic failures fall back to the friendly default.
@@ -2743,8 +2869,10 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
       Alert.alert('Error', message);
       setCurrentColor(previousColor);
     } finally {
-      setIsGeneratingVariation(false);
-      setVariationStatus(null);
+      if (isCanvasActionCurrent(loadingId)) {
+        setIsGeneratingVariation(false);
+        setVariationStatus(null);
+      }
     }
   };
 
@@ -2774,7 +2902,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
         throw new Error('Front view image is required');
       }
 
-      console.log('Processing avatar with photos for user:', userId);
+      debugLog('Processing avatar with photos for user:', userId);
 
       // Capture existing personal avatars so we can replace (not accumulate) them once
       // the new one is created. Users are limited to a single personal avatar.
@@ -2790,13 +2918,13 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
       });
 
       // NEW: Handle Gemini result directly (no polling needed)
-      console.log('✅ Gemini avatar creation result:', result);
+      debugLog('✅ Gemini avatar creation result:', result);
 
       if (result.success && result.avatarId) {
         setAvatarProcessingProgress(100);
         setAvatarCreationStep('complete');
         setIsProcessingAvatar(false);
-        console.log('🎉 Avatar created successfully with Gemini:', result.avatarId);
+        debugLog('🎉 Avatar created successfully with Gemini:', result.avatarId);
 
         // Replace, don't accumulate: delete the user's previous personal avatar(s)
         // now that the new one exists. Failures are non-fatal — the new avatar still works.
@@ -2807,7 +2935,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
               .map(async (oldId: string) => {
                 try {
                   await supabaseEdgeFunctionService.deleteAvatar(userId, oldId);
-                  console.log('🗑️ Removed previous avatar:', oldId);
+                  debugLog('🗑️ Removed previous avatar:', oldId);
                 } catch (delErr) {
                   console.warn('Could not remove previous avatar:', oldId, delErr);
                 }
@@ -2960,11 +3088,12 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
                               : { uri: 'https://via.placeholder.com/150x200/f0f0f0/999999?text=No+Image' }
                         }
                         style={styles.wardrobeItemImage as ImageStyle}
-                        onLoadStart={() => setImageLoadingStates(prev => ({ ...prev, [`wardrobe-${item.id}`]: true }))}
-                        onLoad={() => setImageLoadingStates(prev => ({ ...prev, [`wardrobe-${item.id}`]: false }))}
+                        onLoadStart={() => setImageLoadingStates(prev => markImageLoadStarted(prev, `wardrobe-${item.id}`))}
+                        onLoad={() => setImageLoadingStates(prev => markImageLoadFinished(prev, `wardrobe-${item.id}`))}
+                        onLoadEnd={() => setImageLoadingStates(prev => markImageLoadFinished(prev, `wardrobe-${item.id}`))}
                         onError={(error) => {
-                          console.log('❌ Failed to load wardrobe item image:', item.id, error.nativeEvent.error);
-                          setImageLoadingStates(prev => ({ ...prev, [`wardrobe-${item.id}`]: false }));
+                          console.warn('Failed to load wardrobe item image:', item.id, error.nativeEvent.error);
+                          setImageLoadingStates(prev => markImageLoadFinished(prev, `wardrobe-${item.id}`));
                         }}
                       />
                       {item.isFavorite && (
@@ -3004,9 +3133,16 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
               {canvasVideoUrl ? (
                 <InlineCanvasVideo
                   uri={canvasVideoUrl}
+                  onReady={handleCanvasVideoReady}
                   onError={(error) => {
                     console.error('Canvas video failed to load', error);
                     setFailedCanvasVideoUrl(canvasVideoUrl);
+                    const pending = pendingCanvasVideoRef.current;
+                    if (pending?.url === canvasVideoUrl) {
+                      pendingCanvasVideoRef.current = null;
+                      cancelCanvasAction(pending.id);
+                      Alert.alert('Your video is saved', 'The video could not load just now. Open Profile to try playing it again.');
+                    }
                   }}
                 />
               ) : displayedAvatarSource ? (
@@ -3015,7 +3151,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
                   style={styles.avatarImage as ImageStyle}
                   resizeMode="contain"
                   onLoad={() => {
-                    console.log('🖼️ Avatar canvas image loaded:', {
+                    debugLog('🖼️ Avatar canvas image loaded:', {
                       isTryOnResult: !!canvasTryOnResult?.result_image_url,
                       resultId: canvasTryOnResult?.id,
                       timestamp: new Date().toISOString(),
@@ -3034,38 +3170,22 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
               ) : (
                 <View style={styles.emptyAvatarPlaceholder} />
               )}
-              {(isGeneratingVariation || variationStatus || isCanvasVideoLoading) && (
-                <View style={styles.canvasLoadingOverlay}>
-                  <BlurView intensity={85} style={styles.canvasLoadingBlur}>
-                    {isCanvasVideoLoading && (
-                      <TouchableOpacity
-                        accessibilityLabel="Dismiss video progress"
-                        accessibilityRole="button"
-                        style={styles.canvasVideoDismissButton}
-                        onPress={(event) => {
-                          event.stopPropagation();
-                          handleDismissCanvasVideoProgress();
-                        }}
-                        activeOpacity={0.78}
-                      >
-                        <X size={20} color={colors.text.primary} />
-                      </TouchableOpacity>
-                    )}
-                    <AppSpinner size={42} color={colors.primary} />
-                    {(variationStatus || isCanvasVideoLoading) && (
-                      <>
-                        <Text style={styles.canvasLoadingText}>
-                          {variationStatus || canvasVideoProgressLabel || 'Bringing your look to life...'}
-                        </Text>
-                        {isCanvasVideoLoading && (
-                          <Text style={styles.canvasVideoDismissHint}>
-                            We will notify you when it is ready.
-                          </Text>
-                        )}
-                      </>
-                    )}
-                  </BlurView>
-                </View>
+              {canvasLoadingSession && (
+                <TryOnLoadingExperience
+                  key={`${canvasLoadingSession.kind ?? 'tryon'}-${canvasLoadingSession.id}`}
+                  session={canvasLoadingSession}
+                  frameStyle={styles.tryOnLoadingFrame}
+                  visible={isTryOnScreenFocused && (canvasActionLoading.session ? !canvasActionLoading.minimized : showTryOnLoadingModal)}
+                  onMinimize={() => {
+                    if (canvasActionLoading.session?.kind === 'video') handleDismissCanvasVideoProgress();
+                    else if (canvasActionLoading.session) canvasActionLoading.minimize();
+                    else minimizeTryOnLoading();
+                  }}
+                  onFinish={() => {
+                    if (canvasActionLoading.session) finishCanvasAction(canvasActionLoading.session.id);
+                    else if (canvasLoadingSession.id === applyAttemptRef.current) finishTryOnLoading();
+                  }}
+                />
               )}
             </TouchableOpacity>
 
@@ -3129,8 +3249,14 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
           </View>
 
           {/* Floating cards for all staged draft items */}
-          {isRightSidebarCollapsed && hasAnyOutfitItems(draftOutfit) && (
+          {isRightSidebarCollapsed && !isCanvasBusy && hasAnyOutfitItems(draftOutfit) && (
             <View style={styles.selectedItemsContainer}>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                keyboardShouldPersistTaps="handled"
+                contentContainerStyle={styles.selectedItemsContent}
+              >
               {[
                 ...(['outfit_set', 'dress', 'tops', 'bottoms', 'outerwear', 'shoes'] as const).flatMap((cat) => {
                   const item = (draftOutfit as any)[cat];
@@ -3152,7 +3278,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
                   return {
                     key: `accessories-${getItemKey(item) || index}`,
                     category: 'accessories',
-                    label: getCategoryDisplayName('accessories'),
+                    label: getAccessoryLabel(item),
                     item,
                     isNew: !committedItem,
                   };
@@ -3175,7 +3301,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
                   />
                   <TouchableOpacity
                     style={styles.removeItemButtonSquare}
-                    onPress={() => handleRemoveItem(category)}
+                    onPress={() => handleRemoveItem(category, category === 'accessories' ? item : undefined)}
                   >
                     <X size={14} color="#fff" />
                   </TouchableOpacity>
@@ -3191,6 +3317,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
                   )}
                 </View>
               ))}
+              </ScrollView>
             </View>
           )}
 
@@ -3233,7 +3360,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
           )}
 
           {/* NEW: Floating Try-On Action Button - Show based on showTryOnButton state */}
-          {showTryOnButton && !isProcessingTryOn && (
+          {showTryOnButton && !isCanvasBusy && (
             <TouchableOpacity
               style={styles.floatingTryOnButton}
               onPress={handleVirtualTryOn}
@@ -3250,11 +3377,12 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
           )}
 
           {/* Small Floating "View Progress" Button - Show when processing is minimized */}
-          {isLoadingModalMinimized && contextIsProcessing && (
+          {((isLoadingModalMinimized && contextIsProcessing) || (canvasActionLoading.session && canvasActionLoading.minimized)) && (
             <TouchableOpacity
               style={styles.viewProgressButton}
               onPress={() => {
-                console.log('👁️ User wants to view progress again');
+                debugLog('👁️ User wants to view progress again');
+                if (canvasActionLoading.session) { canvasActionLoading.restore(); return; }
                 setShowTryOnLoadingModal(true);
                 setIsLoadingModalMinimized(false);
               }}
@@ -3400,7 +3528,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
                 <SceneSelector
                   currentScene={currentScene}
                   onSelectScene={handleSceneChange}
-                  isLoading={isGeneratingVariation}
+                  isLoading={isCanvasBusy}
                 />
                 {canvasTryOnResult && <FeatureTip id="tip_tryon_scene" />}
               </View>
@@ -3411,7 +3539,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
                   currentColor={currentColor}
                   onSelectColor={handleColorChange} // Legacy fallback for direct color change
                   onLayerSelect={handleColorChangeForLayer} // NEW: Scoped color change for layers
-                  isLoading={isGeneratingVariation}
+                  isLoading={isCanvasBusy}
                   visible={!!canvasTryOnResult} // Show when there's a result to modify
                   availableLayers={availableLayers} // NEW: Pass computed layers for scoped changes
                   expandedColor={selectedColorForExpansion} // NEW: Pass expansion state
@@ -3424,7 +3552,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
                 <PoseSelector
                   currentPose={currentPose}
                   onSelectPose={handlePoseChange}
-                  isLoading={isGeneratingVariation}
+                  isLoading={isCanvasBusy}
                   visible={hasClothesForTryOn && !!canvasTryOnResult}
                 />
                 {canvasTryOnResult && <FeatureTip id="tip_tryon_poses" />}
@@ -3436,7 +3564,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
                   <TouchableOpacity
                     style={styles.bringToLifeButton}
                     activeOpacity={0.85}
-                    disabled={isCanvasVideoLoading}
+                    disabled={isCanvasBusy}
                     onPress={handleCanvasBringToLife}
                   >
                     {isCanvasVideoLoading ? (
@@ -3454,51 +3582,6 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
           </View>
         )}
       </View>
-
-      {/* Virtual Try-On Processing Overlay - Clean Centered Animation */}
-      {showTryOnLoadingModal && (
-        <Modal visible={showTryOnLoadingModal} transparent animationType="fade">
-          <View style={styles.processingOverlayClean}>
-            <View style={styles.tryOnProcessingContent}>
-              <Animated.View style={[styles.tryOnCanvasSkeleton, { opacity: tryOnPulseOpacity }]}>
-                <View style={styles.tryOnStatusRow}>
-                  <Text style={styles.tryOnProcessingMessage}>
-                    {activeTryOnProcessingMessages[tryOnProcessingMessageIndex] || activeTryOnProcessingMessages[0]}
-                  </Text>
-                </View>
-                <View style={styles.tryOnCanvasSkeletonLinePrimary} />
-                <View style={styles.tryOnCanvasSkeletonLineSecondary} />
-              </Animated.View>
-
-              <View style={styles.tryOnMessageDots}>
-                {activeTryOnProcessingMessages.map((_, index) => (
-                  <View
-                    key={`tryon-message-dot-${index}`}
-                    style={[
-                      styles.tryOnMessageDot,
-                      index === tryOnProcessingMessageIndex && styles.tryOnMessageDotActive,
-                    ]}
-                  />
-                ))}
-              </View>
-            </View>
-            {/* X Button at top right */}
-            <TouchableOpacity
-              style={styles.closeButton}
-              onPress={() => {
-                console.log('📱 User minimized loading modal - processing continues in background');
-                setShowTryOnLoadingModal(false);
-                setIsLoadingModalMinimized(true);
-                // Keep isProcessingTryOn true so try-on button stays hidden
-                // Keep contextIsProcessing true so polling continues
-                console.log('🔄 Background processing continues. Small button will show to restore modal.');
-              }}
-            >
-              <Text style={styles.closeButtonText}>×</Text>
-            </TouchableOpacity>
-          </View>
-        </Modal>
-      )}
 
       {/* View All Avatars Modal */}
       <Modal
@@ -3986,15 +4069,16 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   avatarImage: {
-    width: '90%',
-    height: '85%',
-    borderRadius: 28,
+    ...AVATAR_IMAGE_FRAME,
   } as ImageStyle,
 
+  tryOnLoadingFrame: {
+    ...AVATAR_IMAGE_FRAME,
+    left: '5%',
+  },
+
   emptyAvatarPlaceholder: {
-    width: '90%',
-    height: '85%',
-    borderRadius: 28,
+    ...AVATAR_IMAGE_FRAME,
     borderWidth: 1,
     borderColor: colors.border.light,
     backgroundColor: colors.background.off,
@@ -4064,13 +4148,19 @@ const styles = StyleSheet.create({
   // Selected Items Container - Square Floating Cards (Horizontal Stack)
   selectedItemsContainer: {
     position: 'absolute',
-    bottom: 80,
-    left: 20,
-    right: 100,
+    // Offset by the content's vertical padding so the cards sit where they did.
+    bottom: 68,
+    left: 0,
+    right: 0,
+  },
+
+  // Vertical padding keeps card shadows and badges from being clipped by the scroll view.
+  selectedItemsContent: {
     flexDirection: 'row',
-    justifyContent: 'flex-start',
     alignItems: 'flex-end',
     gap: 12,
+    paddingHorizontal: 20,
+    paddingVertical: 12,
   },
   
   squareFloatingCard: {
@@ -4764,86 +4854,6 @@ const styles = StyleSheet.create({
   },
   
   // Clean Processing Overlay - Just the animation centered
-  processingOverlayClean: {
-    flex: 1,
-    backgroundColor: 'rgba(255, 255, 255, 0.86)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    paddingHorizontal: 18,
-  },
-
-  tryOnProcessingContent: {
-    alignItems: 'center',
-    width: '100%',
-  },
-
-  tryOnStatusRow: {
-    position: 'absolute',
-    top: '50%',
-    left: 28,
-    right: 28,
-    transform: [{ translateY: -18 }],
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-
-  tryOnProcessingMessage: {
-    flexShrink: 1,
-    color: '#727987',
-    fontSize: 16,
-    lineHeight: 22,
-    fontStyle: 'italic',
-    fontWeight: '500',
-  },
-
-  tryOnCanvasSkeleton: {
-    width: '90%',
-    height: height * 0.62,
-    borderRadius: 60,
-    backgroundColor: 'rgba(235, 235, 235, 0.9)',
-    justifyContent: 'flex-end',
-    paddingBottom: 28,
-    paddingHorizontal: 34,
-    overflow: 'hidden',
-  },
-
-  tryOnCanvasSkeletonLinePrimary: {
-    width: '58%',
-    height: 14,
-    borderRadius: 8,
-    backgroundColor: 'rgba(255, 255, 255, 0.72)',
-    marginBottom: 12,
-  },
-
-  tryOnCanvasSkeletonLineSecondary: {
-    width: '34%',
-    height: 12,
-    borderRadius: 8,
-    backgroundColor: 'rgba(255, 255, 255, 0.58)',
-  },
-
-  tryOnMessageDots: {
-    flexDirection: 'row',
-    justifyContent: 'center',
-    gap: 7,
-    marginTop: 22,
-  },
-
-  tryOnMessageDot: {
-    width: 7,
-    height: 7,
-    borderRadius: 4,
-    backgroundColor: 'rgba(17, 24, 39, 0.12)',
-  },
-
-  tryOnMessageDotActive: {
-    width: 10,
-    height: 10,
-    borderRadius: 5,
-    backgroundColor: 'rgba(17, 24, 39, 0.26)',
-  },
-  
   // Close button for loading overlay
   loadingCloseButton: {
     position: 'absolute',

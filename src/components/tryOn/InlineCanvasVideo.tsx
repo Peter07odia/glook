@@ -7,11 +7,12 @@ import { CANVAS_VIDEO_RESIZE_MODE } from './canvasVideoPresentation';
 interface InlineCanvasVideoProps {
   uri: string;
   onError: (error: string) => void;
+  onReady?: (uri: string) => void;
 }
 
 const PLAY_ICON_FADE_MS = 180;
 
-export function InlineCanvasVideo({ uri, onError }: InlineCanvasVideoProps) {
+export function InlineCanvasVideo({ uri, onError, onReady }: InlineCanvasVideoProps) {
   const [isPaused, setIsPaused] = useState(false);
   const playIconOpacity = useRef(new Animated.Value(0)).current;
 
@@ -41,6 +42,7 @@ export function InlineCanvasVideo({ uri, onError }: InlineCanvasVideoProps) {
         isLooping
         isMuted
         onError={onError}
+        onReadyForDisplay={() => onReady?.(uri)}
       />
 
       <Pressable

@@ -12,7 +12,20 @@ describe('VirtualChangingRoomScreen try-on processing overlay', () => {
     expect(screenSource).not.toContain('styles.tryOnTypingDot');
   });
 
-  it('does not keep the foreground try-on modal polling for more than one minute', () => {
+  it('keeps try-on loading inside the existing image canvas and pauses it when changing tabs', () => {
+    const source = getScreenSource();
+    const canvas = source.slice(source.indexOf('{/* Avatar Canvas - Full Screen */}'), source.indexOf('{/* Floating Control Icons'));
+    expect(canvas).toContain('<TryOnLoadingExperience');
+    expect(canvas).toContain('frameStyle={styles.tryOnLoadingFrame}');
+    expect(canvas).toContain('visible={isTryOnScreenFocused && (canvasActionLoading.session ? !canvasActionLoading.minimized : showTryOnLoadingModal)}');
+    expect(source.match(/<TryOnLoadingExperience/g)).toHaveLength(1);
+  });
+
+  it('hides the bottom clothing tray while its items are shown with the loading status', () => {
+    expect(getScreenSource()).toContain('isRightSidebarCollapsed && !isCanvasBusy && hasAnyOutfitItems(draftOutfit)');
+  });
+
+  it('observes long jobs in bounded polling windows instead of restarting generation', () => {
     const screenSource = getScreenSource();
 
     expect(screenSource).toContain('const TRY_ON_RESULT_POLL_ATTEMPTS = 60');
@@ -20,6 +33,8 @@ describe('VirtualChangingRoomScreen try-on processing overlay', () => {
       'virtualTryOnService.pollTryOnResult(result.tryonResultId, TRY_ON_RESULT_POLL_ATTEMPTS)'
     );
     expect(screenSource).not.toContain('pollTryOnResult(result.tryonResultId, 100)');
+    expect(screenSource).toContain('waitForTryOnLoadingResult(');
+    expect(screenSource).toContain('<TryOnLoadingExperience');
   });
 
   it('keeps coordinated sets when staging supplemental shoes', () => {
@@ -41,15 +56,29 @@ describe('VirtualChangingRoomScreen try-on processing overlay', () => {
       screenSource.indexOf('const {'),
       screenSource.indexOf('  const handleCanvasBringToLife =')
     );
-    const loadingOverlayBlock = screenSource.slice(
-      screenSource.indexOf('{(isGeneratingVariation || variationStatus || isCanvasVideoLoading) && ('),
-      screenSource.indexOf('                  </BlurView>', screenSource.indexOf('{(isGeneratingVariation || variationStatus || isCanvasVideoLoading) && ('))
-    );
-
     expect(bringToLifeHookBlock).toContain('cancelBringToLife');
     expect(screenSource).toContain('const handleDismissCanvasVideoProgress = useCallback');
-    expect(loadingOverlayBlock).toContain('accessibilityLabel="Dismiss video progress"');
-    expect(loadingOverlayBlock).toContain('isCanvasVideoLoading &&');
-    expect(loadingOverlayBlock).toContain('We will notify you when it is ready.');
+    expect(screenSource).toContain("canvasActionLoading.session?.kind === 'video') handleDismissCanvasVideoProgress()");
+    expect(screenSource).toContain('onReady={handleCanvasVideoReady}');
+    expect(screenSource).not.toContain('<View style={styles.canvasLoadingOverlay}>');
+  });
+
+  it('uses the same loading experience for scoped color, pose, location, and video operations', () => {
+    const source = getScreenSource();
+    for (const kind of ['color', 'pose', 'location', 'video']) expect(source).toContain(`startCanvasAction('${kind}'`);
+    expect(source).toContain('canvasActionLoading.session ?? tryOnLoadingSession');
+    expect(source.match(/<TryOnLoadingExperience/g)).toHaveLength(1);
+  });
+
+  it('lets the staged outfit tray scroll sideways when items run past the screen', () => {
+    const screenSource = getScreenSource();
+    const traySource = screenSource.slice(
+      screenSource.indexOf('<View style={styles.selectedItemsContainer}>'),
+      screenSource.indexOf('{/* Deep-link banner'),
+    );
+
+    expect(traySource).toContain('<ScrollView');
+    expect(traySource).toContain('horizontal');
+    expect(traySource).toContain('contentContainerStyle={styles.selectedItemsContent}');
   });
 });

@@ -59,6 +59,7 @@ export interface ClothingItem {
   name: string;
   category: string;
   categoryType?: 'outfit_set' | 'tops' | 'bottoms' | 'outerwear' | 'dresses' | 'shoes' | 'accessories';
+  accessoryType?: string;
   inputSource?: 'flat_lay' | 'original';
   /**
    * Optional on-model fit reference (the original product/on-model photo) sent
@@ -793,6 +794,7 @@ class VirtualTryOnService {
             return {
               imageUrl: item.image || item.imageUrl, // Support both property names
               category: normalizedCategory,
+              accessoryType: item.accessoryType || null,
               name: item.name,
               inputSource: item.inputSource || 'original',
               inputDimensions: item.inputDimensions || null,

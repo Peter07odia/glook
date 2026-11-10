@@ -26,7 +26,7 @@ import {
   buildQueuedTryOnMetadata,
   buildTryOnPrompt,
   buildTryOnVariationPrompt,
-  shouldUseHighQualityVariation,
+  shouldUseMainVariationRoute,
   checkFetchedImageResponse,
   extractFinalImageFromResponse,
   planTryOnPasses,
@@ -479,6 +479,10 @@ async function analyzeAvatarSourcePhoto({
   return normalizeAvatarSourceAnalysis(parseJsonFromGeminiText(analysisText));
 }
 
+function isEnabledSetting(name) {
+  return (Deno.env.get(name) || '').trim().toLowerCase() === 'true';
+}
+
 async function performIdentityValidation({
   apiKey,
   validatorModel,
@@ -706,6 +710,61 @@ async function markWidgetJobFailure({ supabase, userId, normalized, requestMetad
   }
 }
 
+// Records how closely a finished try-on matches the avatar. It runs after the
+// result is saved, so it adds no wait and can never fail the user's try-on.
+async function recordAdvisoryIdentityCheck({
+  supabase,
+  userId,
+  tryonResultId,
+  apiKey,
+  validatorModel,
+  baseAvatarBase64,
+  generatedImageDataUrl,
+  threshold
+}) {
+  try {
+    const verdict = await performIdentityValidation({
+      apiKey,
+      validatorModel,
+      baseAvatarBase64,
+      generatedImageDataUrl,
+      threshold
+    });
+    const { data, error: readError } = await supabase
+      .from('virtual_tryon_results')
+      .select('processing_metadata')
+      .eq('id', tryonResultId)
+      .eq('user_id', userId)
+      .single();
+    if (readError) {
+      throw readError;
+    }
+    const metadata = data?.processing_metadata ?? {};
+    const { error: updateError } = await supabase
+      .from('virtual_tryon_results')
+      .update({
+        processing_metadata: {
+          ...metadata,
+          identity_lock: {
+            ...(metadata.identity_lock ?? {}),
+            same_person: verdict.samePerson,
+            confidence: verdict.confidence,
+            reason: verdict.reason,
+            validated: verdict.validated,
+            advisory: true
+          }
+        }
+      })
+      .eq('id', tryonResultId)
+      .eq('user_id', userId);
+    if (updateError) {
+      throw updateError;
+    }
+  } catch (error) {
+    console.warn('⚠️ Advisory identity check could not be recorded:', error?.message || error);
+  }
+}
+
 async function processVirtualTryOnJob({
   supabase,
   userId,
@@ -735,7 +794,7 @@ async function processVirtualTryOnJob({
 }) {
   let finalTryonImageData = workingBaseImageBase64;
   let finalOutputFrame = baseFrame;
-  let finalIdentityLockMetadata = {
+  const finalIdentityLockMetadata = {
     enabled: identityLockEnabled,
     strict: identityLockStrict,
     threshold: identityLockThreshold,
@@ -755,15 +814,10 @@ async function processVirtualTryOnJob({
         apiKey: geminiApiKey,
         model: tryonModel,
         imageSize: tryonImageSize,
-        validatorModel,
         baseImageData: finalTryonImageData,
         baseFrame,
         targetAspectRatio,
-        identityReferenceBase64,
         faceReferenceBase64,
-        identityLockEnabled,
-        identityLockStrict,
-        identityLockThreshold,
         garments: pass.garments,
         passIndex: pass.passIndex,
         passCount: executionPlan.passCount,
@@ -774,7 +828,6 @@ async function processVirtualTryOnJob({
       });
       finalTryonImageData = passResult.imageData;
       finalOutputFrame = passResult.outputFrame;
-      finalIdentityLockMetadata = passResult.identityLockMetadata;
       garmentInputs.push(...passResult.garmentInputs);
       passValidationSummary.push({
         passLabel: pass.passLabel,
@@ -880,6 +933,19 @@ async function processVirtualTryOnJob({
       requestMetadata
     });
 
+    if (identityLockEnabled) {
+      await recordAdvisoryIdentityCheck({
+        supabase,
+        userId,
+        tryonResultId,
+        apiKey: geminiApiKey,
+        validatorModel,
+        baseAvatarBase64: identityReferenceBase64,
+        generatedImageDataUrl: finalTryonImageData,
+        threshold: identityLockThreshold
+      });
+    }
+
     console.log('✅ Async virtual try-on job completed:', tryonResultId);
   } catch (error) {
     const normalized = normalizeTryOnJobError(error);
@@ -947,15 +1013,10 @@ async function executeTryOnPass({
   apiKey,
   model,
   imageSize,
-  validatorModel,
   baseImageData,
   baseFrame,
   targetAspectRatio,
-  identityReferenceBase64,
   faceReferenceBase64,
-  identityLockEnabled,
-  identityLockStrict,
-  identityLockThreshold,
   garments,
   passIndex,
   passCount,
@@ -1009,6 +1070,7 @@ async function executeTryOnPass({
         index: index + 1,
         name: garment.name || `Garment ${index + 1}`,
         category: garment.category,
+        accessoryType: garment.accessoryType,
         source: normalizedInputSource,
         width: garmentFrame.width,
         height: garmentFrame.height,
@@ -1076,51 +1138,10 @@ async function executeTryOnPass({
     });
   }
 
-  let identityLockMetadata = {
-    enabled: identityLockEnabled,
-    strict: identityLockStrict,
-    threshold: identityLockThreshold,
-    same_person: null,
-    confidence: null,
-    reason: null,
-    validator_model: validatorModel,
-    validated: false
-  };
-
-  if (identityLockEnabled) {
-    const identityVerdict = await performIdentityValidation({
-      apiKey,
-      validatorModel,
-      baseAvatarBase64: identityReferenceBase64,
-      generatedImageDataUrl: tryonImageData,
-      threshold: identityLockThreshold
-    });
-    identityLockMetadata = {
-      enabled: identityLockEnabled,
-      strict: identityLockStrict,
-      threshold: identityLockThreshold,
-      same_person: identityVerdict.samePerson,
-      confidence: identityVerdict.confidence,
-      reason: identityVerdict.reason,
-      validator_model: validatorModel,
-      validated: identityVerdict.validated
-    };
-    if (identityLockStrict && !identityVerdict.validated) {
-      throw createTryOnError('Generated image does not preserve selected avatar identity', 'IDENTITY_LOCK_MISMATCH', 422, {
-        passIndex,
-        threshold: identityLockThreshold,
-        same_person: identityVerdict.samePerson,
-        confidence: identityVerdict.confidence,
-        reason: identityVerdict.reason
-      });
-    }
-  }
-
   return {
     imageData: tryonImageData,
     garmentInputs,
     outputFrame,
-    identityLockMetadata,
     passSummary: {
       passIndex,
       baseImageRole,
@@ -1131,8 +1152,7 @@ async function executeTryOnPass({
         width: outputFrame.width,
         height: outputFrame.height,
         ratio: toRatio(outputFrame.width, outputFrame.height)
-      },
-      identityLock: identityLockMetadata
+      }
     }
   };
 }
@@ -1149,6 +1169,7 @@ serve(async (req)=>{
   const SET_TRYON_MODEL = (Deno.env.get('GEMINI_SET_TRYON_MODEL') || HIGH_QUALITY_TRYON_MODEL).trim();
   const MULTI_ITEM_TRYON_MODEL = (Deno.env.get('GEMINI_MULTI_ITEM_TRYON_MODEL') || 'gemini-3-pro-image').trim();
   const HIGH_QUALITY_IMAGE_SIZE = (Deno.env.get('GEMINI_HIGH_QUALITY_IMAGE_SIZE') || '4K').trim();
+  const VARIATION_IMAGE_SIZE = (Deno.env.get('GEMINI_VARIATION_IMAGE_SIZE') || '1K').trim();
   const OPENAI_AVATAR_MODEL = (Deno.env.get('OPENAI_AVATAR_MODEL') || 'gpt-image-2').trim();
   const OPENAI_AVATAR_SIZE = (Deno.env.get('OPENAI_AVATAR_SIZE') || '1024x1536').trim();
   const OPENAI_AVATAR_QUALITY = (Deno.env.get('OPENAI_AVATAR_QUALITY') || 'medium').trim();
@@ -1544,15 +1565,14 @@ serve(async (req)=>{
       }
 
       const identityReferenceBase64 = await urlToBase64(identityReferenceUrl);
-      // Optional close-up identity reference for face fidelity. The stored
-      // avatar is full-body, so the face is only ~80px wide — too small for
-      // Gemini to copy facial detail from. Prefer the dedicated face selfie
-      // captured at avatar creation; fall back to the original source photo.
-      // Fetch failures are NON-FATAL: the try-on degrades to today's
-      // single-reference behavior instead of failing.
-      const facePhotoUrl = avatarData.enhancement_metadata?.face_photo_url || null;
-      const faceReferenceUrl = facePhotoUrl || avatarData.original_image_url || null;
-      const faceReferenceSource = facePhotoUrl ? 'face_photo' : (avatarData.original_image_url ? 'original_photo' : null);
+      // Tests on gemini-nano-banana-2.1 showed the avatar alone keeps identity,
+      // so the close-up reference is only sent when this setting is enabled.
+      const useFaceReference = isEnabledSetting('GEMINI_TRYON_FACE_REFERENCE');
+      const facePhotoUrl = useFaceReference ? avatarData.enhancement_metadata?.face_photo_url || null : null;
+      const faceReferenceUrl = useFaceReference ? facePhotoUrl || avatarData.original_image_url || null : null;
+      const faceReferenceSource = useFaceReference
+        ? (facePhotoUrl ? 'face_photo' : (avatarData.original_image_url ? 'original_photo' : null))
+        : null;
       let faceReferenceBase64 = null;
       if (faceReferenceUrl) {
         try {
@@ -1574,7 +1594,9 @@ serve(async (req)=>{
       }
       const targetAspectRatio = mapAspectRatioForGemini(baseFrame.width, baseFrame.height);
       const orderedClothingItems = sortGarmentsForLayering(clothingItems);
-      const executionPlan = planTryOnPasses(orderedClothingItems);
+      const executionPlan = planTryOnPasses(orderedClothingItems, {
+        allowTwoPass: isEnabledSetting('GEMINI_TRYON_TWO_PASS')
+      });
       const tryonModelRouting = selectTryOnModelRouting({
         garments: orderedClothingItems,
         qualityMode: body.qualityMode === 'high_quality' ? 'high_quality' : 'fast',
@@ -1771,16 +1793,16 @@ serve(async (req)=>{
       const scenePlateBase64 = sceneDefinition?.plateUrl
         ? await urlToBase64(sceneDefinition.plateUrl)
         : null;
-      const isHighQualityVariation = shouldUseHighQualityVariation({ targetPose, targetScene, targetColor });
-      const variationFrame = isHighQualityVariation ? getImageDimensionsFromBase64(baseImageBase64) : null;
+      const usesMainVariationRoute = shouldUseMainVariationRoute({ targetPose, targetScene, targetColor });
+      const variationFrame = usesMainVariationRoute ? getImageDimensionsFromBase64(baseImageBase64) : null;
       const variationAspectRatio = variationFrame?.width && variationFrame?.height
         ? mapAspectRatioForGemini(variationFrame.width, variationFrame.height)
         : null;
-      const variationModel = isHighQualityVariation ? POSE_SCENE_VARIATION_MODEL : DEFAULT_VARIATION_MODEL;
+      const variationModel = usesMainVariationRoute ? POSE_SCENE_VARIATION_MODEL : DEFAULT_VARIATION_MODEL;
       console.log('🧭 Variation model routing:', {
-        isHighQualityVariation,
+        usesMainVariationRoute,
         model: variationModel,
-        imageSize: isHighQualityVariation ? HIGH_QUALITY_IMAGE_SIZE : null,
+        imageSize: usesMainVariationRoute ? VARIATION_IMAGE_SIZE : null,
         aspectRatio: variationAspectRatio,
       });
       const baseImagePart = createImagePart(baseImageBase64);
@@ -1810,7 +1832,7 @@ serve(async (req)=>{
         candidateCount: 1,
         temperature: 0.1,
         aspectRatio: variationAspectRatio || undefined,
-        imageSize: isHighQualityVariation ? HIGH_QUALITY_IMAGE_SIZE : undefined
+        imageSize: usesMainVariationRoute ? VARIATION_IMAGE_SIZE : undefined
       });
       const variationImageData = extractFinalImageFromResponse(geminiResp);
       // Upload variation to Supabase Storage

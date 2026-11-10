@@ -2,6 +2,7 @@ export type TryOnCategory = 'outfit_set' | 'top' | 'bottom' | 'dress' | 'outerwe
 
 export interface TryOnGarmentInput {
   category: TryOnCategory;
+  accessoryType?: string | null;
   name?: string | null;
   source?: 'flat_lay' | 'original' | null;
   width?: number | null;
@@ -141,8 +142,33 @@ function categoryInstruction(category: TryOnCategory): string {
   }
 }
 
+const ACCESSORY_INSTRUCTIONS: Record<string, string> = {
+  glasses: "Place these glasses on the person's face at a natural position and scale. Keep the face and expression unchanged.",
+  watch: 'Place this watch on one wrist at a natural scale, visible and not hidden by a sleeve unless the sleeve naturally covers it.',
+  earrings: "Place these earrings on the person's ears at a natural scale, keeping the hair natural.",
+  necklace: 'Place this necklace or chain around the neck at a natural length, resting naturally on the chest and visible over the outfit.',
+  bracelet: 'Place this bracelet on one wrist at a natural scale.',
+  ring: 'Place this ring on one finger at a natural scale.',
+  hat: "Place this hat on the person's head at a natural position and scale, keeping the face visible.",
+  belt: 'Place this belt around the waist or hips over the outfit at a natural position.',
+  scarf: 'Drape this scarf naturally around the neck or shoulders over the outfit.',
+  other: 'Place this accessory in the natural worn position for its type at a realistic scale, without obscuring the outfit.',
+};
+
+function getKnownAccessoryType(garment: TryOnGarmentInput): string | null {
+  const type = garment.category === 'bag' ? garment.accessoryType : null;
+  return type && Object.hasOwn(ACCESSORY_INSTRUCTIONS, type) ? type : null;
+}
+
 function buildGarmentDescriptor(garment: TryOnGarmentInput): string {
-  return garment.category;
+  const accessoryType = getKnownAccessoryType(garment);
+  if (!accessoryType) return garment.category;
+  return accessoryType === 'other' ? 'accessory' : accessoryType;
+}
+
+function garmentInstruction(garment: TryOnGarmentInput): string {
+  const accessoryType = getKnownAccessoryType(garment);
+  return accessoryType ? ACCESSORY_INSTRUCTIONS[accessoryType] : categoryInstruction(garment.category);
 }
 
 function getGarmentNameText(garment: Pick<TryOnGarmentInput, 'name'>): string {
@@ -320,10 +346,13 @@ export function sortGarmentsForLayering<T extends { category: TryOnCategory }>(g
   return [...garments].sort((left, right) => categoryOrder(left.category) - categoryOrder(right.category));
 }
 
-export function planTryOnPasses<T extends { category: TryOnCategory }>(garments: T[]): TryOnExecutionPlan {
+export function planTryOnPasses<T extends { category: TryOnCategory }>(
+  garments: T[],
+  { allowTwoPass = false }: { allowTwoPass?: boolean } = {},
+): TryOnExecutionPlan {
   const ordered = sortGarmentsForLayering(garments);
 
-  if (ordered.some((garment) => garment.category === 'outfit_set')) {
+  if (!allowTwoPass || ordered.some((garment) => garment.category === 'outfit_set')) {
     return {
       processingStrategy: 'single_pass',
       passCount: 1,
@@ -551,8 +580,8 @@ export function buildTryOnPrompt({
       // exactly what produces a wrong, loose/short drape. Fit authority moves to
       // the reference image below.
       const primaryLine = hasFitReference
-        ? `- The ${primaryPosition} image is garment reference ${index + 1}: ${buildGarmentDescriptor(garment)}, shown flat. This image is the source of truth for the garment's PATTERN, PRINT, COLORS, and FABRIC TEXTURE only — reproduce those exactly. It is NOT a reliable guide to how the garment fits, falls, or how long it is, because it is laid flat. Ignore any product title or item label. Remove its background, mannequin, props, shadow, and framing.${constructionCueText} ${categoryInstruction(garment.category)}`
-        : `- The ${primaryPosition} image is garment reference ${index + 1}: ${buildGarmentDescriptor(garment)}. The garment image is the source of truth; ignore any product title or item label if it conflicts with the visible garment. Use only the garment itself from that image. Remove its background, mannequin, model, props, shadow, and source framing.${constructionCueText} ${categoryInstruction(garment.category)}`;
+        ? `- The ${primaryPosition} image is garment reference ${index + 1}: ${buildGarmentDescriptor(garment)}, shown flat. This image is the source of truth for the garment's PATTERN, PRINT, COLORS, and FABRIC TEXTURE only — reproduce those exactly. It is NOT a reliable guide to how the garment fits, falls, or how long it is, because it is laid flat. Ignore any product title or item label. Remove its background, mannequin, props, shadow, and framing.${constructionCueText} ${garmentInstruction(garment)}`
+        : `- The ${primaryPosition} image is garment reference ${index + 1}: ${buildGarmentDescriptor(garment)}. The garment image is the source of truth; ignore any product title or item label if it conflicts with the visible garment. Use only the garment itself from that image. Remove its background, mannequin, model, props, shadow, and source framing.${constructionCueText} ${garmentInstruction(garment)}`;
 
       if (hasFitReference) {
         imageCursor += 1;
@@ -611,9 +640,9 @@ ${REALISTIC_FULL_BODY_COMPOSITION}
 - Return only the final edited image. No text.`;
 }
 
-// Video generation rejected the small images from the default variation path,
-// so anything a user can animate must use the high quality path.
-export function shouldUseHighQualityVariation({
+// Pose, scene, and color edits share one model and output size. Only the
+// legacy angle-only request stays on the default variation route.
+export function shouldUseMainVariationRoute({
   targetPose,
   targetScene,
   targetColor,

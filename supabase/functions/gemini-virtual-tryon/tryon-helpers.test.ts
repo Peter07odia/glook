@@ -4,7 +4,7 @@ import {
   buildQueuedTryOnMetadata,
   buildTryOnPrompt,
   buildTryOnVariationPrompt,
-  shouldUseHighQualityVariation,
+  shouldUseMainVariationRoute,
   checkFetchedImageResponse,
   extractFinalImageFromResponse,
   planTryOnPasses,
@@ -573,9 +573,10 @@ describe('try-on helpers', () => {
     );
 
     expect(indexSource).toContain("Deno.env.get('GEMINI_POSE_SCENE_VARIATION_MODEL') || DEFAULT_TRYON_MODEL");
-    expect(variationBlock).toContain('const isHighQualityVariation = shouldUseHighQualityVariation({ targetPose, targetScene, targetColor });');
-    expect(variationBlock).toContain('isHighQualityVariation ? POSE_SCENE_VARIATION_MODEL : DEFAULT_VARIATION_MODEL');
-    expect(variationBlock).toContain('imageSize: isHighQualityVariation ? HIGH_QUALITY_IMAGE_SIZE : undefined');
+    expect(indexSource).toContain("Deno.env.get('GEMINI_VARIATION_IMAGE_SIZE') || '1K'");
+    expect(variationBlock).toContain('const usesMainVariationRoute = shouldUseMainVariationRoute({ targetPose, targetScene, targetColor });');
+    expect(variationBlock).toContain('usesMainVariationRoute ? POSE_SCENE_VARIATION_MODEL : DEFAULT_VARIATION_MODEL');
+    expect(variationBlock).toContain('imageSize: usesMainVariationRoute ? VARIATION_IMAGE_SIZE : undefined');
     expect(variationBlock).toContain('const sceneDefinition = targetScene ? getTryOnScene(targetScene) : null;');
     expect(variationBlock).toContain('await urlToBase64(sceneDefinition.plateUrl)');
     expect(variationBlock).toContain('...(scenePlatePart ? [scenePlatePart] : [])');
@@ -661,8 +662,42 @@ describe('try-on helpers', () => {
     });
   });
 
-  it.each(threeItemScenarios)('plans two-pass execution for $name', ({ garments, expectedPasses }) => {
+  it.each(threeItemScenarios)('plans one round by default for $name', ({ garments }) => {
     const plan = planTryOnPasses(garments);
+
+    expect(plan.processingStrategy).toBe('single_pass');
+    expect(plan.passCount).toBe(1);
+    expect(plan.passes[0].garments).toHaveLength(garments.length);
+  });
+
+  it('only runs the identity check after the result is saved, and never fails the try-on with it', () => {
+    const indexSource = fs.readFileSync(path.join(__dirname, 'index.ts'), 'utf8');
+    const jobSource = indexSource.slice(
+      indexSource.indexOf('async function processVirtualTryOnJob('),
+      indexSource.indexOf('async function executeTryOnPass('),
+    );
+    const passSource = indexSource.slice(
+      indexSource.indexOf('async function executeTryOnPass('),
+      indexSource.indexOf('// Main Handler'),
+    );
+
+    expect(passSource).not.toContain('performIdentityValidation');
+    expect(indexSource).not.toContain("'IDENTITY_LOCK_MISMATCH'");
+    expect(jobSource.indexOf('await markWidgetJobReady'))
+      .toBeLessThan(jobSource.indexOf('await recordAdvisoryIdentityCheck'));
+  });
+
+  it('leaves the selfie out of try-ons and uses one round unless a setting enables them', () => {
+    const indexSource = fs.readFileSync(path.join(__dirname, 'index.ts'), 'utf8');
+
+    expect(indexSource).toContain("isEnabledSetting('GEMINI_TRYON_FACE_REFERENCE')");
+    expect(indexSource).not.toContain('GEMINI_TRYON_FIT_REFERENCE');
+    expect(indexSource).toContain("garment.referenceRole === 'fit_reference' && !!garment.referenceImageUrl");
+    expect(indexSource).toContain("allowTwoPass: isEnabledSetting('GEMINI_TRYON_TWO_PASS')");
+  });
+
+  it.each(threeItemScenarios)('plans two-pass execution for $name', ({ garments, expectedPasses }) => {
+    const plan = planTryOnPasses(garments, { allowTwoPass: true });
 
     expect(plan.processingStrategy).toBe('three_item_two_pass');
     expect(plan.passCount).toBe(2);
@@ -791,16 +826,53 @@ describe('checkFetchedImageResponse', () => {
   });
 });
 
-describe('shouldUseHighQualityVariation', () => {
+describe('shouldUseMainVariationRoute', () => {
   it.each([
     [{ targetPose: 'hands in pockets' }],
     [{ targetScene: 'soho-street' }],
     [{ targetColor: '#C8A27A' }],
-  ])('routes %j to the high quality variation path', (input) => {
-    expect(shouldUseHighQualityVariation(input)).toBe(true);
+  ])('routes %j to the main variation path', (input) => {
+    expect(shouldUseMainVariationRoute(input)).toBe(true);
   });
 
   it('keeps an angle-only variation on the default path', () => {
-    expect(shouldUseHighQualityVariation({ targetAngle: 'side view' } as never)).toBe(false);
+    expect(shouldUseMainVariationRoute({ targetAngle: 'side view' } as never)).toBe(false);
+  });
+});
+
+describe('accessory prompts', () => {
+  const baseFrame = { width: 1024, height: 1536 };
+  const prompt = (accessoryType?: string) => buildTryOnPrompt({
+    garments: [{ category: 'bag', name: 'Item', accessoryType } as never],
+    baseFrame,
+    passIndex: 1,
+    passCount: 1,
+    baseImageRole: 'avatar_reference',
+  });
+
+  it('describes glasses as glasses and places them on the face', () => {
+    const text = prompt('glasses');
+    expect(text).toContain('garment reference 1: glasses');
+    expect(text).toContain("on the person's face");
+    expect(text).not.toContain('bag/accessory in a natural worn');
+  });
+
+  it('places a necklace around the neck', () => {
+    expect(prompt('necklace')).toContain('around the neck');
+  });
+
+  it('keeps the bag wording for older apps that send no type', () => {
+    const text = prompt();
+    expect(text).toContain('garment reference 1: bag');
+    expect(text).toContain('bag/accessory in a natural worn');
+  });
+
+  it('ignores an unrecognized type', () => {
+    expect(prompt('spaceship')).toContain('garment reference 1: bag');
+  });
+
+  it('passes the accessory type from the request into the prompt input', () => {
+    const indexSource = fs.readFileSync(path.join(__dirname, 'index.ts'), 'utf8');
+    expect(indexSource).toContain('accessoryType: garment.accessoryType');
   });
 });

@@ -10,14 +10,26 @@ import { Palette, ChevronDown, ChevronUp } from 'lucide-react-native';
 // Available colors from Gemini virtual try-on system
 export const COLOR_SWATCHES = [
   { hex: '#FFFFFF', name: 'White' },
+  { hex: '#FFF3D6', name: 'Cream' },
+  { hex: '#D6C3A5', name: 'Beige' },
+  { hex: '#C19A6B', name: 'Camel' },
+  { hex: '#8B5E3C', name: 'Brown' },
+  { hex: '#8E8E93', name: 'Gray' },
+  { hex: '#36454F', name: 'Charcoal' },
   { hex: '#000000', name: 'Black' },
   { hex: '#FF3B30', name: 'Red' },
+  { hex: '#800020', name: 'Burgundy' },
   { hex: '#FF9500', name: 'Orange' },
+  { hex: '#FF6F61', name: 'Coral' },
   { hex: '#FFCC00', name: 'Yellow' },
   { hex: '#34C759', name: 'Green' },
+  { hex: '#708238', name: 'Olive' },
+  { hex: '#008080', name: 'Teal' },
   { hex: '#007AFF', name: 'Blue' },
+  { hex: '#0B1F3A', name: 'Navy' },
   { hex: '#5856D6', name: 'Indigo' },
   { hex: '#AF52DE', name: 'Purple' },
+  { hex: '#B57EDC', name: 'Lavender' },
   { hex: '#FF2D55', name: 'Pink' },
 ];
 
@@ -106,6 +118,7 @@ const ColorPicker: React.FC<ColorPickerProps> = ({
         {COLOR_SWATCHES.map((color) => {
           const isSelected = visible && currentColor === color.hex;
           const isExpanded = activeExpandedColor === color.hex;
+          const isWhite = color.hex === '#FFFFFF';
 
           return (
             <View key={color.hex} style={styles.colorSwatchContainer}>
@@ -113,6 +126,7 @@ const ColorPicker: React.FC<ColorPickerProps> = ({
                 style={[
                   styles.colorSwatch,
                   { backgroundColor: color.hex },
+                  isWhite && styles.whiteColorSwatch,
                   isSelected && styles.colorSwatchActive,
                   isExpanded && styles.colorSwatchExpanded,
                   (isDisabled && !isSelected) && styles.colorSwatchDisabled,
@@ -207,7 +221,10 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     borderWidth: 2,
-    borderColor: 'transparent',
+    borderColor: '#D1D5DB',
+  },
+  whiteColorSwatch: {
+    borderColor: '#9CA3AF',
   },
   colorSwatchActive: {
     borderColor: '#3B82F6',

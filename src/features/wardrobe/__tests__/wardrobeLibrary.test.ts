@@ -105,18 +105,39 @@ describe('wardrobeLibrary', () => {
     }).map(item => item.id)).toEqual(['navy']);
   });
 
-  it('uses the prepared image for uploads and original image for search items', () => {
-    const upload = normalizeWardrobeItem({
-      id: '1', membership_id: 'm1', name: 'Upload', image_url: 'original.png',
-      flat_lay_url: 'flat.png', source_type: 'user_upload', is_favorite: false,
-    } as any);
-    const search = normalizeWardrobeItem({
-      id: '2', membership_id: 'm2', name: 'Search', image_url: 'original.png',
-      flat_lay_url: 'flat.png', source_type: 'search', is_favorite: false,
-    } as any);
+  describe('wardrobe display photo', () => {
+    const base = {
+      membership_id: 'm1', name: 'Item', image_url: 'original.png',
+      flat_lay_url: 'flat.png', is_favorite: false,
+    };
+    const display = (overrides: Record<string, unknown>) => normalizeWardrobeItem({
+      id: '1', ...base, ...overrides,
+    } as any).imageUri;
 
-    expect(upload.imageUri).toBe('flat.png');
-    expect(search.imageUri).toBe('original.png');
+    it('shows the on-model photo for uploads and search items', () => {
+      expect(display({ source_type: 'user_upload', ai_analysis: { photoStyle: 'on_model' } })).toBe('original.png');
+      expect(display({ source_type: 'search', ai_analysis: { photoStyle: 'on_model' } })).toBe('original.png');
+      expect(display({ source_type: 'user_upload', ai_analysis: { photoStyle: 'mannequin' } })).toBe('original.png');
+    });
+
+    it('keeps the cleaned flat lay when the photo was already product-only', () => {
+      for (const photoStyle of ['flat_lay', 'hanger', 'folded', 'detail_closeup']) {
+        expect(display({ source_type: 'user_upload', ai_analysis: { photoStyle } })).toBe('flat.png');
+      }
+    });
+
+    it('shows the original when the photo style is unknown', () => {
+      expect(display({ source_type: 'user_upload', ai_analysis: null })).toBe('original.png');
+    });
+
+    it('keeps the extracted piece for Discover extractions', () => {
+      expect(display({ source_type: 'discover_extraction', ai_analysis: { photoStyle: 'on_model' } })).toBe('flat.png');
+    });
+
+    it('falls back to whichever photo exists', () => {
+      expect(display({ source_type: 'user_upload', flat_lay_url: null, ai_analysis: { photoStyle: 'flat_lay' } })).toBe('original.png');
+      expect(display({ source_type: 'user_upload', image_url: null, ai_analysis: { photoStyle: 'on_model' } })).toBe('flat.png');
+    });
   });
 
   it('normalizes footwear to the visible shoes category', () => {
@@ -193,5 +214,52 @@ describe('wardrobeLibrary', () => {
       query: 'maxi', category: 'all', filters: createEmptyWardrobeFilters(), sort: 'newest',
     })).toHaveLength(1);
     expect(getWardrobeFilterOptions([updated]).brands).toEqual([]);
+  });
+
+  it('moves the item to a newly chosen category right away', () => {
+    const updated = applyWardrobeDetailsUpdate(items[0], {
+      title: 'Black Ribbed Tee',
+      brand: 'Glook',
+      category: 'footwear',
+    });
+
+    expect(updated.category).toBe('shoes');
+    expect(updated.raw).toEqual(expect.objectContaining({
+      category_type: 'footwear',
+      category_override: 'footwear',
+    }));
+  });
+
+  it('shows personal tags in place of the AI tags, key by key', () => {
+    const result = normalizeWardrobeItem({
+      id: '1', membership_id: 'm1', name: 'Gown', image_url: 'g.png', source_type: 'user_upload',
+      is_favorite: false,
+      ai_analysis: { colors: { primary: 'black' }, seasons: ['fall'], occasions: ['work'] },
+      attribute_overrides: { colors: ['green'], occasions: [] },
+    } as any);
+
+    expect(result.colors).toEqual(['green']);
+    expect(result.seasons).toEqual(['fall']);
+    expect(result.occasions).toEqual([]);
+  });
+
+  it('applies saved tags to the card and filters right away', () => {
+    const updated = applyWardrobeDetailsUpdate(items[0], {
+      title: 'Black Ribbed Tee',
+      brand: 'Glook',
+      attributes: { colors: ['green'], seasons: ['summer'], occasions: ['party'] },
+    });
+
+    expect(updated.colors).toEqual(['green']);
+    expect(updated.occasions).toEqual(['party']);
+    expect(getWardrobeFilterOptions([updated]).colors).toEqual(['green']);
+    expect(updated.raw).toEqual(expect.objectContaining({
+      attribute_overrides: { colors: ['green'], seasons: ['summer'], occasions: ['party'] },
+    }));
+  });
+
+  it('keeps the category when the edit did not include one', () => {
+    const updated = applyWardrobeDetailsUpdate(items[0], { title: 'Tee', brand: null });
+    expect(updated.category).toBe('tops');
   });
 });

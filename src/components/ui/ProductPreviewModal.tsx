@@ -63,14 +63,28 @@ import { smartUrlService } from '../../services/smartUrlService';
 import ZoomableImage from './ZoomableImage';
 import { wardrobePalette } from '../../constants/wardrobePalette';
 import {
+  areWardrobeAttributesEqual,
   isWardrobeDetailsDirty,
   normalizeWardrobeDetails,
+  suggestBrands,
+  toggleWardrobeAttribute,
+  WARDROBE_ATTRIBUTE_OPTIONS,
+  type WardrobeAttributeKey,
+  type WardrobeAttributes,
   WARDROBE_ITEM_BRAND_MAX_LENGTH,
   WARDROBE_ITEM_NAME_MAX_LENGTH,
   type WardrobeDetailsUpdate,
 } from '../../features/wardrobe/wardrobeItemDetails';
+import { WARDROBE_CATEGORY_OPTIONS } from '../../constants/wardrobeCategories';
+import type { CategoryType } from '../../services/itemCategorizationService';
 
 const { width, height } = Dimensions.get('window');
+
+const ATTRIBUTE_SECTIONS: Array<{ key: WardrobeAttributeKey; label: string; accessibilityName: string }> = [
+  { key: 'colors', label: 'COLOR', accessibilityName: 'Color' },
+  { key: 'seasons', label: 'SEASON', accessibilityName: 'Season' },
+  { key: 'occasions', label: 'OCCASION', accessibilityName: 'Occasion' },
+];
 
 interface ProductPreviewModalProps {
   visible: boolean;
@@ -95,6 +109,8 @@ interface ProductPreviewModalProps {
     qualityScore?: number;
     aiFiltered?: boolean;
     category?: string; // NEW: For building similar search terms
+    categoryType?: CategoryType | null; // Wardrobe items: the stored category the edit form starts from
+    attributes?: WardrobeAttributes; // Wardrobe items: colour/season/occasion tags the edit form starts from
     // Enriched data fields
     enriched?: boolean;
     enrichedData?: {
@@ -126,6 +142,8 @@ interface ProductPreviewModalProps {
   hidePrice?: boolean;
   enableHotspotInspection?: boolean;
   onUpdateDetails?: (changes: WardrobeDetailsUpdate) => Promise<void>;
+  // Brand names offered while typing in the wardrobe edit form.
+  brandSuggestions?: string[];
 }
 
 export default function ProductPreviewModal({
@@ -143,6 +161,7 @@ export default function ProductPreviewModal({
   hidePrice = false,
   enableHotspotInspection = false,
   onUpdateDetails,
+  brandSuggestions = [],
 }: ProductPreviewModalProps) {
   const navigation = useNavigation();
   const [imageError, setImageError] = useState(false);
@@ -157,7 +176,10 @@ export default function ProductPreviewModal({
   const [detailsDraft, setDetailsDraft] = useState<WardrobeDetailsUpdate>({
     title: product.title,
     brand: product.brand && product.brand !== 'Unknown Brand' ? product.brand : null,
+    category: product.categoryType ?? null,
+    attributes: product.attributes,
   });
+  const [isBrandFocused, setIsBrandFocused] = useState(false);
   const [detailsError, setDetailsError] = useState<string | null>(null);
   const [isSavingDetails, setIsSavingDetails] = useState(false);
   const [savedSimilarIds, setSavedSimilarIds] = useState<Set<string>>(() => new Set());
@@ -182,7 +204,12 @@ export default function ProductPreviewModal({
   const originalDetails: WardrobeDetailsUpdate = {
     title: product.title,
     brand: product.brand && product.brand !== 'Unknown Brand' ? product.brand : null,
+    category: product.categoryType ?? null,
+    attributes: product.attributes,
   };
+  const visibleBrandSuggestions = isEditingDetails && isBrandFocused
+    ? suggestBrands(detailsDraft.brand || '', brandSuggestions)
+    : [];
   const detailsDirty = isWardrobeDetailsDirty(originalDetails, detailsDraft);
   let detailsValidationError: string | null = null;
   try {
@@ -214,7 +241,7 @@ export default function ProductPreviewModal({
   useEffect(() => {
     if (!visible || isEditingDetails) return;
     setDetailsDraft(originalDetails);
-  }, [visible, isEditingDetails, product.id, product.title, product.brand]);
+  }, [visible, isEditingDetails, product.id, product.title, product.brand, product.categoryType, product.attributes]);
 
   // Load hotspots for the currently-displayed image. Re-runs when the
   // user navigates between product images via the modal's arrows.
@@ -289,7 +316,18 @@ export default function ProductPreviewModal({
     setDetailsError(null);
     try {
       const normalized = normalizeWardrobeDetails(detailsDraft);
-      await onUpdateDetails(normalized);
+      // Only send a category the user actually changed, so an untouched
+      // auto-detected category is not pinned as a personal choice.
+      const { category, attributes, ...nameAndBrand } = normalized;
+      const categoryChanged = Boolean(category) && category !== (originalDetails.category ?? null);
+      // Same for tags: untouched AI tags stay AI tags.
+      const attributesChanged = Boolean(attributes)
+        && !areWardrobeAttributesEqual(attributes, originalDetails.attributes);
+      await onUpdateDetails({
+        ...nameAndBrand,
+        ...(categoryChanged ? { category } : {}),
+        ...(attributesChanged ? { attributes } : {}),
+      });
       setDetailsDraft(normalized);
       setIsEditingDetails(false);
     } catch (error) {
@@ -861,18 +899,95 @@ export default function ProductPreviewModal({
                       setDetailsDraft(current => ({ ...current, brand }));
                       setDetailsError(null);
                     }}
+                    onFocus={() => setIsBrandFocused(true)}
+                    onBlur={() => setIsBrandFocused(false)}
                     style={styles.detailsInput}
                     maxLength={WARDROBE_ITEM_BRAND_MAX_LENGTH}
-                    placeholder="Unknown Brand"
+                    placeholder="Start typing a brand"
                     placeholderTextColor={wardrobePalette.subtle}
                     accessibilityLabel="Brand name"
                     autoCapitalize="words"
+                    autoCorrect={false}
                     returnKeyType="done"
                   />
+                  {visibleBrandSuggestions.length > 0 ? (
+                    <View style={styles.brandSuggestions} accessibilityLabel="Brand suggestions">
+                      {visibleBrandSuggestions.map((brandName, index) => (
+                        <TouchableOpacity
+                          key={brandName}
+                          style={[styles.brandSuggestion, index > 0 && styles.brandSuggestionDivider]}
+                          onPress={() => {
+                            setDetailsDraft(current => ({ ...current, brand: brandName }));
+                            setDetailsError(null);
+                          }}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Use brand ${brandName}`}
+                        >
+                          <AppText style={styles.brandSuggestionText}>{brandName}</AppText>
+                        </TouchableOpacity>
+                      ))}
+                    </View>
+                  ) : null}
                   <AppText style={styles.characterCount}>
                     {`${(detailsDraft.brand || '').length}/${WARDROBE_ITEM_BRAND_MAX_LENGTH}`}
                   </AppText>
                 </View>
+                <View>
+                  <AppText style={styles.fieldLabel}>CATEGORY</AppText>
+                  <View style={styles.categoryChips}>
+                    {WARDROBE_CATEGORY_OPTIONS.map(option => {
+                      const selected = detailsDraft.category === option.type;
+                      return (
+                        <TouchableOpacity
+                          key={option.type}
+                          style={[styles.categoryChip, selected && styles.categoryChipSelected]}
+                          onPress={() => {
+                            setDetailsDraft(current => ({ ...current, category: option.type }));
+                            setDetailsError(null);
+                          }}
+                          accessibilityRole="radio"
+                          accessibilityState={{ selected }}
+                          accessibilityLabel={`Category ${option.label}`}
+                        >
+                          <AppText style={[styles.categoryChipText, selected && styles.categoryChipTextSelected]}>
+                            {option.label}
+                          </AppText>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                </View>
+                {ATTRIBUTE_SECTIONS.map(section => (
+                  <View key={section.key}>
+                    <AppText style={styles.fieldLabel}>{section.label}</AppText>
+                    <View style={styles.categoryChips}>
+                      {WARDROBE_ATTRIBUTE_OPTIONS[section.key].map(value => {
+                        const selected = detailsDraft.attributes?.[section.key]?.includes(value) === true;
+                        const label = value.charAt(0).toUpperCase() + value.slice(1);
+                        return (
+                          <TouchableOpacity
+                            key={value}
+                            style={[styles.categoryChip, selected && styles.categoryChipSelected]}
+                            onPress={() => {
+                              setDetailsDraft(current => ({
+                                ...current,
+                                attributes: toggleWardrobeAttribute(current.attributes, section.key, value),
+                              }));
+                              setDetailsError(null);
+                            }}
+                            accessibilityRole="checkbox"
+                            accessibilityState={{ checked: selected }}
+                            accessibilityLabel={`${section.accessibilityName} ${label}`}
+                          >
+                            <AppText style={[styles.categoryChipText, selected && styles.categoryChipTextSelected]}>
+                              {label}
+                            </AppText>
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </View>
+                  </View>
+                ))}
                 {(detailsError || detailsValidationError) ? (
                   <View accessibilityRole="alert">
                     <AppText style={styles.detailsError}>
@@ -1382,6 +1497,54 @@ const styles = StyleSheet.create({
     fontSize: 10,
     marginTop: 5,
     textAlign: 'right',
+  },
+  brandSuggestions: {
+    backgroundColor: wardrobePalette.canvas,
+    borderColor: wardrobePalette.border,
+    borderRadius: 12,
+    borderWidth: 1,
+    marginTop: 6,
+    overflow: 'hidden',
+  },
+  brandSuggestion: {
+    minHeight: 44,
+    justifyContent: 'center',
+    paddingHorizontal: 14,
+  },
+  brandSuggestionDivider: {
+    borderTopColor: wardrobePalette.surfaceMuted,
+    borderTopWidth: 1,
+  },
+  brandSuggestionText: {
+    color: wardrobePalette.ink,
+    fontSize: 15,
+    fontWeight: '500',
+  },
+  categoryChips: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  categoryChip: {
+    backgroundColor: wardrobePalette.surface,
+    borderColor: wardrobePalette.border,
+    borderRadius: 18,
+    borderWidth: 1,
+    minHeight: 36,
+    justifyContent: 'center',
+    paddingHorizontal: 14,
+  },
+  categoryChipSelected: {
+    backgroundColor: wardrobePalette.ink,
+    borderColor: wardrobePalette.ink,
+  },
+  categoryChipText: {
+    color: wardrobePalette.ink,
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  categoryChipTextSelected: {
+    color: wardrobePalette.white,
   },
   detailsError: {
     color: wardrobePalette.danger,

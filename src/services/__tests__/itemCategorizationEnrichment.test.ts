@@ -101,4 +101,40 @@ describe('item categorization wardrobe enrichment', () => {
     expect(updatePayload?.name).toBe('Light Blue Oversized Denim Trucker Jacket');
     expect(updatePayload?.style_attributes.brand).toBeUndefined();
   });
+
+  it.each([
+    { category: 'accessories' as const, subCategory: 'necklace', expected: 'accessories',
+      description: 'A yellow gold cross pendant set with six clear stones on a delicate necklace chain.' },
+    { category: 'shoes' as const, subCategory: 'heeled sandals', expected: 'footwear',
+      description: 'A brown leather heeled sandal set on a high stiletto heel.' },
+  ])('keeps $subCategory out of clothing sets and clears old automatic set flags', async ({ category, subCategory, expected, description }) => {
+    const originalAttributes = { categoryType: 'outfit_set', extraction: { kind: 'set' }, brand: 'Brand' };
+    const result = await itemCategorizationService.buildPayloadFromAnalysis({
+      ...denimAnalysis, category, subCategory, description,
+    }, originalAttributes, { skipCategoryLookup: true });
+    expect(result.categoryType).toBe(expected);
+    expect(result.styleAttributes).toMatchObject({
+      categoryType: expected, extraction: { kind: 'piece' }, brand: 'Brand',
+      categorization: { categoryType: expected, supabaseCategoryName: expected },
+    });
+    expect(originalAttributes.extraction.kind).toBe('set');
+  });
+
+  it('keeps a real matching clothing set together', async () => {
+    const result = await itemCategorizationService.buildPayloadFromAnalysis({
+      ...denimAnalysis, category: 'loungewear', subCategory: 'tracksuit set',
+      description: 'A pink velour tracksuit set with a cropped hoodie and matching wide-leg pants.',
+    }, { source_title: 'Ed Hardy Flying Skull Pant Set' }, { skipCategoryLookup: true });
+    expect(result.categoryType).toBe('outfit_set');
+    expect(result.styleAttributes.extraction.kind).toBe('set');
+  });
+
+  it('preserves an explicitly selected Discover set even if analysis describes one component', async () => {
+    const result = await itemCategorizationService.buildPayloadFromAnalysis(denimAnalysis, {
+      source_title: 'Denim jacket and skirt',
+      extraction: { composition: 'detected_set', kind: 'set', members: ['jacket', 'skirt'] },
+    }, { skipCategoryLookup: true });
+    expect(result.categoryType).toBe('outfit_set');
+    expect(result.styleAttributes.extraction.members).toEqual(['jacket', 'skirt']);
+  });
 });

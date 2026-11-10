@@ -24,11 +24,13 @@ describe('wardrobeImportService', () => {
       itemId: 'fashion-item-1',
     });
     const categorizeSavedWardrobeItem = jest.fn().mockResolvedValue(undefined);
+    const cropScreenshot = jest.fn().mockResolvedValue(null);
     const prepare = jest.fn().mockResolvedValue(undefined);
     const service = createWardrobeImportService({
       uploadLocalImageToStorage,
       saveUserUploadedItem,
       categorizeSavedWardrobeItem,
+      cropScreenshot,
       prepare,
     });
     const stages: string[] = [];
@@ -78,6 +80,7 @@ describe('wardrobeImportService', () => {
         itemId: 'fashion-item-1',
       }),
       categorizeSavedWardrobeItem: jest.fn().mockReturnValue(identification),
+      cropScreenshot: jest.fn().mockResolvedValue(null),
       prepare: jest.fn().mockResolvedValue(undefined),
     });
     let completed = false;
@@ -100,6 +103,7 @@ describe('wardrobeImportService', () => {
       uploadLocalImageToStorage: jest.fn().mockResolvedValue(null),
       saveUserUploadedItem,
       categorizeSavedWardrobeItem: jest.fn(),
+      cropScreenshot: jest.fn(),
       prepare: jest.fn(),
     });
 
@@ -119,11 +123,60 @@ describe('wardrobeImportService', () => {
         message: 'Wardrobe is unavailable',
       }),
       categorizeSavedWardrobeItem,
+      cropScreenshot: jest.fn(),
       prepare,
     });
 
     await expect(service.importAsset(entry, jest.fn())).rejects.toThrow('Wardrobe is unavailable');
     expect(categorizeSavedWardrobeItem).not.toHaveBeenCalled();
     expect(prepare).not.toHaveBeenCalled();
+  });
+
+  describe('store screenshots', () => {
+    const screenshotAnalysis = { isScreenshot: true, productPhotoBox: [160, 100, 700, 900] };
+    const build = (cropScreenshot: jest.Mock, prepare: jest.Mock) => createWardrobeImportService({
+      uploadLocalImageToStorage: jest.fn().mockResolvedValue('https://storage/shot.jpg'),
+      saveUserUploadedItem: jest.fn().mockResolvedValue({ success: true, message: 'saved', itemId: 'item-1' }),
+      categorizeSavedWardrobeItem: jest.fn().mockResolvedValue(screenshotAnalysis),
+      cropScreenshot,
+      prepare,
+    });
+
+    it('crops the local photo using the identification result, then makes the flat lay from the crop', async () => {
+      const order: string[] = [];
+      const cropScreenshot = jest.fn().mockImplementation(async () => {
+        order.push('crop');
+        return 'https://storage/shot-product.jpg';
+      });
+      const prepare = jest.fn().mockImplementation(async () => { order.push('prepare'); });
+
+      await build(cropScreenshot, prepare).importAsset(entry, jest.fn());
+
+      expect(cropScreenshot).toHaveBeenCalledWith({
+        fashionItemId: 'item-1',
+        importId: 'import-stable-123',
+        localImageUri: 'file://coat.png',
+        fileName: 'coat.png',
+        screenshotUrl: 'https://storage/shot.jpg',
+        width: 1000,
+        height: 1400,
+        analysis: screenshotAnalysis,
+      });
+      expect(order).toEqual(['crop', 'prepare']);
+      expect(prepare).toHaveBeenCalledWith(expect.objectContaining({
+        sourceImageUrl: 'https://storage/shot-product.jpg',
+      }));
+    });
+
+    it('keeps the original upload when cropping fails', async () => {
+      const prepare = jest.fn().mockResolvedValue(undefined);
+      const result = await build(jest.fn().mockRejectedValue(new Error('crop failed')), prepare)
+        .importAsset(entry, jest.fn());
+
+      expect(result).toEqual({ itemId: 'item-1' });
+      expect(prepare).toHaveBeenCalledWith(expect.objectContaining({
+        sourceImageUrl: 'https://storage/shot.jpg',
+      }));
+    });
   });
 });

@@ -1,6 +1,7 @@
 import { supabase } from '../lib/supabase';
 import { getCurrentUser } from '../lib/supabase';
 import { logger } from '../lib/logger';
+import { pipelineLogsEnabled } from '../lib/debugLogging';
 import { itemCategorizationService } from './itemCategorizationService';
 import { VisionAnalysisResult } from '../types/vision';
 import { normalizeItemTarget } from '../lib/personalization';
@@ -15,9 +16,6 @@ import {
   EMERGENCY_WARDROBE_UPLOAD_BYTES,
   prepareWardrobeImageUpload,
 } from './wardrobeImageUploadPreparation';
-
-const pipelineLogsEnabled = process.env.EXPO_PUBLIC_ENABLE_PIPELINE_LOGS === 'true'
-  || process.env.EXPO_PUBLIC_ENABLE_VERBOSE_LOGS === 'true';
 
 const pipelineLog = (...args: any[]) => {
   if (pipelineLogsEnabled) {
@@ -67,6 +65,8 @@ interface SavedWardrobeItem {
   category_override?: 'outfit_set' | 'tops' | 'bottoms' | 'outerwear' | 'dresses' | 'footwear' | 'accessories' | null;
   name_override?: string | null;
   brand_override?: string | null;
+  // Personal colour/season/occasion tags; a missing key means "use the AI values".
+  attribute_overrides?: Partial<Record<'colors' | 'seasons' | 'occasions', string[]>> | null;
   gender_target?: 'male' | 'female' | 'unisex' | 'unknown';
   supabase_category_name?: string | null;
   categorization_confidence?: number;
@@ -111,7 +111,7 @@ class SearchItemToWardrobeService {
 
     const normalized = rawCategory.toLowerCase().trim();
 
-    if (normalized === 'outfit_set' || normalized === 'set') {
+    if (normalized === 'outfit_set' || normalized === 'set' || normalized === 'sets') {
       return 'outfit_set';
     }
 
@@ -1013,14 +1013,12 @@ class SearchItemToWardrobeService {
    */
   async getWardrobeItems(userId: string): Promise<SavedWardrobeItem[]> {
     try {
-      const { data, error } = await supabase
+      const queryWardrobe = (overrideColumns: string) => supabase
         .from('user_favorites')
         .select(`
           id,
           is_favorite,
-          category_override,
-          name_override,
-          brand_override,
+          ${overrideColumns}
           fashion_items (
             id,
             name,
@@ -1042,14 +1040,21 @@ class SearchItemToWardrobeService {
         .eq('user_id', userId)
         .eq('collection_name', 'wardrobe')
         .order('created_at', { ascending: false });
-      
+
+      const baseOverrideColumns = 'category_override, name_override, brand_override,';
+      let { data, error } = await queryWardrobe(`${baseOverrideColumns} attribute_overrides,`);
+      // Until the attribute_overrides migration is applied, load the wardrobe
+      // without personal tags instead of showing an empty wardrobe.
+      if (error && /attribute_overrides/.test(error.message || '')) {
+        ({ data, error } = await queryWardrobe(baseOverrideColumns));
+      }
+
       if (error) {
         logger.error('Error getting wardrobe items', error, 'wardrobe');
         return [];
       }
 
-      // Debug: Log raw database response
-      pipelineLog('Raw database response snapshot', data?.slice(0, 2));
+      pipelineLog('Wardrobe query completed', { count: data?.length ?? 0 });
 
       const membershipRows = (data || []) as any[];
       const wardrobeItems: SavedWardrobeItem[] = membershipRows
@@ -1082,15 +1087,16 @@ class SearchItemToWardrobeService {
 
           // Prioritize database category over JSONB field
           const isExtractedSet = fashionItem.style_attributes?.extraction?.kind === 'set';
-          const rawCategoryType = isExtractedSet ? 'outfit_set' : dbCategoryType || jsonbCategoryType;
-          const categoryType = this.normalizeWardrobeCategoryType(
-            item.category_override || rawCategoryType
-          );
+          const personalCategory = this.normalizeWardrobeCategoryType(item.category_override);
+          const databaseCategory = this.normalizeWardrobeCategoryType(dbCategoryType);
+          const jsonCategory = this.normalizeWardrobeCategoryType(jsonbCategoryType);
+          const categoryType = personalCategory || (isExtractedSet ? 'outfit_set' : databaseCategory || jsonCategory);
 
           // Log category source for debugging
           if (categoryType) {
-            const source = dbCategoryType ? 'database' : 'JSONB';
-            logger.info(`Item "${fashionItem.name}" category: ${categoryType} (source: ${source})`, {}, 'wardrobe');
+            const source = personalCategory ? 'personal override'
+              : isExtractedSet ? 'extraction' : databaseCategory ? 'database' : 'JSONB';
+            logger.debug('Wardrobe category resolved', { itemId: fashionItem.id, categoryType, source }, 'wardrobe');
           }
 
           const supabaseCategoryName = dbCategoryName || categorization?.supabaseCategoryName || null;
@@ -1126,6 +1132,9 @@ class SearchItemToWardrobeService {
             brand: hasBrandOverride ? (brandOverride || '') : brand,
             name_override: nameOverride || null,
             brand_override: hasBrandOverride ? brandOverride : null,
+            attribute_overrides: item.attribute_overrides && typeof item.attribute_overrides === 'object'
+              ? item.attribute_overrides
+              : null,
             original_url: fashionItem.style_attributes?.original_url,
             source_type: fashionItem.style_attributes?.source_type || 'search' as const,
             category_type: categoryType,
@@ -1486,10 +1495,11 @@ class SearchItemToWardrobeService {
     fashionItemId: string,
     imageUrl: string,
     currentName = 'Fashion Item',
-  ): Promise<void> {
-    await itemCategorizationService.categorizeAndUpdateFashionItem(fashionItemId, imageUrl, {
+  ): Promise<VisionAnalysisResult | null> {
+    const result = await itemCategorizationService.categorizeAndUpdateFashionItem(fashionItemId, imageUrl, {
       renameIfJunk: { currentName },
     });
+    return result.analysis ?? null;
   }
 
   async retryWardrobePreparation(item: SavedWardrobeItem): Promise<void> {

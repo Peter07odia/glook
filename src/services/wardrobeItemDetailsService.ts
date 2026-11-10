@@ -19,6 +19,9 @@ export const wardrobeItemDetailsService = {
         // Empty string is an intentional personal override meaning "Unknown Brand".
         // Null remains reserved for falling back to the catalog brand.
         brand_override: normalized.brand || '',
+        // Same personal column the bulk "Move Category" action writes.
+        ...(normalized.category ? { category_override: normalized.category } : {}),
+        ...(normalized.attributes ? { attribute_overrides: normalized.attributes } : {}),
       })
       .eq('user_id', userId)
       .eq('collection_name', 'wardrobe')

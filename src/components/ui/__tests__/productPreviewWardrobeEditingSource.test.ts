@@ -27,7 +27,27 @@ describe('ProductPreviewModal wardrobe editing contract', () => {
     expect(source).toContain('Cancel');
   });
 
-  it('does not expose category editing in the product modal', () => {
-    expect(source).not.toContain('Change Category');
+  it('lets wardrobe edits pick a category from the shared wardrobe category list', () => {
+    expect(source).toContain('CATEGORY</AppText>');
+    expect(source).toContain('WARDROBE_CATEGORY_OPTIONS.map');
+    expect(source).toContain('accessibilityLabel={`Category ${option.label}`}');
+  });
+
+  it('only sends a category the user changed', () => {
+    expect(source).toContain('...(categoryChanged ? { category } : {})');
+  });
+
+  it('lets wardrobe edits toggle colour, season, and occasion tags and only sends changed tags', () => {
+    expect(source).toContain("{ key: 'colors', label: 'COLOR'");
+    expect(source).toContain("{ key: 'seasons', label: 'SEASON'");
+    expect(source).toContain("{ key: 'occasions', label: 'OCCASION'");
+    expect(source).toContain('toggleWardrobeAttribute(current.attributes, section.key, value)');
+    expect(source).toContain('...(attributesChanged ? { attributes } : {})');
+  });
+
+  it('offers brand suggestions while the brand field is focused', () => {
+    expect(source).toContain('suggestBrands(detailsDraft.brand');
+    expect(source).toContain('accessibilityLabel={`Use brand ${brandName}`}');
+    expect(source).toContain('isEditingDetails && isBrandFocused');
   });
 });

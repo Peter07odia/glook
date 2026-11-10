@@ -9,6 +9,7 @@ import {
   buildItemDisplayName,
   getConfidentVisibleBrand,
 } from './wardrobeNameUtils';
+import { getScreenshotProductName } from '../features/wardrobe/screenshotCrop';
 
 export type CategoryType = 'outfit_set' | 'tops' | 'bottoms' | 'outerwear' | 'dresses' | 'footwear' | 'accessories';
 
@@ -119,7 +120,8 @@ class ItemCategorizationService {
 
       if (options.renameIfJunk && looksLikeJunkName(options.renameIfJunk.currentName)) {
         const brand = updatedStyleAttributes?.brand || styleAttributes?.brand || null;
-        const cleanName = buildItemDisplayName(analysis, brand);
+        // A store screenshot shows the real product title; prefer it.
+        const cleanName = getScreenshotProductName(analysis) || buildItemDisplayName(analysis, brand);
         if (cleanName) {
           updatePayload.name = cleanName;
         }
@@ -274,6 +276,11 @@ class ItemCategorizationService {
         ...(existing.extraction || {}),
         kind: 'set',
       };
+    } else if (mapping && existing.extraction?.kind === 'set'
+        && existing.extraction.composition !== 'detected_set') {
+      // Clear a prior automatic false positive along with its category. Keeping
+      // kind=set would force the wardrobe reader to undo this correction.
+      existing.extraction = { ...existing.extraction, kind: 'piece' };
     }
     if (analysis.photoStyle) {
       existing.photoStyle = analysis.photoStyle;
@@ -330,6 +337,7 @@ class ItemCategorizationService {
     analysis: VisionAnalysisResult,
     currentStyleAttributes: Record<string, any> | null = null
   ): CategoryType | null {
+    if (currentStyleAttributes?.extraction?.composition === 'detected_set') return 'outfit_set';
     // Search in subCategory, description, AND the item name if available
     const sourceTitle =
       currentStyleAttributes?.source_title ||

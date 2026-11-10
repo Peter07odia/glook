@@ -76,6 +76,12 @@ export interface VisionAnalysisResult {
   photoStyle?: 'flat_lay' | 'on_model' | 'mannequin' | 'hanger' | 'folded' | 'detail_closeup' | 'unknown';
   /** Confidence that photoStyle classification is correct */
   photoStyleConfidence?: number;
+  /** True when the image is a phone/computer screenshot of a store app or website */
+  isScreenshot?: boolean;
+  /** Screenshots only: the product photo inside the page, [ymin, xmin, ymax, xmax] on a 0-1000 scale */
+  productPhotoBox?: number[];
+  /** Screenshots only: the product title printed on the page */
+  visibleProductName?: string;
   /** Dress type (for dresses only) */
   dressType?: 'maxi' | 'midi' | 'mini' | 'shirt-dress' | 'wrap' | 'bodycon' | 'a-line' | 'slip' | 'tank-dress' | 'sundress' | 'formal' | 'casual' | 'not-applicable';
   /** Color analysis */

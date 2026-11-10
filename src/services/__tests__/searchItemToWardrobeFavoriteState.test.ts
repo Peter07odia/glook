@@ -8,6 +8,13 @@ import { searchItemToWardrobeService } from '../searchItemToWardrobeService';
 describe('wardrobe membership metadata mapping', () => {
   beforeEach(() => jest.clearAllMocks());
 
+  const useRows = (rows: any[]) => {
+    const order = jest.fn().mockResolvedValue({ data: rows, error: null });
+    const eqCollection = jest.fn().mockReturnValue({ order });
+    const eqUser = jest.fn().mockReturnValue({ eq: eqCollection });
+    (supabase.from as jest.Mock).mockReturnValue({ select: () => ({ eq: eqUser }) });
+  };
+
   it('returns membership favorite state and applies a personal category override', async () => {
     const order = jest.fn().mockResolvedValue({
       data: [{
@@ -97,4 +104,32 @@ describe('wardrobe membership metadata mapping', () => {
       }),
     ]);
   });
+
+  it('recognizes the Sets catalog category even without a JSON fallback', async () => {
+    useRows([{ id: 'set-membership', category_override: null, fashion_items: {
+      id: 'set-item', name: 'Coordinated look', categories: { name: 'Sets' }, style_attributes: {},
+    } }]);
+    const [item] = await searchItemToWardrobeService.getWardrobeItems('user-1');
+    expect(item.category_type).toBe('outfit_set');
+  });
+
+  it('uses a valid metadata category when the catalog category is unsupported', async () => {
+    useRows([{ id: 'dress-membership', category_override: null, fashion_items: {
+      id: 'dress-item', name: 'Summer midi dress', categories: { name: 'Summer Dresses' },
+      style_attributes: { categoryType: 'dresses' },
+    } }]);
+    const [item] = await searchItemToWardrobeService.getWardrobeItems('user-1');
+    expect(item.category_type).toBe('dresses');
+  });
+
+  it.each(['Blue Patbo Fitted Embellished Denim Jacket', 'White Relaxed Cropped Zip-up Jacket'])(
+    'preserves the personal set selection for %s', async (name) => {
+      useRows([{ id: 'personal-set', category_override: 'outfit_set', fashion_items: {
+        id: 'jacket', name, categories: { name: 'Outerwear' }, style_attributes: { categoryType: 'outerwear' },
+      } }]);
+      const [item] = await searchItemToWardrobeService.getWardrobeItems('user-1');
+      expect(item.category_type).toBe('outfit_set');
+      expect(item.category_override).toBe('outfit_set');
+    },
+  );
 });

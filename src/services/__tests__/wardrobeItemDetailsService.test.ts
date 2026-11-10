@@ -41,6 +41,50 @@ describe('wardrobeItemDetailsService', () => {
     expect(result).toEqual({ title: 'Red Ruched Maxi Dress', brand: null });
   });
 
+  it('stores a chosen category in the same personal column as Move Category', async () => {
+    const single = jest.fn().mockResolvedValue({ data: { item_id: 'item-1' }, error: null });
+    const select = jest.fn().mockReturnValue({ single });
+    const eqItem = jest.fn().mockReturnValue({ select });
+    const eqCollection = jest.fn().mockReturnValue({ eq: eqItem });
+    const eqUser = jest.fn().mockReturnValue({ eq: eqCollection });
+    const update = jest.fn().mockReturnValue({ eq: eqUser });
+    (supabase.from as jest.Mock).mockReturnValue({ update });
+
+    await wardrobeItemDetailsService.updateDetails(
+      'user-1',
+      'item-1',
+      { title: 'Green Beaded Gown', brand: 'Zara', category: 'dresses' },
+    );
+
+    expect(update).toHaveBeenCalledWith({
+      name_override: 'Green Beaded Gown',
+      brand_override: 'Zara',
+      category_override: 'dresses',
+    });
+  });
+
+  it('stores personal colour, season, and occasion tags', async () => {
+    const single = jest.fn().mockResolvedValue({ data: { item_id: 'item-1' }, error: null });
+    const select = jest.fn().mockReturnValue({ single });
+    const eqItem = jest.fn().mockReturnValue({ select });
+    const eqCollection = jest.fn().mockReturnValue({ eq: eqItem });
+    const eqUser = jest.fn().mockReturnValue({ eq: eqCollection });
+    const update = jest.fn().mockReturnValue({ eq: eqUser });
+    (supabase.from as jest.Mock).mockReturnValue({ update });
+
+    await wardrobeItemDetailsService.updateDetails('user-1', 'item-1', {
+      title: 'Gown',
+      brand: 'PatBO',
+      attributes: { colors: ['green'], seasons: ['summer'], occasions: ['formal', 'party'] },
+    });
+
+    expect(update).toHaveBeenCalledWith({
+      name_override: 'Gown',
+      brand_override: 'PatBO',
+      attribute_overrides: { colors: ['green'], seasons: ['summer'], occasions: ['formal', 'party'] },
+    });
+  });
+
   it('rejects invalid details before touching Supabase', async () => {
     await expect(wardrobeItemDetailsService.updateDetails(
       'user-1',

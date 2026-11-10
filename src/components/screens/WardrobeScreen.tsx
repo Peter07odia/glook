@@ -46,7 +46,11 @@ import type { CategoryType } from '../../services/itemCategorizationService';
 import { searchItemToWardrobeService } from '../../services/searchItemToWardrobeService';
 import { wardrobeBulkService } from '../../services/wardrobeBulkService';
 import { wardrobeItemDetailsService } from '../../services/wardrobeItemDetailsService';
-import type { WardrobeDetailsUpdate } from '../../features/wardrobe/wardrobeItemDetails';
+import {
+  mergeBrandNames,
+  type WardrobeDetailsUpdate,
+} from '../../features/wardrobe/wardrobeItemDetails';
+import { getBrandsCached } from '../../lib/services/brandsService';
 import type { RootTabParamList } from '../../types/navigation';
 import FeatureTip from '../tutorial/FeatureTip';
 import ProductPreviewModal from '../ui/ProductPreviewModal';
@@ -189,6 +193,7 @@ export default function WardrobeScreen() {
   const [addFlowVisible, setAddFlowVisible] = useState(false);
   const [selectedProduct, setSelectedProduct] = useState<any>(null);
   const [selectedDetailsItem, setSelectedDetailsItem] = useState<WardrobeItemViewModel | null>(null);
+  const [catalogBrandNames, setCatalogBrandNames] = useState<string[]>([]);
 
   const pendingRemovalTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   const importRefreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -239,6 +244,27 @@ export default function WardrobeScreen() {
   const availableFilters = useMemo(
     () => getWardrobeFilterOptions(wardrobeItems),
     [wardrobeItems],
+  );
+
+  // Brand autocomplete only needs the list once an item is opened.
+  useEffect(() => {
+    if (!selectedProduct || catalogBrandNames.length > 0) return;
+    let cancelled = false;
+    getBrandsCached()
+      .then(brands => {
+        if (!cancelled) setCatalogBrandNames(mergeBrandNames(brands.map(brand => brand['Brand Name'])));
+      })
+      .catch(() => {
+        // Suggestions still come from the wardrobe's own brands.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [catalogBrandNames.length, selectedProduct]);
+
+  const brandSuggestions = useMemo(
+    () => mergeBrandNames(catalogBrandNames, wardrobeItems.map(item => item.brand)),
+    [catalogBrandNames, wardrobeItems],
   );
   const activeFilterCount = useMemo(() => countWardrobeFilters(filters), [filters]);
   const visibleIds = useMemo(() => new Set(visibleItems.map(item => item.id)), [visibleItems]);
@@ -329,6 +355,8 @@ export default function WardrobeScreen() {
       description: analysis?.description || `${item.name} from your wardrobe`,
       source: 'wardrobe' as const,
       category: item.category,
+      categoryType: item.raw.category_type ?? null,
+      attributes: { colors: item.colors, seasons: item.seasons, occasions: item.occasions },
       enriched: Boolean(analysis),
       enrichedData: analysis ? {
         images: [item.imageUri].filter(Boolean),
@@ -401,6 +429,11 @@ export default function WardrobeScreen() {
       ...current,
       title: normalized.title,
       brand: normalized.brand || 'Unknown Brand',
+      ...(normalized.category ? {
+        category: toVisibleCategory(normalized.category),
+        categoryType: normalized.category,
+      } : {}),
+      ...(normalized.attributes ? { attributes: normalized.attributes } : {}),
     } : current);
 
     void loadItems();
@@ -705,6 +738,7 @@ export default function WardrobeScreen() {
           isSaved={selectedDetailsItem?.isFavorite === true}
           onSave={handleIndividualFavorite}
           onUpdateDetails={handleUpdateItemDetails}
+          brandSuggestions={brandSuggestions}
           onTryOn={selectedDetailsItem?.imageUri ? handleItemTryOn : undefined}
           onShare={() => undefined}
           hideBuyNowButton

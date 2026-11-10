@@ -3,8 +3,10 @@ import type {
   WardrobeImportResult,
   WardrobeImportStage,
 } from '../features/wardrobe/wardrobeImportQueue';
+import type { VisionAnalysisResult } from '../types/vision';
 import { buildFullImagePreparationRequest } from './garmentPreparationModel';
 import { garmentPreparationService } from './garmentPreparationService';
+import { cropScreenshotToProductPhoto, type ScreenshotCropInput } from './screenshotCropService';
 import { searchItemToWardrobeService } from './searchItemToWardrobeService';
 
 interface WardrobeImportDependencies {
@@ -21,7 +23,9 @@ interface WardrobeImportDependencies {
     fashionItemId: string,
     imageUrl: string,
     currentName?: string,
-  ) => Promise<void>;
+  ) => Promise<VisionAnalysisResult | null | void>;
+  // Returns the cropped product photo URL, or null to keep the upload as-is.
+  cropScreenshot: (input: ScreenshotCropInput) => Promise<string | null>;
   prepare: (request: any) => Promise<any>;
 }
 
@@ -69,23 +73,45 @@ export const createWardrobeImportService = (
     }
 
     const itemId = saveResult.itemId;
+
+    // Keep the pending card visible until identity metadata has settled. The
+    // queue's persistence revision then reloads the enriched database record.
+    onStage('identifying');
+    let analysis: VisionAnalysisResult | null = null;
+    try {
+      analysis = (await dependencies.categorizeSavedWardrobeItem(itemId, uploadedUrl, fileName)) || null;
+    } catch {
+      analysis = null;
+    }
+
+    // Store screenshots are cropped to their product photo before the try-on
+    // flat lay is made, so the flat lay never sees app bars or page text.
+    let productImageUrl = uploadedUrl;
+    try {
+      productImageUrl = (await dependencies.cropScreenshot({
+        fashionItemId: itemId,
+        importId: entry.importId,
+        localImageUri: entry.asset.uri,
+        fileName,
+        screenshotUrl: uploadedUrl,
+        width: entry.asset.width,
+        height: entry.asset.height,
+        analysis,
+      })) || uploadedUrl;
+    } catch {
+      productImageUrl = uploadedUrl;
+    }
+
     void Promise.allSettled([
       dependencies.prepare({
         ...buildFullImagePreparationRequest({
-          sourceImageUrl: uploadedUrl,
+          sourceImageUrl: productImageUrl,
           sourceTitle: fileName,
           sourceType: 'user_upload',
           label: fileName,
         }),
         fashionItemId: itemId,
       }),
-    ]);
-
-    // Keep the pending card visible until identity metadata has settled. The
-    // queue's persistence revision then reloads the enriched database record.
-    onStage('identifying');
-    await Promise.allSettled([
-      dependencies.categorizeSavedWardrobeItem(itemId, uploadedUrl, fileName),
     ]);
 
     return { itemId };
@@ -102,5 +128,6 @@ export const wardrobeImportService = createWardrobeImportService({
   categorizeSavedWardrobeItem: (fashionItemId, imageUrl, currentName) => (
     searchItemToWardrobeService.categorizeSavedWardrobeItem(fashionItemId, imageUrl, currentName)
   ),
+  cropScreenshot: input => cropScreenshotToProductPhoto(input),
   prepare: request => garmentPreparationService.prepare(request),
 });

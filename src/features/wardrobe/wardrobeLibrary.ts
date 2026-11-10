@@ -1,5 +1,6 @@
 import type { SavedWardrobeItem } from '../../services/searchItemToWardrobeService';
 import {
+  normalizeWardrobeAttributes,
   normalizeWardrobeDetails,
   type WardrobeDetailsUpdate,
 } from './wardrobeItemDetails';
@@ -106,10 +107,29 @@ const visibleCategory = (category: SavedWardrobeItem['category_type']): string =
   return category || 'uncategorized';
 };
 
+// Photos that already show only the product keep the cleaned flat lay in the
+// wardrobe grid; on-model (or unknown) photos show the original look. The Try
+// On canvas always uses the flat lay regardless — it reads flat_lay_url itself.
+const PRODUCT_ONLY_PHOTO_STYLES = new Set(['flat_lay', 'hanger', 'folded', 'detail_closeup']);
+
+const selectWardrobeDisplayImage = (item: SavedWardrobeItem, sourceType: string): string => {
+  const original = item.image_url || '';
+  const flatLay = item.flat_lay_url || '';
+  // Discover extractions come from a busy look photo, so the original shows
+  // the whole scene rather than the saved piece.
+  if (sourceType === 'discover_extraction') return flatLay || original;
+  const photoStyle = (item.ai_analysis as { photoStyle?: string } | null | undefined)?.photoStyle;
+  if (photoStyle && PRODUCT_ONLY_PHOTO_STYLES.has(photoStyle)) return flatLay || original;
+  return original || flatLay;
+};
+
 export function normalizeWardrobeItem(item: SavedWardrobeItem): WardrobeItemViewModel {
   const analysis = item.ai_analysis;
   const sourceType = item.source_type || 'search';
-  const colors = canonicalizeValues([
+  // Personal tags replace the AI-identified ones key by key.
+  const overrides = item.attribute_overrides || {};
+  const personal = normalizeWardrobeAttributes(overrides);
+  const colors = Array.isArray(overrides.colors) ? personal.colors : canonicalizeValues([
     analysis?.colors?.primary,
     analysis?.colors?.secondary,
     analysis?.colors?.accents || [],
@@ -120,9 +140,7 @@ export function normalizeWardrobeItem(item: SavedWardrobeItem): WardrobeItemView
     membershipId: item.membership_id,
     name: item.name || 'Untitled item',
     brand: item.brand?.trim() || 'Unknown Brand',
-    imageUri: sourceType === 'search'
-      ? (item.image_url || item.flat_lay_url || '')
-      : (item.flat_lay_url || item.image_url || ''),
+    imageUri: selectWardrobeDisplayImage(item, sourceType),
     originalImageUri: item.image_url || null,
     flatLayImageUri: item.flat_lay_url || null,
     flatLayStatus: item.flat_lay_processing_status || null,
@@ -130,8 +148,12 @@ export function normalizeWardrobeItem(item: SavedWardrobeItem): WardrobeItemView
     sourceType,
     category: visibleCategory(item.category_type),
     colors,
-    seasons: normalizeValues([analysis?.seasons || []]),
-    occasions: canonicalizeValues([analysis?.occasions || []], canonicalOccasion),
+    seasons: Array.isArray(overrides.seasons)
+      ? personal.seasons
+      : normalizeValues([analysis?.seasons || []]),
+    occasions: Array.isArray(overrides.occasions)
+      ? personal.occasions
+      : canonicalizeValues([analysis?.occasions || []], canonicalOccasion),
     createdAt: item.created_at || '',
     isFavorite: item.is_favorite === true,
     raw: item,
@@ -145,16 +167,27 @@ export function applyWardrobeDetailsUpdate(
   const normalized = normalizeWardrobeDetails(changes);
   const storedBrand = normalized.brand || '';
 
+  const category = normalized.category;
+  const attributes = normalized.attributes;
+
   return {
     ...item,
     name: normalized.title,
     brand: normalized.brand || 'Unknown Brand',
+    ...(category ? { category: visibleCategory(category) } : {}),
+    ...(attributes ? {
+      colors: attributes.colors,
+      seasons: attributes.seasons,
+      occasions: attributes.occasions,
+    } : {}),
     raw: {
       ...item.raw,
       name: normalized.title,
       brand: storedBrand,
       name_override: normalized.title,
       brand_override: storedBrand,
+      ...(category ? { category_type: category, category_override: category } : {}),
+      ...(attributes ? { attribute_overrides: attributes } : {}),
     },
   };
 }

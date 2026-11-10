@@ -128,6 +128,9 @@ IF YOU SEE BELTS/SCARVES/HATS → MUST be "accessories"
 IF YOU SEE A BIKINI, SWIMSUIT, BRA, BRALETTE, OR UNDERGARMENT → NEVER CLASSIFY IT AS "tops" OR "bottoms"
   "photoStyle": "flat_lay|on_model|mannequin|hanger|folded|detail_closeup|unknown",
   "photoStyleConfidence": 0.0-1.0,
+  "isScreenshot": true|false,
+  "productPhotoBox": [ymin, xmin, ymax, xmax],
+  "visibleProductName": "product title printed on the page (screenshots only)",
   "dressType": "maxi|midi|mini|shirt-dress|wrap|bodycon|a-line|slip|tank-dress|sundress|formal|casual|not-applicable",
   "colors": {
     "primary": "main color name",
@@ -174,6 +177,15 @@ PHOTO STYLE CLASSIFICATION RULES:
 - "detail_closeup": Tight crop focusing on fabric details or small portion of the item
 - "unknown": Any other scenario or when you are uncertain
 - Make your best determination and set photoStyleConfidence accordingly
+- For a screenshot, classify photoStyle from the product photo inside the page, not from the page itself
+
+SCREENSHOT RULES:
+- isScreenshot=true only when the image is a screenshot of a phone or computer screen showing a store app or website: a status bar, navigation bars, buttons, prices, or page text around the product photo
+- isScreenshot=false for normal photos, including product photos that merely have a plain or studio background
+- When isScreenshot=true, productPhotoBox is the bounding box of the main product photo only (exclude status bars, navigation, buttons, text, thumbnails, and colour swatches), as [ymin, xmin, ymax, xmax] on a 0-1000 scale
+- When isScreenshot=true, visibleProductName is the product title exactly as printed on the page; omit it when no title is readable
+- When isScreenshot=false, omit productPhotoBox and visibleProductName
+- In a screenshot of a store page, the brand name printed as the product's brand or seller heading counts as brandEvidence="printed_text"
 
 PRODUCT IDENTITY RULES:
 - subCategory must identify the garment specifically (for example "denim trucker jacket", not "fashion item" or "outerwear")
@@ -235,6 +247,9 @@ const FASHION_ITEM_RESPONSE_SCHEMA: Record<string, unknown> = {
       enum: ['flat_lay', 'on_model', 'mannequin', 'hanger', 'folded', 'detail_closeup', 'unknown'],
     },
     photoStyleConfidence: { type: 'number', minimum: 0, maximum: 1 },
+    isScreenshot: { type: 'boolean' },
+    productPhotoBox: { type: 'array', items: { type: 'number' } },
+    visibleProductName: { type: 'string' },
     dressType: {
       type: 'string',
       enum: ['maxi', 'midi', 'mini', 'shirt-dress', 'wrap', 'bodycon', 'a-line', 'slip', 'tank-dress', 'sundress', 'formal', 'casual', 'not-applicable'],

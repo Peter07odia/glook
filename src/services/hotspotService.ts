@@ -35,7 +35,12 @@ interface DetectionRecord {
   hotspots: Hotspot[];
   fromCache: boolean;
   detectorVersion?: number;
+  retryable?: boolean;
+  error?: string;
 }
+
+const DETECTION_BATCH_SIZE = 4;
+const MAX_CONCURRENT_DETECTION_BATCHES = 2;
 
 const LOCAL_CACHE_PREFIX = `hotspots_v${CURRENT_DETECTOR_VERSION}_`;
 const LOCAL_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
@@ -44,6 +49,7 @@ interface LocalCacheEntry {
   ts: number;
   detectorVersion: number;
   hotspots: Hotspot[];
+  complete: true;
 }
 
 /**
@@ -69,6 +75,8 @@ async function readLocal(imageUrl: string): Promise<Hotspot[] | null> {
     const raw = await AsyncStorage.getItem(localCacheKey(imageUrl));
     if (!raw) return null;
     const entry = JSON.parse(raw) as LocalCacheEntry;
+    // Older envelopes could contain transient failures disguised as empty results.
+    if (!entry.complete) return null;
     if (Date.now() - entry.ts > LOCAL_CACHE_TTL_MS) return null;
     if (!isReusableDetectionVersion(entry.detectorVersion)) return null;
     return normalizeHotspots(entry.hotspots, entry.detectorVersion);
@@ -87,6 +95,7 @@ async function writeLocal(
       ts: Date.now(),
       detectorVersion,
       hotspots,
+      complete: true,
     };
     await AsyncStorage.setItem(localCacheKey(imageUrl), JSON.stringify(entry));
   } catch (err) {
@@ -150,6 +159,56 @@ async function invokeDetection(sources: HotspotDetectionSource[]): Promise<Detec
 }
 
 class HotspotService {
+  private inFlight = new Map<string, Promise<DetectionRecord | undefined>>();
+  private detectionQueue: Array<() => Promise<void>> = [];
+  private activeDetections = 0;
+
+  private pumpDetectionQueue(): void {
+    while (this.activeDetections < MAX_CONCURRENT_DETECTION_BATCHES && this.detectionQueue.length) {
+      const task = this.detectionQueue.shift()!;
+      this.activeDetections++;
+      const done = () => {
+        this.activeDetections--;
+        this.pumpDetectionQueue();
+      };
+      void task().then(done, done);
+    }
+  }
+
+  /** Share overlapping requests and bound AI work across every caller. */
+  private async detectMissing(sources: HotspotDetectionSource[]): Promise<DetectionRecord[]> {
+    const pending: Array<{
+      source: HotspotDetectionSource;
+      resolve: (record: DetectionRecord | undefined) => void;
+    }> = [];
+    const promises = sources.map((source) => {
+      const existing = this.inFlight.get(source.imageUrl);
+      if (existing) return existing;
+      const promise = new Promise<DetectionRecord | undefined>((resolve) => {
+        pending.push({ source, resolve });
+      });
+      this.inFlight.set(source.imageUrl, promise);
+      return promise;
+    });
+    for (let offset = 0; offset < pending.length; offset += DETECTION_BATCH_SIZE) {
+      const batch = pending.slice(offset, offset + DETECTION_BATCH_SIZE);
+      this.detectionQueue.push(async () => {
+        let records: DetectionRecord[] = [];
+        try {
+          records = await invokeDetection(batch.map(({ source }) => source));
+        } finally {
+          for (const { source, resolve } of batch) {
+            this.inFlight.delete(source.imageUrl);
+            resolve(records.find((record) => record.imageUrl === source.imageUrl));
+          }
+        }
+      });
+    }
+    this.pumpDetectionQueue();
+    const results = await Promise.all(promises);
+    return results.filter((record): record is DetectionRecord => Boolean(record));
+  }
+
   /** Single-image API. Prefer the batched version for feed loads. */
   async getHotspotsForImage(source: string | HotspotDetectionSource): Promise<Hotspot[]> {
     const imageUrl = typeof source === 'string' ? source : source.imageUrl;
@@ -199,11 +258,16 @@ class HotspotService {
     const remaining = stillNeeded.filter((url) => !tableHits.has(url));
     if (!remaining.length) return out;
 
-    // Layer 3: Edge Function. Cap to MAX_BATCH (mirrors the server cap).
-    const detectionResults = await invokeDetection(
-      remaining.slice(0, 24).map((url) => sourcesByUrl.get(url)!),
+    // Layer 3: small queued batches; never drop images beyond the first batch.
+    const detectionResults = await this.detectMissing(
+      remaining.map((url) => sourcesByUrl.get(url)!),
     );
     for (const rec of detectionResults) {
+      // A timeout is not a successful "no garments" result. Let a later view retry.
+      if (rec.retryable) {
+        console.warn('hotspotService: detection incomplete', rec.error ?? 'Retry on a later view');
+        continue;
+      }
       out.set(rec.imageUrl, filterSelectableHotspots(rec.hotspots));
       // Preserve the server's version in the local envelope. If an older
       // deployed function answers during a rollout, the next read rejects

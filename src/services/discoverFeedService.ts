@@ -400,7 +400,9 @@ class DiscoverFeedService {
     } catch (err) {
       console.warn('discoverFeedService: profile refresh failed before category refresh', err);
     }
-    return this.fetchCategory(category, { forceRefresh: true });
+    const items = await this.fetchCategory(category, { forceRefresh: true });
+    this.preWarmHotspots({ [category]: items });
+    return items;
   }
 
   /**
@@ -409,8 +411,9 @@ class DiscoverFeedService {
    */
   async getFeedByCategory(category: DiscoverCategory): Promise<SearchResult[]> {
     const cached = await this.readCache();
-    if (cached?.[category]?.length) return cached[category];
-    return this.fetchCategory(category);
+    const items = cached?.[category]?.length ? cached[category] : await this.fetchCategory(category);
+    this.preWarmHotspots({ [category]: items });
+    return items;
   }
 
   private async fetchAndCache(options: { forceRefresh?: boolean } = {}): Promise<Record<DiscoverCategory, SearchResult[]>> {
@@ -453,6 +456,9 @@ class DiscoverFeedService {
       console.warn('discoverFeedService: cache write failed', err);
     }
 
+    // Only warm the first visible category. Warming every category used to
+    // launch hundreds of image detections during a single cold feed load.
+    this.preWarmHotspots({ trending: itemsByCategory.trending });
     return itemsByCategory;
   }
 
@@ -485,7 +491,6 @@ class DiscoverFeedService {
         await advanceRotationOffset(category, request.discoverPool.segmentKey, pooled.length);
       }
       const rotated = rotateItems(pooled, offset);
-      this.preWarmHotspots({ [category]: rotated } as Record<DiscoverCategory, SearchResult[]>);
       await this.mergeCategoryIntoCache(category, rotated);
       return rotated;
     }
@@ -524,7 +529,6 @@ class DiscoverFeedService {
       final = rotateItems(final, offset);
     }
     if (final.length) {
-      this.preWarmHotspots({ [category]: final } as Record<DiscoverCategory, SearchResult[]>);
       await this.mergeCategoryIntoCache(category, final);
     }
     return final;
@@ -584,12 +588,12 @@ class DiscoverFeedService {
     }
   }
 
-  private preWarmHotspots(itemsByCategory: Record<DiscoverCategory, SearchResult[]>): void {
+  private preWarmHotspots(itemsByCategory: Partial<Record<DiscoverCategory, SearchResult[]>>): void {
     const allImages = Object.values(itemsByCategory)
       .flat()
       .map((item) => item.image)
       .filter((url): url is string => Boolean(url));
-    const unique = Array.from(new Set(allImages)).slice(0, 24);
+    const unique = Array.from(new Set(allImages)).slice(0, 4);
     if (!unique.length) return;
 
     hotspotService.getHotspotsForImages(unique).catch((err) => {

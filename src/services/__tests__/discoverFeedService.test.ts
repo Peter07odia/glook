@@ -268,4 +268,20 @@ describe('Discover product catalog queries', () => {
 
     await expect(AsyncStorage.getItem('discover_feed_cache_v15')).resolves.toBeNull();
   });
+
+  it('prewarms only four Trending images on a cold full-feed load', async () => {
+    mockSupabaseLimit.mockResolvedValue({
+      data: Array.from({ length: 24 }, (_, index) => ({ item: {
+        id: `warm-${index}`, title: `Warm ${index}`, brand: 'Brand',
+        image: `https://serpapi.com/images/warm-${index}.jpg`, url: `https://store.example/warm-${index}`,
+      } })), error: null,
+    });
+    await discoverFeedService.invalidateCache();
+    await discoverFeedService.getFeed();
+    const { hotspotService } = require('../hotspotService');
+    expect(hotspotService.getHotspotsForImages).toHaveBeenCalledTimes(1);
+    expect(hotspotService.getHotspotsForImages).toHaveBeenCalledWith(
+      Array.from({ length: 4 }, (_, i) => `https://serpapi.com/images/warm-${i}.jpg`),
+    );
+  });
 });

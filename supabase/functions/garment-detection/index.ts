@@ -15,8 +15,9 @@
  * compatibility and batched pre-compute.
  */
 import { serve } from 'https://deno.land/std@0.177.0/http/server.ts';
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { extractGarmentDetectionImageUrls } from '../../../shared/garmentDetectionRequest.ts';
+import { runDetectionBatch, withTimeout } from './requestLimits.ts';
 import {
   DETECTOR_VERSION,
   getAccessoryRefinementCandidates,
@@ -105,14 +106,18 @@ function isAllowedImageUrl(url: string): boolean {
 }
 
 /** Fetch remote image bytes → base64. Chunked to avoid stack overflows. */
-async function urlToBase64(url: string): Promise<{ data: string; mimeType: string }> {
+async function urlToBase64(url: string, signal: AbortSignal): Promise<{ data: string; mimeType: string }> {
   if (!isAllowedImageUrl(url)) {
     throw new Error(`Image host not in allowlist: ${url}`);
   }
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`Image fetch failed: ${res.status}`);
-  const mimeType = res.headers.get('content-type') || 'image/jpeg';
-  const buf = new Uint8Array(await res.arrayBuffer());
+  const { buf, mimeType } = await withTimeout('Image download', 8000, async (downloadSignal) => {
+    const res = await fetch(url, { signal: downloadSignal });
+    if (!res.ok) throw new Error(`Image fetch failed: ${res.status}`);
+    return {
+      mimeType: res.headers.get('content-type') || 'image/jpeg',
+      buf: new Uint8Array(await res.arrayBuffer()),
+    };
+  }, signal);
   let binary = '';
   const chunkSize = 0x8000;
   for (let i = 0; i < buf.length; i += chunkSize) {
@@ -188,6 +193,8 @@ async function requestGeminiHotspots(
   imageBase64: string,
   mimeType: string,
   prompt: string,
+  signal: AbortSignal,
+  timeoutMs = 18000,
 ): Promise<Hotspot[]> {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${DETECTION_MODEL}:generateContent`;
   const payload = {
@@ -204,33 +211,41 @@ async function requestGeminiHotspots(
       responseModalities: ['TEXT'],
       responseMimeType: 'application/json',
       temperature: 0,
+      // Flash 2.5 defaults to dynamic thinking. This bounded visual extraction
+      // needs the JSON result directly, rather than a long reasoning pass.
+      ...(/^gemini-2\.5-flash(?:-|$)/.test(DETECTION_MODEL)
+        ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
     },
   };
 
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'x-goog-api-key': apiKey, 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
-
-  const json = await res.json();
-  if (!res.ok) {
+  const { json, ok, status } = await withTimeout('Gemini detection', timeoutMs, async (geminiSignal) => {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'x-goog-api-key': apiKey, 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal: geminiSignal,
+    });
+    return { json: await res.json(), ok: res.ok, status: res.status };
+  }, signal);
+  if (!ok) {
     console.error('❌ Gemini detection error:', json);
-    throw new Error(json.error?.message || `Gemini detection error: ${res.status}`);
+    throw new Error(json.error?.message || `Gemini detection error: ${status}`);
   }
 
   const text =
     json.candidates?.[0]?.content?.parts?.find((p: { text?: string }) => typeof p.text === 'string')
       ?.text ?? '';
-  if (!text) return [];
+  if (!text) throw new Error('Gemini detection returned no JSON');
 
   let parsed: { hotspots?: Parameters<typeof normalizeDetectedHotspots>[0] };
   try {
     parsed = JSON.parse(text);
   } catch (err) {
     console.warn('⚠️ Failed to parse detection JSON:', text.slice(0, 200));
-    return [];
+    throw new Error('Gemini detection returned invalid JSON');
   }
+
+  if (!Array.isArray(parsed.hotspots)) throw new Error('Gemini detection omitted hotspots');
 
   return normalizeDetectedHotspots(Array.isArray(parsed.hotspots) ? parsed.hotspots : []);
 }
@@ -239,15 +254,22 @@ async function callGeminiDetection(
   apiKey: string,
   imageBase64: string,
   mimeType: string,
+  signal: AbortSignal,
+  deadlineAt: number,
 ): Promise<Hotspot[]> {
   const initial = await requestGeminiHotspots(
     apiKey,
     imageBase64,
     mimeType,
     DETECTION_PROMPT,
+    signal,
   );
   const candidates = getAccessoryRefinementCandidates(initial);
   if (candidates.length === 0) return initial;
+  // Keep the successful first pass if there is no time for optional refinement.
+  // Reserve enough time to attempt the cache write and return the response.
+  const refinementBudgetMs = Math.min(6000, deadlineAt - Date.now() - 2000);
+  if (refinementBudgetMs < 500) return initial;
 
   try {
     const refinement = await requestGeminiHotspots(
@@ -255,6 +277,8 @@ async function callGeminiDetection(
       imageBase64,
       mimeType,
       buildAccessoryRefinementPrompt(candidates),
+      signal,
+      refinementBudgetMs,
     );
     return mergeAccessoryRefinementResults(initial, refinement);
   } catch (error) {
@@ -268,12 +292,16 @@ interface DetectionRecord {
   hotspots: Hotspot[];
   fromCache: boolean;
   detectorVersion: number;
+  retryable?: boolean;
+  error?: string;
 }
 
 async function detectForImage(
   imageUrl: string,
   apiKey: string,
-  supabase: ReturnType<typeof createClient>,
+  supabase: SupabaseClient,
+  signal: AbortSignal,
+  deadlineAt: number,
 ): Promise<DetectionRecord> {
   // Reject disallowed hosts before any work — and crucially, do NOT
   // write an empty cache row for them. Otherwise an allowlist update
@@ -290,6 +318,7 @@ async function detectForImage(
     .from('image_hotspots')
     .select('hotspots, detector_version')
     .eq('image_url_hash', hash)
+    .abortSignal(signal)
     .maybeSingle();
 
   if (!cacheErr && cached?.hotspots && cached.detector_version >= DETECTOR_VERSION) {
@@ -306,30 +335,40 @@ async function detectForImage(
   // not when fetch/network failed (which we want to retry next time).
   let hotspots: Hotspot[] = [];
   let detectionSucceeded = false;
+  let failureMessage: string | undefined;
   try {
-    const { data: imgB64, mimeType } = await urlToBase64(imageUrl);
-    hotspots = await callGeminiDetection(apiKey, imgB64, mimeType);
+    const { data: imgB64, mimeType } = await urlToBase64(imageUrl, signal);
+    hotspots = await callGeminiDetection(apiKey, imgB64, mimeType, signal, deadlineAt);
     detectionSucceeded = true;
   } catch (err) {
+    failureMessage = err instanceof Error ? err.message : 'Detection failed';
     console.error('❌ Detection failed for', imageUrl, err);
   }
 
   // Skip cache write on transient failures — let the next request retry.
   if (!detectionSucceeded) {
-    return { imageUrl, hotspots: [], fromCache: false, detectorVersion: DETECTOR_VERSION };
+    return { imageUrl, hotspots: [], fromCache: false, detectorVersion: DETECTOR_VERSION,
+      retryable: true, error: failureMessage };
   }
 
   // 3. Persist (even empty results, to avoid re-detecting failures)
-  const { error: writeErr } = await supabase.from('image_hotspots').upsert(
-    {
-      image_url_hash: hash,
-      image_url: imageUrl,
-      hotspots,
-      detector_version: DETECTOR_VERSION,
-    },
-    { onConflict: 'image_url_hash' },
-  );
-  if (writeErr) console.warn('⚠️ image_hotspots upsert failed:', writeErr.message);
+  if (signal.aborted) throw new Error('Detection batch deadline reached before cache write');
+  try {
+    const { error: writeErr } = await withTimeout('Detection cache write', 1500, (writeSignal) =>
+      supabase.from('image_hotspots').upsert(
+        {
+          image_url_hash: hash,
+          image_url: imageUrl,
+          hotspots,
+          detector_version: DETECTOR_VERSION,
+        },
+        { onConflict: 'image_url_hash' },
+      ).abortSignal(writeSignal), signal,
+    );
+    if (writeErr) console.warn('⚠️ image_hotspots upsert failed:', writeErr.message);
+  } catch (error) {
+    console.warn('⚠️ Detection cache write incomplete; returning detected hotspots', error);
+  }
 
   return { imageUrl, hotspots, fromCache: false, detectorVersion: DETECTOR_VERSION };
 }
@@ -355,11 +394,18 @@ serve(async (req) => {
     const supabaseAnonKey = Deno.env.get('SUPABASE_ANON_KEY') ?? '';
     const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? supabaseAnonKey;
 
-    const authClient = createClient(supabaseUrl, supabaseAnonKey, {
-      global: { headers: { Authorization: authHeader } },
-      auth: { persistSession: false, autoRefreshToken: false },
-    });
-    const { data: { user }, error: userErr } = await authClient.auth.getUser();
+    const { data: { user }, error: userErr } = await withTimeout(
+      'Authentication', 5000, (signal) => {
+        const authClient = createClient(supabaseUrl, supabaseAnonKey, {
+          global: {
+            headers: { Authorization: authHeader },
+            fetch: (url, options) => fetch(url, { ...options, signal }),
+          },
+          auth: { persistSession: false, autoRefreshToken: false },
+        });
+        return authClient.auth.getUser();
+      },
+    );
     if (userErr || !user) {
       return new Response(
         JSON.stringify({ success: false, error: 'Authentication invalid or expired' }),
@@ -398,8 +444,14 @@ serve(async (req) => {
     const MAX_BATCH = 24;
     const work = urls.slice(0, MAX_BATCH);
 
-    const results = await Promise.all(
-      work.map((u) => detectForImage(u, geminiApiKey, adminClient)),
+    const results = await runDetectionBatch(
+      work,
+      (url, signal, deadlineAt) => detectForImage(url, geminiApiKey, adminClient, signal, deadlineAt),
+      (imageUrl, error): DetectionRecord => {
+        console.warn('⚠️ Detection incomplete:', imageUrl, error);
+        return { imageUrl, hotspots: [], fromCache: false, detectorVersion: DETECTOR_VERSION,
+          retryable: true, error: error instanceof Error ? error.message : 'Detection incomplete' };
+      },
     );
 
     return new Response(

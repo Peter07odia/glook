@@ -12,6 +12,11 @@ import {
   validateSelection,
   type FlatLaySelection,
 } from './selection.ts'
+import {
+  buildGarmentTarget,
+  buildGarmentTargetInstruction,
+  type GarmentTarget,
+} from './garment-target.ts'
 
 // Secure CORS configuration - only allow specific origins
 const ALLOWED_ORIGINS = [
@@ -48,6 +53,34 @@ interface FlatLayConversionRequest {
   itemKind?: 'piece' | 'outfit_set';
   members?: string[];
   selection?: FlatLaySelection;
+}
+
+// Best-effort: a failed lookup just means the prompt stays generic.
+async function loadGarmentTarget(
+  client: any,
+  fashionItemId: string | undefined,
+  selectionLabel: string | undefined,
+): Promise<GarmentTarget | null> {
+  let name: string | null = null
+  let subCategory: string | null = null
+  let category: string | null = null
+  if (fashionItemId) {
+    try {
+      const { data } = await client
+        .from('fashion_items')
+        .select('name, style_attributes')
+        .eq('id', fashionItemId)
+        .maybeSingle()
+      const attributes = data?.style_attributes || {}
+      const analysis = attributes.ai_analysis || attributes.categorization?.analysis || {}
+      name = data?.name ?? null
+      subCategory = analysis.subCategory || attributes.categorization?.subCategory || null
+      category = attributes.categorization?.categoryType || attributes.categoryType || analysis.category || null
+    } catch (error) {
+      console.warn('⚠️ Could not load garment details for the flat-lay prompt:', error)
+    }
+  }
+  return buildGarmentTarget({ name, subCategory, category, label: selectionLabel })
 }
 
 let magickInitialization: Promise<void> | null = null
@@ -481,9 +514,17 @@ serve(async (req) => {
 
     const isOutfitSet = requestData.itemKind === 'outfit_set'
     const isCustomOutfit = requestData.selection?.composition === 'custom_outfit'
+    // Single pieces: name the garment so a photo with several pieces of
+    // clothing (a top worn with jeans) keeps the right one.
+    const garmentTarget = isOutfitSet ? null : await loadGarmentTarget(
+      supabaseClient,
+      requestData?.fashionItemId,
+      requestData?.selection?.label,
+    )
     const subjectName = isCustomOutfit
       ? 'selected outfit'
-      : isOutfitSet ? 'coordinated clothing set' : 'garment'
+      : isOutfitSet ? 'coordinated clothing set' : (garmentTarget?.noun || 'garment')
+    const targetInstruction = buildGarmentTargetInstruction(garmentTarget)
     const setInstruction = isOutfitSet
       ? `- Preserve every ${isCustomOutfit ? 'selected clothing piece' : 'coordinated piece'} together in one flat lay; do not remove, merge, or replace any selected piece\n`
       : ''
@@ -491,7 +532,7 @@ serve(async (req) => {
 
 REQUIREMENTS:
 - Preserve the ${subjectName}'s exact design, colors, textures, logos, and proportions
-${setInstruction}- Preserve the source as ${isOutfitSet ? 'one complete outfit set input' : 'one garment input'} for virtual try-on
+${setInstruction}${targetInstruction}- Preserve the source as ${isOutfitSet ? 'one complete outfit set input' : 'one garment input'} for virtual try-on
 - Remove all models, mannequins, hangers, backgrounds, shadows, props, and extra objects
 - Output MUST be a square (1:1) canvas with a bright white (#ffffff) background
 - Keep the ${subjectName} fully visible, centered, and not cropped on any edge

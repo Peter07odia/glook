@@ -1,4 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { verboseLogsEnabled } from './debugLogging';
 
 /**
  * Application Logger Service
@@ -62,7 +63,7 @@ class Logger {
     // In development, persist logs in AsyncStorage
     if (!isProduction) {
       try {
-        AsyncStorage.setItem('app_logs', JSON.stringify(this.logHistory));
+        void AsyncStorage.setItem('app_logs', JSON.stringify(this.logHistory)).catch(() => {});
       } catch (e) {
         // Ignore storage errors
       }
@@ -75,7 +76,7 @@ class Logger {
    * Log debug information
    */
   debug(message: string, data?: any, context?: string): void {
-    if (isProduction) return; // Skip debug logs in production
+    if (isProduction || !verboseLogsEnabled) return;
     
     const entry = this.createEntry('debug', message, data, context);
     console.debug(`[DEBUG]${context ? ` [${context}]` : ''}: ${message}`, data || '');
@@ -85,9 +86,11 @@ class Logger {
    * Log general information
    */
   info(message: string, data?: any, context?: string): void {
+    // Avoid both console noise and a storage write for every routine item log.
+    if (!verboseLogsEnabled && context !== 'important') return;
     const entry = this.createEntry('info', message, data, context);
     
-    if (!isProduction || data) {
+    if (!isProduction || verboseLogsEnabled) {
       console.info(`[INFO]${context ? ` [${context}]` : ''}: ${message}`, data || '');
     }
     
@@ -190,4 +193,4 @@ export function useLogger(context?: string) {
     warn: (message: string, data?: any) => logger.warn(message, data, context),
     error: (message: string, error?: any) => logger.error(message, error, context),
   };
-} 
+}

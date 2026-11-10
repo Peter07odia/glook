@@ -5,6 +5,7 @@ import NetInfo from '@react-native-community/netinfo';
 import { Platform } from 'react-native';
 import { Database } from '../types/database.types';
 import { NetworkDebugger } from './networkDebug';
+import { debugLog, verboseLogsEnabled } from './debugLogging';
 
 // Network state management
 let isNetworkConnected = true;
@@ -54,9 +55,9 @@ const getHeaderValue = (headers: Record<string, string>, headerName: string): st
 NetInfo.addEventListener(state => {
   isNetworkConnected = state.isConnected ?? false;
   if (!isNetworkConnected) {
-    console.log('Network disconnected - Supabase requests will be queued');
+    debugLog('Network disconnected');
   } else {
-    console.log('Network connected - Resuming Supabase requests');
+    debugLog('Network connected');
   }
 });
 
@@ -70,8 +71,7 @@ if (!supabaseUrl || !supabaseAnonKey) {
 
 // Only log in development (without exposing sensitive data)
 if (__DEV__) {
-  console.log('✅ Supabase configured');
-  console.log('Platform:', Platform.OS, Platform.Version);
+  debugLog('✅ Supabase configured', { platform: Platform.OS, version: Platform.Version });
 }
 
 // iOS Simulator network fix
@@ -99,7 +99,7 @@ export const supabase = createClient<Database>(supabaseUrl, supabaseAnonKey, {
         'Expires': '0',
       }),
     },
-    fetch: async (url, options = {}) => {
+    fetch: async (url, options: RequestInit = {}) => {
       // NOTE: storage (/storage/v1/) and database (/rest/v1/) requests must continue
       // through the flow below so the apikey header (and any Authorization JWT) get
       // injected. A previous "temporary" early-return here used plain fetch and
@@ -113,13 +113,13 @@ export const supabase = createClient<Database>(supabaseUrl, supabaseAnonKey, {
           lastNetworkCheck = now;
           
           if (__DEV__) {
-            console.log(`📱 Network check: ${isNetworkConnected ? '✅' : '❌'} Connected (${netState.type})`);
+            debugLog(`📱 Network check: ${isNetworkConnected ? '✅' : '❌'} Connected (${netState.type})`);
           }
         } catch (e) {
           // If NetInfo fails, assume connected
           isNetworkConnected = true;
           if (__DEV__) {
-            console.log('⚠️ NetInfo check failed, assuming connected');
+            debugLog('⚠️ NetInfo check failed, assuming connected');
           }
         }
       }
@@ -131,30 +131,39 @@ export const supabase = createClient<Database>(supabaseUrl, supabaseAnonKey, {
       const isEdgeFunctionRequest = url.includes('/functions/v1/');
       const isTryOnEdgeFunctionRequest = url.includes('/functions/v1/gemini-virtual-tryon');
       const isVeoEdgeFunctionRequest = url.includes('/functions/v1/veo-video-generation');
+      const isDetectionRequest = url.includes('/functions/v1/garment-detection');
 
       // Try-on & Veo start can legitimately take longer (image fetch + base64 encoding on server).
       const timeoutDuration = (isTryOnEdgeFunctionRequest)
         ? (isIOSSimulator ? 120000 : 90000)
         : isVeoEdgeFunctionRequest
           ? (isIOSSimulator ? 60000 : 45000)
-          : (isIOSSimulator ? 30000 : 15000);
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => {
-        controller.abort();
-        if (__DEV__) {
-          console.log(`⏰ Request timeout after ${timeoutDuration}ms:`, url.replace(supabaseAnonKey, '***'));
-        }
-      }, timeoutDuration);
+          : isDetectionRequest ? 45000 : (isIOSSimulator ? 30000 : 15000);
+      const callerSignal = options.signal;
 
       // Retry logic for iOS Simulator.
-      // Never auto-retry try-on or Veo-start requests — they are long-running and not idempotent.
+      // AI work may continue on the server after a client disconnects. Do not
+      // auto-retry it and start duplicate generation/detection work.
       let retryCount = 0;
-      const maxRetries = (isTryOnEdgeFunctionRequest || isVeoEdgeFunctionRequest) ? 0 : (isIOSSimulator ? 3 : 1);
+      const maxRetries = (isTryOnEdgeFunctionRequest || isVeoEdgeFunctionRequest || isDetectionRequest)
+        ? 0 : (isIOSSimulator ? 3 : 0);
       
       while (retryCount <= maxRetries) {
+        // An AbortSignal stays aborted forever: every attempt needs a fresh one.
+        const controller = new AbortController();
+        const abortFromCaller = () => controller.abort();
+        if (callerSignal?.aborted) controller.abort();
+        else callerSignal?.addEventListener('abort', abortFromCaller, { once: true });
+        const timeoutId = setTimeout(() => {
+          controller.abort();
+        }, timeoutDuration);
+        const cleanUpAttempt = () => {
+          clearTimeout(timeoutId);
+          callerSignal?.removeEventListener('abort', abortFromCaller);
+        };
         try {
           if (__DEV__ && isIOSSimulator) {
-            console.log(`🔗 Making request to: ${url.replace(supabaseAnonKey, '***')} (attempt ${retryCount + 1})`);
+            debugLog(`🔗 Making request to: ${url.replace(supabaseAnonKey, '***')} (attempt ${retryCount + 1})`);
           }
 
           // Determine request type for proper header handling
@@ -194,13 +203,13 @@ export const supabase = createClient<Database>(supabaseUrl, supabaseAnonKey, {
           }
 
           // Debug logging for development
-          if (__DEV__) {
+          if (__DEV__ && verboseLogsEnabled) {
             const requestType = isStorageRequest ? 'STORAGE' : isDatabaseRequest ? 'DATABASE' : isEdgeFunctionRequest ? 'EDGE_FUNCTION' : 'OTHER';
             const contentType = getHeaderValue(finalHeaders, 'Content-Type');
             const accept = getHeaderValue(finalHeaders, 'Accept');
             const authorization = getHeaderValue(finalHeaders, 'Authorization');
             const apiKey = getHeaderValue(finalHeaders, 'apikey');
-            console.log(`📋 Request headers for ${requestType}:`, {
+            debugLog(`📋 Request headers for ${requestType}:`, {
               'Content-Type': contentType,
               'Accept': accept,
               'Authorization': authorization ? 'Bearer ***' : 'MISSING',
@@ -215,29 +224,31 @@ export const supabase = createClient<Database>(supabaseUrl, supabaseAnonKey, {
             headers: finalHeaders,
           });
           
-          clearTimeout(timeoutId);
+          cleanUpAttempt();
           NetworkDebugger.logRequest(url, response.ok);
           
           if (__DEV__ && isIOSSimulator) {
-            console.log(`📥 Response received: ${response.status} ${response.statusText}`);
+            debugLog(`📥 Response received: ${response.status} ${response.statusText}`);
           }
           
           return response;
         } catch (error) {
+          cleanUpAttempt();
           retryCount++;
+          // A caller cancelling/navigation away must never trigger a retry.
+          if (callerSignal?.aborted) throw error;
           
-          if (__DEV__ && isIOSSimulator && retryCount <= maxRetries) {
-            console.log(`⚠️ Retry ${retryCount}/${maxRetries} for:`, url.replace(supabaseAnonKey, '***'));
+          if (retryCount <= maxRetries) {
+            debugLog(`⚠️ Retry ${retryCount}/${maxRetries} for:`, url.replace(supabaseAnonKey, '***'));
             await new Promise(resolve => setTimeout(resolve, 1000 * retryCount)); // Exponential backoff
             continue;
           }
           
-          clearTimeout(timeoutId);
           NetworkDebugger.logRequest(url, false);
           
           // Enhanced error handling for development
           if (error.name === 'AbortError') {
-            const timeoutMsg = `Request timeout after ${timeoutDuration}ms - please check your connection`;
+            const timeoutMsg = `Request timed out after ${timeoutDuration}ms`;
             if (__DEV__) {
               console.error('🚨 Timeout Error:', timeoutMsg);
             }

@@ -80,4 +80,19 @@ describe('InlineCanvasVideo', () => {
     act(() => videoSurface(renderer).props.onReadyForDisplay());
     expect(onReady).toHaveBeenCalledWith('ready.mp4');
   });
+
+  it('closes an open side panel on tap instead of pausing', () => {
+    const onTapOverride = jest.fn();
+    let renderer!: ReactTestRenderer;
+    act(() => {
+      renderer = create(
+        <InlineCanvasVideo uri="https://videos/look.mp4" onError={jest.fn()} onTapOverride={onTapOverride} />,
+      );
+    });
+
+    act(() => renderer.root.findByProps({ accessibilityLabel: 'Close panel' }).props.onPress());
+
+    expect(onTapOverride).toHaveBeenCalledTimes(1);
+    expect(videoSurface(renderer).props.shouldPlay).toBe(true);
+  });
 });

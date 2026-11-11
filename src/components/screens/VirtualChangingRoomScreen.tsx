@@ -100,6 +100,13 @@ import {
   mergeRefreshedCanvasVideoResult,
 } from '../tryOn/canvasVideoPresentation';
 import { InlineCanvasVideo } from '../tryOn/InlineCanvasVideo';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import {
+  shouldCloseSidePanel,
+  sidePanelActivationOffsetX,
+  SIDE_PANEL_SWIPE_VERTICAL_FAIL_PX,
+  type SidePanelSide,
+} from '../tryOn/sidePanelSwipe';
 import {
   MAX_ACCESSORIES,
   addAccessoryToList,
@@ -344,6 +351,26 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
   const [isLeftSidebarCollapsed, setIsLeftSidebarCollapsed] = useState(true);
   const [refreshingWardrobe, setRefreshingWardrobe] = useState(false);
   const [isRightSidebarCollapsed, setIsRightSidebarCollapsed] = useState(true); // Closed by default to show try-on screen
+  const isSidePanelOpen = !isLeftSidebarCollapsed || !isRightSidebarCollapsed;
+  const closeSidePanels = useCallback(() => {
+    setIsLeftSidebarCollapsed(true);
+    setIsRightSidebarCollapsed(true);
+  }, []);
+  // Swipe a panel toward its own edge to close it. The swipe only starts on a
+  // clear sideways move, so vertical scrolling inside the panel still works.
+  const sidePanelSwipe = useMemo(() => {
+    const build = (side: SidePanelSide, close: () => void) => Gesture.Pan()
+      .runOnJS(true)
+      .activeOffsetX(sidePanelActivationOffsetX(side))
+      .failOffsetY([-SIDE_PANEL_SWIPE_VERTICAL_FAIL_PX, SIDE_PANEL_SWIPE_VERTICAL_FAIL_PX])
+      .onEnd(event => {
+        if (shouldCloseSidePanel(side, event.translationX, event.velocityX)) close();
+      });
+    return {
+      left: build('left', () => setIsLeftSidebarCollapsed(true)),
+      right: build('right', () => setIsRightSidebarCollapsed(true)),
+    };
+  }, []);
   const [selectedCategory, setSelectedCategory] = useState('all');
   const [showSearchModal, setShowSearchModal] = useState(false);
   const [currentOutfit, setCurrentOutfit] = useState(initialOutfitState); // DEPRECATED: Use committedOutfit + pendingItem
@@ -2994,6 +3021,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
       <View style={styles.mainContainer}>
         {/* Left Sidebar - Wardrobe */}
         {!isLeftSidebarCollapsed && (
+          <GestureDetector gesture={sidePanelSwipe.left}>
           <View style={styles.leftSidebar}>
             {/* Category Section - Horizontal Scrollable Pills with Back Button */}
             <View style={styles.categorySection}>
@@ -3116,6 +3144,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
               </View>
             </ScrollView>
           </View>
+          </GestureDetector>
         )}
 
         {/* Main Canvas Area - Full Screen Avatar Display */}
@@ -3134,6 +3163,9 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
                 <InlineCanvasVideo
                   uri={canvasVideoUrl}
                   onReady={handleCanvasVideoReady}
+                  // With a panel open, tapping the video closes the panel
+                  // instead of pausing, like tapping the photo does.
+                  onTapOverride={isSidePanelOpen ? closeSidePanels : undefined}
                   onError={(error) => {
                     console.error('Canvas video failed to load', error);
                     setFailedCanvasVideoUrl(canvasVideoUrl);
@@ -3397,6 +3429,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
 
         {/* Right Sidebar - Avatar Settings */}
         {!isRightSidebarCollapsed && (
+          <GestureDetector gesture={sidePanelSwipe.right}>
           <View style={styles.rightSidebar}>
             <View style={styles.sidebarHeader}>
               <Text style={styles.sidebarTitle}>Avatar Settings</Text>
@@ -3580,6 +3613,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
               )}
             </ScrollView>
           </View>
+          </GestureDetector>
         )}
       </View>
 

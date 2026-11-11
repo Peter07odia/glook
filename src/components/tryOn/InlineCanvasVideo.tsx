@@ -8,11 +8,20 @@ interface InlineCanvasVideoProps {
   uri: string;
   onError: (error: string) => void;
   onReady?: (uri: string) => void;
+  // When set (e.g. a side panel is open), a tap calls this instead of pausing.
+  onTapOverride?: () => void;
+  tapOverrideLabel?: string;
 }
 
 const PLAY_ICON_FADE_MS = 180;
 
-export function InlineCanvasVideo({ uri, onError, onReady }: InlineCanvasVideoProps) {
+export function InlineCanvasVideo({
+  uri,
+  onError,
+  onReady,
+  onTapOverride,
+  tapOverrideLabel = 'Close panel',
+}: InlineCanvasVideoProps) {
   const [isPaused, setIsPaused] = useState(false);
   const playIconOpacity = useRef(new Animated.Value(0)).current;
 
@@ -46,10 +55,16 @@ export function InlineCanvasVideo({ uri, onError, onReady }: InlineCanvasVideoPr
       />
 
       <Pressable
-        accessibilityLabel={isPaused ? 'Play video' : 'Pause video'}
+        accessibilityLabel={onTapOverride ? tapOverrideLabel : isPaused ? 'Play video' : 'Pause video'}
         accessibilityRole="button"
         style={styles.videoTapTarget}
-        onPress={() => setIsPaused(current => !current)}
+        onPress={() => {
+          if (onTapOverride) {
+            onTapOverride();
+            return;
+          }
+          setIsPaused(current => !current);
+        }}
       />
 
       <Animated.View

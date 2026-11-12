@@ -90,3 +90,39 @@ Details:
 - m-untagged 2026-11-20 gender: Nude Pointed Pumps is made for female
 - m-untagged 2026-11-20 formality_band: Nude Pointed Pumps formality 4 outside 3-3
 
+
+## Phase 3 engine (deterministic, heuristic attributes) (2026-11-11)
+
+- Planner: `planWeek` in `src/features/stylist/engine/planWeek.ts`, no model chooser (`generate` omitted), empty prefs, no preserved days.
+- Attributes: heuristic only (no vision `categorization.stylist` on the fixture items), so the engine sees what an untagged wardrobe looks like.
+- Run: `CI=true npx jest src/features/stylist/__tests__/planWeek.eval.test.ts --runInBand --forceExit` (deterministic; no model calls).
+- Same auditor and truth labels as Phase 1. With the truth attributes fed in as model attributes the engine scores 0 violations on all 12 scenarios (the gate).
+
+**Result: 5 hard-rule violations (Phase 1 baseline: 47).** All 5 are `warmth_band`: the heuristic guesses a warmer level than the truth for a skirt, a cropped knit and a sleeveless shell. The engine leaves honest gaps instead of sending incomplete outfits (`m-sparse-cold` has no warm-enough pieces, so all 7 days are gaps).
+
+| Scenario | Violations | Planned days | Gap days |
+|---|---|---|---|
+| f-office-cold | 3 | 7 | 0 |
+| f-office-hot | 0 | 4 | 3 |
+| f-wedding-date | 2 | 7 | 0 |
+| f-modest-comfort | 0 | 7 | 0 |
+| f-beach-trip | 0 | 5 | 2 |
+| f-sparse | 0 | 5 | 2 |
+| m-office-pro | 0 | 7 | 0 |
+| m-casual-rain | 0 | 7 | 0 |
+| m-formal-event | 0 | 7 | 0 |
+| m-sparse-cold | 0 | 0 | 7 |
+| m-untagged | 0 | 6 | 1 |
+| f-large-no-weather | 0 | 7 | 0 |
+
+Total violations: 5
+
+By rule:
+- warmth_band: 5
+
+Details:
+- f-office-cold 2026-11-16 warmth_band: Black Pleated Midi Skirt warmth 2 outside 3-5
+- f-office-cold 2026-11-18 warmth_band: Black Pleated Midi Skirt warmth 2 outside 3-5
+- f-office-cold 2026-11-22 warmth_band: Pink Cropped Knit Top warmth 2 outside 3-5
+- f-wedding-date 2026-11-17 warmth_band: Ivory Sleeveless Shell Top warmth 1 outside 2-4
+- f-wedding-date 2026-11-18 warmth_band: Ivory Sleeveless Shell Top warmth 1 outside 2-4

@@ -1,0 +1,198 @@
+/**
+ * Planner-engine orchestrator: builds day requirements, generates validated
+ * candidates, assigns the week under rotation limits, optionally lets the
+ * injected model choose among the validated options, then finishes each day
+ * and converts it to the app's PlannedOutfit shape. Pure apart from the
+ * injected model call; no runtime services.
+ */
+import type { SavedWardrobeItem } from '../../../services/searchItemToWardrobeService';
+import type {
+  OutfitItem,
+  PlannedOutfit,
+  WeeklyPlanDraft,
+  WeeklyPlanDraftDay,
+  WeeklyPlanningContext,
+} from '../../planner/types';
+import { buildDayRequirement } from '../dayRequirements';
+import type { DayRequirement } from '../types';
+import { generateCandidates, type Candidate, type GapReason } from './candidates';
+import { applyChoices, chooseAndExplain, type ChooserGenerate } from './chooser';
+import { CORE_CATEGORIES, toEngineItems, type EngineItem, type Outfit } from './engineItem';
+import { finishOutfit } from './finish';
+import { gapRationale, templatedRationale } from './rationale';
+import type { StylistPrefs } from './scoring';
+import { assignWeek } from './weekAssign';
+
+export const ENGINE_GUIDE_VERSION = 'stylist-engine-v1';
+
+const MAX_USES = 2;
+/**
+ * Candidates kept per day for week assignment. generateCandidates' default (8)
+ * suits a single day, but tied scores sort by signature, so the top 8 can reuse
+ * the same two or three tops and run out under the twice-a-week limit. A wider
+ * pool lets assignWeek find fresh combinations.
+ */
+const WEEK_POOL = 64;
+const ALL_SLOTS = ['top', 'bottoms', 'shoes'] as const;
+
+export interface PlanWeekInput {
+  wardrobeItems: SavedWardrobeItem[];
+  userGender: 'male' | 'female' | null;
+  context: WeeklyPlanningContext;
+  dates: string[];
+  forecastByDate: Record<
+    string,
+    { tempHighF: number; tempLowF: number; chanceOfRain: number; condition: string } | null
+  >;
+  prefs: StylistPrefs;
+  preferenceText?: string | null;
+  preservedOutfits?: Record<string, PlannedOutfit>;
+  /** Omitted = deterministic only. */
+  generate?: ChooserGenerate;
+}
+
+const fallbackName = (req: DayRequirement) => `${req.label.split(',')[0]} look`;
+
+function toOutfitItem(item: EngineItem): OutfitItem {
+  return {
+    id: item.id,
+    name: item.name,
+    ...(item.image ? { image: item.image } : {}),
+    ...(item.brand ? { brand: item.brand } : {}),
+    source: 'wardrobe',
+    wardrobeItemId: item.id,
+    category: item.category,
+    ownershipSource: 'owned',
+  };
+}
+
+function missingSlotsFor(gaps: GapReason[]): string[] {
+  const wanted = new Set<string>();
+  for (const g of gaps) {
+    if (g.slot === 'outfit') ALL_SLOTS.forEach(s => wanted.add(s));
+    else wanted.add(g.slot);
+  }
+  if (wanted.size === 0) ALL_SLOTS.forEach(s => wanted.add(s));
+  return ALL_SLOTS.filter(s => wanted.has(s));
+}
+
+function plannedOutfit(outfit: Outfit, req: DayRequirement, pick: Candidate, name?: string, rationale?: string): PlannedOutfit {
+  const ordered = [
+    ...outfit.core,
+    ...(outfit.footwear ? [outfit.footwear] : []),
+    ...(outfit.outerwear ? [outfit.outerwear] : []),
+    ...outfit.accessories,
+  ];
+  return {
+    name: name || fallbackName(req),
+    items: ordered.map(toOutfitItem),
+    createdAt: Date.now(),
+    rationale: rationale || templatedRationale(outfit, req, pick.notes),
+  };
+}
+
+const gapOutfit = (req: DayRequirement, gaps: GapReason[]): PlannedOutfit => ({
+  name: fallbackName(req),
+  items: [],
+  createdAt: Date.now(),
+  missingSlots: missingSlotsFor(gaps),
+  rationale: gapRationale(gaps),
+});
+
+const uniformOutfit = (): PlannedOutfit => ({ name: 'Uniform day', items: [], createdAt: Date.now() });
+
+/** Core-item uses and core signatures of saved outfits, for rotation. */
+function preservedRotation(outfits: PlannedOutfit[]): { use: Record<string, number>; signatures: string[] } {
+  const use: Record<string, number> = {};
+  const signatures: string[] = [];
+  for (const outfit of outfits) {
+    const ids = outfit.items
+      .filter(i => i.category && CORE_CATEGORIES.has(i.category))
+      .map(i => i.wardrobeItemId ?? i.id);
+    if (ids.length === 0) continue;
+    for (const id of ids) use[id] = (use[id] ?? 0) + 1;
+    signatures.push([...ids].sort().join('|'));
+  }
+  return { use, signatures };
+}
+
+/**
+ * Plans `targets` (dates not preserved) given the saved outfits of other days.
+ * Returns a PlannedOutfit per target date.
+ */
+async function planDates(
+  input: PlanWeekInput,
+  targets: string[],
+  preserved: PlannedOutfit[],
+  excludeSignatures: ReadonlySet<string> = new Set(),
+): Promise<Record<string, PlannedOutfit>> {
+  const items = toEngineItems(input.wardrobeItems, input.userGender);
+  const requirements: Record<string, DayRequirement> = {};
+  const candidatesByDate: Record<string, Candidate[]> = {};
+  const gapsByDate: Record<string, GapReason[]> = {};
+  const out: Record<string, PlannedOutfit> = {};
+  const planned: string[] = [];
+
+  for (const date of targets) {
+    const req = buildDayRequirement(input.context, date, input.forecastByDate[date] ?? null);
+    requirements[date] = req;
+    if (req.skip === 'uniform') {
+      out[date] = uniformOutfit();
+      continue;
+    }
+    const { candidates, gaps } = generateCandidates(items, req, input.prefs, { keep: WEEK_POOL });
+    candidatesByDate[date] = candidates.filter(c => !excludeSignatures.has(c.signature));
+    gapsByDate[date] = gaps;
+    planned.push(date);
+  }
+
+  const rotation = preservedRotation(preserved);
+  const assignments = assignWeek({
+    dates: planned,
+    candidatesByDate,
+    preservedUse: rotation.use,
+    preservedSignatures: rotation.signatures,
+    maxUses: MAX_USES,
+  });
+
+  const choices = input.generate
+    ? await chooseAndExplain(
+        { assignments, requirements, userGender: input.userGender, preferenceText: input.preferenceText },
+        input.generate,
+      )
+    : {};
+  const picks = applyChoices(assignments, choices, MAX_USES, rotation);
+
+  for (const { date, pick, name, rationale } of picks) {
+    const req = requirements[date];
+    if (!pick) {
+      out[date] = gapOutfit(req, gapsByDate[date] ?? []);
+      continue;
+    }
+    const outfit = finishOutfit(pick, items, req, input.prefs);
+    out[date] = plannedOutfit(outfit, req, pick, name, rationale);
+  }
+  return out;
+}
+
+export async function planWeek(input: PlanWeekInput): Promise<WeeklyPlanDraft> {
+  const saved = input.preservedOutfits ?? {};
+  const isPreserved = (date: string) => Object.prototype.hasOwnProperty.call(saved, date);
+  const targets = input.dates.filter(d => !isPreserved(d));
+  const preserved = input.dates.filter(isPreserved).map(d => saved[d]);
+  const planned = await planDates(input, targets, preserved);
+  return {
+    guideVersion: ENGINE_GUIDE_VERSION,
+    days: input.dates.map(date => ({ date, outfit: isPreserved(date) ? saved[date] : planned[date] })),
+  };
+}
+
+export async function planDay(
+  input: PlanWeekInput & { date: string; excludeSignatures: string[] },
+): Promise<WeeklyPlanDraftDay> {
+  const others = Object.entries(input.preservedOutfits ?? {})
+    .filter(([date]) => date !== input.date)
+    .map(([, outfit]) => outfit);
+  const planned = await planDates(input, [input.date], others, new Set(input.excludeSignatures));
+  return { date: input.date, outfit: planned[input.date] };
+}

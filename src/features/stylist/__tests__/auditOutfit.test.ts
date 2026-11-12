@@ -143,6 +143,19 @@ describe('auditOutfit', () => {
     ).toEqual([]);
   });
 
+  test('outerwear far below the day’s dressiness does not count as available', () => {
+    const puffer = item('puffer2', 'outerwear', { warmth: 5, formality: 2 });
+    const onlyPuffer = catalogOf([...ITEMS.filter(i => i.category !== 'outerwear'), puffer]);
+    const formalCold = requirement({ formality: [4, 5], warmth: [3, 5], outerwearRequired: true });
+    expect(
+      auditOutfit({ itemIds: ['top4', 'bottom4', 'shoes3'], requirement: formalCold, catalog: onlyPuffer, userGender: 'female' }),
+    ).toEqual(expect.not.arrayContaining([expect.objectContaining({ code: 'outerwear_required' })]));
+    const smartCold = requirement({ formality: [3, 3], warmth: [3, 5], outerwearRequired: true });
+    expect(
+      codes(auditOutfit({ itemIds: ['top3', 'bottom3', 'shoes3'], requirement: smartCold, catalog: onlyPuffer, userGender: 'female' })),
+    ).toEqual(['outerwear_required']);
+  });
+
   test('activity: gym leggings on an everyday day', () => {
     expect(codes(auditOutfit({ itemIds: ['gymLeggings', 'top3', 'shoes3'], ...base }))).toEqual(['activity']);
   });

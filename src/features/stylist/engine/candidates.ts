@@ -1,13 +1,14 @@
 /**
  * Candidate generation: ranks eligible items per slot, builds cores
- * (top x bottom, dress, set), pairs each with its best footwear and returns
- * the top outfits for one day. Outerwear is added later, so candidates carry
+ * (top x bottom, dress, set), pairs each with its best few footwear options
+ * (each its own candidate, for week-level shoe variety) and returns the top
+ * outfits for one day. Outerwear is added later, so candidates carry
  * none and are not rejected for outerwear_required. Pure; no runtime services.
  */
 import { STYLIST_LEVEL_LABELS } from '../../wardrobe/wardrobeItemDetails';
 import type { DayRequirement } from '../types';
 import { inBand, type EngineItem, type Outfit } from './engineItem';
-import { violatedRules } from './hardRules';
+import { formalityOverlaps, violatedRules } from './hardRules';
 import { scoreOutfit, type StylistPrefs } from './scoring';
 
 export interface Candidate {
@@ -26,13 +27,15 @@ export interface GapReason {
 
 const DEFAULT_PER_SLOT = 12;
 const DEFAULT_KEEP = 8;
+/** Footwear options kept per core, so the week can rotate shoes. */
+const FOOTWEAR_PER_CORE = 3;
 const NON_EVERYDAY = new Set(['athletic', 'swim', 'lounge', 'sleep']);
 
 const activityOk = (item: EngineItem, req: DayRequirement) =>
   !(req.activity === 'everyday' && NON_EVERYDAY.has(item.attrs.activity));
 
 const passesBase = (item: EngineItem, req: DayRequirement) =>
-  activityOk(item, req) && inBand(item.attrs.formality, req.formality);
+  activityOk(item, req) && formalityOverlaps(item.attrs, req.formality);
 
 const passesCore = (item: EngineItem, req: DayRequirement) =>
   passesBase(item, req) &&
@@ -85,6 +88,12 @@ function gapsFor(all: EngineItem[], req: DayRequirement, footwearEligible: numbe
   return gaps;
 }
 
+const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
+/** Score descending, then core signature, then footwear id. */
+export const compareCandidates = (a: Candidate, b: Candidate): number =>
+  b.score - a.score || cmp(a.signature, b.signature) || cmp(a.footwear.id, b.footwear.id);
+
 export function generateCandidates(
   items: EngineItem[],
   req: DayRequirement,
@@ -111,19 +120,19 @@ export function generateCandidates(
 
   const candidates: Candidate[] = [];
   for (const core of cores) {
-    let best: Candidate | null = null;
+    const signature = core.map(i => i.id).sort().join('|');
+    const options: Candidate[] = [];
     for (const shoes of footwear) {
       const outfit: Outfit = { core, footwear: shoes, accessories: [] };
       if (violatedRules(outfit, req, { eligibleOuterwearExists: false }).length > 0) continue;
       const { score, notes } = scoreOutfit(outfit, req, prefs);
-      if (!best || score > best.score) {
-        best = { core, footwear: shoes, score, notes, signature: core.map(i => i.id).sort().join('|') };
-      }
+      options.push({ core, footwear: shoes, score, notes, signature });
     }
-    if (best) candidates.push(best);
+    options.sort(compareCandidates);
+    candidates.push(...options.slice(0, FOOTWEAR_PER_CORE));
   }
 
-  candidates.sort((a, b) => b.score - a.score || (a.signature < b.signature ? -1 : a.signature > b.signature ? 1 : 0));
+  candidates.sort(compareCandidates);
   const kept = candidates.slice(0, keep);
   return { candidates: kept, gaps: kept.length ? [] : gapsFor(items, req, footwearAll.length) };
 }

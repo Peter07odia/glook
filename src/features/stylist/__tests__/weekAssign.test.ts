@@ -10,13 +10,20 @@ const cand = (ids: string[], score: number): Candidate => ({
   signature: [...ids].sort().join('|'),
 });
 
+const shoe = (id: string) => ({ id, category: 'footwear' }) as unknown as EngineItem;
+const candWith = (ids: string[], footwear: string, score: number): Candidate => ({
+  ...cand(ids, score),
+  footwear: shoe(footwear),
+});
+
 const days = ['d1', 'd2', 'd3', 'd4', 'd5', 'd6', 'd7'];
 
 describe('assignWeek', () => {
   it('uses a shared top at most twice and falls back to next candidates', () => {
     const candidatesByDate: Record<string, Candidate[]> = {};
     days.forEach((d, i) => {
-      candidatesByDate[d] = [cand(['top1', `b${i}`], 10), cand([`t${i}`, `c${i}`], 5)];
+      // A wide score gap, so the soft repeat penalty never outweighs it: only the hard cap stops top1.
+      candidatesByDate[d] = [cand(['top1', `b${i}`], 100), cand([`t${i}`, `c${i}`], 5)];
     });
     const out = assignWeek({ dates: days, candidatesByDate });
     const top1 = out.filter((a) => a.pick!.core.some((c) => c.id === 'top1'));
@@ -73,5 +80,66 @@ describe('assignWeek', () => {
     expect(out[1].alternatives).toHaveLength(3);
     expect(out[1].pick).toBe(out[1].alternatives[0]);
     expect(list).toEqual(copy);
+  });
+
+  it('spreads footwear: a fresh pair beats a slightly better repeated one', () => {
+    const candidatesByDate: Record<string, Candidate[]> = {
+      d1: [candWith(['a1', 'b1'], 'sneaker', 80), candWith(['a1', 'b1'], 'boot', 75)],
+      d2: [candWith(['a2', 'b2'], 'sneaker', 80), candWith(['a2', 'b2'], 'boot', 70)],
+    };
+    const out = assignWeek({ dates: ['d1', 'd2'], candidatesByDate });
+    expect(out[0].pick!.footwear.id).toBe('sneaker');
+    // 80 - 15 (sneaker used once) = 65 < 70 for the boot.
+    expect(out[1].pick!.footwear.id).toBe('boot');
+  });
+
+  it('penalises core items already used this week', () => {
+    const candidatesByDate: Record<string, Candidate[]> = {
+      d1: [candWith(['top', 'b1'], 's1', 80)],
+      d2: [candWith(['top', 'b2'], 's2', 80), candWith(['t3', 'b3'], 's3', 75)],
+    };
+    const out = assignWeek({ dates: ['d1', 'd2'], candidatesByDate });
+    expect(out[1].pick!.signature).toBe('b3|t3');
+  });
+
+  it('excludes footwear already used twice when another valid candidate exists', () => {
+    const dates = ['d1', 'd2', 'd3'];
+    const candidatesByDate: Record<string, Candidate[]> = {
+      d1: [candWith(['a1', 'b1'], 'sneaker', 99), candWith(['a1', 'b1'], 'boot', 10)],
+      d2: [candWith(['a2', 'b2'], 'sneaker', 99), candWith(['a2', 'b2'], 'boot', 10)],
+      d3: [candWith(['a3', 'b3'], 'sneaker', 99), candWith(['a3', 'b3'], 'boot', 10), candWith(['a4', 'b4'], 'sneaker', 99)],
+    };
+    const out = assignWeek({ dates, candidatesByDate });
+    expect(out.map(a => a.pick!.footwear.id)).toEqual(['sneaker', 'sneaker', 'boot']);
+    expect(out[2].alternatives.every(c => c.footwear.id !== 'sneaker')).toBe(true);
+  });
+
+  it('keeps a twice-used pair when it is the only valid option', () => {
+    const only = (i: number) => [candWith([`a${i}`, `b${i}`], 'sneaker', 50)];
+    const out = assignWeek({ dates: ['d1', 'd2', 'd3'], candidatesByDate: { d1: only(1), d2: only(2), d3: only(3) } });
+    expect(out.map(a => a.pick?.footwear.id)).toEqual(['sneaker', 'sneaker', 'sneaker']);
+  });
+
+  it('counts preserved footwear toward the spread', () => {
+    const out = assignWeek({
+      dates: ['d1'],
+      candidatesByDate: { d1: [candWith(['a', 'b'], 'sneaker', 80), candWith(['a', 'b'], 'boot', 70)] },
+      preservedFootwearUse: { sneaker: 1 },
+    });
+    expect(out[0].pick!.footwear.id).toBe('boot');
+  });
+
+  it('orders alternatives by adjusted score, ties by signature then footwear id', () => {
+    const out = assignWeek({
+      dates: ['d1'],
+      candidatesByDate: {
+        d1: [candWith(['x', 'y'], 'z-shoe', 50), candWith(['x', 'y'], 'a-shoe', 50), candWith(['a', 'b'], 'm-shoe', 50)],
+      },
+    });
+    expect(out[0].alternatives.map(c => `${c.signature}/${c.footwear.id}`)).toEqual([
+      'a|b/m-shoe',
+      'x|y/a-shoe',
+      'x|y/z-shoe',
+    ]);
   });
 });

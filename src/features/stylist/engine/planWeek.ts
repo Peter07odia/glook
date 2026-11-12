@@ -30,9 +30,10 @@ const MAX_USES = 2;
  * Candidates kept per day for week assignment. generateCandidates' default (8)
  * suits a single day, but tied scores sort by signature, so the top 8 can reuse
  * the same two or three tops and run out under the twice-a-week limit. A wider
- * pool lets assignWeek find fresh combinations.
+ * pool lets assignWeek find fresh combinations. Each core appears with up to
+ * three footwear options, so the pool is three times the old 64 cores.
  */
-const WEEK_POOL = 64;
+const WEEK_POOL = 192;
 const ALL_SLOTS = ['top', 'bottoms', 'shoes'] as const;
 
 export interface PlanWeekInput {
@@ -153,17 +154,27 @@ export function outfitCoreSignature(outfit: PlannedOutfit): string | null {
   return ids.length ? [...ids].sort().join('|') : null;
 }
 
-/** Core-item uses and core signatures of saved outfits, for rotation. */
-function preservedRotation(outfits: PlannedOutfit[]): { use: Record<string, number>; signatures: string[] } {
+/** Core-item uses and core signatures of saved outfits, for rotation; footwear uses, for variety. */
+function preservedRotation(outfits: PlannedOutfit[]): {
+  use: Record<string, number>;
+  signatures: string[];
+  footwearUse: Record<string, number>;
+} {
   const use: Record<string, number> = {};
   const signatures: string[] = [];
+  const footwearUse: Record<string, number> = {};
   for (const outfit of outfits) {
+    for (const item of outfit.items) {
+      if (item.category !== 'footwear') continue;
+      const id = item.wardrobeItemId ?? item.id;
+      footwearUse[id] = (footwearUse[id] ?? 0) + 1;
+    }
     const signature = outfitCoreSignature(outfit);
     if (!signature) continue;
     for (const id of outfitCoreIds(outfit)) use[id] = (use[id] ?? 0) + 1;
     signatures.push(signature);
   }
-  return { use, signatures };
+  return { use, signatures, footwearUse };
 }
 
 /**
@@ -177,6 +188,7 @@ async function planDates(
   mode: { kind: 'week' } | { kind: 'day'; excludeSignatures: ReadonlySet<string> },
 ): Promise<Record<string, PlannedOutfit>> {
   const items = toEngineItems(input.wardrobeItems, input.userGender);
+  const byId = new Map(items.map(i => [i.id, i]));
   const requirements: Record<string, DayRequirement> = {};
   const candidatesByDate: Record<string, Candidate[]> = {};
   const gapsByDate: Record<string, GapReason[]> = {};
@@ -206,6 +218,7 @@ async function planDates(
     candidatesByDate,
     preservedUse: rotation.use,
     preservedSignatures: rotation.signatures,
+    preservedFootwearUse: rotation.footwearUse,
     maxUses: MAX_USES,
   });
 
@@ -217,14 +230,29 @@ async function planDates(
     : {};
   const picks = applyChoices(assignments, choices, MAX_USES, rotation);
 
-  for (const { date, pick, name, rationale } of picks) {
+  // Bags and outerwear rotate across the week, in date order.
+  const usedBags = new Map<string, number>();
+  const usedOuterwear = new Map<string, number>();
+  const bump = (m: Map<string, number>, id: string) => m.set(id, (m.get(id) ?? 0) + 1);
+  for (const outfit of preserved) {
+    for (const item of outfit.items) {
+      const id = item.wardrobeItemId ?? item.id;
+      if (item.category === 'outerwear') bump(usedOuterwear, id);
+      if (item.category === 'accessories' && byId.get(id)?.isBag) bump(usedBags, id);
+    }
+  }
+
+  const ordered = [...picks].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  for (const { date, pick, name, rationale } of ordered) {
     const req = requirements[date];
     if (!pick) {
       if (!hadCandidates.has(date)) out[date] = gapOutfit(req, gapsByDate[date] ?? []);
       else out[date] = exhaustedOutfit(req, mode.kind === 'day' ? NO_OTHER_LOOK_RATIONALE : ROTATION_GAP_RATIONALE);
       continue;
     }
-    const outfit = finishOutfit(pick, items, req, input.prefs);
+    const outfit = finishOutfit(pick, items, req, input.prefs, { usedBags, usedOuterwear });
+    if (outfit.outerwear) bump(usedOuterwear, outfit.outerwear.id);
+    for (const a of outfit.accessories) if (a.isBag) bump(usedBags, a.id);
     out[date] = plannedOutfit(outfit, req, pick, name, rationale);
   }
   return out;

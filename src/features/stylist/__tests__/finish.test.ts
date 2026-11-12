@@ -109,6 +109,28 @@ describe('finishOutfit', () => {
     expect(gym.accessories.map(a => a.id)).toEqual(['gym-bag']);
   });
 
+  it('rotates bags: fewest uses first, then formality distance, then id', () => {
+    const clutch = item('clutch', 'accessories', { formality: 4 }, { isBag: true });
+    const tote = item('tote', 'accessories', {}, { isBag: true });
+    const usedBags = new Map([['tote', 2]]);
+    expect(finishOutfit(candidate, [tote, clutch], req(), PREFS, { usedBags }).accessories.map(a => a.id)).toEqual(['clutch']);
+    expect(finishOutfit(candidate, [tote, clutch], req(), PREFS).accessories.map(a => a.id)).toEqual(['tote']);
+    const even = new Map([['tote', 1], ['clutch', 1]]);
+    expect(finishOutfit(candidate, [tote, clutch], req(), PREFS, { usedBags: even }).accessories.map(a => a.id)).toEqual(['tote']);
+  });
+
+  it('rotates outerwear among pieces within one level, never to a far piece', () => {
+    const trench = item('trench', 'outerwear', { warmth: 4 });
+    const denim = item('denim', 'outerwear', { warmth: 3, formality: 2 });
+    const fur = item('fur', 'outerwear', { warmth: 5, formality: 5 });
+    const r = req({ outerwearRequired: true, warmth: [2, 4], formality: [3, 4] });
+    const usedOuterwear = new Map([['trench', 1]]);
+    expect(finishOutfit(candidate, [trench, denim, fur], r, PREFS, { usedOuterwear }).outerwear?.id).toBe('denim');
+    expect(finishOutfit(candidate, [trench, denim, fur], r, PREFS).outerwear?.id).toBe('trench');
+    const heavy = new Map([['trench', 3], ['denim', 3]]);
+    expect(finishOutfit(candidate, [trench, denim, fur], r, PREFS, { usedOuterwear: heavy }).outerwear?.id).toBe('trench');
+  });
+
   it('does not add non-bag accessories', () => {
     const scarf = item('scarf', 'accessories');
     expect(finishOutfit(candidate, [scarf], req(), PREFS).accessories).toEqual([]);

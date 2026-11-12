@@ -50,9 +50,42 @@ describe('generateCandidates', () => {
     const b = generateCandidates(female, req, PREFS);
     expect(a).toEqual(b);
     const c = a.candidates;
+    const before = (x: (typeof c)[number], y: (typeof c)[number]) =>
+      x.score > y.score ||
+      (x.score === y.score &&
+        (x.signature < y.signature || (x.signature === y.signature && x.footwear.id < y.footwear.id)));
     for (let i = 1; i < c.length; i++) {
-      expect(c[i - 1].score > c[i].score || (c[i - 1].score === c[i].score && c[i - 1].signature < c[i].signature)).toBe(true);
+      expect(before(c[i - 1], c[i])).toBe(true);
     }
+  });
+
+  it('keeps up to three footwear options per core, each its own candidate, best first', () => {
+    const at = (id: string, category: WardrobeCategory, attrs: Partial<StylistAttributes> = {}): EngineItem => ({
+      id,
+      name: id,
+      category,
+      attrs: { ...female[0].attrs, formality: 3, warmth: 3, isNeutral: true, patternScale: 'solid', activity: 'everyday', ...attrs },
+      styles: [],
+      isBag: false,
+      isHeel: false,
+    });
+    const req: DayRequirement = {
+      date: MON, formality: [3, 3], warmth: [1, 5], outerwearRequired: false, activity: 'everyday',
+      modest: false, comfortFirst: false, label: 'Test',
+    };
+    const items = [
+      at('t', 'tops'),
+      at('b', 'bottoms'),
+      at('s1', 'footwear'),
+      at('s2', 'footwear'),
+      at('s3', 'footwear', { isNeutral: false, colorFamily: 'red' }),
+      at('s4', 'footwear', { isNeutral: false, colorFamily: 'red', patternScale: 'bold' }),
+      at('s5', 'footwear', { formality: 5 }),
+    ];
+    const { candidates } = generateCandidates(items, req, PREFS);
+    expect(candidates.map(c => c.signature)).toEqual(['b|t', 'b|t', 'b|t']);
+    expect(candidates.map(c => c.footwear.id)).toEqual(['s1', 's2', 's3']);
+    expect(candidates[0].score).toBeGreaterThanOrEqual(candidates[2].score);
   });
 
   it('keep limits the result', () => {

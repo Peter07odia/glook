@@ -190,7 +190,7 @@ describe('planDay', () => {
     expect(violations).toEqual([]);
   });
 
-  test('returns the gap day when every candidate is excluded', async () => {
+  test('says no other look fits when the only candidate is excluded', async () => {
     const tiny = withTruthAsModel(w).filter(i => ['mf-005', 'mf-019', 'mf-030'].includes(i.id));
     const date = weekDates(s.startDate)[0];
     const kept = await planDay({ ...input(), wardrobeItems: tiny, date, excludeSignatures: [] });
@@ -198,7 +198,51 @@ describe('planDay', () => {
 
     const day = await planDay({ ...input(), wardrobeItems: tiny, date, excludeSignatures: ['mf-005|mf-019'] });
     expect(day.outfit.items).toEqual([]);
+    expect(day.outfit.missingSlots).toBeUndefined();
+    expect(day.outfit.rationale).toBe('No other look fits this day from your wardrobe.');
+    expect(day.outfit.name).toBe('Business professional workday look');
+  });
+
+  test('returns the wardrobe gap day when the day has no candidates at all', async () => {
+    const day = await planDay({ ...input(), wardrobeItems: [], date: weekDates(s.startDate)[0], excludeSignatures: [] });
+    expect(day.outfit.items).toEqual([]);
     expect(day.outfit.missingSlots).toEqual(['top', 'bottoms', 'shoes']);
     expect(day.outfit.rationale).toMatch(/^Your wardrobe has /);
+  });
+});
+
+describe('rotation gaps', () => {
+  const s = scenario('m-office-pro');
+  const w = getFixtureWardrobe('male-full');
+
+  test('one bottom over five workdays: days 3-5 say the pieces are already planned twice', async () => {
+    const ids = ['mf-005', 'mf-006', 'mf-011', 'mf-019', 'mf-030', 'mf-025'];
+    const items = withTruthAsModel(w).filter(i => ids.includes(i.id));
+    const draft = await planWeek(toInput(s, items, w.userGender));
+    const [mon, tue, wed, thu, fri, sat] = draft.days;
+
+    for (const d of [mon, tue]) expect(d.outfit.items.map(i => i.id)).toContain('mf-019');
+    for (const d of [wed, thu, fri]) {
+      expect(d.outfit.items).toEqual([]);
+      expect(d.outfit.name).toBe(d === wed ? 'Interview look' : 'Business professional workday look');
+      expect(d.outfit.rationale).toBe(
+        'The pieces that suit this day are already planned twice this week. Add more pieces or tap Find to complete it.',
+      );
+      expect(d.outfit.missingSlots).toBeUndefined();
+    }
+    // The weekend has no candidates at all: the wardrobe-gap path still applies.
+    expect(sat.outfit.missingSlots).toBeDefined();
+    expect(sat.outfit.rationale).toMatch(/^Your wardrobe has /);
+
+    const violations = auditWeek({
+      days: draft.days.map(d => ({
+        date: d.date,
+        itemIds: d.outfit.items.map(i => i.wardrobeItemId!),
+        requirement: buildDayRequirement(s.context, d.date, s.weather[d.date] ?? null),
+      })),
+      catalog: w.truth,
+      userGender: w.userGender,
+    });
+    expect(violations).toEqual([]);
   });
 });

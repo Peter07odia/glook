@@ -5,7 +5,7 @@ import { formatEvalReport, runEval, type PlannerUnderTest } from '../__evals__/r
 import { getFixtureWardrobe, type FixtureWardrobe } from '../__evals__/fixtures/wardrobes';
 import { MULTI_OCCASION_WARDROBE } from '../__evals__/fixtures/multiOccasionWardrobe';
 import { toEngineItems, CORE_CATEGORIES, type EngineItem } from '../engine/engineItem';
-import { activityAllowed, eligibleOuterwear, formalityOverlaps, violatedRules } from '../engine/hardRules';
+import { activityAllowed, effectiveFormality, eligibleOuterwear, violatedRules } from '../engine/hardRules';
 import { planDay, planWeek, type PlanWeekInput } from '../engine/planWeek';
 import type { ChooserGenerate } from '../engine/chooser';
 import type { SavedWardrobeItem } from '../../../services/searchItemToWardrobeService';
@@ -71,11 +71,7 @@ describe('zero-violation gate', () => {
   test('engine with heuristic-only attributes: report violations', async () => {
     const report = await runEval(heuristicPlanner);
     console.log(`Heuristic attributes:\n${formatEvalReport(report)}`);
-    // Ceiling, not a target. Heuristic formality is now a range [lowest, highest
-    // occasion]; truth-level-4 fixture items tagged ['work', 'business'] read as
-    // [3, 4] and may be worn at 3 on 2-3 days, which the point-truth auditor
-    // counts as formality_band (14) and formality_spread (1). Was 5 (warmth only).
-    expect(report.totalViolations).toBeLessThanOrEqual(20);
+    expect(report.totalViolations).toBeLessThanOrEqual(8);
   });
 });
 
@@ -326,13 +322,26 @@ describe('multi-occasion wardrobe: day-off week', () => {
     expect(used(i => i.category === 'tops').size).toBeGreaterThanOrEqual(3);
     expect(used(i => i.category === 'bottoms' || i.category === 'dresses').size).toBeGreaterThanOrEqual(3);
 
-    // (e) bags rotate: none more than 3 times when 3+ eligible bags exist
+    // (e) bags rotate: on days with 3+ bags at distance 0 from the outfit, no bag more than 3 times
     const req = buildDayRequirement(context, dates[0], weather);
-    const eligibleBags = items.filter(
-      i => i.isBag && activityAllowed(i, req) && formalityOverlaps(i.attrs, [req.formality[0] - 1, req.formality[1] + 1]),
-    );
-    expect(eligibleBags.length).toBeGreaterThanOrEqual(3);
-    const bags = count(outfits.flatMap(o => o.accessories.filter(a => a.isBag).map(a => a.id)));
+    const level = (i: EngineItem) => effectiveFormality(i.attrs, req.formality);
+    const allBags = items.filter(i => i.isBag && activityAllowed(i, req));
+    const exactBags = (o: (typeof outfits)[number]) => {
+      const target = o.core.reduce((sum, i) => sum + level(i), 0) / o.core.length;
+      return allBags.filter(b => level(b) === target);
+    };
+    const roomy = outfits.filter(o => exactBags(o).length >= 3);
+    expect(roomy.length).toBeGreaterThanOrEqual(3);
+    const bags = count(roomy.flatMap(o => o.accessories.filter(a => a.isBag).map(a => a.id)));
     expect(Math.max(0, ...bags.values())).toBeLessThanOrEqual(3);
+
+    // no graphic tee is paired with an evening bag (low end 4 or more)
+    for (const o of outfits) {
+      if (!o.core.some(i => /graphic tee/i.test(i.name))) continue;
+      expect({ date: o.date, eveningBags: o.accessories.filter(a => a.isBag && a.attrs.formality >= 4).map(a => a.name) }).toEqual({
+        date: o.date,
+        eveningBags: [],
+      });
+    }
   });
 });

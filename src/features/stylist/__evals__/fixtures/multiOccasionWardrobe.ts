@@ -175,7 +175,7 @@ export const MULTI_OCCASION_WARDROBE: SavedWardrobeItem[] = [
     color: 'cream', materials: ['faux fur'], occasions: ['evening', 'party', 'formal', 'date'], seasons: COOL, styles: ['glamorous'],
   }),
 
-  // ── bags and accessories (6) ────────────────────────────────────────────
+  // ── bags and accessories (7) ────────────────────────────────────────────
   tagged('Gold Chain Clutch', 'accessories', {
     color: 'gold', materials: ['metal'], occasions: EVENING, seasons: ALL_SEASONS, styles: ['glamorous'],
   }),
@@ -187,6 +187,9 @@ export const MULTI_OCCASION_WARDROBE: SavedWardrobeItem[] = [
   }),
   tagged('Black Canvas Tote', 'accessories', {
     color: 'black', materials: ['canvas'], occasions: ['casual', 'work', 'travel'], seasons: ALL_SEASONS, styles: ['casual', 'minimalist'],
+  }),
+  tagged('Brown Leather Crossbody Bag', 'accessories', {
+    color: 'brown', materials: ['leather'], occasions: ['casual', 'weekend', 'travel'], seasons: ALL_SEASONS, styles: ['casual'],
   }),
   tagged('Tortoiseshell Sunglasses', 'accessories', {
     color: 'brown', materials: ['acetate'], occasions: ['casual', 'beach', 'travel'], seasons: WARM, styles: ['classic'],

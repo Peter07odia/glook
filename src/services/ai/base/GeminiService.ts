@@ -93,6 +93,12 @@ interface GeminiCallResult {
 const CHAT_REPLY_CONFIG: GenerateContentConfig = { thinkingConfig: { thinkingBudget: 0 } };
 
 export class GeminiService {
+  /**
+   * @param purpose which feature makes these calls (chat, memory, backfill, planner).
+   *   Sent as a query parameter so the gemini-chat request logs show where calls come from.
+   */
+  constructor(private readonly purpose: string = 'chat') {}
+
   private readonly model = 'gemini-2.5-flash';
   private readonly fallbackModels = ['gemini-2.5-flash-lite'];
   private readonly retryDelayMs = Number(process.env.EXPO_PUBLIC_GEMINI_RETRY_DELAY_MS ?? 350);
@@ -459,7 +465,7 @@ export class GeminiService {
       throw new GeminiServiceError('Sign in to chat with Gem.', undefined, 401);
     }
 
-    const { data, error } = await supabase.functions.invoke('gemini-chat', {
+    const { data, error } = await supabase.functions.invoke(`gemini-chat?purpose=${encodeURIComponent(this.purpose)}`, {
       body: { model, contents, config },
     });
 
@@ -508,7 +514,7 @@ export class GeminiService {
     if (!baseUrl || !anonKey) return null;
 
     try {
-      const response = await expoFetch(`${baseUrl}/functions/v1/gemini-chat`, {
+      const response = await expoFetch(`${baseUrl}/functions/v1/gemini-chat?purpose=${encodeURIComponent(this.purpose)}`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

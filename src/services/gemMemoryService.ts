@@ -35,11 +35,13 @@ const defaultSummarizer: Summarizer = async (current, turns) => {
     `Rules: keep only durable, styling-useful information (sizes, style goals, strong likes/dislikes, upcoming events with dates, notable purchases). Drop stale or completed items. Summary must be under 90 words. At most ${MAX_FACTS} facts, each a short standalone phrase.`,
   ].join('\n\n');
 
-  const result = await new GeminiService().generateStructuredSingleTurn<GemMemory>(
+  const result = await new GeminiService('memory').generateStructuredSingleTurn<GemMemory>(
     prompt,
     MEMORY_SCHEMA,
     undefined,
     800,
+    // A short summary needs no model thinking; thinking ate the 800-token budget and forced a retry.
+    { thinkingConfig: { thinkingBudget: 0 } },
   );
   return {
     summary: (result.summary || '').slice(0, MAX_SUMMARY_CHARS),

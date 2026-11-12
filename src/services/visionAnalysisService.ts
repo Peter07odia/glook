@@ -331,7 +331,7 @@ class VisionAnalysisService {
     imageParts: Array<{ inlineData: { data: string; mimeType: string } }>,
     generationConfig: Record<string, unknown> = VisionAnalysisService.GENERATION_CONFIG,
   ): Promise<string> {
-    const { data, error } = await supabase.functions.invoke('gemini-chat', {
+    const { data, error } = await supabase.functions.invoke('gemini-chat?purpose=vision', {
       body: {
         model: modelName,
         contents: [{ role: 'user', parts: [{ text: prompt }, ...imageParts] }],

@@ -53,7 +53,7 @@ const defaultGenerate: ChooserGenerate = async (prompt, schema) => {
   // Inline require keeps GeminiService lazy-loaded while staying runnable
   // under jest.
   const { GeminiService } = require('./ai/base/GeminiService') as typeof import('./ai/base/GeminiService');
-  const gemini = new GeminiService();
+  const gemini = new GeminiService('planner');
   return gemini.generateStructuredSingleTurn<{ days: ChooserChoice[] }>(
     prompt,
     schema,

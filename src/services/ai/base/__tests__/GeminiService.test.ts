@@ -42,12 +42,12 @@ describe('GeminiService transient capacity handling', () => {
     expect(mockInvoke).toHaveBeenCalledTimes(2);
     expect(mockInvoke).toHaveBeenNthCalledWith(
       1,
-      'gemini-chat',
+      expect.stringMatching(/^gemini-chat/),
       expect.objectContaining({ body: expect.objectContaining({ model: 'gemini-2.5-flash' }) }),
     );
     expect(mockInvoke).toHaveBeenNthCalledWith(
       2,
-      'gemini-chat',
+      expect.stringMatching(/^gemini-chat/),
       expect.objectContaining({ body: expect.objectContaining({ model: 'gemini-2.5-flash-lite' }) }),
     );
   });
@@ -68,11 +68,28 @@ describe('GeminiService transient capacity handling', () => {
     const streamedBody = JSON.parse((expoFetch as jest.Mock).mock.calls.at(-1)[1].body);
     expect(streamedBody.config).toEqual(expect.objectContaining({ thinkingConfig: { thinkingBudget: 0 } }));
     expect(mockInvoke).toHaveBeenCalledWith(
-      'gemini-chat',
+      expect.stringMatching(/^gemini-chat/),
       expect.objectContaining({
         body: expect.objectContaining({ config: expect.objectContaining({ thinkingConfig: { thinkingBudget: 0 } }) }),
       }),
     );
+  });
+
+  it('labels each request with the feature that made it, so logs show where calls come from', async () => {
+    process.env.EXPO_PUBLIC_SUPABASE_URL = 'https://example.test';
+    process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY = 'anon';
+    mockInvoke.mockResolvedValue({
+      data: { candidates: [{ content: { parts: [{ text: '{"summary":"","facts":[]}' }] }, finishReason: 'STOP' }] },
+      error: null,
+    });
+    const { GeminiService } = require('../GeminiService');
+    const { fetch: expoFetch } = require('expo/fetch');
+
+    await new GeminiService('memory').generateStructuredSingleTurn('p', { type: 'object' });
+    expect(mockInvoke.mock.calls.at(-1)[0]).toBe('gemini-chat?purpose=memory');
+
+    await new GeminiService().streamMessage({ message: 'hi', userId: 'u' }, { onChunk: () => {}, onComplete: () => {} });
+    expect((expoFetch as jest.Mock).mock.calls.at(-1)[0]).toBe('https://example.test/functions/v1/gemini-chat?purpose=chat');
   });
 
   it('requests and parses schema-constrained JSON output', async () => {
@@ -93,7 +110,7 @@ describe('GeminiService transient capacity handling', () => {
 
     await expect(service.generateStructuredSingleTurn('Plan it', schema)).resolves.toEqual({ days: [] });
     expect(mockInvoke).toHaveBeenCalledWith(
-      'gemini-chat',
+      expect.stringMatching(/^gemini-chat/),
       expect.objectContaining({
         body: expect.objectContaining({
           config: expect.objectContaining({
@@ -124,7 +141,7 @@ describe('GeminiService transient capacity handling', () => {
       { thinkingConfig: { thinkingBudget: 0 } },
     )).resolves.toEqual({ days: [] });
     expect(mockInvoke).toHaveBeenCalledWith(
-      'gemini-chat',
+      expect.stringMatching(/^gemini-chat/),
       expect.objectContaining({
         body: expect.objectContaining({
           config: expect.objectContaining({
@@ -177,7 +194,7 @@ describe('GeminiService transient capacity handling', () => {
     expect(mockInvoke).toHaveBeenCalledTimes(2);
     expect(mockInvoke).toHaveBeenNthCalledWith(
       2,
-      'gemini-chat',
+      expect.stringMatching(/^gemini-chat/),
       expect.objectContaining({
         body: expect.objectContaining({
           config: expect.objectContaining({ maxOutputTokens: 12000 }),

@@ -71,7 +71,7 @@ function buildPrompt(items: SavedWardrobeItem[]): string {
 
 async function defaultGenerate(prompt: string, schema: Record<string, unknown>): Promise<BackfillResponse> {
   const { GeminiService } = require('./ai/base/GeminiService') as typeof import('./ai/base/GeminiService');
-  return new GeminiService().generateStructuredSingleTurn<BackfillResponse>(
+  return new GeminiService('backfill').generateStructuredSingleTurn<BackfillResponse>(
     prompt,
     schema,
     SYSTEM_INSTRUCTION,

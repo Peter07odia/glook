@@ -98,6 +98,8 @@ export async function chooseAndExplain(
   input: ChooserInput,
   generate: ChooserGenerate,
 ): Promise<Record<string, ChooserChoice>> {
+  // Nothing to choose (all days saved, uniform or gaps): skip the paid call.
+  if (!input.assignments.some((a) => a.pick && a.alternatives.length > 0)) return {};
   try {
     const known = new Set(input.assignments.map((a) => a.date));
     const response = await generate(buildChooserPrompt(input), CHOOSER_RESPONSE_SCHEMA);

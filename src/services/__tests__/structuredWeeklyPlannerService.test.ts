@@ -78,6 +78,33 @@ describe('StructuredWeeklyPlannerService', () => {
     expect(result.days[0].outfit).toBe(preserved!['2026-11-16']);
   });
 
+  it('makes no model call when all 7 days are preserved', async () => {
+    const saved = {
+      name: 'Saved',
+      createdAt: 1,
+      items: [{ id: 'x', name: 'Saved', source: 'wardrobe', wardrobeItemId: 'x', category: 'tops' }],
+    };
+    const preservedOutfits = Object.fromEntries(EXPECTED_DATES.map(date => [date, saved])) as
+      StructuredWeeklyPlannerInput['preservedOutfits'];
+    const generate = jest.fn().mockResolvedValue({ days: [] });
+    const service = new StructuredWeeklyPlannerService({ generate });
+
+    const result = await service.plan(baseInput({ preservedOutfits }));
+
+    expect(generate).not.toHaveBeenCalled();
+    expect(result.days.every(day => day.outfit === saved)).toBe(true);
+  });
+
+  it('makes no model call for an empty wardrobe', async () => {
+    const generate = jest.fn().mockResolvedValue({ days: [] });
+    const service = new StructuredWeeklyPlannerService({ generate });
+
+    const result = await service.plan(baseInput({ wardrobeItems: [] }));
+
+    expect(generate).not.toHaveBeenCalled();
+    expect(result.days).toHaveLength(7);
+  });
+
   it('sends the model only the validated candidate alternatives', async () => {
     const generate = jest.fn().mockResolvedValue({ days: [] });
     const service = new StructuredWeeklyPlannerService({ generate });

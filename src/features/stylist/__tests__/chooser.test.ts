@@ -81,6 +81,18 @@ describe('chooseAndExplain', () => {
     userGender: null,
   };
 
+  it('does not call generate when no day has a pick', async () => {
+    const generate = jest.fn(async () => ({ days: [] }));
+    const empty = {
+      assignments: [asg('d1', []), { date: 'd2', pick: null, alternatives: [cand(['c'])] }],
+      requirements: { d1: req('d1'), d2: req('d2') },
+      userGender: null,
+    };
+    expect(await chooseAndExplain(empty, generate)).toEqual({});
+    expect(await chooseAndExplain({ ...empty, assignments: [] }, generate)).toEqual({});
+    expect(generate).not.toHaveBeenCalled();
+  });
+
   it('returns {} when generate throws', async () => {
     expect(await chooseAndExplain(input, async () => { throw new Error('boom'); })).toEqual({});
   });

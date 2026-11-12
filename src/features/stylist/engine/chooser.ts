@@ -1,8 +1,8 @@
 /**
  * Model chooser: the model picks among pre-validated outfits by number and
  * writes the name and rationale. The model never invents outfits; applyChoices
- * re-checks rotation so a choice cannot break the week. The model call is
- * injected. Pure; no runtime services.
+ * re-checks rotation so a choice cannot add a rotation violation to the week.
+ * The model call is injected. Pure; no runtime services.
  */
 import { STYLIST_LEVEL_LABELS } from '../../wardrobe/wardrobeItemDetails';
 import type { DayRequirement } from '../types';
@@ -133,17 +133,32 @@ export function applyChoices(
 ): Array<{ date: string; pick: Candidate | null; name?: string; rationale?: string }> {
   const current = new Map<string, Candidate | null>(assignments.map((a) => [a.date, a.pick]));
 
-  const valid = (candidate: Candidate, date: string): boolean => {
+  /** Rotation excess per key: core-item uses over maxUses, and repeats of a core signature. */
+  const excessOf = (date: string, swap: Candidate | null): Map<string, number> => {
     const uses = new Map<string, number>(Object.entries(preserved?.use ?? {}));
-    const sigs = new Set<string>(preserved?.signatures ?? []);
+    const sigs = new Map<string, number>();
+    for (const s of preserved?.signatures ?? []) sigs.set(s, (sigs.get(s) ?? 0) + 1);
     for (const [d, p] of current) {
-      const c = d === date ? candidate : p;
+      const c = d === date ? swap : p;
       if (!c) continue;
-      if (sigs.has(c.signature)) return false;
-      sigs.add(c.signature);
+      sigs.set(c.signature, (sigs.get(c.signature) ?? 0) + 1);
       for (const i of c.core) uses.set(i.id, (uses.get(i.id) ?? 0) + 1);
     }
-    return [...uses.values()].every((n) => n <= maxUses);
+    const excess = new Map<string, number>();
+    for (const [id, n] of uses) if (n > maxUses) excess.set(`use:${id}`, n - maxUses);
+    for (const [s, n] of sigs) if (n > 1) excess.set(`sig:${s}`, n - 1);
+    return excess;
+  };
+
+  // Valid = applying the choice adds no rotation violation the current week does
+  // not already have. Saved days may already break rotation; that must not block
+  // an otherwise harmless choice.
+  const valid = (candidate: Candidate, date: string): boolean => {
+    const pick = current.get(date) ?? null;
+    if (pick && pick.signature === candidate.signature) return true;
+    const before = excessOf(date, pick);
+    const after = excessOf(date, candidate);
+    return [...after].every(([key, n]) => n <= (before.get(key) ?? 0));
   };
 
   const accepted = new Map<string, { name?: string; rationale?: string }>();

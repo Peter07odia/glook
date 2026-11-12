@@ -191,6 +191,27 @@ describe('applyChoices', () => {
     ).toEqual(['a']);
   });
 
+  it('accepts a choice when saved days already break rotation, if it adds no new violation', () => {
+    // Saved days already use top "t" three times (over the twice-a-week limit).
+    const preserved = { use: { t: 3, x: 1, y: 1, z: 1 }, signatures: ['t|x', 't|y', 't|z'] };
+    const a = [asg('d1', [cand(['a']), cand(['b']), cand(['t', 'q'])])];
+
+    const other = applyChoices(a, { d1: choice('d1', 2) }, 2, preserved)[0];
+    expect(ids(other.pick)).toEqual(['b']);
+    expect(other.name).toBe('Easy Monday');
+    expect(other.rationale).toBe('Works for the office.');
+
+    const same = applyChoices(a, { d1: choice('d1', 1) }, 2, preserved)[0];
+    expect(ids(same.pick)).toEqual(['a']);
+    expect(same.name).toBe('Easy Monday');
+    expect(same.rationale).toBe('Works for the office.');
+
+    // A choice that makes the existing violation worse is still rejected.
+    const worse = applyChoices(a, { d1: choice('d1', 3) }, 2, preserved)[0];
+    expect(ids(worse.pick)).toEqual(['a']);
+    expect(worse.name).toBeUndefined();
+  });
+
   it('keeps input order and null picks', () => {
     const a = [asg('d2', [cand(['a'])]), asg('d1', [])];
     const out = applyChoices(a, {});

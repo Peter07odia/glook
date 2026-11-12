@@ -121,6 +121,17 @@ export interface VisionAnalysisResult {
     /** Explanation of layering compatibility */
     layeringReasoning?: string;
   };
+  /** Gem stylist attributes (formality, warmth, ...); validated before storage. */
+  stylist?: {
+    formality?: number;
+    warmth?: number;
+    colorValue?: string;
+    patternScale?: string;
+    statement?: boolean;
+    coverage?: string;
+    activity?: string;
+    confidence?: number;
+  };
 }
 
 /**

@@ -18,6 +18,7 @@ import {
   FashionStyle,
 } from '../types/vision';
 import { STYLE_ONTOLOGY } from '../features/style/styleOntology';
+import { STYLIST_VISION_PROMPT_BLOCK, STYLIST_VISION_SCHEMA } from '../features/stylist/attributes/visionStylist';
 import type {
   OutfitCandidateVisionInput,
   OutfitCandidateVisionRanking,
@@ -155,7 +156,8 @@ IF YOU SEE A BIKINI, SWIMSUIT, BRA, BRALETTE, OR UNDERGARMENT → NEVER CLASSIFY
     "canLayerUnder": true|false,
     "layeringCategory": "base|mid|outer|standalone",
     "layeringReasoning": "explanation of layering compatibility"
-  }
+  },
+${STYLIST_VISION_PROMPT_BLOCK}
 }
 
 IMPORTANT LAYERING RULES:
@@ -234,7 +236,10 @@ Be specific and accurate about dress types and layering. If you're unsure about 
 Consider color theory, style matching, and current fashion trends. Be specific with search queries.`,
 };
 
-const FASHION_ITEM_RESPONSE_SCHEMA: Record<string, unknown> = {
+/** Exported for tests. */
+export const FASHION_ITEM_PROMPT = PROMPTS.FASHION_ITEM;
+
+export const FASHION_ITEM_RESPONSE_SCHEMA: Record<string, unknown> = {
   type: 'object',
   properties: {
     category: {
@@ -288,6 +293,7 @@ const FASHION_ITEM_RESPONSE_SCHEMA: Record<string, unknown> = {
         layeringReasoning: { type: 'string' },
       },
     },
+    stylist: STYLIST_VISION_SCHEMA,
   },
   required: [
     'category',

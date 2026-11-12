@@ -4,6 +4,7 @@ import { visionAnalysisService } from './visionAnalysisService';
 import { FashionCategory, VisionAnalysisResult } from '../types/vision';
 import { ItemTarget, normalizeItemTarget } from '../lib/personalization';
 import { detectOutfitSetFromText } from './itemSetDetection';
+import { buildCategorizationStylist } from '../features/stylist/attributes/visionStylist';
 import {
   looksLikeJunkName,
   buildItemDisplayName,
@@ -311,6 +312,7 @@ class ItemCategorizationService {
       photoStyle: analysis.photoStyle,
       photoStyleConfidence: analysis.photoStyleConfidence,
       layeringAttributes: analysis.layeringAttributes,
+      stylist: buildCategorizationStylist(analysis),
       analysis
     };
 

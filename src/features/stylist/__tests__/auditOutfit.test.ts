@@ -227,3 +227,41 @@ describe('auditWeek rotation', () => {
     expect(v).toEqual([expect.objectContaining({ code: 'composition', date: dates[3] })]);
   });
 });
+
+describe('formality ranges', () => {
+  const ranged = [
+    item('jeansR', 'bottoms', { formality: 2, formalityMax: 5 }),
+    item('teeR', 'tops', { formality: 2 }),
+    item('blouseR', 'tops', { formality: 4 }),
+    item('bootsR', 'footwear', { formality: 2, formalityMax: 5 }),
+    item('pumpsR', 'footwear', { formality: 3, formalityMax: 5 }),
+  ];
+  const rangedCatalog = catalogOf(ranged);
+  const audit = (itemIds: string[], formality: DayRequirement['formality']) =>
+    codes(auditOutfit({ itemIds, requirement: requirement({ formality }), catalog: rangedCatalog, userGender: 'female' }));
+
+  test('a versatile item passes any band its range overlaps', () => {
+    expect(audit(['teeR', 'jeansR', 'bootsR'], [2, 3])).toEqual([]);
+    expect(audit(['blouseR', 'jeansR', 'pumpsR'], [4, 5])).toEqual([]);
+  });
+
+  test('a range that misses the band is still a band violation', () => {
+    expect(audit(['teeR', 'jeansR', 'pumpsR'], [1, 2])).toEqual(['formality_band']);
+  });
+
+  test('spread uses levels clamped into the band', () => {
+    // On a 2-4 day the jeans and boots count as 2, the blouse as 4.
+    expect(audit(['blouseR', 'jeansR', 'bootsR'], [2, 4])).toEqual(['formality_spread']);
+  });
+
+  test('outerwear with a range overlapping the band plus or minus one counts as eligible', () => {
+    const items = [...ranged, item('leatherR', 'outerwear', { warmth: 4, formality: 2, formalityMax: 5 })];
+    const v = auditOutfit({
+      itemIds: ['blouseR', 'jeansR', 'pumpsR'],
+      requirement: requirement({ formality: [5, 5], outerwearRequired: true }),
+      catalog: catalogOf(items),
+      userGender: 'female',
+    });
+    expect(codes(v)).toContain('outerwear_required');
+  });
+});

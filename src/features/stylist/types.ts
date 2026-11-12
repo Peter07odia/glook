@@ -24,6 +24,11 @@ export type Activity = 'everyday' | 'athletic' | 'swim' | 'lounge' | 'sleep';
 export interface StylistAttributes {
   /** 1 athletic/lounge, 2 casual, 3 smart casual, 4 business, 5 formal/evening */
   formality: Level;
+  /**
+   * Highest formality a versatile item suits (jeans worn casual to evening).
+   * Absent means `formality`; never below `formality`.
+   */
+  formalityMax?: Level;
   /** 1 hot weather only ... 5 deep winter */
   warmth: Level;
   colorFamily: ColorFamily;

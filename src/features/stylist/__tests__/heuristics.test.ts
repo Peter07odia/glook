@@ -40,11 +40,38 @@ describe('activity', () => {
 });
 
 describe('formality', () => {
-  test('highest occasion wins', () => {
-    expect(deriveStylistAttributes(make('Black Dress', 'dresses', { occasions: ['casual', 'evening'] })).formality).toBe(5);
-    expect(deriveStylistAttributes(make('Tee', 'tops', { occasions: ['casual'] })).formality).toBe(2);
-    expect(deriveStylistAttributes(make('Shirt', 'tops', { occasions: ['business'] })).formality).toBe(4);
-    expect(deriveStylistAttributes(make('Top', 'tops', { occasions: ['party'] })).formality).toBe(4);
+  const range = (item: SavedWardrobeItem) => {
+    const a = deriveStylistAttributes(item);
+    return [a.formality, a.formalityMax];
+  };
+
+  test('lowest occasion sets formality, highest sets formalityMax', () => {
+    expect(range(make('Black Dress', 'dresses', { occasions: ['casual', 'evening'] }))).toEqual([2, 5]);
+    expect(range(make('Tee', 'tops', { occasions: ['casual'] }))).toEqual([2, 2]);
+    expect(range(make('Shirt', 'tops', { occasions: ['business'] }))).toEqual([4, 4]);
+    expect(range(make('Top', 'tops', { occasions: ['party'] }))).toEqual([4, 4]);
+  });
+
+  test('versatile items tagged for many occasions get a wide range', () => {
+    expect(range(make('Black Jeans', 'bottoms', { occasions: ['casual', 'date', 'party', 'evening'] }))).toEqual([2, 5]);
+    expect(range(make('Knee Boots', 'footwear', { occasions: ['work', 'casual', 'date', 'evening'] }))).toEqual([2, 5]);
+    expect(range(make('Black Pumps', 'footwear', { occasions: ['work', 'business', 'evening', 'date', 'party'] }))).toEqual([3, 5]);
+  });
+
+  test('evening-only garment words raise the low end to 4', () => {
+    const evening = { occasions: ['evening', 'formal', 'party', 'wedding', 'date'] };
+    expect(range(make('Sequin Mini Dress', 'dresses', evening))).toEqual([4, 5]);
+    expect(range(make('Bandage Dress', 'dresses', evening))).toEqual([4, 5]);
+    expect(range(make('Embellished Top', 'tops', { occasions: ['casual', 'party'] }))).toEqual([4, 4]);
+    expect(range(make('Rhinestone Heels', 'footwear', { occasions: ['date'] }))).toEqual([4, 4]);
+    expect(range(make('Crystal Clutch', 'accessories', evening))).toEqual([4, 5]);
+    expect(range(make('Satin Evening Dress', 'dresses', { occasions: ['date'] }))).toEqual([4, 4]);
+    expect(range(make('Silk Gown', 'dresses'))).toEqual([4, 4]);
+  });
+
+  test('a ceiling word lowers both ends', () => {
+    expect(range(make('Graphic Tee', 'tops', { occasions: ['casual', 'date', 'party'] }))).toEqual([2, 2]);
+    expect(range(make('White Sneakers', 'footwear', { occasions: ['casual', 'evening'] }))).toEqual([2, 2]);
   });
 
   test('garment words set floors and ceilings', () => {
@@ -55,8 +82,8 @@ describe('formality', () => {
   });
 
   test('no signal gives 2; non-everyday activity gives 1', () => {
-    expect(deriveStylistAttributes(make('Mystery Piece', 'tops')).formality).toBe(2);
-    expect(deriveStylistAttributes(make('Swim Trunks', 'bottoms', { occasions: ['evening'] })).formality).toBe(1);
+    expect(range(make('Mystery Piece', 'tops'))).toEqual([2, 2]);
+    expect(range(make('Swim Trunks', 'bottoms', { occasions: ['evening', 'casual'] }))).toEqual([1, 1]);
   });
 });
 
@@ -145,9 +172,16 @@ describe('against the fixture ground truth', () => {
   });
   const within1 = (k: 'formality' | 'warmth') =>
     all.filter(x => Math.abs(x.got[k] - x.want[k]) <= 1).length / all.length;
+  /** Within one of the heuristic's low end, or inside its [formality, formalityMax] range. */
+  const formalityMatch = () =>
+    all.filter(x => {
+      const lo = x.got.formality;
+      const hi = x.got.formalityMax ?? lo;
+      return Math.abs(lo - x.want.formality) <= 1 || (x.want.formality >= lo && x.want.formality <= hi);
+    }).length / all.length;
 
   test('formality and warmth within one level for at least 90% of items', () => {
-    expect(within1('formality')).toBeGreaterThanOrEqual(0.9);
+    expect(formalityMatch()).toBeGreaterThanOrEqual(0.9);
     expect(within1('warmth')).toBeGreaterThanOrEqual(0.9);
   });
 

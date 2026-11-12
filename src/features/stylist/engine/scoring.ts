@@ -4,6 +4,7 @@
  */
 import type { ColorFamily, DayRequirement } from '../types';
 import type { EngineItem, Outfit } from './engineItem';
+import { effectiveFormality } from './hardRules';
 
 export interface StylistPrefs {
   preferredStyles: string[];
@@ -72,7 +73,7 @@ export function scoreOutfit(
     score -= 15;
   }
 
-  const levels = items.map(i => i.attrs.formality);
+  const levels = items.map(i => effectiveFormality(i.attrs, req.formality));
   const spread = levels.length ? Math.max(...levels) - Math.min(...levels) : 0;
   if (spread === 0) {
     score += 10;

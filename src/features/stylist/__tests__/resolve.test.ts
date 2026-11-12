@@ -88,6 +88,46 @@ describe('resolveStylistAttributes', () => {
   });
 });
 
+describe('formality range', () => {
+  const versatile = {
+    ...base,
+    name: 'Black Jeans',
+    category_type: 'bottoms',
+    style_attributes: { categorization: { occasions: ['casual', 'date', 'party', 'evening'] } },
+  } as SavedWardrobeItem;
+  const withModel = (stylist: Record<string, unknown>) =>
+    ({
+      ...versatile,
+      style_attributes: { categorization: { ...versatile.style_attributes!.categorization, stylist } },
+    }) as SavedWardrobeItem;
+  const range = (item: SavedWardrobeItem) => {
+    const a = resolveStylistAttributes(item);
+    return [a.formality, a.formalityMax];
+  };
+
+  test('normalizeModelStylist keeps formalityMax only as an integer level at or above formality', () => {
+    expect(normalizeModelStylist({ formality: 2, formalityMax: 4 })).toEqual({ formality: 2, formalityMax: 4 });
+    expect(normalizeModelStylist({ formality: 3, formalityMax: 2 })).toEqual({ formality: 3 });
+    expect(normalizeModelStylist({ formality: 2, formalityMax: 4.5 })).toEqual({ formality: 2 });
+    expect(normalizeModelStylist({ formality: 2, formalityMax: 6 })).toEqual({ formality: 2 });
+    expect(normalizeModelStylist({ formalityMax: 4 })).toEqual({});
+  });
+
+  test('the heuristic range survives when nothing overrides formality', () => {
+    expect(range(versatile)).toEqual([2, 5]);
+  });
+
+  test('a model formality sets both ends unless the model gives formalityMax', () => {
+    expect(range(withModel({ formality: 3 }))).toEqual([3, 3]);
+    expect(range(withModel({ formality: 2, formalityMax: 4 }))).toEqual([2, 4]);
+  });
+
+  test('a user formality override sets both ends', () => {
+    expect(range({ ...withModel({ formality: 2, formalityMax: 4 }), attribute_overrides: { formality: 3 } })).toEqual([3, 3]);
+    expect(range({ ...versatile, attribute_overrides: { formality: 4 } })).toEqual([4, 4]);
+  });
+});
+
 describe('toStylistItem', () => {
   test('null when the category cannot be resolved', () => {
     expect(toStylistItem({ ...base, id: 'z', name: 'Mystery', category_type: undefined })).toBeNull();

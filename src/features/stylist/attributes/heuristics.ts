@@ -72,18 +72,31 @@ const OCCASION_RANK: Array<[RegExp, Level]> = [
   [/workout|gym|sport/, 1],
 ];
 
-const FLOOR_4 = /\bsuit\b|tuxedo|\bgown\b|court heel/;
+const FLOOR_4 = /\bsuit\b|tuxedo|\bgown\b|court heel|sequin|bandage|embellished|rhinestone|crystal|satin evening/;
 const FLOOR_3 = /blazer|loafer|trouser|blouse/;
 const CEILING_2 = /hoodie|sneaker|\btee\b|t-shirt|jogger|denim short|sweatshirt/;
 
-function formalityOf(s: ItemSignals, activity: Activity): Level {
-  if (activity !== 'everyday') return 1;
+/**
+ * Formality range [low, high]. Vision tags list every occasion an item suits,
+ * so the lowest occasion is the item's everyday level and the highest is how
+ * far it dresses up. Garment floors and ceilings apply to both ends.
+ */
+function formalityRangeOf(s: ItemSignals, activity: Activity): [Level, Level] {
+  if (activity !== 'everyday') return [1, 1];
   const ranks = s.occasions.map(o => OCCASION_RANK.find(([pattern]) => pattern.test(o))?.[1]).filter((r): r is Level => !!r);
-  let level = ranks.length ? Math.max(...ranks) : 2;
-  if (FLOOR_4.test(s.text) || (s.category === 'footwear' && /oxford/.test(s.text))) level = Math.max(level, 4);
-  if (FLOOR_3.test(s.text)) level = Math.max(level, 3);
-  if (CEILING_2.test(s.text)) level = Math.min(level, 2);
-  return clamp(level);
+  let lo: number = ranks.length ? Math.min(...ranks) : 2;
+  let hi: number = ranks.length ? Math.max(...ranks) : 2;
+  const floor = (n: number) => {
+    lo = Math.max(lo, n);
+    hi = Math.max(hi, n);
+  };
+  if (FLOOR_4.test(s.text) || (s.category === 'footwear' && /oxford/.test(s.text))) floor(4);
+  if (FLOOR_3.test(s.text)) floor(3);
+  if (CEILING_2.test(s.text)) {
+    lo = Math.min(lo, 2);
+    hi = Math.min(hi, 2);
+  }
+  return [clamp(lo), clamp(Math.max(lo, hi))];
 }
 
 // ── warmth ──────────────────────────────────────────────────────────────────
@@ -167,8 +180,11 @@ export function deriveStylistAttributes(item: SavedWardrobeItem): StylistAttribu
   const isNeutral = colorFamilyOf(colorSource) ? isNeutralColor(colorSource) : true;
   const colorValue = colorValueOf(colorSource);
 
+  const [formality, formalityMax] = formalityRangeOf(s, activity);
+
   return {
-    formality: formalityOf(s, activity),
+    formality,
+    formalityMax,
     warmth: warmthOf(s),
     colorFamily,
     colorValue,

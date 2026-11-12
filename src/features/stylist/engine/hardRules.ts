@@ -3,7 +3,7 @@
  * is a separate implementation on purpose: the auditor stays an independent grader.
  * Gender is not checked here; items are filtered up front by toEngineItems.
  */
-import type { DayRequirement, HardRuleCode } from '../types';
+import type { DayRequirement, HardRuleCode, Level, StylistAttributes } from '../types';
 import { CORE_CATEGORIES, inBand, type EngineItem, type Outfit } from './engineItem';
 
 const NON_EVERYDAY = new Set(['athletic', 'swim', 'lounge', 'sleep']);
@@ -23,6 +23,29 @@ function compositionValid(core: EngineItem[], footwear: EngineItem | null): bool
   return coreOk && footwear !== null && footwear.category === 'footwear';
 }
 
+type Band = readonly [number, number];
+
+/** An item's formality range [formality, formalityMax]; formalityMax defaults to formality. */
+const rangeOf = (attrs: StylistAttributes): [Level, Level] => [attrs.formality, attrs.formalityMax ?? attrs.formality];
+
+/** True when the item's formality range overlaps the band. */
+export function formalityOverlaps(attrs: StylistAttributes, [lo, hi]: Band): boolean {
+  const [min, max] = rangeOf(attrs);
+  return max >= lo && min <= hi;
+}
+
+/**
+ * The level an item is worn at on a day: its range clamped into the day's band
+ * (the lowest level they share), or the range end nearest the band when they
+ * do not overlap.
+ */
+export function effectiveFormality(attrs: StylistAttributes, [lo, hi]: Band): Level {
+  const [min, max] = rangeOf(attrs);
+  if (max < lo) return max;
+  if (min > hi) return min;
+  return Math.max(min, lo) as Level;
+}
+
 /** True when an item's activity suits the day: athletic, swim, lounge or sleep wear never suits an everyday day. */
 export const activityAllowed = (item: EngineItem, req: DayRequirement): boolean =>
   !(req.activity === 'everyday' && NON_EVERYDAY.has(item.attrs.activity));
@@ -33,8 +56,7 @@ export function eligibleOuterwear(items: EngineItem[], req: DayRequirement): Eng
     i =>
       i.category === 'outerwear' &&
       i.attrs.warmth >= req.warmth[0] &&
-      i.attrs.formality >= req.formality[0] - 1 &&
-      i.attrs.formality <= req.formality[1] + 1 &&
+      formalityOverlaps(i.attrs, [req.formality[0] - 1, req.formality[1] + 1]) &&
       activityAllowed(i, req),
   );
 }
@@ -51,9 +73,9 @@ export function violatedRules(
 
   if (!compositionValid(core, footwear)) violated.push('composition');
 
-  if (dressed.some(i => !inBand(i.attrs.formality, req.formality))) violated.push('formality_band');
+  if (dressed.some(i => !formalityOverlaps(i.attrs, req.formality))) violated.push('formality_band');
 
-  const levels = dressed.map(i => i.attrs.formality);
+  const levels = dressed.map(i => effectiveFormality(i.attrs, req.formality));
   if (levels.length >= 2 && Math.max(...levels) - Math.min(...levels) > 1) violated.push('formality_spread');
 
   if (core.some(i => !inBand(i.attrs.warmth, req.warmth))) violated.push('warmth_band');

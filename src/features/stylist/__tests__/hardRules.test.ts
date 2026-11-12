@@ -1,5 +1,5 @@
 import { auditOutfit } from '../audit/auditOutfit';
-import { eligibleOuterwear, violatedRules } from '../engine/hardRules';
+import { effectiveFormality, eligibleOuterwear, violatedRules } from '../engine/hardRules';
 import { toEngineItems, type EngineItem, type Outfit } from '../engine/engineItem';
 import { resolveStyleId } from '../../style/styleOntology';
 import type { DayRequirement, StylistAttributes } from '../types';
@@ -229,5 +229,75 @@ describe('toEngineItems', () => {
     );
     expect(it1.styles).toEqual([resolveStyleId('minimalist')]);
     expect(it1.styles[0]).toBeTruthy();
+  });
+});
+
+describe('formality ranges', () => {
+  const ranged = (id: string, category: WardrobeCategory, lo: 1 | 2 | 3 | 4 | 5, hi: 1 | 2 | 3 | 4 | 5) =>
+    item(id, category, { formality: lo, formalityMax: hi });
+
+  it('effectiveFormality clamps the range into the band, or takes the nearest end', () => {
+    expect(effectiveFormality({ ...ATTRS, formality: 2, formalityMax: 5 }, [2, 3])).toBe(2);
+    expect(effectiveFormality({ ...ATTRS, formality: 2, formalityMax: 5 }, [4, 5])).toBe(4);
+    expect(effectiveFormality({ ...ATTRS, formality: 3, formalityMax: 5 }, [1, 2])).toBe(3);
+    expect(effectiveFormality({ ...ATTRS, formality: 1, formalityMax: 2 }, [4, 5])).toBe(2);
+    expect(effectiveFormality({ ...ATTRS, formality: 3 }, [4, 5])).toBe(3);
+    expect(effectiveFormality({ ...ATTRS, formality: 3 }, [2, 4])).toBe(3);
+  });
+
+  it('a versatile item passes any band its range overlaps', () => {
+    const jeans = ranged('jeans', 'bottoms', 2, 5);
+    const boots = ranged('boots', 'footwear', 2, 5);
+    const tee = item('tee', 'tops', { formality: 2 });
+    expect(run(outfit({ core: [tee, jeans], footwear: boots }), { formality: [2, 3] })).toEqual([]);
+    const blouse = item('blouse', 'tops', { formality: 4 });
+    expect(run(outfit({ core: [blouse, jeans], footwear: boots }), { formality: [4, 5] })).toEqual([]);
+  });
+
+  it('fails the band only when the range does not overlap it', () => {
+    const pumps = ranged('pumps', 'footwear', 3, 5);
+    expect(run(outfit({ footwear: pumps }), { formality: [1, 2] })).toContain('formality_band');
+  });
+
+  it('measures spread on effective levels', () => {
+    const jeans = ranged('jeans', 'bottoms', 2, 5);
+    const gown = item('gown', 'dresses', { formality: 5 });
+    // On a 2-3 day jeans count as 2, so a 4 top is a spread of 2.
+    const top4 = item('top4', 'tops', { formality: 4 });
+    expect(run(outfit({ core: [top4, jeans], footwear: item('s', 'footwear', { formality: 3 }) }), { formality: [2, 4] })).toContain(
+      'formality_spread',
+    );
+    expect(run(outfit({ core: [gown], footwear: ranged('heels', 'footwear', 3, 5) }), { formality: [4, 5] })).toEqual([]);
+  });
+
+  it('outerwear is eligible when its range overlaps the band plus or minus one', () => {
+    const leather = item('leather', 'outerwear', { warmth: 4, formality: 2, formalityMax: 5 });
+    expect(eligibleOuterwear([leather], { ...REQ, warmth: [3, 5], formality: [5, 5] }).map(i => i.id)).toEqual(['leather']);
+    expect(eligibleOuterwear([leather], { ...REQ, warmth: [3, 5], formality: [1, 1] }).map(i => i.id)).toEqual(['leather']);
+  });
+
+  it('the auditor agrees with the engine on ranged items', () => {
+    const items = [
+      ranged('jeans', 'bottoms', 2, 5),
+      item('tee', 'tops', { formality: 2 }),
+      item('top4', 'tops', { formality: 4 }),
+      ranged('boots', 'footwear', 2, 5),
+      ranged('pumps', 'footwear', 3, 5),
+    ];
+    const catalog = new Map(items.map(i => [i.id, i]));
+    const byId = (id: string) => catalog.get(id)!;
+    const cases: Array<[string[], DayRequirement['formality']]> = [
+      [['tee', 'jeans', 'boots'], [2, 3]],
+      [['top4', 'jeans', 'pumps'], [4, 5]],
+      [['tee', 'jeans', 'pumps'], [1, 2]],
+      [['top4', 'jeans', 'boots'], [2, 4]],
+    ];
+    for (const [ids, formality] of cases) {
+      const req = { ...REQ, formality };
+      const [top, bottom, shoes] = ids.map(byId);
+      const engine = run({ core: [top, bottom], footwear: shoes, accessories: [] }, { formality });
+      const audited = auditOutfit({ itemIds: ids, requirement: req, catalog, userGender: null }).map(v => v.code);
+      expect([...new Set(audited)].sort()).toEqual([...engine].sort());
+    }
   });
 });

@@ -10,6 +10,7 @@ import { deriveStylistAttributes } from './heuristics';
 
 export interface ModelStylistAttributes {
   formality?: number;
+  formalityMax?: number;
   warmth?: number;
   colorValue?: string;
   patternScale?: string;
@@ -19,7 +20,9 @@ export interface ModelStylistAttributes {
   confidence?: number;
 }
 
-type ModelFields = Partial<Pick<StylistAttributes, 'formality' | 'warmth' | 'colorValue' | 'patternScale' | 'statement' | 'coverage' | 'activity'>>;
+type ModelFields = Partial<
+  Pick<StylistAttributes, 'formality' | 'formalityMax' | 'warmth' | 'colorValue' | 'patternScale' | 'statement' | 'coverage' | 'activity'>
+>;
 
 const COLOR_VALUES = ['light', 'mid', 'dark'] as const;
 const PATTERN_SCALES = ['solid', 'small', 'bold'] as const;
@@ -36,6 +39,7 @@ export function normalizeModelStylist(raw: unknown): ModelFields & { confidence?
   const r = raw as Record<string, unknown>;
   const out: ModelFields & { confidence?: number } = {};
   if (isLevel(r.formality)) out.formality = r.formality;
+  if (out.formality && isLevel(r.formalityMax) && r.formalityMax >= out.formality) out.formalityMax = r.formalityMax;
   if (isLevel(r.warmth)) out.warmth = r.warmth;
   if (oneOf(COLOR_VALUES, r.colorValue)) out.colorValue = r.colorValue;
   if (oneOf(PATTERN_SCALES, r.patternScale)) out.patternScale = r.patternScale;
@@ -52,7 +56,13 @@ export function resolveStylistAttributes(item: SavedWardrobeItem): StylistAttrib
   const overrides = (item.attribute_overrides ?? {}) as Record<string, unknown>;
 
   const fromOverrides: Partial<StylistAttributes> = {};
-  if (isLevel(overrides.formality)) fromOverrides.formality = overrides.formality;
+  // A formality override or model formality sets both ends of the range,
+  // unless the model also gives its own formalityMax.
+  if (model.formality && !model.formalityMax) model.formalityMax = model.formality;
+  if (isLevel(overrides.formality)) {
+    fromOverrides.formality = overrides.formality;
+    fromOverrides.formalityMax = overrides.formality;
+  }
   if (isLevel(overrides.warmth)) fromOverrides.warmth = overrides.warmth;
   if (oneOf(GENDERS, overrides.gender)) fromOverrides.effectiveGender = overrides.gender;
   const overrideColor = Array.isArray(overrides.colors) && typeof overrides.colors[0] === 'string' ? overrides.colors[0] : null;

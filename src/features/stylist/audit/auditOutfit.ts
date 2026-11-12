@@ -29,6 +29,18 @@ const MAX_CORE_USES_PER_WEEK = 2;
 const isCore = (i: StylistItem) => CORE.has(i.category);
 const isFootwear = (i: StylistItem) => i.category === 'footwear';
 const inBand = (value: number, [lo, hi]: [number, number]) => value >= lo && value <= hi;
+/** [low, high] formality of an item; a missing formalityMax means a single level. */
+const formalityRange = (i: StylistItem): [number, number] => [i.attrs.formality, i.attrs.formalityMax ?? i.attrs.formality];
+/** Whether an item's formality range shares at least one level with [lo, hi]. */
+const rangeMeets = (i: StylistItem, lo: number, hi: number) => {
+  const [low, high] = formalityRange(i);
+  return low <= hi && high >= lo;
+};
+/** Level the item is worn at on the day: nearest point of its range to the band, lowest shared level on overlap. */
+const wornLevel = (i: StylistItem, [lo, hi]: [number, number]): number => {
+  const [low, high] = formalityRange(i);
+  return Math.min(high, Math.max(low, lo));
+};
 const oppositeGender = (g: Gender) => (g === 'male' ? 'female' : g === 'female' ? 'male' : null);
 
 function violation(code: HardRuleCode, date: string, detail: string, itemId?: string): Violation {
@@ -70,22 +82,22 @@ function checkGender(items: StylistItem[], date: string, userGender: Gender): Vi
 function checkFormalityBand(items: StylistItem[], req: DayRequirement): Violation[] {
   return items
     .filter(i => isCore(i) || isFootwear(i))
-    .filter(i => !inBand(i.attrs.formality, req.formality))
+    .filter(i => !rangeMeets(i, req.formality[0], req.formality[1]))
     .map(i =>
       violation(
         'formality_band',
         req.date,
-        `${i.name} formality ${i.attrs.formality} outside ${req.formality[0]}-${req.formality[1]}`,
+        `${i.name} formality ${[...new Set(formalityRange(i))].join('-')} outside ${req.formality[0]}-${req.formality[1]}`,
         i.id,
       ),
     );
 }
 
-function checkFormalitySpread(items: StylistItem[], date: string): Violation[] {
-  const levels = items.filter(i => isCore(i) || isFootwear(i)).map(i => i.attrs.formality);
+function checkFormalitySpread(items: StylistItem[], req: DayRequirement): Violation[] {
+  const levels = items.filter(i => isCore(i) || isFootwear(i)).map(i => wornLevel(i, req.formality));
   if (levels.length < 2) return [];
   const spread = Math.max(...levels) - Math.min(...levels);
-  return spread > 1 ? [violation('formality_spread', date, `formality spread ${spread}`)] : [];
+  return spread > 1 ? [violation('formality_spread', req.date, `formality spread ${spread}`)] : [];
 }
 
 function checkWarmthBand(items: StylistItem[], req: DayRequirement): Violation[] {
@@ -112,8 +124,7 @@ function checkOuterwear(
     i =>
       i.category === 'outerwear' &&
       i.attrs.warmth >= req.warmth[0] &&
-      i.attrs.formality >= req.formality[0] - 1 &&
-      i.attrs.formality <= req.formality[1] + 1 &&
+      rangeMeets(i, req.formality[0] - 1, req.formality[1] + 1) &&
       i.attrs.effectiveGender !== opposite &&
       !(req.activity === 'everyday' && NON_EVERYDAY_ACTIVITIES.has(i.attrs.activity)),
   );
@@ -149,7 +160,7 @@ export function auditOutfit({ itemIds, requirement, catalog, userGender }: Audit
     ...checkComposition(items, date),
     ...checkGender(items, date, userGender),
     ...checkFormalityBand(items, requirement),
-    ...checkFormalitySpread(items, date),
+    ...checkFormalitySpread(items, requirement),
     ...checkWarmthBand(items, requirement),
     ...checkOuterwear(items, requirement, catalog, userGender),
     ...checkActivity(items, requirement),

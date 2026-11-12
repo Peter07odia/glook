@@ -181,8 +181,10 @@ describe('StructuredWeeklyPlannerService', () => {
     expect(result.days.every(day => day.outfit.items.length > 0)).toBe(true);
   });
 
-  it('planDay re-plans one day to a different look using the injected generate', async () => {
-    const generate = jest.fn().mockResolvedValue({ days: [] });
+  it('planDay re-plans one day to a different look deterministically, never calling generate', async () => {
+    const generate = jest.fn().mockImplementation(async () => ({
+      days: [{ date: '2026-11-18', choice: 1, name: 'Model Name', rationale: 'Model rationale.' }],
+    }));
     const service = new StructuredWeeklyPlannerService({ generate });
     const week = await service.plan(baseInput());
     const outfits = Object.fromEntries(week.days.map(day => [day.date, day.outfit]));
@@ -193,7 +195,10 @@ describe('StructuredWeeklyPlannerService', () => {
     const day = await service.planDay(input);
 
     expect(day.date).toBe('2026-11-18');
-    expect(generate).toHaveBeenCalledTimes(1);
+    expect(generate).not.toHaveBeenCalled();
+    expect(day.outfit.name).not.toBe('Model Name');
+    expect(day.outfit.rationale).toBeTruthy();
+    expect(day.outfit.rationale).not.toBe('Model rationale.');
     expect(input.excludeSignatures).toHaveLength(1);
     expect(day.outfit.items.length).toBeGreaterThan(0);
     const core = outfitCoreSignature(day.outfit);

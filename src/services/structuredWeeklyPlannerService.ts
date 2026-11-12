@@ -98,11 +98,15 @@ export class StructuredWeeklyPlannerService {
     });
   }
 
-  /** Re-plans one day against the other (preserved) days, skipping excluded signatures. */
+  /**
+   * Re-plans one day against the other (preserved) days, skipping excluded
+   * signatures. Deterministic: no model call, so "Try another look" is free and
+   * instant; the rationale comes from the engine's templated rationale.
+   */
   async planDay(
     input: Omit<PlanWeekInput, 'generate'> & { date: string; excludeSignatures: string[] },
   ): Promise<WeeklyPlanDraftDay> {
-    return planDay({ ...input, generate: this.generate });
+    return planDay({ ...input, generate: undefined });
   }
 }
 

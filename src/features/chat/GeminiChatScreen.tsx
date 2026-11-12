@@ -1628,6 +1628,7 @@ const GeminiChatScreen: React.FC = () => {
         dateKey,
         outfit: outfitForSync,
         widgetTryOnEnabled,
+        resetWear: true,
       });
     })().catch((error) => {
       console.warn('Failed to sync approved outfit for widget try-on:', error);

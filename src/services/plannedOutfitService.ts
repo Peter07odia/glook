@@ -12,6 +12,8 @@ export interface UpsertApprovedOutfitInput {
   timezone?: string;
   widgetTryOnEnabled: boolean;
   now?: Date;
+  /** True only when the outfit is newly chosen or edited; clears any previous wear answer. */
+  resetWear?: boolean;
 }
 
 export interface WidgetTryOnJobState {
@@ -50,6 +52,7 @@ class PlannedOutfitService {
     timezone,
     widgetTryOnEnabled,
     now,
+    resetWear,
   }: UpsertApprovedOutfitInput) {
     const resolvedTimezone = resolveTimezone(timezone);
     const normalizedOutfit = normalizePlannedOutfit(outfit);
@@ -84,10 +87,12 @@ class PlannedOutfitService {
       .select('*')
       .single();
 
-    // A re-planned outfit must not inherit the previous wear answer.
-    let { data, error } = await runUpsert({ ...payload, worn_status: null, worn_confirmed_at: null });
+    // A newly chosen or edited outfit must not inherit the previous wear answer.
+    let { data, error } = await runUpsert(
+      resetWear ? { ...payload, worn_status: null, worn_confirmed_at: null } : payload,
+    );
     // Until the worn_status migration is applied, save without the wear columns.
-    if (error && /worn_status|worn_confirmed_at/.test(error.message || '')) {
+    if (resetWear && error && /worn_status|worn_confirmed_at/.test(error.message || '')) {
       ({ data, error } = await runUpsert(payload));
     }
 

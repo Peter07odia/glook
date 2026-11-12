@@ -263,6 +263,7 @@ const PlannerSheet = () => {
         dateKey: selectedDate,
         outfit,
         widgetTryOnEnabled: Boolean(outfit.widgetTryOnEnabled),
+        resetWear: true,
       })
         .then(() => refreshWidgetTryOnState())
         .catch(error => {

@@ -1,0 +1,188 @@
+import {
+  applyChoices,
+  buildChooserPrompt,
+  chooseAndExplain,
+  CHOOSER_RESPONSE_SCHEMA,
+  type ChooserChoice,
+} from '../engine/chooser';
+import type { Candidate } from '../engine/candidates';
+import type { EngineItem } from '../engine/engineItem';
+import type { WeekAssignment } from '../engine/weekAssign';
+import type { DayRequirement } from '../types';
+
+const item = (id: string, name: string, category: string): EngineItem =>
+  ({
+    id,
+    name,
+    category,
+    attrs: { formality: 3, warmth: 2, colorFamily: 'blue' },
+    styles: [],
+    isBag: false,
+    isHeel: false,
+  }) as unknown as EngineItem;
+
+const shoe = item('shoe', 'Zzz Loafers', 'footwear');
+const cand = (ids: string[]): Candidate => ({
+  core: ids.map((id) => item(id, `Name ${id}`, 'tops')),
+  footwear: shoe,
+  score: 1,
+  notes: [],
+  signature: [...ids].sort().join('|'),
+});
+const asg = (date: string, alts: Candidate[]): WeekAssignment => ({ date, pick: alts[0] ?? null, alternatives: alts });
+const req = (date: string): DayRequirement =>
+  ({ date, label: `Label ${date}`, look: 'sleek', formality: [2, 4], warmth: [1, 3] }) as unknown as DayRequirement;
+const choice = (date: string, n: number, extra: Partial<ChooserChoice> = {}): ChooserChoice => ({
+  date,
+  choice: n,
+  name: 'Easy Monday',
+  rationale: 'Works for the office.',
+  ...extra,
+});
+const ids = (c: Candidate | null | undefined) => c?.core.map((i) => i.id);
+
+describe('buildChooserPrompt', () => {
+  it('lists every alternative item and nothing outside them', () => {
+    const assignments = [asg('d1', [cand(['a', 'b']), cand(['c', 'd'])]), asg('d2', [cand(['e', 'f'])])];
+    const outside = cand(['zz']);
+    const prompt = buildChooserPrompt({
+      assignments,
+      requirements: { d1: req('d1'), d2: req('d2') },
+      userGender: 'female',
+      preferenceText: 'loves minimal looks',
+    });
+    for (const id of ['a', 'b', 'c', 'd', 'e', 'f']) expect(prompt).toContain(`Name ${id}`);
+    expect(prompt).toContain('Zzz Loafers');
+    expect(prompt).not.toContain(`Name ${outside.core[0].id}`);
+    expect(prompt).toContain('Label d1');
+    expect(prompt).toContain('sleek');
+    expect(prompt).toContain('female');
+    expect(prompt).toContain('loves minimal looks');
+    expect(prompt).toContain('Smart casual');
+    expect(prompt).toContain('Light');
+    expect(prompt).toContain('blue');
+  });
+
+  it('skips days without a pick or alternatives', () => {
+    const prompt = buildChooserPrompt({
+      assignments: [asg('d1', []), asg('d2', [cand(['e'])])],
+      requirements: { d1: req('d1'), d2: req('d2') },
+      userGender: null,
+    });
+    expect(prompt).not.toContain('Label d1');
+    expect(prompt).toContain('Label d2');
+  });
+});
+
+describe('chooseAndExplain', () => {
+  const input = {
+    assignments: [asg('d1', [cand(['a']), cand(['b'])]), asg('d2', [cand(['c'])])],
+    requirements: { d1: req('d1'), d2: req('d2') },
+    userGender: null,
+  };
+
+  it('returns {} when generate throws', async () => {
+    expect(await chooseAndExplain(input, async () => { throw new Error('boom'); })).toEqual({});
+  });
+
+  it('returns {} on a malformed response', async () => {
+    expect(await chooseAndExplain(input, async () => ({}) as never)).toEqual({});
+    expect(await chooseAndExplain(input, async () => ({ days: 'x' }) as never)).toEqual({});
+  });
+
+  it('passes the schema and drops invalid entries, trimming strings', async () => {
+    const generate = jest.fn(async (_p: string, _s: Record<string, unknown>) => ({
+      days: [
+        choice('d1', 2, { name: '  Nice Look ', rationale: ' Good. ' }),
+        choice('unknown', 1),
+        choice('d2', 1.5),
+        choice('d2', 1, { name: '   ' }),
+      ],
+    }));
+    const out = await chooseAndExplain(input, generate);
+    expect(generate.mock.calls[0][1]).toBe(CHOOSER_RESPONSE_SCHEMA);
+    expect(out).toEqual({ d1: { date: 'd1', choice: 2, name: 'Nice Look', rationale: 'Good.' } });
+  });
+
+  it('drops a name over 40 chars but keeps choice and rationale', async () => {
+    const out = await chooseAndExplain(input, async () => ({
+      days: [choice('d1', 1, { name: 'x'.repeat(41) })],
+    }));
+    expect(out.d1.name).toBe('');
+    expect(out.d1.choice).toBe(1);
+    expect(out.d1.rationale).toBe('Works for the office.');
+  });
+
+  it('cuts a long rationale at the last sentence end within 300, else drops it', async () => {
+    const s = 'A'.repeat(100) + '. ';
+    const long = s.repeat(4); // 4 sentences, > 300 chars
+    const out = await chooseAndExplain(input, async () => ({
+      days: [choice('d1', 1, { rationale: long }), choice('d2', 1, { rationale: 'B'.repeat(350) })],
+    }));
+    expect(out.d1.rationale.length).toBeLessThanOrEqual(300);
+    expect(out.d1.rationale.endsWith('.')).toBe(true);
+    expect(out.d2.rationale).toBe('');
+  });
+});
+
+describe('applyChoices', () => {
+  it('returns engine picks when there are no choices', () => {
+    const a = [asg('d1', [cand(['a']), cand(['b'])])];
+    const out = applyChoices(a, {});
+    expect(ids(out[0].pick)).toEqual(['a']);
+    expect(out[0].name).toBeUndefined();
+  });
+
+  it('applies a valid choice with name and rationale', () => {
+    const a = [asg('d1', [cand(['a']), cand(['b'])])];
+    const out = applyChoices(a, { d1: choice('d1', 2) });
+    expect(ids(out[0].pick)).toEqual(['b']);
+    expect(out[0].name).toBe('Easy Monday');
+    expect(out[0].rationale).toBe('Works for the office.');
+    expect(ids(a[0].pick)).toEqual(['a']); // not mutated
+  });
+
+  it('rejects out-of-range indexes', () => {
+    const a = [asg('d1', [cand(['a']), cand(['b'])])];
+    for (const n of [0, 3, -1]) {
+      const out = applyChoices(a, { d1: choice('d1', n) });
+      expect(ids(out[0].pick)).toEqual(['a']);
+      expect(out[0].name).toBeUndefined();
+      expect(out[0].rationale).toBeUndefined();
+    }
+  });
+
+  it('rejects a choice that creates a third use of an item', () => {
+    const a = [
+      asg('d1', [cand(['x', 'p1'])]),
+      asg('d2', [cand(['x', 'p2'])]),
+      asg('d3', [cand(['y', 'p3']), cand(['x', 'p4'])]),
+    ];
+    const out = applyChoices(a, { d3: choice('d3', 2) });
+    expect(ids(out[2].pick)).toEqual(['y', 'p3']);
+    expect(out[2].name).toBeUndefined();
+  });
+
+  it('rejects a repeated signature', () => {
+    const a = [asg('d1', [cand(['x', 'y'])]), asg('d2', [cand(['q']), cand(['y', 'x'])])];
+    const out = applyChoices(a, { d2: choice('d2', 2) });
+    expect(ids(out[1].pick)).toEqual(['q']);
+  });
+
+  it('rejects a choice that breaks preserved use or signatures', () => {
+    const a = [asg('d1', [cand(['a']), cand(['b'])])];
+    expect(
+      ids(applyChoices(a, { d1: choice('d1', 2) }, 2, { use: { b: 2 }, signatures: [] })[0].pick),
+    ).toEqual(['a']);
+    expect(
+      ids(applyChoices(a, { d1: choice('d1', 2) }, 2, { use: {}, signatures: ['b'] })[0].pick),
+    ).toEqual(['a']);
+  });
+
+  it('keeps input order and null picks', () => {
+    const a = [asg('d2', [cand(['a'])]), asg('d1', [])];
+    const out = applyChoices(a, {});
+    expect(out.map((o) => o.date)).toEqual(['d2', 'd1']);
+    expect(out[1].pick).toBeNull();
+  });
+});

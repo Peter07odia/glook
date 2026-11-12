@@ -1,0 +1,162 @@
+/**
+ * Model chooser: the model picks among pre-validated outfits by number and
+ * writes the name and rationale. The model never invents outfits; applyChoices
+ * re-checks rotation so a choice cannot break the week. The model call is
+ * injected. Pure; no runtime services.
+ */
+import { STYLIST_LEVEL_LABELS } from '../../wardrobe/wardrobeItemDetails';
+import type { DayRequirement } from '../types';
+import type { Candidate } from './candidates';
+import type { EngineItem } from './engineItem';
+import type { WeekAssignment } from './weekAssign';
+
+export interface ChooserChoice {
+  date: string;
+  /** 1-based index into the day's alternatives. */
+  choice: number;
+  name: string;
+  rationale: string;
+}
+
+export type ChooserGenerate = (prompt: string, schema: Record<string, unknown>) => Promise<{ days: ChooserChoice[] }>;
+
+export interface ChooserInput {
+  assignments: WeekAssignment[];
+  requirements: Record<string, DayRequirement>;
+  userGender: 'male' | 'female' | null;
+  preferenceText?: string | null;
+}
+
+export const CHOOSER_RESPONSE_SCHEMA: Record<string, unknown> = {
+  type: 'object',
+  properties: {
+    days: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          date: { type: 'string' },
+          choice: { type: 'integer' },
+          name: { type: 'string' },
+          rationale: { type: 'string' },
+        },
+        required: ['date', 'choice', 'name', 'rationale'],
+      },
+    },
+  },
+  required: ['days'],
+};
+
+const MAX_NAME = 40;
+const MAX_RATIONALE = 300;
+
+const describeItem = (item: EngineItem): string => {
+  const parts = [item.name, item.category];
+  if (item.attrs.colorFamily) parts.push(String(item.attrs.colorFamily));
+  const f = STYLIST_LEVEL_LABELS.formality[item.attrs.formality - 1];
+  const w = STYLIST_LEVEL_LABELS.warmth[item.attrs.warmth - 1];
+  if (f) parts.push(f);
+  if (w) parts.push(w);
+  return parts.join(', ');
+};
+
+const describeCandidate = (c: Candidate): string =>
+  [...c.core, c.footwear].map((i) => `[${describeItem(i)}]`).join(' + ');
+
+export function buildChooserPrompt(input: ChooserInput): string {
+  const lines: string[] = [
+    'You are a personal stylist. For each day below, choose the best outfit option by its number, considering the whole week together (variety, no repeated feel).',
+    'For each chosen outfit give a 2-4 word outfit name and a 1-2 sentence rationale written to the user that mentions the occasion and why the pieces work together.',
+    'Choose only by option number. Never name an item that is not listed for that option.',
+    'Return one entry per listed date, with the date, the option number as "choice", the "name" and the "rationale".',
+  ];
+  if (input.userGender) lines.push(`The user's gender: ${input.userGender}.`);
+  if (input.preferenceText && input.preferenceText.trim()) lines.push(`User preferences: ${input.preferenceText.trim()}`);
+  lines.push('');
+  for (const a of input.assignments) {
+    if (!a.pick || a.alternatives.length === 0) continue;
+    const r = input.requirements[a.date];
+    const head = [`Date: ${a.date}`];
+    if (r?.label) head.push(`Occasion: ${r.label}`);
+    if (r?.look) head.push(`Desired look: ${r.look}`);
+    lines.push(head.join(' | '));
+    a.alternatives.forEach((c, i) => lines.push(`  ${i + 1}. ${describeCandidate(c)}`));
+    lines.push('');
+  }
+  return lines.join('\n').trimEnd();
+}
+
+function cleanRationale(text: string): string {
+  if (text.length <= MAX_RATIONALE) return text;
+  const head = text.slice(0, MAX_RATIONALE);
+  const end = Math.max(head.lastIndexOf('. '), head.lastIndexOf('! '), head.lastIndexOf('? '));
+  if (end >= 0) return head.slice(0, end + 1).trim();
+  return /[.!?]$/.test(head) ? head.trim() : '';
+}
+
+export async function chooseAndExplain(
+  input: ChooserInput,
+  generate: ChooserGenerate,
+): Promise<Record<string, ChooserChoice>> {
+  try {
+    const known = new Set(input.assignments.map((a) => a.date));
+    const response = await generate(buildChooserPrompt(input), CHOOSER_RESPONSE_SCHEMA);
+    if (!response || !Array.isArray(response.days)) return {};
+    const out: Record<string, ChooserChoice> = {};
+    for (const d of response.days) {
+      if (!d || typeof d.date !== 'string' || !known.has(d.date)) continue;
+      if (!Number.isInteger(d.choice)) continue;
+      if (typeof d.name !== 'string' || typeof d.rationale !== 'string') continue;
+      const name = d.name.trim();
+      const rationale = d.rationale.trim();
+      if (!name || !rationale) continue;
+      out[d.date] = {
+        date: d.date,
+        choice: d.choice,
+        name: name.length > MAX_NAME ? '' : name,
+        rationale: cleanRationale(rationale),
+      };
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export function applyChoices(
+  assignments: WeekAssignment[],
+  choices: Record<string, ChooserChoice>,
+  maxUses = 2,
+  preserved?: { use: Record<string, number>; signatures: string[] },
+): Array<{ date: string; pick: Candidate | null; name?: string; rationale?: string }> {
+  const current = new Map<string, Candidate | null>(assignments.map((a) => [a.date, a.pick]));
+
+  const valid = (candidate: Candidate, date: string): boolean => {
+    const uses = new Map<string, number>(Object.entries(preserved?.use ?? {}));
+    const sigs = new Set<string>(preserved?.signatures ?? []);
+    for (const [d, p] of current) {
+      const c = d === date ? candidate : p;
+      if (!c) continue;
+      if (sigs.has(c.signature)) return false;
+      sigs.add(c.signature);
+      for (const i of c.core) uses.set(i.id, (uses.get(i.id) ?? 0) + 1);
+    }
+    return [...uses.values()].every((n) => n <= maxUses);
+  };
+
+  const accepted = new Map<string, { name?: string; rationale?: string }>();
+  const ordered = [...assignments].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  for (const a of ordered) {
+    const ch = choices[a.date];
+    if (!ch || !Number.isInteger(ch.choice) || ch.choice < 1 || ch.choice > a.alternatives.length) continue;
+    const candidate = a.alternatives[ch.choice - 1];
+    if (!valid(candidate, a.date)) continue;
+    current.set(a.date, candidate);
+    accepted.set(a.date, {
+      ...(ch.name ? { name: ch.name } : {}),
+      ...(ch.rationale ? { rationale: ch.rationale } : {}),
+    });
+  }
+
+  return assignments.map((a) => ({ date: a.date, pick: current.get(a.date) ?? null, ...(accepted.get(a.date) ?? {}) }));
+}

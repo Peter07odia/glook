@@ -181,7 +181,7 @@ describe('scoreOutfit', () => {
   it('avoided colour present: -20 once', () => {
     const r = score(base(), {}, { avoidColors: ['black'] });
     expect(r.score).toBe(70);
-    expect(r.notes).toContain('uses a colour you avoid');
+    expect(r.notes).not.toContain('uses a colour you avoid');
   });
 
   it('recently worn: -8 per core item, not footwear', () => {
@@ -224,5 +224,29 @@ describe('scoreOutfit', () => {
       recentlyWornIds: new Set(['top', 'b']),
     });
     expect(low.score).toBe(0);
+  });
+
+  it('orders notes most specific first and keeps only the first two for the rationale', () => {
+    const o = outfit(item('top', 'tops', {}, { styles: ['classic'] }), item('b', 'bottoms'), item('s', 'footwear'));
+    const r = score(o, { look: 'elegant' }, { preferredStyles: ['classic'], favoriteColors: ['black'] });
+    expect(r.notes).toEqual([
+      'fits the elegant look',
+      'matches your style',
+      'uses a colour you like',
+      'neutral palette',
+      'consistent dressiness',
+      'clean solid palette',
+    ]);
+    expect(r.notes.slice(0, 2)).toEqual(['fits the elegant look', 'matches your style']);
+  });
+
+  it('adds no note for penalty criteria', () => {
+    const bad = outfit(
+      item('top', 'tops', { colorFamily: 'red', isNeutral: false, patternScale: 'bold', formality: 1 }),
+      item('b', 'bottoms', { colorFamily: 'blue', isNeutral: false, patternScale: 'bold', formality: 3 }),
+      item('s', 'footwear', { colorFamily: 'green', isNeutral: false, formality: 5 }, { isHeel: true }),
+    );
+    const r = score(bad, { comfortFirst: true }, { avoidColors: ['red'], recentlyWornIds: new Set(['top']) });
+    expect(r.notes).toEqual([]);
   });
 });

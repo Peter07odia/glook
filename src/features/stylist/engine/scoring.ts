@@ -45,43 +45,47 @@ export function scoreOutfit(
 ): { score: number; notes: string[] } {
   const items = outfit.footwear ? [...outfit.core, outfit.footwear] : [...outfit.core];
   let score = 50;
-  const notes: string[] = [];
+  // Only criteria that added points get a note; assembled most specific first.
+  let lookNote: string | null = null;
+  let styleNote: string | null = null;
+  let colorLikeNote: string | null = null;
+  let harmonyNote: string | null = null;
+  let dressinessNote: string | null = null;
+  let patternNote: string | null = null;
 
   const families = nonNeutralFamilies(items);
   if (families <= 1) {
     score += 20;
-    notes.push(families === 0 ? 'neutral palette' : 'one accent colour against neutrals');
+    harmonyNote = families === 0 ? 'neutral palette' : 'one accent colour against neutrals';
   } else if (families === 2) {
     score += 8;
-    notes.push('two colours that work together');
+    harmonyNote = 'two colours that work together';
   } else {
     score -= 15;
-    notes.push('busy colour mix');
   }
 
   const bold = items.filter(i => i.attrs.patternScale === 'bold').length;
   if (bold <= 1) {
     score += 10;
-    notes.push('clean solid palette');
+    patternNote = 'clean solid palette';
   } else {
     score -= 15;
-    notes.push('competing bold patterns');
   }
 
   const levels = items.map(i => i.attrs.formality);
   const spread = levels.length ? Math.max(...levels) - Math.min(...levels) : 0;
   if (spread === 0) {
     score += 10;
-    notes.push('consistent dressiness');
+    dressinessNote = 'consistent dressiness';
   } else if (spread === 1) {
     score += 5;
-    notes.push('closely matched dressiness');
+    dressinessNote = 'closely matched dressiness';
   }
 
   const preferred = prefs.preferredStyles.map(s => s.toLowerCase());
   if (preferred.length && items.some(i => hasStyle(i, preferred))) {
     score += 10;
-    notes.push('matches your style');
+    styleNote = 'matches your style';
   }
 
   const look = req.look?.toLowerCase();
@@ -89,29 +93,29 @@ export function scoreOutfit(
     const rule = LOOK_RULES.find(r => look.includes(r.keyword));
     if (rule && rule.satisfied(items)) {
       score += 10;
-      notes.push(`fits the ${rule.keyword} look`);
+      lookNote = `fits the ${rule.keyword} look`;
     }
   }
 
   if (items.some(i => prefs.favoriteColors.includes(i.attrs.colorFamily))) {
     score += 5;
-    notes.push('uses a colour you like');
+    colorLikeNote = 'uses a colour you like';
   }
   if (items.some(i => prefs.avoidColors.includes(i.attrs.colorFamily))) {
     score -= 20;
-    notes.push('uses a colour you avoid');
   }
 
   const recent = outfit.core.filter(i => prefs.recentlyWornIds.has(i.id)).length;
   if (recent > 0) {
     score -= 8 * recent;
-    notes.push('recently worn piece');
   }
 
   if (req.comfortFirst && outfit.footwear?.isHeel) {
     score -= 15;
-    notes.push('heels on a comfort-first day');
   }
 
+  const notes = [lookNote, styleNote, colorLikeNote, harmonyNote, dressinessNote, patternNote].filter(
+    (n): n is string => n !== null,
+  );
   return { score: Math.max(0, Math.min(100, score)), notes };
 }

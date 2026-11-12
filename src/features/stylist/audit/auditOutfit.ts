@@ -1,0 +1,183 @@
+/**
+ * Independent hard-rule auditor (spec: "Hard rules").
+ *
+ * Deliberately shares no code with the planner engine, so the engine can be
+ * graded by something that did not produce its output.
+ */
+import type { WardrobeCategory } from '../../planner/types';
+import type { DayRequirement, HardRuleCode, StylistItem, Violation } from '../types';
+
+type Gender = 'male' | 'female' | null;
+
+interface AuditOutfitInput {
+  itemIds: string[];
+  requirement: DayRequirement;
+  catalog: Map<string, StylistItem>;
+  userGender: Gender;
+}
+
+interface AuditWeekInput {
+  days: Array<{ date: string; itemIds: string[]; requirement: DayRequirement }>;
+  catalog: Map<string, StylistItem>;
+  userGender: Gender;
+}
+
+const CORE: ReadonlySet<WardrobeCategory> = new Set(['tops', 'bottoms', 'dresses', 'outfit_set']);
+const NON_EVERYDAY_ACTIVITIES = new Set(['athletic', 'swim', 'lounge', 'sleep']);
+const MAX_CORE_USES_PER_WEEK = 2;
+
+const isCore = (i: StylistItem) => CORE.has(i.category);
+const isFootwear = (i: StylistItem) => i.category === 'footwear';
+const inBand = (value: number, [lo, hi]: [number, number]) => value >= lo && value <= hi;
+const oppositeGender = (g: Gender) => (g === 'male' ? 'female' : g === 'female' ? 'male' : null);
+
+function violation(code: HardRuleCode, date: string, detail: string, itemId?: string): Violation {
+  return itemId ? { code, date, itemId, detail } : { code, date, detail };
+}
+
+function countBy(items: StylistItem[], category: WardrobeCategory): number {
+  return items.filter(i => i.category === category).length;
+}
+
+function checkComposition(items: StylistItem[], date: string): Violation[] {
+  const tops = countBy(items, 'tops');
+  const bottoms = countBy(items, 'bottoms');
+  const dresses = countBy(items, 'dresses');
+  const sets = countBy(items, 'outfit_set');
+  const footwear = countBy(items, 'footwear');
+
+  const topAndBottom = tops === 1 && bottoms === 1 && dresses === 0 && sets === 0;
+  const dress = dresses === 1 && tops === 0 && bottoms === 0 && sets === 0;
+  // A set (e.g. a suit) may be worn over one top, such as a shirt.
+  const set = sets === 1 && tops <= 1 && bottoms === 0 && dresses === 0;
+
+  const problems: string[] = [];
+  if (!topAndBottom && !dress && !set) {
+    problems.push(`core is ${tops} top(s), ${bottoms} bottom(s), ${dresses} dress(es), ${sets} set(s)`);
+  }
+  if (footwear !== 1) problems.push(`${footwear} footwear`);
+  return problems.length ? [violation('composition', date, problems.join('; '))] : [];
+}
+
+function checkGender(items: StylistItem[], date: string, userGender: Gender): Violation[] {
+  const opposite = oppositeGender(userGender);
+  if (!opposite) return [];
+  return items
+    .filter(i => i.attrs.effectiveGender === opposite)
+    .map(i => violation('gender', date, `${i.name} is made for ${opposite}`, i.id));
+}
+
+function checkFormalityBand(items: StylistItem[], req: DayRequirement): Violation[] {
+  return items
+    .filter(i => isCore(i) || isFootwear(i))
+    .filter(i => !inBand(i.attrs.formality, req.formality))
+    .map(i =>
+      violation(
+        'formality_band',
+        req.date,
+        `${i.name} formality ${i.attrs.formality} outside ${req.formality[0]}-${req.formality[1]}`,
+        i.id,
+      ),
+    );
+}
+
+function checkFormalitySpread(items: StylistItem[], date: string): Violation[] {
+  const levels = items.filter(i => isCore(i) || isFootwear(i)).map(i => i.attrs.formality);
+  if (levels.length < 2) return [];
+  const spread = Math.max(...levels) - Math.min(...levels);
+  return spread > 1 ? [violation('formality_spread', date, `formality spread ${spread}`)] : [];
+}
+
+function checkWarmthBand(items: StylistItem[], req: DayRequirement): Violation[] {
+  return items
+    .filter(isCore)
+    .filter(i => !inBand(i.attrs.warmth, req.warmth))
+    .map(i =>
+      violation('warmth_band', req.date, `${i.name} warmth ${i.attrs.warmth} outside ${req.warmth[0]}-${req.warmth[1]}`, i.id),
+    );
+}
+
+function checkOuterwear(
+  items: StylistItem[],
+  req: DayRequirement,
+  catalog: Map<string, StylistItem>,
+  userGender: Gender,
+): Violation[] {
+  if (!req.outerwearRequired || items.some(i => i.category === 'outerwear')) return [];
+  const opposite = oppositeGender(userGender);
+  const eligibleExists = [...catalog.values()].some(
+    i => i.category === 'outerwear' && i.attrs.warmth >= req.warmth[0] && i.attrs.effectiveGender !== opposite,
+  );
+  return eligibleExists ? [violation('outerwear_required', req.date, 'outerwear required and available but missing')] : [];
+}
+
+function checkActivity(items: StylistItem[], req: DayRequirement): Violation[] {
+  if (req.activity !== 'everyday') return [];
+  return items
+    .filter(i => NON_EVERYDAY_ACTIVITIES.has(i.attrs.activity))
+    .map(i => violation('activity', req.date, `${i.name} is ${i.attrs.activity} wear`, i.id));
+}
+
+function checkModesty(items: StylistItem[], req: DayRequirement): Violation[] {
+  if (!req.modest) return [];
+  return items
+    .filter(i => isCore(i) && i.attrs.coverage === 'low')
+    .map(i => violation('modesty', req.date, `${i.name} has low coverage`, i.id));
+}
+
+export function auditOutfit({ itemIds, requirement, catalog, userGender }: AuditOutfitInput): Violation[] {
+  // An empty outfit is an honest gap (or a skipped day), not a violation.
+  if (itemIds.length === 0) return [];
+  const date = requirement.date;
+
+  const ownership = itemIds
+    .filter(id => !catalog.has(id))
+    .map(id => violation('ownership', date, `item ${id} is not in the wardrobe`, id));
+  const items = itemIds.map(id => catalog.get(id)).filter((i): i is StylistItem => !!i);
+
+  return [
+    ...ownership,
+    ...checkComposition(items, date),
+    ...checkGender(items, date, userGender),
+    ...checkFormalityBand(items, requirement),
+    ...checkFormalitySpread(items, date),
+    ...checkWarmthBand(items, requirement),
+    ...checkOuterwear(items, requirement, catalog, userGender),
+    ...checkActivity(items, requirement),
+    ...checkModesty(items, requirement),
+  ];
+}
+
+function checkRotation(days: AuditWeekInput['days'], catalog: Map<string, StylistItem>): Violation[] {
+  const uses = new Map<string, number>();
+  const signatures = new Set<string>();
+  const found: Violation[] = [];
+
+  for (const day of [...days].sort((a, b) => a.date.localeCompare(b.date))) {
+    const coreIds = day.itemIds.filter(id => {
+      const i = catalog.get(id);
+      return !!i && isCore(i);
+    });
+    if (coreIds.length === 0) continue;
+
+    for (const id of coreIds) {
+      const count = (uses.get(id) ?? 0) + 1;
+      uses.set(id, count);
+      if (count > MAX_CORE_USES_PER_WEEK) {
+        found.push(violation('rotation', day.date, `${catalog.get(id)!.name} used ${count} times this week`, id));
+      }
+    }
+
+    const signature = [...coreIds].sort().join('|');
+    if (signatures.has(signature)) {
+      found.push(violation('rotation', day.date, 'identical core outfit repeated'));
+    }
+    signatures.add(signature);
+  }
+  return found;
+}
+
+export function auditWeek({ days, catalog, userGender }: AuditWeekInput): Violation[] {
+  const perDay = days.flatMap(d => auditOutfit({ itemIds: d.itemIds, requirement: d.requirement, catalog, userGender }));
+  return [...perDay, ...checkRotation(days, catalog)];
+}

@@ -1,4 +1,4 @@
-import type { PlannedDay } from './types';
+import type { PlannedDay, PlannedOutfit } from './types';
 
 const DAY_MS = 86_400_000;
 const ASK_WINDOW_DAYS = 6;
@@ -36,4 +36,13 @@ export function recentlyWornItemIds(
     for (const item of outfit.items) ids.add(item.wardrobeItemId ?? item.id);
   }
   return [...ids];
+}
+
+/**
+ * The outfit without its wear answer. Used when saving an edited or newly
+ * approved outfit with resetWear, so the local copy matches the cloud row.
+ */
+export function withoutWearAnswer(outfit: PlannedOutfit): PlannedOutfit {
+  const { wornStatus: _cleared, ...rest } = outfit;
+  return rest;
 }

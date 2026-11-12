@@ -17,7 +17,7 @@ import { widgetAutomationService } from '../../services/widgetAutomationService'
 import OutfitEditModal from '../chat/components/OutfitEditModal';
 import { validateOutfit } from '../chat/outfitValidator';
 import type { OutfitItem, PlannedOutfit, WornStatus } from './types';
-import { shouldAskWear } from './wearPrompt';
+import { shouldAskWear, withoutWearAnswer } from './wearPrompt';
 import { selectWidgetTryOnItems } from '../../services/widgetTryOnSelection';
 import { useUserStore } from '../../lib/store/userStore';
 import { buildPersonalizationProfile } from '../../lib/personalization';
@@ -255,7 +255,9 @@ const PlannerSheet = () => {
     widgetAutomationEnabled,
   ]);
 
-  const saveEditedOutfit = useCallback((outfit: PlannedOutfit) => {
+  const saveEditedOutfit = useCallback((edited: PlannedOutfit) => {
+    // The cloud row's wear answer is reset below; clear it locally too.
+    const outfit = withoutWearAnswer(edited);
     setOutfitForDate(selectedDate, outfit);
     if (user?.id) {
       void plannedOutfitService.upsertApprovedOutfit({

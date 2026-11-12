@@ -114,7 +114,7 @@ import { structuredWeeklyPlannerService } from '../../services/structuredWeeklyP
 import { buildStylistPrefs } from '../stylist/buildStylistPrefs';
 import { buildRegenerateInput } from '../stylist/buildRegenerateInput';
 import { countUnplannedDays, NO_OTHER_LOOK_RATIONALE, plannableOutfits } from '../stylist/engine/planWeek';
-import { recentlyWornItemIds } from '../planner/wearPrompt';
+import { recentlyWornItemIds, withoutWearAnswer } from '../planner/wearPrompt';
 import { buildDailyWeatherSnapshot } from '../../services/widgetWeather';
 import { AppSpinner } from '../../components/ui/FashionLoader';
 import {
@@ -1611,7 +1611,9 @@ const GeminiChatScreen: React.FC = () => {
 
   const setOutfitForDate = usePlannerStore(state => state.setOutfitForDate);
 
-  const syncApprovedPlannerOutfit = useCallback((dateKey: string, outfit: PlannedOutfit) => {
+  const syncApprovedPlannerOutfit = useCallback((dateKey: string, approved: PlannedOutfit) => {
+    // The cloud row's wear answer is reset below; clear it locally too.
+    const outfit = withoutWearAnswer(approved);
     setOutfitForDate(dateKey, outfit);
     if (!user?.id) return;
 

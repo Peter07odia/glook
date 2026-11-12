@@ -1,5 +1,5 @@
 import type { PlannedDay, PlannedOutfit, WornStatus } from '../types';
-import { recentlyWornItemIds, shouldAskWear } from '../wearPrompt';
+import { recentlyWornItemIds, shouldAskWear, withoutWearAnswer } from '../wearPrompt';
 
 const TODAY = '2026-11-20';
 
@@ -60,5 +60,18 @@ describe('recentlyWornItemIds', () => {
       '2026-11-18': day('2026-11-18', outfit(['y'])),
     };
     expect(recentlyWornItemIds(days, TODAY).sort()).toEqual(['w-x', 'y']);
+  });
+});
+
+describe('withoutWearAnswer', () => {
+  it('drops wornStatus so local state matches the reset cloud row', () => {
+    const edited = withoutWearAnswer(outfit(['a'], 'worn'));
+    expect('wornStatus' in edited).toBe(false);
+    expect(edited.items.map(i => i.id)).toEqual(['a']);
+    expect(shouldAskWear(day(TODAY, edited), TODAY)).toBe(true);
+  });
+  it('leaves an unanswered outfit unchanged', () => {
+    const plain: PlannedOutfit = { name: 'Look', createdAt: 1, items: [] };
+    expect(withoutWearAnswer(plain)).toEqual(plain);
   });
 });

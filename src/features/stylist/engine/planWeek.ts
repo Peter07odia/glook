@@ -111,7 +111,24 @@ const exhaustedOutfit = (req: DayRequirement, rationale: string): PlannedOutfit 
   rationale,
 });
 
-const uniformOutfit = (): PlannedOutfit => ({ name: 'Uniform day', items: [], createdAt: Date.now() });
+const UNIFORM_DAY_NAME = 'Uniform day';
+const uniformOutfit = (): PlannedOutfit => ({ name: UNIFORM_DAY_NAME, items: [], createdAt: Date.now() });
+
+/** Days left without an outfit (gaps and rotation-emptied days); uniform days are not counted. */
+export function countUnplannedDays(days: WeeklyPlanDraftDay[]): number {
+  return days.filter(day => day.outfit.items.length === 0 && day.outfit.name !== UNIFORM_DAY_NAME).length;
+}
+
+/** The outfits worth saving or preserving: those with at least one item. */
+export function plannableOutfits(
+  record: Record<string, PlannedOutfit | null | undefined>,
+): Record<string, PlannedOutfit> {
+  const out: Record<string, PlannedOutfit> = {};
+  for (const [date, outfit] of Object.entries(record)) {
+    if (outfit && outfit.items.length > 0) out[date] = outfit;
+  }
+  return out;
+}
 
 /** Core wardrobe ids of an outfit (tops, bottoms, dresses, outfit_set), wardrobeItemId first. */
 function outfitCoreIds(outfit: PlannedOutfit): string[] {

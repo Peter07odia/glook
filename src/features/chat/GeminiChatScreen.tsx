@@ -113,7 +113,7 @@ import { selectWidgetTryOnItems } from '../../services/widgetTryOnSelection';
 import { structuredWeeklyPlannerService } from '../../services/structuredWeeklyPlannerService';
 import { buildStylistPrefs } from '../stylist/buildStylistPrefs';
 import { buildRegenerateInput } from '../stylist/buildRegenerateInput';
-import { NO_OTHER_LOOK_RATIONALE } from '../stylist/engine/planWeek';
+import { countUnplannedDays, NO_OTHER_LOOK_RATIONALE, plannableOutfits } from '../stylist/engine/planWeek';
 import { recentlyWornItemIds } from '../planner/wearPrompt';
 import { buildDailyWeatherSnapshot } from '../../services/widgetWeather';
 import { AppSpinner } from '../../components/ui/FashionLoader';
@@ -1762,29 +1762,29 @@ const GeminiChatScreen: React.FC = () => {
   const handleSaveDayToPlanner = useCallback((messageId: string, dateKey: string) => {
     // Side effects run in event scope, not in setState updater (keeps updater pure)
     const outfit = messagesRef.current.find(m => m.id === messageId)?.weeklyPlanData?.outfits[dateKey];
-    if (outfit) {
-      syncApprovedPlannerOutfit(dateKey, outfit);
-      // Record save feedback for taste profile
-      useFeedbackStore.getState().recordSave({
-        itemNames: outfit.items.map(i => i.name),
-        timestamp: Date.now(),
-        colors: outfit.items.flatMap(i => {
-          const wi = wardrobeItemsRef.current.find(
-            w => (i.wardrobeItemId && w.id === i.wardrobeItemId) || w.name.toLowerCase() === i.name.toLowerCase()
-          );
-          const c = wi?.style_attributes?.categorization?.colors;
-          return c?.primary ? [c.primary] : [];
-        }),
-        // Real style descriptors from item metadata, not rationale fragments
-        styles: outfit.items.flatMap(i => {
-          const wi = wardrobeItemsRef.current.find(
-            w => (i.wardrobeItemId && w.id === i.wardrobeItemId) || w.name.toLowerCase() === i.name.toLowerCase()
-          );
-          return wi?.style_attributes?.categorization?.styles?.slice(0, 2) ?? [];
-        }),
-        occasions: outfit.occasions,
-      });
-    }
+    // An outfit with no items (gap, rotation-emptied or uniform day) is never saved.
+    if (!outfit || outfit.items.length === 0) return;
+    syncApprovedPlannerOutfit(dateKey, outfit);
+    // Record save feedback for taste profile
+    useFeedbackStore.getState().recordSave({
+      itemNames: outfit.items.map(i => i.name),
+      timestamp: Date.now(),
+      colors: outfit.items.flatMap(i => {
+        const wi = wardrobeItemsRef.current.find(
+          w => (i.wardrobeItemId && w.id === i.wardrobeItemId) || w.name.toLowerCase() === i.name.toLowerCase()
+        );
+        const c = wi?.style_attributes?.categorization?.colors;
+        return c?.primary ? [c.primary] : [];
+      }),
+      // Real style descriptors from item metadata, not rationale fragments
+      styles: outfit.items.flatMap(i => {
+        const wi = wardrobeItemsRef.current.find(
+          w => (i.wardrobeItemId && w.id === i.wardrobeItemId) || w.name.toLowerCase() === i.name.toLowerCase()
+        );
+        return wi?.style_attributes?.categorization?.styles?.slice(0, 2) ?? [];
+      }),
+      occasions: outfit.occasions,
+    });
     setMessages(prev => prev.map(msg => {
       if (msg.id !== messageId || !msg.weeklyPlanData) return msg;
       return {
@@ -2836,8 +2836,9 @@ const GeminiChatScreen: React.FC = () => {
 
     try {
       const { weeklyForecast, plannerDays, base } = await loadStructuredPlannerBase(user.id);
-      const preservedOutfits = Object.fromEntries(
-        Object.entries(plannerDays).flatMap(([date, day]) => day.outfit ? [[date, day.outfit]] : []),
+      // Stored outfits with no items are not preserved, so those days get re-planned.
+      const preservedOutfits = plannableOutfits(
+        Object.fromEntries(Object.entries(plannerDays).map(([date, day]) => [date, day.outfit])),
       );
       const plan = await structuredWeeklyPlannerService.plan({
         ...base,
@@ -2857,7 +2858,7 @@ const GeminiChatScreen: React.FC = () => {
         savedDays,
         planningContext: context,
       };
-      const incompleteCount = plan.days.filter(day => day.outfit.missingSlots?.length).length;
+      const incompleteCount = countUnplannedDays(plan.days);
       const text = incompleteCount
         ? `I planned the week from your wardrobe. ${incompleteCount} ${incompleteCount === 1 ? 'day has' : 'days have'} honest gaps you can complete with Find or by adding more wardrobe items.`
         : 'I planned your week.';
@@ -3148,7 +3149,7 @@ const GeminiChatScreen: React.FC = () => {
           onEditDay={(dateKey) => setEditingDay({ messageId: item.id, dateKey })}
           onSaveDay={(dateKey) => handleSaveDayToPlanner(item.id, dateKey)}
           onSaveAll={() => {
-            Object.keys(item.weeklyPlanData!.outfits).forEach(dateKey =>
+            Object.keys(plannableOutfits(item.weeklyPlanData!.outfits)).forEach(dateKey =>
               handleSaveDayToPlanner(item.id, dateKey)
             );
           }}

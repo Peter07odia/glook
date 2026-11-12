@@ -53,6 +53,8 @@ export interface OutfitItem {
   styleMetadata?: FrozenStyleMetadata;
 }
 
+export type WornStatus = 'worn' | 'changed' | 'skipped';
+
 /** A complete planned outfit for a date */
 export interface PlannedOutfit {
   /** Display name e.g. "Urban Ease", "Casual Grey Denim" */
@@ -81,6 +83,8 @@ export interface PlannedOutfit {
   duplicateSlots?: string[];
   /** Whether this approved outfit should generate the daily iOS widget try-on */
   widgetTryOnEnabled?: boolean;
+  /** Whether the user wore this outfit; set from the planner's "Did you wear this?" prompt. */
+  wornStatus?: WornStatus;
 }
 
 /** A day in the planner calendar */

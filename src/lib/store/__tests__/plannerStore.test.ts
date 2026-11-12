@@ -6,9 +6,11 @@ import { plannedOutfitService } from '../../../services/plannedOutfitService';
 jest.mock('../../../services/plannedOutfitService', () => ({
   plannedOutfitService: {
     fetchPlannedOutfits: jest.fn(async () => ({})),
+    setWornStatus: jest.fn(async () => undefined),
   },
 }));
 
+const mockSetWornStatus = plannedOutfitService.setWornStatus as jest.Mock;
 const mockFetchPlannedOutfits = plannedOutfitService.fetchPlannedOutfits as jest.Mock;
 
 const outfit = (name: string): PlannedOutfit => ({
@@ -200,5 +202,46 @@ describe('plannerStore cloud hydration', () => {
   it('refreshFromCloud is a no-op when no user is bound', async () => {
     await usePlannerStore.getState().refreshFromCloud();
     expect(mockFetchPlannedOutfits).not.toHaveBeenCalled();
+  });
+});
+
+describe('plannerStore.setWornStatus', () => {
+  beforeEach(async () => {
+    await AsyncStorage.clear();
+    resetStore();
+    mockFetchPlannedOutfits.mockReset();
+    mockFetchPlannedOutfits.mockResolvedValue({});
+    mockSetWornStatus.mockReset();
+    mockSetWornStatus.mockResolvedValue(undefined);
+  });
+
+  it('updates optimistically and calls the service with the active user', async () => {
+    await usePlannerStore.getState().setActiveUser('user-a');
+    usePlannerStore.getState().setOutfitForDate('2026-06-18', outfit('Look'));
+
+    usePlannerStore.getState().setWornStatus('2026-06-18', 'worn');
+
+    expect(usePlannerStore.getState().days['2026-06-18'].outfit?.wornStatus).toBe('worn');
+    expect(mockSetWornStatus).toHaveBeenCalledWith({ userId: 'user-a', dateKey: '2026-06-18', status: 'worn' });
+  });
+
+  it('reverts and warns once when the service fails, without throwing', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    mockSetWornStatus.mockRejectedValue(new Error('nope'));
+    await usePlannerStore.getState().setActiveUser('user-a');
+    usePlannerStore.getState().setOutfitForDate('2026-06-18', outfit('Look'));
+
+    usePlannerStore.getState().setWornStatus('2026-06-18', 'skipped');
+    expect(usePlannerStore.getState().days['2026-06-18'].outfit?.wornStatus).toBe('skipped');
+    await new Promise(resolve => setImmediate(resolve));
+
+    expect(usePlannerStore.getState().days['2026-06-18'].outfit?.wornStatus).toBeUndefined();
+    expect(warn).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
+  });
+
+  it('does nothing without an active user or outfit', async () => {
+    usePlannerStore.getState().setWornStatus('2026-06-18', 'worn');
+    expect(mockSetWornStatus).not.toHaveBeenCalled();
   });
 });

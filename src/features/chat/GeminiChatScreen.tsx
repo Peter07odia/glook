@@ -115,6 +115,7 @@ import { widgetAutomationService } from '../../services/widgetAutomationService'
 import { selectWidgetTryOnItems } from '../../services/widgetTryOnSelection';
 import { structuredWeeklyPlannerService } from '../../services/structuredWeeklyPlannerService';
 import { buildStylistPrefs } from '../stylist/buildStylistPrefs';
+import { recentlyWornItemIds } from '../planner/wearPrompt';
 import { buildDailyWeatherSnapshot } from '../../services/widgetWeather';
 import { AppSpinner } from '../../components/ui/FashionLoader';
 import {
@@ -3039,7 +3040,7 @@ const GeminiChatScreen: React.FC = () => {
         prefs: buildStylistPrefs({
           styles: onboardingProfile?.styles,
           favoriteColors: onboardingProfile?.favoriteColors,
-          recentlyWornIds: [],
+          recentlyWornIds: recentlyWornItemIds(plannerDays, plannerDateUtils.formatDateKey(new Date())),
         }),
         preferenceText: useFeedbackStore.getState().getTasteProfile(),
         preservedOutfits,

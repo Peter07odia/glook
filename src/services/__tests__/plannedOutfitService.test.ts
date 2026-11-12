@@ -137,7 +137,7 @@ describe('plannedOutfitService', () => {
       const days = await plannedOutfitService.fetchPlannedOutfits('user-1');
 
       expect(mockFrom).toHaveBeenCalledWith('planned_outfits');
-      expect(mockFetchSelect).toHaveBeenCalledWith('date, outfit_snapshot');
+      expect(mockFetchSelect).toHaveBeenCalledWith('date, outfit_snapshot, worn_status');
       expect(mockFetchEq).toHaveBeenCalledWith('user_id', 'user-1');
       expect(Object.keys(days).sort()).toEqual(['2026-06-28', '2026-07-01']);
       expect(days['2026-06-28']).toEqual(
@@ -155,6 +155,62 @@ describe('plannedOutfitService', () => {
       const days = await plannedOutfitService.fetchPlannedOutfits('user-1');
 
       expect(days).toEqual({});
+    });
+  });
+
+  describe('wear tracking', () => {
+    beforeEach(() => {
+      mockFetchSelect.mockReturnValue({ eq: mockFetchEq });
+    });
+
+    it('maps worn_status onto the outfit and drops unknown values', async () => {
+      mockFetchEq.mockResolvedValue({
+        data: [
+          { date: '2026-06-28', outfit_snapshot: outfit, worn_status: 'worn' },
+          { date: '2026-06-29', outfit_snapshot: outfit, worn_status: 'bogus' },
+          { date: '2026-06-30', outfit_snapshot: outfit, worn_status: null },
+        ],
+        error: null,
+      });
+      const days = await plannedOutfitService.fetchPlannedOutfits('user-1');
+      expect(days['2026-06-28'].outfit?.wornStatus).toBe('worn');
+      expect(days['2026-06-29'].outfit?.wornStatus).toBeUndefined();
+      expect(days['2026-06-30'].outfit?.wornStatus).toBeUndefined();
+    });
+
+    it('retries without worn_status when the column is missing', async () => {
+      mockFetchEq
+        .mockResolvedValueOnce({ data: null, error: { message: 'column planned_outfits.worn_status does not exist' } })
+        .mockResolvedValueOnce({ data: [{ date: '2026-06-28', outfit_snapshot: outfit }], error: null });
+      const days = await plannedOutfitService.fetchPlannedOutfits('user-1');
+      expect(mockFetchSelect).toHaveBeenNthCalledWith(1, 'date, outfit_snapshot, worn_status');
+      expect(mockFetchSelect).toHaveBeenNthCalledWith(2, 'date, outfit_snapshot');
+      expect(days['2026-06-28'].outfit?.name).toBe('Rainy Smart');
+      expect(days['2026-06-28'].outfit?.wornStatus).toBeUndefined();
+    });
+
+    it('setWornStatus updates status and confirmation time for the user and date', async () => {
+      await plannedOutfitService.setWornStatus({ userId: 'user-1', dateKey: '2026-06-26', status: 'changed' });
+      expect(mockUpdate).toHaveBeenCalledWith({
+        worn_status: 'changed',
+        worn_confirmed_at: expect.any(String),
+      });
+      expect(mockUpdateEqUser).toHaveBeenCalledWith('user_id', 'user-1');
+      expect(mockUpdateEqDate).toHaveBeenCalledWith('date', '2026-06-26');
+    });
+
+    it('setWornStatus throws a clear error when the column is missing', async () => {
+      mockUpdateEqDate.mockResolvedValue({ error: { message: "Could not find the 'worn_status' column of 'planned_outfits'" } });
+      await expect(
+        plannedOutfitService.setWornStatus({ userId: 'user-1', dateKey: '2026-06-26', status: 'worn' }),
+      ).rejects.toThrow('Wear tracking is not available yet');
+    });
+
+    it('setWornStatus throws other Supabase errors', async () => {
+      mockUpdateEqDate.mockResolvedValue({ error: { message: 'row denied' } });
+      await expect(
+        plannedOutfitService.setWornStatus({ userId: 'user-1', dateKey: '2026-06-26', status: 'worn' }),
+      ).rejects.toThrow('row denied');
     });
   });
 

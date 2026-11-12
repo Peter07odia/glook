@@ -16,7 +16,8 @@ import { plannedOutfitService, type WidgetTryOnJobState } from '../../services/p
 import { widgetAutomationService } from '../../services/widgetAutomationService';
 import OutfitEditModal from '../chat/components/OutfitEditModal';
 import { validateOutfit } from '../chat/outfitValidator';
-import type { OutfitItem, PlannedOutfit } from './types';
+import type { OutfitItem, PlannedOutfit, WornStatus } from './types';
+import { shouldAskWear } from './wearPrompt';
 import { selectWidgetTryOnItems } from '../../services/widgetTryOnSelection';
 import { useUserStore } from '../../lib/store/userStore';
 import { buildPersonalizationProfile } from '../../lib/personalization';
@@ -33,6 +34,12 @@ const formatReadableDate = (dateKey: string) => {
     day: 'numeric'
   });
 };
+
+const WEAR_OPTIONS: { status: WornStatus; label: string }[] = [
+  { status: 'worn', label: 'Wore it' },
+  { status: 'changed', label: 'Wore something else' },
+  { status: 'skipped', label: 'Skipped' },
+];
 
 const PlannerSheet = () => {
   const insets = useSafeAreaInsets();
@@ -57,6 +64,7 @@ const PlannerSheet = () => {
     goToPreviousMonth,
     goToToday,
     clearDay,
+    setWornStatus,
     refreshFromCloud
   } = usePlannerStore();
 
@@ -136,6 +144,10 @@ const PlannerSheet = () => {
   }, [rawOutfit, selectedDate, wardrobeItems, setOutfitForDate, user?.id, widgetAutomationEnabled]);
 
   const selectedOutfit = days[selectedDate]?.outfit;
+  const askWear = useMemo(
+    () => Boolean(selectedDay && shouldAskWear(selectedDay, plannerDateUtils.formatDateKey(new Date()))),
+    [selectedDay],
+  );
   const dateLabel = useMemo(() => formatReadableDate(selectedDate), [selectedDate]);
 
   const refreshWidgetTryOnState = useCallback(async () => {
@@ -400,6 +412,24 @@ const PlannerSheet = () => {
                     <Text style={styles.updateTryOnButtonText}>Update try-on</Text>
                   </TouchableOpacity>
                 ) : null}
+                {askWear ? (
+                  <View style={styles.wearPrompt}>
+                    <Text style={styles.widgetToggleTitle}>Did you wear this?</Text>
+                    <View style={styles.wearButtons}>
+                      {WEAR_OPTIONS.map(option => (
+                        <TouchableOpacity
+                          key={option.status}
+                          style={styles.wearButton}
+                          accessibilityRole="button"
+                          accessibilityLabel={option.label}
+                          onPress={() => setWornStatus(selectedDate, option.status)}
+                        >
+                          <Text style={styles.wearButtonText}>{option.label}</Text>
+                        </TouchableOpacity>
+                      ))}
+                    </View>
+                  </View>
+                ) : null}
                 <TouchableOpacity style={styles.clearButton} onPress={handleClearDay}>
                   <Trash2 size={16} color={colors.text.secondary} />
                   <Text style={styles.clearButtonText}>Remove outfit</Text>
@@ -565,6 +595,36 @@ const styles = StyleSheet.create({
     fontSize: 12,
     lineHeight: 17,
     color: '#6B4E00',
+  },
+  wearPrompt: {
+    marginHorizontal: 16,
+    marginTop: 12,
+    padding: 14,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(0,0,0,0.08)',
+    backgroundColor: '#fff',
+  },
+  wearButtons: {
+    marginTop: 10,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  wearButton: {
+    minHeight: 44,
+    minWidth: 44,
+    paddingHorizontal: 14,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  wearButtonText: {
+    color: colors.primary,
+    fontSize: 14,
+    fontWeight: '700',
   },
   updateTryOnButton: {
     marginHorizontal: 16,

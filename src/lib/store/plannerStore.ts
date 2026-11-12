@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { PlannedDay, PlannedOutfit, PlannerDaySummary } from '../../features/planner/types';
+import { PlannedDay, PlannedOutfit, PlannerDaySummary, WornStatus } from '../../features/planner/types';
 import { normalizePlannedOutfit } from '../../features/planner/plannerSnapshot';
 import { plannedOutfitService } from '../../services/plannedOutfitService';
 
@@ -76,6 +76,8 @@ interface PlannerState {
   /** Save outfits for multiple dates at once (from weekly planning) */
   setOutfitsForWeek: (outfits: Record<string, PlannedOutfit>) => void;
   clearDay: (date: string) => void;
+  /** Record whether the planned outfit was worn; optimistic, reverts if the save fails. */
+  setWornStatus: (date: string, status: WornStatus) => void;
 }
 
 const getDateDefaults = () => {
@@ -280,6 +282,28 @@ export const usePlannerStore = create<PlannerState>()((set, get) => ({
     const nextSummaries = buildSummaries(nextDays);
     set({ days: nextDays, summaries: nextSummaries });
     void persistPlannerState(state.activeUserId, nextDays, nextSummaries);
+  },
+  setWornStatus: (dateKey, status) => {
+    const state = get();
+    const userId = state.activeUserId;
+    const current = state.days[dateKey]?.outfit;
+    if (!userId || !current) return;
+
+    const previous = current.wornStatus;
+    const applyStatus = (value: WornStatus | undefined) => {
+      const day = get().days[dateKey];
+      if (!day?.outfit) return;
+      const nextDays = { ...get().days, [dateKey]: { ...day, outfit: { ...day.outfit, wornStatus: value } } };
+      const nextSummaries = buildSummaries(nextDays);
+      set({ days: nextDays, summaries: nextSummaries });
+      void persistPlannerState(userId, nextDays, nextSummaries);
+    };
+
+    applyStatus(status);
+    plannedOutfitService.setWornStatus({ userId, dateKey, status }).catch(error => {
+      applyStatus(previous);
+      console.warn('Failed to save wear status:', error);
+    });
   }
 }));
 

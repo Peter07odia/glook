@@ -1,4 +1,4 @@
-import type { PlannedDay, PlannedOutfit } from '../features/planner/types';
+import type { PlannedDay, PlannedOutfit, WornStatus } from '../features/planner/types';
 import { supabase } from '../lib/supabase';
 import { computeWidgetTryOnSchedule } from './dailyWidgetTryOnScheduling';
 import { reloadDailyFitWidget, setDailyFitWidgetSnapshot } from './widgetBridge';
@@ -24,6 +24,8 @@ const resolveTimezone = (timezone?: string) => {
   if (timezone) return timezone;
   return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
 };
+
+const WORN_STATUSES = new Set<string>(['worn', 'changed', 'skipped']);
 
 const STORAGE_PUBLIC_PREFIX = '/storage/v1/object/public/';
 
@@ -104,10 +106,16 @@ class PlannedOutfitService {
    * hydration can silently fall back to the local AsyncStorage cache.
    */
   async fetchPlannedOutfits(userId: string): Promise<Record<string, PlannedDay>> {
-    const { data, error } = await (supabase as any)
+    const queryRows = (columns: string) => (supabase as any)
       .from('planned_outfits')
-      .select('date, outfit_snapshot')
+      .select(columns)
       .eq('user_id', userId);
+
+    let { data, error } = await queryRows('date, outfit_snapshot, worn_status');
+    // Until the worn_status migration is applied, load plans without wear data.
+    if (error && /worn_status/.test(error.message || '')) {
+      ({ data, error } = await queryRows('date, outfit_snapshot'));
+    }
 
     if (error || !Array.isArray(data)) {
       return {};
@@ -117,10 +125,9 @@ class PlannedOutfitService {
       if (!row?.date || !row?.outfit_snapshot) {
         return acc;
       }
-      acc[row.date] = {
-        date: row.date,
-        outfit: normalizePlannedOutfit(row.outfit_snapshot as PlannedOutfit),
-      };
+      const outfit = normalizePlannedOutfit(row.outfit_snapshot as PlannedOutfit);
+      outfit.wornStatus = WORN_STATUSES.has(row.worn_status) ? (row.worn_status as WornStatus) : undefined;
+      acc[row.date] = { date: row.date, outfit };
       return acc;
     }, {});
   }
@@ -237,6 +244,20 @@ class PlannedOutfitService {
       status: 'scheduled',
     });
     await reloadDailyFitWidget();
+  }
+
+  async setWornStatus(input: { userId: string; dateKey: string; status: WornStatus }): Promise<void> {
+    const { error } = await (supabase as any)
+      .from('planned_outfits')
+      .update({ worn_status: input.status, worn_confirmed_at: new Date().toISOString() })
+      .eq('user_id', input.userId)
+      .eq('date', input.dateKey);
+    if (error) {
+      if (/worn_status|worn_confirmed_at/.test(error.message || '')) {
+        throw new Error('Wear tracking is not available yet');
+      }
+      throw new Error(`Failed to save wear status: ${error.message}`);
+    }
   }
 
   async deleteApprovedOutfit(input: { userId: string; dateKey: string }) {

@@ -6,6 +6,7 @@
 
 import { searchItemToWardrobeService, SavedWardrobeItem } from './searchItemToWardrobeService';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { impliedGenderFromGarment } from '../features/stylist/attributes/garmentGender';
 import {
   inferGenderSignalFromText,
   normalizeItemTarget,
@@ -94,9 +95,13 @@ export function isGenderAllowed(
 ): boolean {
   if (!allowed) return true;
   const storedTarget = normalizeItemTarget(gender);
-  const effectiveTarget = storedTarget === 'unknown'
+  let effectiveTarget = storedTarget === 'unknown'
     ? inferGenderSignalFromText(...textFragments)
     : storedTarget;
+  if (effectiveTarget === 'unknown') {
+    // No tag and no gender words: a skirt or heels still implies womenswear, a tie menswear.
+    effectiveTarget = impliedGenderFromGarment(textFragments.filter(Boolean).join(' ')) ?? 'unknown';
+  }
   return effectiveTarget === 'unknown' || allowed.includes(effectiveTarget);
 }
 

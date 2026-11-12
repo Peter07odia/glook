@@ -9,6 +9,9 @@ import { wardrobeItemCategory } from '../../chat/categoryInference';
 import type { WardrobeCategory } from '../../planner/types';
 import type { Activity, EffectiveGender, Level, StylistAttributes } from '../types';
 import { colorFamilyOf, colorValueOf, isNeutralColor } from './color';
+import { impliedGenderFromGarment } from './garmentGender';
+
+export { impliedGenderFromGarment };
 
 const clamp = (n: number): Level => Math.min(5, Math.max(1, Math.round(n))) as Level;
 
@@ -144,18 +147,6 @@ function coverageOf(s: ItemSignals): StylistAttributes['coverage'] {
 }
 
 // ── gender ──────────────────────────────────────────────────────────────────
-
-const FEMALE_GARMENT =
-  /\bdress(es)?\b(?![- ]?(shirt|trouser|pant|shoe|belt|sock|watch|boot))|\bgown\b|\bskirt\b|\bblouse\b|\bheel(s|ed)?\b|\bpumps?\b|\bbra\b|bralette|camisole/;
-const MALE_GARMENT = /\bnecktie\b|\bbow tie\b|\btie\b(?![- ]?(dye|front|waist))|\bboxers?\b|tuxedo|\bmen'?s briefs\b/;
-
-export function impliedGenderFromGarment(text: string): 'male' | 'female' | null {
-  const value = text.toLowerCase();
-  const female = FEMALE_GARMENT.test(value);
-  const male = MALE_GARMENT.test(value);
-  if (female === male) return null;
-  return female ? 'female' : 'male';
-}
 
 function effectiveGenderOf(item: SavedWardrobeItem, s: ItemSignals): EffectiveGender {
   const stored = normalizeItemTarget(item.gender_target);

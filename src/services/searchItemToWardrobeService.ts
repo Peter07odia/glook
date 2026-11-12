@@ -66,7 +66,14 @@ interface SavedWardrobeItem {
   name_override?: string | null;
   brand_override?: string | null;
   // Personal colour/season/occasion tags; a missing key means "use the AI values".
-  attribute_overrides?: Partial<Record<'colors' | 'seasons' | 'occasions', string[]>> | null;
+  // Stylist overrides (Gem): formality/warmth 1-5 and gender.
+  attribute_overrides?:
+    | (Partial<Record<'colors' | 'seasons' | 'occasions', string[]>> & {
+        formality?: number;
+        warmth?: number;
+        gender?: 'male' | 'female' | 'unisex';
+      })
+    | null;
   gender_target?: 'male' | 'female' | 'unisex' | 'unknown';
   supabase_category_name?: string | null;
   categorization_confidence?: number;

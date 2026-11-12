@@ -76,4 +76,19 @@ describe('isGenderAllowed', () => {
     expect(isGenderAllowed(undefined, allowed, "Women's Linen Matching Set")).toBe(true);
     expect(isGenderAllowed('unknown', allowed, 'Minimal Knit Co-ord')).toBe(true);
   });
+
+  it('falls back to the garment type when an untagged item has no gender words', () => {
+    const forMen = ['male', 'unisex', 'unknown'] as const;
+    expect(isGenderAllowed('unknown', forMen, 'Pleated Midi Skirt')).toBe(false);
+    expect(isGenderAllowed(undefined, forMen, 'Black Block Heels')).toBe(false);
+    expect(isGenderAllowed('unknown', forMen, 'Grey Crewneck Sweater')).toBe(true);
+    expect(isGenderAllowed('unknown', forMen, 'Light Blue Dress Shirt')).toBe(true);
+    const forWomen = ['female', 'unisex', 'unknown'] as const;
+    expect(isGenderAllowed('unknown', forWomen, 'Navy Silk Tie')).toBe(false);
+    expect(isGenderAllowed('unknown', forWomen, 'Pleated Midi Skirt')).toBe(true);
+  });
+
+  it('a stored target still beats the garment type', () => {
+    expect(isGenderAllowed('unisex', ['male', 'unisex', 'unknown'], 'Pleated Midi Skirt')).toBe(true);
+  });
 });

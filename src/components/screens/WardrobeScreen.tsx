@@ -59,6 +59,7 @@ import { WardrobeBulkActions } from '../wardrobe/WardrobeBulkActions';
 import { WardrobeControls } from '../wardrobe/WardrobeControls';
 import { WardrobeFilterSheet } from '../wardrobe/WardrobeFilterSheet';
 import { WardrobeItemCard } from '../wardrobe/WardrobeItemCard';
+import { stylistBackfillService } from '../../services/stylistBackfillService';
 
 const REVEAL_DURATION = 600;
 
@@ -197,6 +198,7 @@ export default function WardrobeScreen() {
 
   const pendingRemovalTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   const importRefreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const stylistBackfillStartedRef = useRef(false);
 
   const loadItems = useCallback(async () => {
     if (!authUser?.id) {
@@ -210,6 +212,11 @@ export default function WardrobeScreen() {
       setLoadError(null);
       const loadedItems = await searchItemToWardrobeService.getWardrobeItems(authUser.id);
       setWardrobeItems(loadedItems.map(normalizeWardrobeItem));
+      // Tag older items with stylist attributes (text-only, capped per run, each item once).
+      if (!stylistBackfillStartedRef.current) {
+        stylistBackfillStartedRef.current = true;
+        void stylistBackfillService.run(loadedItems);
+      }
     } catch {
       setLoadError('Unable to refresh your wardrobe. Check your connection and try again.');
     } finally {

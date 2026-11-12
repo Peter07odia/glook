@@ -61,6 +61,7 @@ import { WardrobeFilterSheet } from '../wardrobe/WardrobeFilterSheet';
 import { WardrobeItemCard } from '../wardrobe/WardrobeItemCard';
 import { stylistBackfillService } from '../../services/stylistBackfillService';
 import { stylistEditorDefaults } from '../../features/stylist/attributes/editorDefaults';
+import { needsStylistReview } from '../../features/wardrobe/needsReview';
 
 const REVEAL_DURATION = 600;
 
@@ -242,12 +243,25 @@ export default function WardrobeScreen() {
     };
   }, []);
 
-  const visibleItems = useMemo(() => deriveVisibleWardrobeItems(wardrobeItems, {
-    query,
-    category: selectedCategory,
-    filters,
-    sort,
-  }), [filters, query, selectedCategory, sort, wardrobeItems]);
+  // Items whose dressiness/warmth/gender Gem is unsure about.
+  const [reviewOnly, setReviewOnly] = useState(false);
+  const reviewCount = useMemo(
+    () => wardrobeItems.filter(item => needsStylistReview(item.raw)).length,
+    [wardrobeItems],
+  );
+  useEffect(() => {
+    if (reviewOnly && reviewCount === 0) setReviewOnly(false);
+  }, [reviewCount, reviewOnly]);
+
+  const visibleItems = useMemo(() => {
+    const derived = deriveVisibleWardrobeItems(wardrobeItems, {
+      query,
+      category: selectedCategory,
+      filters,
+      sort,
+    });
+    return reviewOnly ? derived.filter(item => needsStylistReview(item.raw)) : derived;
+  }, [filters, query, reviewOnly, selectedCategory, sort, wardrobeItems]);
 
   const availableFilters = useMemo(
     () => getWardrobeFilterOptions(wardrobeItems),
@@ -598,6 +612,29 @@ export default function WardrobeScreen() {
             <X size={16} color={wardrobePalette.ink} />
           </TouchableOpacity>
         </View>
+      ) : null}
+
+      {reviewCount > 0 ? (
+        <TouchableOpacity
+          style={styles.importSummaryBanner}
+          onPress={() => setReviewOnly(current => !current)}
+          accessibilityRole="button"
+          accessibilityState={{ selected: reviewOnly }}
+          accessibilityLabel={reviewOnly ? 'Show the whole wardrobe' : 'Show items that need a quick check'}
+        >
+          <View style={styles.importBannerCopy}>
+            <Text style={styles.importBannerTitle}>
+              {reviewOnly
+                ? 'Showing items to check'
+                : reviewCount === 1 ? '1 item needs a quick check' : `${reviewCount} items need a quick check`}
+            </Text>
+            <Text style={styles.importBannerBody}>
+              {reviewOnly
+                ? 'Tap an item to confirm it, or tap here to see everything.'
+                : 'Confirm dressiness and warmth so Gem styles them correctly.'}
+            </Text>
+          </View>
+        </TouchableOpacity>
       ) : null}
 
       {pendingItems.length > 0 ? (

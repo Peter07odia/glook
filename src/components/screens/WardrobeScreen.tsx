@@ -60,6 +60,7 @@ import { WardrobeControls } from '../wardrobe/WardrobeControls';
 import { WardrobeFilterSheet } from '../wardrobe/WardrobeFilterSheet';
 import { WardrobeItemCard } from '../wardrobe/WardrobeItemCard';
 import { stylistBackfillService } from '../../services/stylistBackfillService';
+import { stylistEditorDefaults } from '../../features/stylist/attributes/editorDefaults';
 
 const REVEAL_DURATION = 600;
 
@@ -364,6 +365,7 @@ export default function WardrobeScreen() {
       category: item.category,
       categoryType: item.raw.category_type ?? null,
       attributes: { colors: item.colors, seasons: item.seasons, occasions: item.occasions },
+      stylist: stylistEditorDefaults(item.raw),
       enriched: Boolean(analysis),
       enrichedData: analysis ? {
         images: [item.imageUri].filter(Boolean),
@@ -441,6 +443,7 @@ export default function WardrobeScreen() {
         categoryType: normalized.category,
       } : {}),
       ...(normalized.attributes ? { attributes: normalized.attributes } : {}),
+      ...(normalized.stylist ? { stylist: { ...current.stylist, ...normalized.stylist } } : {}),
     } : current);
 
     void loadItems();

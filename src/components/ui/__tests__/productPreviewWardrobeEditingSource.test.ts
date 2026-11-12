@@ -45,6 +45,21 @@ describe('ProductPreviewModal wardrobe editing contract', () => {
     expect(source).toContain('...(attributesChanged ? { attributes } : {})');
   });
 
+  it('lets wardrobe edits set dressiness, warmth and who the item is made for, sending only changes', () => {
+    expect(source).toContain("{ key: 'formality', label: 'DRESSINESS'");
+    expect(source).toContain("{ key: 'warmth', label: 'WARMTH'");
+    expect(source).toContain('STYLIST_LEVEL_LABELS[section.key].map');
+    expect(source).toContain('MADE FOR</AppText>');
+    expect(source).toContain('STYLIST_GENDER_LABELS.map');
+    expect(source).toContain('changedStylistOverrides(originalDetails.stylist, stylist)');
+    expect(source).toContain('...(stylistChanged ? { stylist: stylistChanges } : {})');
+  });
+
+  it('the wardrobe screen opens the editor with the resolved stylist values', () => {
+    const screen = fs.readFileSync(path.join(__dirname, '..', '..', 'screens', 'WardrobeScreen.tsx'), 'utf8');
+    expect(screen).toContain('stylist: stylistEditorDefaults(item.raw)');
+  });
+
   it('offers brand suggestions while the brand field is focused', () => {
     expect(source).toContain('suggestBrands(detailsDraft.brand');
     expect(source).toContain('accessibilityLabel={`Use brand ${brandName}`}');

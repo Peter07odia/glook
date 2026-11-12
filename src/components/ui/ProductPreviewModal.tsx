@@ -64,8 +64,12 @@ import ZoomableImage from './ZoomableImage';
 import { wardrobePalette } from '../../constants/wardrobePalette';
 import {
   areWardrobeAttributesEqual,
+  changedStylistOverrides,
   isWardrobeDetailsDirty,
   normalizeWardrobeDetails,
+  STYLIST_GENDER_LABELS,
+  STYLIST_LEVEL_LABELS,
+  type StylistLevel,
   suggestBrands,
   toggleWardrobeAttribute,
   WARDROBE_ATTRIBUTE_OPTIONS,
@@ -74,6 +78,7 @@ import {
   WARDROBE_ITEM_BRAND_MAX_LENGTH,
   WARDROBE_ITEM_NAME_MAX_LENGTH,
   type WardrobeDetailsUpdate,
+  type WardrobeStylistOverrides,
 } from '../../features/wardrobe/wardrobeItemDetails';
 import { WARDROBE_CATEGORY_OPTIONS } from '../../constants/wardrobeCategories';
 import type { CategoryType } from '../../services/itemCategorizationService';
@@ -84,6 +89,11 @@ const ATTRIBUTE_SECTIONS: Array<{ key: WardrobeAttributeKey; label: string; acce
   { key: 'colors', label: 'COLOR', accessibilityName: 'Color' },
   { key: 'seasons', label: 'SEASON', accessibilityName: 'Season' },
   { key: 'occasions', label: 'OCCASION', accessibilityName: 'Occasion' },
+];
+
+const STYLIST_LEVEL_SECTIONS: Array<{ key: 'formality' | 'warmth'; label: string; accessibilityName: string }> = [
+  { key: 'formality', label: 'DRESSINESS', accessibilityName: 'Dressiness' },
+  { key: 'warmth', label: 'WARMTH', accessibilityName: 'Warmth' },
 ];
 
 interface ProductPreviewModalProps {
@@ -111,6 +121,7 @@ interface ProductPreviewModalProps {
     category?: string; // NEW: For building similar search terms
     categoryType?: CategoryType | null; // Wardrobe items: the stored category the edit form starts from
     attributes?: WardrobeAttributes; // Wardrobe items: colour/season/occasion tags the edit form starts from
+    stylist?: WardrobeStylistOverrides; // Wardrobe items: resolved dressiness/warmth/gender the edit form starts from
     // Enriched data fields
     enriched?: boolean;
     enrichedData?: {
@@ -178,6 +189,7 @@ export default function ProductPreviewModal({
     brand: product.brand && product.brand !== 'Unknown Brand' ? product.brand : null,
     category: product.categoryType ?? null,
     attributes: product.attributes,
+    stylist: product.stylist,
   });
   const [isBrandFocused, setIsBrandFocused] = useState(false);
   const [detailsError, setDetailsError] = useState<string | null>(null);
@@ -206,6 +218,7 @@ export default function ProductPreviewModal({
     brand: product.brand && product.brand !== 'Unknown Brand' ? product.brand : null,
     category: product.categoryType ?? null,
     attributes: product.attributes,
+    stylist: product.stylist,
   };
   const visibleBrandSuggestions = isEditingDetails && isBrandFocused
     ? suggestBrands(detailsDraft.brand || '', brandSuggestions)
@@ -241,7 +254,7 @@ export default function ProductPreviewModal({
   useEffect(() => {
     if (!visible || isEditingDetails) return;
     setDetailsDraft(originalDetails);
-  }, [visible, isEditingDetails, product.id, product.title, product.brand, product.categoryType, product.attributes]);
+  }, [visible, isEditingDetails, product.id, product.title, product.brand, product.categoryType, product.attributes, product.stylist]);
 
   // Load hotspots for the currently-displayed image. Re-runs when the
   // user navigates between product images via the modal's arrows.
@@ -318,15 +331,19 @@ export default function ProductPreviewModal({
       const normalized = normalizeWardrobeDetails(detailsDraft);
       // Only send a category the user actually changed, so an untouched
       // auto-detected category is not pinned as a personal choice.
-      const { category, attributes, ...nameAndBrand } = normalized;
+      const { category, attributes, stylist, ...nameAndBrand } = normalized;
       const categoryChanged = Boolean(category) && category !== (originalDetails.category ?? null);
       // Same for tags: untouched AI tags stay AI tags.
       const attributesChanged = Boolean(attributes)
         && !areWardrobeAttributesEqual(attributes, originalDetails.attributes);
+      // And for stylist values: only a level the user picked becomes an override.
+      const stylistChanges = changedStylistOverrides(originalDetails.stylist, stylist);
+      const stylistChanged = Object.keys(stylistChanges).length > 0;
       await onUpdateDetails({
         ...nameAndBrand,
         ...(categoryChanged ? { category } : {}),
         ...(attributesChanged ? { attributes } : {}),
+        ...(stylistChanged ? { stylist: stylistChanges } : {}),
       });
       setDetailsDraft(normalized);
       setIsEditingDetails(false);
@@ -988,6 +1005,65 @@ export default function ProductPreviewModal({
                     </View>
                   </View>
                 ))}
+                {STYLIST_LEVEL_SECTIONS.map(section => (
+                  <View key={section.key}>
+                    <AppText style={styles.fieldLabel}>{section.label}</AppText>
+                    <View style={styles.categoryChips}>
+                      {STYLIST_LEVEL_LABELS[section.key].map((label, index) => {
+                        const level = (index + 1) as StylistLevel;
+                        const selected = detailsDraft.stylist?.[section.key] === level;
+                        return (
+                          <TouchableOpacity
+                            key={label}
+                            style={[styles.categoryChip, selected && styles.categoryChipSelected]}
+                            onPress={() => {
+                              setDetailsDraft(current => ({
+                                ...current,
+                                stylist: { ...current.stylist, [section.key]: level },
+                              }));
+                              setDetailsError(null);
+                            }}
+                            accessibilityRole="radio"
+                            accessibilityState={{ selected }}
+                            accessibilityLabel={`${section.accessibilityName} ${label}`}
+                          >
+                            <AppText style={[styles.categoryChipText, selected && styles.categoryChipTextSelected]}>
+                              {label}
+                            </AppText>
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </View>
+                  </View>
+                ))}
+                <View>
+                  <AppText style={styles.fieldLabel}>MADE FOR</AppText>
+                  <View style={styles.categoryChips}>
+                    {STYLIST_GENDER_LABELS.map(option => {
+                      const selected = detailsDraft.stylist?.gender === option.value;
+                      return (
+                        <TouchableOpacity
+                          key={option.value}
+                          style={[styles.categoryChip, selected && styles.categoryChipSelected]}
+                          onPress={() => {
+                            setDetailsDraft(current => ({
+                              ...current,
+                              stylist: { ...current.stylist, gender: option.value },
+                            }));
+                            setDetailsError(null);
+                          }}
+                          accessibilityRole="radio"
+                          accessibilityState={{ selected }}
+                          accessibilityLabel={`Made for ${option.label}`}
+                        >
+                          <AppText style={[styles.categoryChipText, selected && styles.categoryChipTextSelected]}>
+                            {option.label}
+                          </AppText>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                </View>
                 {(detailsError || detailsValidationError) ? (
                   <View accessibilityRole="alert">
                     <AppText style={styles.detailsError}>

@@ -94,6 +94,20 @@ export function mergeAttributeOverrides(
   return merged;
 }
 
+/** Only the stylist keys whose value differs from what the editor started with. */
+export function changedStylistOverrides(
+  original: WardrobeStylistOverrides | undefined,
+  draft: WardrobeStylistOverrides | undefined,
+): WardrobeStylistOverrides {
+  const before = normalizeStylistOverrides(original);
+  const after = normalizeStylistOverrides(draft);
+  const changed: WardrobeStylistOverrides = {};
+  if (after.formality !== undefined && after.formality !== before.formality) changed.formality = after.formality;
+  if (after.warmth !== undefined && after.warmth !== before.warmth) changed.warmth = after.warmth;
+  if (after.gender !== undefined && after.gender !== before.gender) changed.gender = after.gender;
+  return changed;
+}
+
 const stylistKey = (value: WardrobeStylistOverrides | undefined): string => {
   const n = normalizeStylistOverrides(value);
   return `${n.formality ?? ''}|${n.warmth ?? ''}|${n.gender ?? ''}`;

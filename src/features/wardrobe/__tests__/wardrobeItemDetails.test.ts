@@ -164,3 +164,13 @@ describe('stylist overrides', () => {
     ]);
   });
 });
+
+describe('changedStylistOverrides', () => {
+  const { changedStylistOverrides } = require('../wardrobeItemDetails');
+  it('returns only the keys the user changed', () => {
+    expect(changedStylistOverrides({ formality: 3, warmth: 2, gender: 'female' }, { formality: 4, warmth: 2, gender: 'female' }))
+      .toEqual({ formality: 4 });
+    expect(changedStylistOverrides({ formality: 3 }, { formality: 3 })).toEqual({});
+    expect(changedStylistOverrides(undefined, { gender: 'unisex' })).toEqual({ gender: 'unisex' });
+  });
+});

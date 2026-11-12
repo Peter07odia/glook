@@ -4,16 +4,7 @@
  * outfit's core signature is excluded so the engine returns a different look.
  */
 import type { PlannedOutfit } from '../planner/types';
-import { CORE_CATEGORIES } from './engine/engineItem';
-import type { PlanWeekInput } from './engine/planWeek';
-
-/** Sorted core wardrobe ids joined by '|', or null when the outfit has no core items. */
-function coreSignature(outfit: PlannedOutfit | undefined): string | null {
-  const ids = (outfit?.items ?? [])
-    .filter(i => i.category && CORE_CATEGORIES.has(i.category))
-    .map(i => i.wardrobeItemId ?? i.id);
-  return ids.length ? [...ids].sort().join('|') : null;
-}
+import { outfitCoreSignature, type PlanWeekInput } from './engine/planWeek';
 
 export function buildRegenerateInput(args: {
   date: string;
@@ -25,7 +16,8 @@ export function buildRegenerateInput(args: {
   const preservedOutfits = Object.fromEntries(
     dates.filter(d => d !== date).map(d => [d, outfits[d]]),
   );
-  const signature = coreSignature(outfits[date]);
+  const current = outfits[date];
+  const signature = current ? outfitCoreSignature(current) : null;
   return {
     ...base,
     dates,

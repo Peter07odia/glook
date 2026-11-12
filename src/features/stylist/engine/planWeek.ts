@@ -113,17 +113,28 @@ const exhaustedOutfit = (req: DayRequirement, rationale: string): PlannedOutfit 
 
 const uniformOutfit = (): PlannedOutfit => ({ name: 'Uniform day', items: [], createdAt: Date.now() });
 
+/** Core wardrobe ids of an outfit (tops, bottoms, dresses, outfit_set), wardrobeItemId first. */
+function outfitCoreIds(outfit: PlannedOutfit): string[] {
+  return outfit.items
+    .filter(i => i.category && CORE_CATEGORIES.has(i.category))
+    .map(i => i.wardrobeItemId ?? i.id);
+}
+
+/** The engine's core signature: sorted core ids joined by '|', or null when the outfit has no core items. */
+export function outfitCoreSignature(outfit: PlannedOutfit): string | null {
+  const ids = outfitCoreIds(outfit);
+  return ids.length ? [...ids].sort().join('|') : null;
+}
+
 /** Core-item uses and core signatures of saved outfits, for rotation. */
 function preservedRotation(outfits: PlannedOutfit[]): { use: Record<string, number>; signatures: string[] } {
   const use: Record<string, number> = {};
   const signatures: string[] = [];
   for (const outfit of outfits) {
-    const ids = outfit.items
-      .filter(i => i.category && CORE_CATEGORIES.has(i.category))
-      .map(i => i.wardrobeItemId ?? i.id);
-    if (ids.length === 0) continue;
-    for (const id of ids) use[id] = (use[id] ?? 0) + 1;
-    signatures.push([...ids].sort().join('|'));
+    const signature = outfitCoreSignature(outfit);
+    if (!signature) continue;
+    for (const id of outfitCoreIds(outfit)) use[id] = (use[id] ?? 0) + 1;
+    signatures.push(signature);
   }
   return { use, signatures };
 }

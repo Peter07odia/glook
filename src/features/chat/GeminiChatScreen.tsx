@@ -669,10 +669,11 @@ const GeminiChatScreen: React.FC = () => {
     ));
   }, [allowedGenders]);
   const [editingDay, setEditingDay] = useState<{ messageId: string; dateKey: string } | null>(null);
-  // "Try another look": `${messageId}:${dateKey}` keys of days being re-planned, and per-day inline notes.
-  const [regeneratingDayKeys, setRegeneratingDayKeys] = useState<string[]>([]);
+  // "Try another look": the one day being re-planned per message (messageId -> dateKey; one at a time
+  // per message so each run builds from the latest outfits), and inline notes keyed `${messageId}:${dateKey}`.
+  const [regeneratingDayByMessage, setRegeneratingDayByMessage] = useState<Record<string, string>>({});
   const [regenerateDayNotes, setRegenerateDayNotes] = useState<Record<string, string>>({});
-  const regeneratingDayKeysRef = useRef(new Set<string>());
+  const regeneratingDayByMessageRef = useRef<Record<string, string>>({});
   const [editingSingleOutfit, setEditingSingleOutfit] = useState<{ messageId: string } | null>(null);
   const [savingOutfitMessageId, setSavingOutfitMessageId] = useState<string | null>(null);
   const [selectedStyleContext, setSelectedStyleContext] = useState<SelectedStyleContext | null>(null);
@@ -3118,9 +3119,10 @@ const GeminiChatScreen: React.FC = () => {
     const key = `${messageId}:${dateKey}`;
     const planData = messagesRef.current.find(message => message.id === messageId)?.weeklyPlanData;
     if (!user?.id || !planData?.planningContext || planData.savedDays[dateKey]) return;
-    if (regeneratingDayKeysRef.current.has(key)) return;
-    regeneratingDayKeysRef.current.add(key);
-    setRegeneratingDayKeys(prev => [...prev, key]);
+    // Serialized per message: a second card waits until the first run has replaced its outfit.
+    if (regeneratingDayByMessageRef.current[messageId]) return;
+    regeneratingDayByMessageRef.current[messageId] = dateKey;
+    setRegeneratingDayByMessage(prev => ({ ...prev, [messageId]: dateKey }));
     setRegenerateDayNotes(prev => {
       if (!(key in prev)) return prev;
       const { [key]: _cleared, ...rest } = prev;
@@ -3157,8 +3159,11 @@ const GeminiChatScreen: React.FC = () => {
       console.error('Try another look failed', error);
       setRegenerateDayNotes(prev => ({ ...prev, [key]: getChatFailureMessage(error) }));
     } finally {
-      regeneratingDayKeysRef.current.delete(key);
-      setRegeneratingDayKeys(prev => prev.filter(k => k !== key));
+      delete regeneratingDayByMessageRef.current[messageId];
+      setRegeneratingDayByMessage(prev => {
+        const { [messageId]: _done, ...rest } = prev;
+        return rest;
+      });
     }
   }, [loadStructuredPlannerBase, user?.id]);
 
@@ -3378,9 +3383,7 @@ const GeminiChatScreen: React.FC = () => {
           onRegenerateDay={item.weeklyPlanData.planningContext
             ? (dateKey) => { void handleRegenerateDay(item.id, dateKey); }
             : undefined}
-          regeneratingDateKeys={regeneratingDayKeys
-            .filter(key => key.startsWith(`${item.id}:`))
-            .map(key => key.slice(item.id.length + 1))}
+          regeneratingDate={regeneratingDayByMessage[item.id] ?? null}
           dayNotes={Object.fromEntries(Object.entries(regenerateDayNotes)
             .filter(([key]) => key.startsWith(`${item.id}:`))
             .map(([key, note]) => [key.slice(item.id.length + 1), note]))}
@@ -3954,7 +3957,7 @@ const GeminiChatScreen: React.FC = () => {
         ) : null}
       </View>
     );
-  }, [applyStyleSuggestionReplacement, clearStyleSuggestionResults, formatProductPrice, handleAddToWardrobe, handleAdviceOptionPress, handleClarificationChipPress, handleComplementaryChoice, handleProductPreview, handleQuickPromptPress, handleSearchFeedback, handleSearchResultLike, handleShowMoreInline, handleStyleSuggestionSearch, handleSwapStyleItem, handleTryOn, handleWardrobeChipPress, handleSuggestionChipPress, handleRegenerateDay, handleSaveDayToPlanner, handleSaveOutfitToPlanner, handleWeeklyContextPillPress, handleWeeklyContextRemove, mapGroupedResultsToOutfit, openGroupedResultProduct, savedSearchItemIds, selectedStyleContext, selectStyleSuggestion, sendQuickMessage, loadingState, regenerateDayNotes, regeneratingDayKeys]);
+  }, [applyStyleSuggestionReplacement, clearStyleSuggestionResults, formatProductPrice, handleAddToWardrobe, handleAdviceOptionPress, handleClarificationChipPress, handleComplementaryChoice, handleProductPreview, handleQuickPromptPress, handleSearchFeedback, handleSearchResultLike, handleShowMoreInline, handleStyleSuggestionSearch, handleSwapStyleItem, handleTryOn, handleWardrobeChipPress, handleSuggestionChipPress, handleRegenerateDay, handleSaveDayToPlanner, handleSaveOutfitToPlanner, handleWeeklyContextPillPress, handleWeeklyContextRemove, mapGroupedResultsToOutfit, openGroupedResultProduct, savedSearchItemIds, selectedStyleContext, selectStyleSuggestion, sendQuickMessage, loadingState, regenerateDayNotes, regeneratingDayByMessage]);
 
   return (
     <SafeAreaView style={styles.container} edges={['left', 'right']}>

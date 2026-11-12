@@ -77,7 +77,7 @@ describe('WeeklyPlanCollages "Try another look"', () => {
         <WeeklyPlanCollages
           {...baseProps}
           onRegenerateDay={noop}
-          regeneratingDateKeys={['2026-11-16']}
+          regeneratingDate="2026-11-16"
           dayNotes={{ '2026-11-18': 'No other look fits this day from your wardrobe.' }}
         />,
       );
@@ -93,5 +93,47 @@ describe('WeeklyPlanCollages "Try another look"', () => {
       n => n.type === ('Text' as any) && n.props.children === 'No other look fits this day from your wardrobe.',
     );
     expect(note).toHaveLength(1);
+  });
+
+  it('disables the other unsaved days while one day regenerates', () => {
+    const onRegenerateDay = jest.fn();
+    const data4: WeeklyPlanData = {
+      outfits: { ...data.outfits, '2026-11-19': outfit('Thu') },
+      savedDays: data.savedDays,
+    };
+    act(() => {
+      tree = create(
+        <WeeklyPlanCollages
+          {...baseProps}
+          weeklyPlanData={data4}
+          onRegenerateDay={onRegenerateDay}
+          regeneratingDate="2026-11-16"
+        />,
+      );
+    });
+
+    const found = buttons();
+    expect(found.map(b => b.props.accessibilityLabel)).toEqual([
+      'Try another look for Wednesday',
+      'Try another look for Thursday',
+    ]);
+    for (const b of found) {
+      expect(b.props.disabled).toBe(true);
+      expect(b.props.accessibilityState).toEqual({ disabled: true });
+      const style = [b.props.style].flat(Infinity).reduce((acc: any, s: any) => ({ ...acc, ...(s || {}) }), {});
+      expect(style.opacity).toBeLessThan(1);
+      act(() => b.props.onPress());
+    }
+    expect(onRegenerateDay).not.toHaveBeenCalled();
+  });
+
+  it('enables the buttons when nothing is regenerating', () => {
+    act(() => {
+      tree = create(<WeeklyPlanCollages {...baseProps} onRegenerateDay={noop} regeneratingDate={null} />);
+    });
+    for (const b of buttons()) {
+      expect(b.props.disabled).toBe(false);
+      expect(b.props.accessibilityState).toEqual({ disabled: false });
+    }
   });
 });

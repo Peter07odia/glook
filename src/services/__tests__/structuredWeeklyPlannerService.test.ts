@@ -9,6 +9,7 @@ jest.mock('../ai/base/GeminiService', () => ({
 import { StructuredWeeklyPlannerService, type StructuredWeeklyPlannerInput } from '../structuredWeeklyPlannerService';
 import { getFixtureWardrobe } from '../../features/stylist/__evals__/fixtures/wardrobes';
 import { buildRegenerateInput } from '../../features/stylist/buildRegenerateInput';
+import { outfitCoreSignature } from '../../features/stylist/engine/planWeek';
 import type { SavedWardrobeItem } from '../searchItemToWardrobeService';
 
 const fixture = getFixtureWardrobe('female-full');
@@ -195,11 +196,8 @@ describe('StructuredWeeklyPlannerService', () => {
     expect(generate).toHaveBeenCalledTimes(1);
     expect(input.excludeSignatures).toHaveLength(1);
     expect(day.outfit.items.length).toBeGreaterThan(0);
-    const core = day.outfit.items
-      .filter(i => ['tops', 'bottoms', 'dresses', 'outfit_set'].includes(i.category ?? ''))
-      .map(i => i.wardrobeItemId ?? i.id)
-      .sort()
-      .join('|');
+    const core = outfitCoreSignature(day.outfit);
+    expect(core).not.toBeNull();
     expect(input.excludeSignatures).not.toContain(core);
   });
 });

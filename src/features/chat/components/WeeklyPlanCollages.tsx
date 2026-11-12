@@ -23,8 +23,11 @@ interface WeeklyPlanCollagesProps {
   onSuggestionPress: (item: OutfitItem) => void;
   /** When given, unsaved days show "Try another look". */
   onRegenerateDay?: (dateKey: string) => void;
-  /** Days being re-planned; each shows the skeleton in place of its card. */
-  regeneratingDateKeys?: string[];
+  /**
+   * The day being re-planned, if any: it shows the skeleton in place of its card,
+   * and the other days' "Try another look" buttons are disabled until it finishes.
+   */
+  regeneratingDate?: string | null;
   /** Per-day inline note, e.g. when no other look fits. */
   dayNotes?: Record<string, string>;
 }
@@ -36,9 +39,10 @@ const WeeklyPlanCollages: React.FC<WeeklyPlanCollagesProps> = ({
   onSaveAll,
   onSuggestionPress,
   onRegenerateDay,
-  regeneratingDateKeys,
+  regeneratingDate,
   dayNotes,
 }) => {
+  const regenerateBusy = regeneratingDate != null;
   const sortedDateKeys = Object.keys(weeklyPlanData.outfits).sort();
   const allSaved = sortedDateKeys.every(dk => weeklyPlanData.savedDays[dk]);
 
@@ -61,7 +65,7 @@ const WeeklyPlanCollages: React.FC<WeeklyPlanCollagesProps> = ({
         const outfit = weeklyPlanData.outfits[dateKey];
         const isSaved = !!weeklyPlanData.savedDays[dateKey];
 
-        if (regeneratingDateKeys?.includes(dateKey)) {
+        if (regeneratingDate === dateKey) {
           return <SkeletonOutfitCard key={dateKey} />;
         }
         const note = dayNotes?.[dateKey];
@@ -82,9 +86,11 @@ const WeeklyPlanCollages: React.FC<WeeklyPlanCollagesProps> = ({
             {note ? <Text style={styles.noteText}>{note}</Text> : null}
             {showRegenerate ? (
               <TouchableOpacity
-                style={styles.regenerateButton}
-                onPress={() => onRegenerateDay?.(dateKey)}
+                style={[styles.regenerateButton, regenerateBusy && styles.regenerateButtonDisabled]}
+                onPress={() => { if (!regenerateBusy) onRegenerateDay?.(dateKey); }}
+                disabled={regenerateBusy}
                 accessibilityRole="button"
+                accessibilityState={{ disabled: regenerateBusy }}
                 accessibilityLabel={`Try another look for ${weekdayOf(dateKey)}`}
                 activeOpacity={0.7}
               >
@@ -145,6 +151,9 @@ const styles = StyleSheet.create({
     minHeight: 44,
     minWidth: 44,
     paddingHorizontal: 18,
+  },
+  regenerateButtonDisabled: {
+    opacity: 0.4,
   },
   regenerateText: {
     fontSize: 13,

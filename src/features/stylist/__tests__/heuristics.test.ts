@@ -1,0 +1,185 @@
+import { deriveStylistAttributes, impliedGenderFromGarment } from '../attributes/heuristics';
+import { getFixtureWardrobe, type FixtureWardrobe } from '../__evals__/fixtures/wardrobes';
+import type { SavedWardrobeItem } from '../../../services/searchItemToWardrobeService';
+
+const make = (
+  name: string,
+  category: SavedWardrobeItem['category_type'],
+  categorization: Record<string, unknown> = {},
+  extra: Partial<SavedWardrobeItem> = {},
+): SavedWardrobeItem => ({
+  id: name,
+  membership_id: `m-${name}`,
+  is_favorite: false,
+  name,
+  image_url: '',
+  source_type: 'user_upload',
+  category_type: category,
+  style_attributes: { categorization },
+  ...extra,
+});
+
+describe('activity', () => {
+  test.each([
+    ['Gym Leggings', 'bottoms', 'athletic'],
+    ['Seamless Sports Bra', 'tops', 'athletic'],
+    ['Track Pants', 'bottoms', 'athletic'],
+    ['Black Bikini Top', 'tops', 'swim'],
+    ['Swim Trunks', 'bottoms', 'swim'],
+    ['Silk Robe', 'outerwear', 'lounge'],
+    ['Cotton Pajama Pants', 'bottoms', 'lounge'],
+    ['Flannel Sleepwear Set', 'outfit_set', 'sleep'],
+    ['Navy Chinos', 'bottoms', 'everyday'],
+  ] as const)('%s is %s', (name, category, activity) => {
+    expect(deriveStylistAttributes(make(name, category)).activity).toBe(activity);
+  });
+
+  test('an item whose only occasion is workout is athletic', () => {
+    expect(deriveStylistAttributes(make('Grey Tee', 'tops', { occasions: ['workout'] })).activity).toBe('athletic');
+  });
+});
+
+describe('formality', () => {
+  test('highest occasion wins', () => {
+    expect(deriveStylistAttributes(make('Black Dress', 'dresses', { occasions: ['casual', 'evening'] })).formality).toBe(5);
+    expect(deriveStylistAttributes(make('Tee', 'tops', { occasions: ['casual'] })).formality).toBe(2);
+    expect(deriveStylistAttributes(make('Shirt', 'tops', { occasions: ['business'] })).formality).toBe(4);
+    expect(deriveStylistAttributes(make('Top', 'tops', { occasions: ['party'] })).formality).toBe(4);
+  });
+
+  test('garment words set floors and ceilings', () => {
+    expect(deriveStylistAttributes(make('Wool Blazer', 'outerwear', { occasions: ['casual'] })).formality).toBe(3);
+    expect(deriveStylistAttributes(make('Two-Piece Suit', 'outfit_set', { occasions: ['casual'] })).formality).toBe(4);
+    expect(deriveStylistAttributes(make('White Sneakers', 'footwear', { occasions: ['work', 'business'] })).formality).toBe(2);
+    expect(deriveStylistAttributes(make('Grey Hoodie', 'tops', { occasions: ['work'] })).formality).toBe(2);
+  });
+
+  test('no signal gives 2; non-everyday activity gives 1', () => {
+    expect(deriveStylistAttributes(make('Mystery Piece', 'tops')).formality).toBe(2);
+    expect(deriveStylistAttributes(make('Swim Trunks', 'bottoms', { occasions: ['evening'] })).formality).toBe(1);
+  });
+});
+
+describe('warmth', () => {
+  test('material sets the base', () => {
+    expect(deriveStylistAttributes(make('Wide Trousers', 'bottoms', { materials: ['linen'] })).warmth).toBe(1);
+    expect(deriveStylistAttributes(make('Blouse', 'tops', { materials: ['silk'] })).warmth).toBe(2);
+    expect(deriveStylistAttributes(make('Jeans', 'bottoms', { materials: ['denim'] })).warmth).toBe(3);
+    expect(deriveStylistAttributes(make('Sweater', 'tops', { materials: ['wool'] })).warmth).toBe(4);
+    expect(deriveStylistAttributes(make('Jacket', 'outerwear', { materials: ['nylon', 'down'] })).warmth).toBe(5);
+  });
+
+  test('sleeve and length words adjust, seasons cap and floor', () => {
+    expect(deriveStylistAttributes(make('Sleeveless Top', 'tops')).warmth).toBe(2);
+    expect(deriveStylistAttributes(make('Wool Turtleneck', 'tops', { materials: ['wool'] })).warmth).toBe(5);
+    expect(deriveStylistAttributes(make('Knit Top', 'tops', { materials: ['wool'], seasons: ['summer'] })).warmth).toBe(2);
+    expect(deriveStylistAttributes(make('Trousers', 'bottoms', { seasons: ['winter'] })).warmth).toBe(4);
+  });
+
+  test('footwear warmth comes from the shoe type', () => {
+    expect(deriveStylistAttributes(make('Leather Pumps', 'footwear', { materials: ['leather'] })).warmth).toBe(2);
+    expect(deriveStylistAttributes(make('Leather Sandals', 'footwear', { materials: ['leather'] })).warmth).toBe(1);
+    expect(deriveStylistAttributes(make('Chelsea Boots', 'footwear', { materials: ['leather'] })).warmth).toBe(4);
+  });
+
+  test('default is 3', () => {
+    expect(deriveStylistAttributes(make('Mystery Piece', 'tops')).warmth).toBe(3);
+  });
+});
+
+describe('pattern, statement, coverage', () => {
+  test('pattern scale', () => {
+    expect(deriveStylistAttributes(make('Tee', 'tops', { patterns: ['solid'] })).patternScale).toBe('solid');
+    expect(deriveStylistAttributes(make('Tee', 'tops')).patternScale).toBe('solid');
+    expect(deriveStylistAttributes(make('Dress', 'dresses', { patterns: ['floral'] })).patternScale).toBe('bold');
+    expect(deriveStylistAttributes(make('Shirt', 'tops', { patterns: ['pinstripe'] })).patternScale).toBe('small');
+  });
+
+  test('statement', () => {
+    expect(deriveStylistAttributes(make('Dress', 'dresses', { patterns: ['leopard'] })).statement).toBe(true);
+    expect(deriveStylistAttributes(make('Top', 'tops', { colors: { primary: 'red' } })).statement).toBe(true);
+    expect(deriveStylistAttributes(make('Sequin Top', 'tops', { colors: { primary: 'black' } })).statement).toBe(true);
+    expect(deriveStylistAttributes(make('Top', 'tops', { colors: { primary: 'navy' } })).statement).toBe(false);
+    expect(deriveStylistAttributes(make('Top', 'tops', { colors: { primary: 'burgundy' } })).statement).toBe(false);
+  });
+
+  test('coverage', () => {
+    expect(deriveStylistAttributes(make('Cropped Knit Top', 'tops')).coverage).toBe('low');
+    expect(deriveStylistAttributes(make('Backless Mini Dress', 'dresses')).coverage).toBe('low');
+    expect(deriveStylistAttributes(make('Maxi Dress', 'dresses')).coverage).toBe('high');
+    expect(deriveStylistAttributes(make('Wool Coat', 'outerwear')).coverage).toBe('high');
+    expect(deriveStylistAttributes(make('Oxford Shirt', 'tops')).coverage).toBe('medium');
+  });
+});
+
+describe('gender', () => {
+  test('impliedGenderFromGarment', () => {
+    expect(impliedGenderFromGarment('pleated midi skirt')).toBe('female');
+    expect(impliedGenderFromGarment('black block heels')).toBe('female');
+    expect(impliedGenderFromGarment('silk camisole')).toBe('female');
+    expect(impliedGenderFromGarment('navy silk tie')).toBe('male');
+    expect(impliedGenderFromGarment('grey crewneck sweater')).toBeNull();
+  });
+
+  test('stored target wins, then title words, then garment type', () => {
+    expect(deriveStylistAttributes(make('Pleated Skirt', 'bottoms', {}, { gender_target: 'unisex' })).effectiveGender).toBe(
+      'unisex',
+    );
+    expect(deriveStylistAttributes(make("Men's Linen Shirt", 'tops', {}, { gender_target: 'unknown' })).effectiveGender).toBe(
+      'male',
+    );
+    expect(deriveStylistAttributes(make('Block Heels', 'footwear', {}, { gender_target: 'unknown' })).effectiveGender).toBe(
+      'female',
+    );
+    expect(deriveStylistAttributes(make('Crewneck Sweater', 'tops', {}, { gender_target: 'unknown' })).effectiveGender).toBe(
+      'unknown',
+    );
+  });
+});
+
+describe('against the fixture ground truth', () => {
+  const ids: FixtureWardrobe['id'][] = ['female-full', 'male-full', 'female-sparse', 'male-sparse', 'mixed-untagged'];
+  const all = ids.flatMap(id => {
+    const w = getFixtureWardrobe(id);
+    return w.items.map(i => ({ item: i, got: deriveStylistAttributes(i), want: w.truth.get(i.id)!.attrs }));
+  });
+  const within1 = (k: 'formality' | 'warmth') =>
+    all.filter(x => Math.abs(x.got[k] - x.want[k]) <= 1).length / all.length;
+
+  test('formality and warmth within one level for at least 90% of items', () => {
+    expect(within1('formality')).toBeGreaterThanOrEqual(0.9);
+    expect(within1('warmth')).toBeGreaterThanOrEqual(0.9);
+  });
+
+  test('activity matches exactly for every item', () => {
+    expect(all.filter(x => x.got.activity !== x.want.activity).map(x => x.item.name)).toEqual([]);
+  });
+
+  test('untagged female garments in a male wardrobe resolve to female', () => {
+    const w = getFixtureWardrobe('mixed-untagged');
+    const untagged = w.items.filter(
+      i => i.gender_target === 'unknown' && w.truth.get(i.id)!.attrs.effectiveGender === 'female',
+    );
+    expect(untagged).toHaveLength(6);
+    expect(untagged.map(i => deriveStylistAttributes(i).effectiveGender)).toEqual(Array(6).fill('female'));
+  });
+});
+
+test('an item with no style_attributes still gets a full record', () => {
+  const a = deriveStylistAttributes({
+    id: 'x',
+    membership_id: 'mx',
+    is_favorite: false,
+    name: 'Black Leather Ankle Boots',
+    image_url: '',
+    source_type: 'search',
+    category_type: 'footwear',
+  });
+  expect(a).toMatchObject({
+    formality: expect.any(Number),
+    warmth: expect.any(Number),
+    colorFamily: 'black',
+    activity: 'everyday',
+    source: 'heuristic',
+  });
+});

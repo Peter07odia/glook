@@ -1,0 +1,192 @@
+/**
+ * Deterministic stylist attributes from what is already stored for an item
+ * (name, category, AI tags). Always returns a full record, so the engine never
+ * runs on missing data; model values and user overrides take precedence later.
+ */
+import type { SavedWardrobeItem } from '../../../services/searchItemToWardrobeService';
+import { inferGenderSignalFromText, normalizeItemTarget } from '../../../lib/personalization';
+import { wardrobeItemCategory } from '../../chat/categoryInference';
+import type { WardrobeCategory } from '../../planner/types';
+import type { Activity, EffectiveGender, Level, StylistAttributes } from '../types';
+import { colorFamilyOf, colorValueOf, isNeutralColor } from './color';
+
+const clamp = (n: number): Level => Math.min(5, Math.max(1, Math.round(n))) as Level;
+
+const lowerList = (value: unknown): string[] =>
+  Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string').map(v => v.toLowerCase()) : [];
+
+interface ItemSignals {
+  text: string;
+  category: WardrobeCategory | undefined;
+  occasions: string[];
+  seasons: string[];
+  materials: string[];
+  patterns: string[];
+  primaryColor: string | null;
+}
+
+function signalsOf(item: SavedWardrobeItem): ItemSignals {
+  const cat = item.style_attributes?.categorization ?? {};
+  const text = [item.name, cat.detectedSubCategory, cat.description, item.ai_analysis?.description]
+    .filter((v): v is string => typeof v === 'string' && v.length > 0)
+    .join(' ')
+    .toLowerCase();
+  const primary = typeof cat.colors?.primary === 'string' ? cat.colors.primary : null;
+  return {
+    text,
+    category: wardrobeItemCategory(item) ?? item.category_type ?? undefined,
+    occasions: lowerList(cat.occasions),
+    seasons: lowerList(cat.seasons),
+    materials: lowerList(cat.materials),
+    patterns: lowerList(cat.patterns),
+    primaryColor: primary,
+  };
+}
+
+// ── activity ────────────────────────────────────────────────────────────────
+
+const SWIM = /bikini|swimsuit|swimwear|swim trunks|\bswim\b|board shorts/;
+const SLEEP = /sleepwear|nightgown|nightdress|\bsleep\b/;
+const LOUNGE = /pajama|pyjama|loungewear|\blounge\b|\brobe\b/;
+const ATHLETIC = /\bgym\b|workout|running|sports bra|track pants?|athletic|training|yoga/;
+
+function activityOf(s: ItemSignals): Activity {
+  if (SWIM.test(s.text)) return 'swim';
+  if (SLEEP.test(s.text)) return 'sleep';
+  if (LOUNGE.test(s.text)) return 'lounge';
+  if (ATHLETIC.test(s.text)) return 'athletic';
+  if (s.occasions.length > 0 && s.occasions.every(o => o === 'workout')) return 'athletic';
+  return 'everyday';
+}
+
+// ── formality ───────────────────────────────────────────────────────────────
+
+const OCCASION_RANK: Array<[RegExp, Level]> = [
+  [/formal|evening|wedding|cocktail|black tie|gala/, 5],
+  [/business|party/, 4],
+  [/work|office|date|brunch|smart/, 3],
+  [/casual|weekend|beach|travel|everyday|lounge|street/, 2],
+  [/workout|gym|sport/, 1],
+];
+
+const FLOOR_4 = /\bsuit\b|tuxedo|\bgown\b|court heel/;
+const FLOOR_3 = /blazer|loafer|trouser|blouse/;
+const CEILING_2 = /hoodie|sneaker|\btee\b|t-shirt|jogger|denim short|sweatshirt/;
+
+function formalityOf(s: ItemSignals, activity: Activity): Level {
+  if (activity !== 'everyday') return 1;
+  const ranks = s.occasions.map(o => OCCASION_RANK.find(([pattern]) => pattern.test(o))?.[1]).filter((r): r is Level => !!r);
+  let level = ranks.length ? Math.max(...ranks) : 2;
+  if (FLOOR_4.test(s.text) || (s.category === 'footwear' && /oxford/.test(s.text))) level = Math.max(level, 4);
+  if (FLOOR_3.test(s.text)) level = Math.max(level, 3);
+  if (CEILING_2.test(s.text)) level = Math.min(level, 2);
+  return clamp(level);
+}
+
+// ── warmth ──────────────────────────────────────────────────────────────────
+
+const TEE_LIKE = /\btee\b|t-shirt|\btank\b|\bpolo\b|camisole|\bcami\b/;
+const MATERIAL_WARMTH: Array<[RegExp, Level]> = [
+  [/\bdown\b|puffer|shearling|heavy wool/, 5],
+  [/wool|merino|cashmere|fleece|\bknit|corduroy|leather|flannel|sherpa/, 4],
+  [/denim|twill|poplin|suede|velvet|gabardine|tweed/, 3],
+  [/silk|jersey|satin/, 2],
+  [/linen|mesh|chiffon|seersucker/, 1],
+];
+const COOLER = /sleeveless|\btank\b|shorts|sandal|crop/;
+const WARMER = /long[- ]sleeve|turtleneck/;
+
+function footwearWarmth(text: string): Level {
+  if (/sandal|slide|flip[- ]flop|espadrille/.test(text)) return 1;
+  if (/boot/.test(text)) return /knee[- ]high|shearling|snow|winter/.test(text) ? 5 : 4;
+  return 2;
+}
+
+function materialWarmth(s: ItemSignals): number | null {
+  const haystack = `${s.materials.join(' ')} ${s.text}`;
+  for (const [pattern, level] of MATERIAL_WARMTH) {
+    if (pattern.test(haystack)) return level;
+  }
+  if (/cotton/.test(haystack)) return TEE_LIKE.test(s.text) ? 2 : 3;
+  return null;
+}
+
+function warmthOf(s: ItemSignals): Level {
+  if (s.category === 'footwear') return footwearWarmth(s.text);
+  let level = materialWarmth(s) ?? 3;
+  if (COOLER.test(s.text)) level -= 1;
+  if (WARMER.test(s.text)) level += 1;
+  level = clamp(level);
+  const onlySummer = s.seasons.length > 0 && s.seasons.every(x => x === 'summer');
+  const onlyWinter = s.seasons.length > 0 && s.seasons.every(x => x === 'winter');
+  if (onlySummer) level = Math.min(level, 2);
+  if (onlyWinter) level = Math.max(level, 4);
+  return clamp(level);
+}
+
+// ── pattern, statement, coverage ────────────────────────────────────────────
+
+const BOLD_PATTERN = /floral|animal|leopard|zebra|snake|graphic|tartan|large plaid|large stripe|tie[- ]dye|camo|abstract|paisley/;
+const STATEMENT_WORDS = /sequin|metallic|neon|embellished|glitter|beaded/;
+const LOW_COVERAGE = /crop|\bmini\b|bodycon|backless|bralette|plung|short shorts|sheer|sports bra|camisole|\bcami\b/;
+const HIGH_COVERAGE = /maxi|long[- ]sleeve|turtleneck|wide[- ]leg trouser|\bcoat\b|\bgown\b/;
+
+function patternScaleOf(s: ItemSignals): StylistAttributes['patternScale'] {
+  const named = s.patterns.filter(p => p && p !== 'solid');
+  if (named.length === 0) return 'solid';
+  return named.some(p => BOLD_PATTERN.test(p)) ? 'bold' : 'small';
+}
+
+function coverageOf(s: ItemSignals): StylistAttributes['coverage'] {
+  if (LOW_COVERAGE.test(s.text)) return 'low';
+  if (HIGH_COVERAGE.test(s.text)) return 'high';
+  return 'medium';
+}
+
+// ── gender ──────────────────────────────────────────────────────────────────
+
+const FEMALE_GARMENT =
+  /\bdress(es)?\b(?![- ]?(shirt|trouser|pant|shoe|belt|sock|watch|boot))|\bgown\b|\bskirt\b|\bblouse\b|\bheel(s|ed)?\b|\bpumps?\b|\bbra\b|bralette|camisole/;
+const MALE_GARMENT = /\bnecktie\b|\bbow tie\b|\btie\b(?![- ]?(dye|front|waist))|\bboxers?\b|tuxedo|\bmen'?s briefs\b/;
+
+export function impliedGenderFromGarment(text: string): 'male' | 'female' | null {
+  const value = text.toLowerCase();
+  const female = FEMALE_GARMENT.test(value);
+  const male = MALE_GARMENT.test(value);
+  if (female === male) return null;
+  return female ? 'female' : 'male';
+}
+
+function effectiveGenderOf(item: SavedWardrobeItem, s: ItemSignals): EffectiveGender {
+  const stored = normalizeItemTarget(item.gender_target);
+  if (stored !== 'unknown') return stored;
+  const fromWords = inferGenderSignalFromText(item.name, item.ai_analysis?.description);
+  if (fromWords !== 'unknown') return fromWords;
+  return impliedGenderFromGarment(s.text) ?? 'unknown';
+}
+
+// ── entry point ─────────────────────────────────────────────────────────────
+
+export function deriveStylistAttributes(item: SavedWardrobeItem): StylistAttributes {
+  const s = signalsOf(item);
+  const activity = activityOf(s);
+  const colorSource = s.primaryColor ?? item.name;
+  const patternScale = patternScaleOf(s);
+  const colorFamily = colorFamilyOf(colorSource) ?? colorFamilyOf(item.name) ?? 'grey';
+  const isNeutral = colorFamilyOf(colorSource) ? isNeutralColor(colorSource) : true;
+  const colorValue = colorValueOf(colorSource);
+
+  return {
+    formality: formalityOf(s, activity),
+    warmth: warmthOf(s),
+    colorFamily,
+    colorValue,
+    isNeutral,
+    patternScale,
+    statement: patternScale === 'bold' || (!isNeutral && colorValue !== 'dark') || STATEMENT_WORDS.test(s.text),
+    coverage: coverageOf(s),
+    activity,
+    effectiveGender: effectiveGenderOf(item, s),
+    source: 'heuristic',
+  };
+}

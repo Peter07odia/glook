@@ -26,6 +26,26 @@ export const WARDROBE_ATTRIBUTE_OPTIONS: Record<WardrobeAttributeKey, readonly s
 
 const ATTRIBUTE_KEYS: WardrobeAttributeKey[] = ['colors', 'seasons', 'occasions'];
 
+export type StylistLevel = 1 | 2 | 3 | 4 | 5;
+
+/** Gem stylist corrections; each key is only present when the user set it. */
+export interface WardrobeStylistOverrides {
+  formality?: StylistLevel;
+  warmth?: StylistLevel;
+  gender?: 'male' | 'female' | 'unisex';
+}
+
+export const STYLIST_LEVEL_LABELS = {
+  formality: ['Sporty', 'Casual', 'Smart casual', 'Business', 'Formal'],
+  warmth: ['Very light', 'Light', 'Medium', 'Warm', 'Very warm'],
+} as const;
+
+export const STYLIST_GENDER_LABELS = [
+  { value: 'female', label: 'Women' },
+  { value: 'male', label: 'Men' },
+  { value: 'unisex', label: 'Anyone' },
+] as const;
+
 export interface WardrobeDetailsUpdate {
   title: string;
   brand: string | null;
@@ -33,7 +53,51 @@ export interface WardrobeDetailsUpdate {
   category?: CategoryType | null;
   // Optional for the same reason: only sent when the user changed a tag.
   attributes?: WardrobeAttributes;
+  // Optional: only the stylist values the user changed.
+  stylist?: WardrobeStylistOverrides;
 }
+
+const isStylistLevel = (value: unknown): value is StylistLevel => (
+  typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 5
+);
+const STYLIST_GENDERS = ['male', 'female', 'unisex'] as const;
+
+export function normalizeStylistOverrides(value: unknown): WardrobeStylistOverrides {
+  const source = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>;
+  const result: WardrobeStylistOverrides = {};
+  if (isStylistLevel(source.formality)) result.formality = source.formality;
+  if (isStylistLevel(source.warmth)) result.warmth = source.warmth;
+  if ((STYLIST_GENDERS as readonly unknown[]).includes(source.gender)) {
+    result.gender = source.gender as WardrobeStylistOverrides['gender'];
+  }
+  return result;
+}
+
+/**
+ * The personal attribute_overrides object after an edit. Tags (colours,
+ * seasons, occasions) and stylist values are merged into what is saved,
+ * so editing one never erases the other.
+ */
+export function mergeAttributeOverrides(
+  existing: unknown,
+  attributes?: WardrobeAttributes,
+  stylist?: WardrobeStylistOverrides,
+): Record<string, unknown> {
+  const source = (existing && typeof existing === 'object' && !Array.isArray(existing) ? existing : {}) as Record<string, unknown>;
+  const merged: Record<string, unknown> = {};
+  for (const key of ATTRIBUTE_KEYS) {
+    if (Array.isArray(source[key])) merged[key] = normalizeWardrobeAttributes(source)[key];
+  }
+  Object.assign(merged, normalizeStylistOverrides(source));
+  if (attributes) Object.assign(merged, normalizeWardrobeAttributes(attributes));
+  if (stylist) Object.assign(merged, normalizeStylistOverrides(stylist));
+  return merged;
+}
+
+const stylistKey = (value: WardrobeStylistOverrides | undefined): string => {
+  const n = normalizeStylistOverrides(value);
+  return `${n.formality ?? ''}|${n.warmth ?? ''}|${n.gender ?? ''}`;
+};
 
 // Keeps only known values, in the picker's order, without duplicates.
 export function normalizeWardrobeAttributes(value: unknown): WardrobeAttributes {
@@ -99,6 +163,9 @@ export function normalizeWardrobeDetails(
     brand,
     ...(category ? { category } : {}),
     ...(changes.attributes ? { attributes: normalizeWardrobeAttributes(changes.attributes) } : {}),
+    ...(changes.stylist && Object.keys(normalizeStylistOverrides(changes.stylist)).length
+      ? { stylist: normalizeStylistOverrides(changes.stylist) }
+      : {}),
   };
 }
 
@@ -120,7 +187,8 @@ export function isWardrobeDetailsDirty(
   return normalizedOriginal.title !== normalizedDraft.title
     || normalizedOriginal.brand !== normalizedDraft.brand
     || normalizedOriginal.category !== normalizedDraft.category
-    || !areWardrobeAttributesEqual(original.attributes, draft.attributes);
+    || !areWardrobeAttributesEqual(original.attributes, draft.attributes)
+    || stylistKey(original.stylist) !== stylistKey(draft.stylist);
 }
 
 // "Levi's", "levis" and "LÉVIS" all compare as "levis".

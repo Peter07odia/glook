@@ -5,8 +5,67 @@ jest.mock('../../lib/supabase', () => ({
 import { supabase } from '../../lib/supabase';
 import { wardrobeItemDetailsService } from '../wardrobeItemDetailsService';
 
+// select('attribute_overrides').eq().eq().eq().maybeSingle() -> current overrides
+const readChain = (attributeOverrides: unknown) => {
+  const maybeSingle = jest.fn().mockResolvedValue({ data: { attribute_overrides: attributeOverrides }, error: null });
+  const eq3 = jest.fn().mockReturnValue({ maybeSingle });
+  const eq2 = jest.fn().mockReturnValue({ eq: eq3 });
+  const eq1 = jest.fn().mockReturnValue({ eq: eq2 });
+  return jest.fn().mockReturnValue({ eq: eq1 });
+};
+
+const updateChain = () => {
+  const single = jest.fn().mockResolvedValue({ data: { item_id: 'item-1' }, error: null });
+  const select = jest.fn().mockReturnValue({ single });
+  const eqItem = jest.fn().mockReturnValue({ select });
+  const eqCollection = jest.fn().mockReturnValue({ eq: eqItem });
+  const eqUser = jest.fn().mockReturnValue({ eq: eqCollection });
+  return jest.fn().mockReturnValue({ eq: eqUser });
+};
+
 describe('wardrobeItemDetailsService', () => {
   beforeEach(() => jest.clearAllMocks());
+
+  it('merges new tags into saved overrides instead of replacing them', async () => {
+    const update = updateChain();
+    (supabase.from as jest.Mock).mockReturnValue({ update, select: readChain({ formality: 4, colors: ['red'] }) });
+
+    await wardrobeItemDetailsService.updateDetails('user-1', 'item-1', {
+      title: 'Coat',
+      brand: null,
+      attributes: { colors: ['blue'], seasons: [], occasions: [] },
+    });
+
+    expect(update).toHaveBeenCalledWith(expect.objectContaining({
+      attribute_overrides: { formality: 4, colors: ['blue'], seasons: [], occasions: [] },
+    }));
+  });
+
+  it('stores stylist overrides alongside existing tags', async () => {
+    const update = updateChain();
+    (supabase.from as jest.Mock).mockReturnValue({ update, select: readChain({ colors: ['red'] }) });
+
+    await wardrobeItemDetailsService.updateDetails('user-1', 'item-1', {
+      title: 'Coat',
+      brand: null,
+      stylist: { warmth: 5, gender: 'unisex' },
+    });
+
+    expect(update).toHaveBeenCalledWith(expect.objectContaining({
+      attribute_overrides: { colors: ['red'], warmth: 5, gender: 'unisex' },
+    }));
+  });
+
+  it('does not read or write overrides when only the name changes', async () => {
+    const update = updateChain();
+    const select = readChain(null);
+    (supabase.from as jest.Mock).mockReturnValue({ update, select });
+
+    await wardrobeItemDetailsService.updateDetails('user-1', 'item-1', { title: 'Coat', brand: null });
+
+    expect(select).not.toHaveBeenCalled();
+    expect(update.mock.calls[0][0]).not.toHaveProperty('attribute_overrides');
+  });
 
   it('stores normalized personal overrides on one scoped wardrobe membership', async () => {
     const single = jest.fn().mockResolvedValue({
@@ -70,7 +129,7 @@ describe('wardrobeItemDetailsService', () => {
     const eqCollection = jest.fn().mockReturnValue({ eq: eqItem });
     const eqUser = jest.fn().mockReturnValue({ eq: eqCollection });
     const update = jest.fn().mockReturnValue({ eq: eqUser });
-    (supabase.from as jest.Mock).mockReturnValue({ update });
+    (supabase.from as jest.Mock).mockReturnValue({ update, select: readChain(null) });
 
     await wardrobeItemDetailsService.updateDetails('user-1', 'item-1', {
       title: 'Gown',

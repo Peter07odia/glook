@@ -118,3 +118,49 @@ describe('wardrobe colour, season, and occasion tags', () => {
       .toEqual({ colors: ['green'], seasons: [], occasions: ['formal'] });
   });
 });
+
+describe('stylist overrides', () => {
+  const {
+    mergeAttributeOverrides,
+    normalizeWardrobeDetails,
+    isWardrobeDetailsDirty: isDirty,
+    STYLIST_LEVEL_LABELS,
+    STYLIST_GENDER_LABELS,
+  } = require('../wardrobeItemDetails');
+
+  it('keeps stylist overrides when colours change', () => {
+    expect(mergeAttributeOverrides({ formality: 4, colors: ['red'] }, { colors: ['blue'], seasons: [], occasions: [] }))
+      .toEqual({ formality: 4, colors: ['blue'], seasons: [], occasions: [] });
+  });
+
+  it('keeps colour overrides when stylist values change', () => {
+    expect(mergeAttributeOverrides({ colors: ['red'] }, undefined, { warmth: 5, gender: 'male' }))
+      .toEqual({ colors: ['red'], warmth: 5, gender: 'male' });
+  });
+
+  it('drops out-of-range and unknown values', () => {
+    expect(mergeAttributeOverrides(null, undefined, { formality: 9 })).toEqual({});
+    expect(mergeAttributeOverrides({ formality: 0, gender: 'robot', junk: 1 }, undefined, undefined)).toEqual({});
+  });
+
+  it('normalizes and compares stylist edits', () => {
+    const original = { title: 'Coat', brand: null };
+    expect(normalizeWardrobeDetails({ ...original, stylist: { formality: 4, warmth: 7 } })).toEqual({
+      title: 'Coat',
+      brand: null,
+      stylist: { formality: 4 },
+    });
+    expect(isDirty(original, { ...original, stylist: { warmth: 5 } })).toBe(true);
+    expect(isDirty({ ...original, stylist: { warmth: 5 } }, { ...original, stylist: { warmth: 5 } })).toBe(false);
+  });
+
+  it('uses the agreed labels', () => {
+    expect(STYLIST_LEVEL_LABELS.formality).toEqual(['Sporty', 'Casual', 'Smart casual', 'Business', 'Formal']);
+    expect(STYLIST_LEVEL_LABELS.warmth).toEqual(['Very light', 'Light', 'Medium', 'Warm', 'Very warm']);
+    expect(STYLIST_GENDER_LABELS).toEqual([
+      { value: 'female', label: 'Women' },
+      { value: 'male', label: 'Men' },
+      { value: 'unisex', label: 'Anyone' },
+    ]);
+  });
+});

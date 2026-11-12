@@ -1,5 +1,6 @@
 import type { SavedWardrobeItem } from '../../services/searchItemToWardrobeService';
 import {
+  mergeAttributeOverrides,
   normalizeWardrobeAttributes,
   normalizeWardrobeDetails,
   type WardrobeDetailsUpdate,
@@ -187,7 +188,15 @@ export function applyWardrobeDetailsUpdate(
       name_override: normalized.title,
       brand_override: storedBrand,
       ...(category ? { category_type: category, category_override: category } : {}),
-      ...(attributes ? { attribute_overrides: attributes } : {}),
+      ...(attributes || normalized.stylist
+        ? {
+            attribute_overrides: mergeAttributeOverrides(
+              item.raw.attribute_overrides,
+              attributes,
+              normalized.stylist,
+            ) as SavedWardrobeItem['attribute_overrides'],
+          }
+        : {}),
     },
   };
 }

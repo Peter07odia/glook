@@ -1,0 +1,142 @@
+import { finishOutfit } from '../engine/finish';
+import { gapRationale, templatedRationale } from '../engine/rationale';
+import type { Candidate } from '../engine/candidates';
+import type { EngineItem } from '../engine/engineItem';
+import type { StylistPrefs } from '../engine/scoring';
+import type { DayRequirement, StylistAttributes } from '../types';
+import type { WardrobeCategory } from '../../planner/types';
+
+const ATTRS: StylistAttributes = {
+  formality: 3,
+  warmth: 3,
+  colorFamily: 'black',
+  colorValue: 'dark',
+  isNeutral: true,
+  patternScale: 'solid',
+  statement: false,
+  coverage: 'medium',
+  activity: 'everyday',
+  effectiveGender: 'unisex',
+  source: 'heuristic',
+};
+
+const item = (
+  id: string,
+  category: WardrobeCategory,
+  attrs: Partial<StylistAttributes> = {},
+  extra: Partial<EngineItem> = {},
+): EngineItem => ({
+  id,
+  name: id,
+  category,
+  attrs: { ...ATTRS, ...attrs },
+  styles: [],
+  isBag: false,
+  isHeel: false,
+  ...extra,
+});
+
+const PREFS: StylistPrefs = { preferredStyles: [], favoriteColors: [], avoidColors: [], recentlyWornIds: new Set() };
+
+const req = (over: Partial<DayRequirement> = {}): DayRequirement => ({
+  date: '2026-11-18',
+  formality: [3, 3],
+  warmth: [2, 4],
+  outerwearRequired: false,
+  activity: 'everyday',
+  modest: false,
+  comfortFirst: false,
+  label: 'Interview, 41°F',
+  ...over,
+});
+
+const top = item('top', 'tops');
+const bottom = item('bottom', 'bottoms');
+const shoes = item('shoes', 'footwear');
+const candidate: Candidate = {
+  core: [top, bottom],
+  footwear: shoes,
+  score: 10,
+  notes: [],
+  signature: 'bottom|top',
+};
+
+describe('finishOutfit', () => {
+  const coat = item('coat', 'outerwear', { warmth: 4 });
+  const bagNear = item('bag-near', 'accessories', {}, { isBag: true });
+
+  it('adds outerwear on a required day and none on a warm day', () => {
+    const cold = finishOutfit(candidate, [top, bottom, shoes, coat], req({ outerwearRequired: true }), PREFS);
+    expect(cold.outerwear?.id).toBe('coat');
+    expect(cold.footwear).toBe(shoes);
+    expect(cold.core).toBe(candidate.core);
+    const warm = finishOutfit(candidate, [top, bottom, shoes, coat], req(), PREFS);
+    expect(warm.outerwear).toBeUndefined();
+  });
+
+  it('adds no outerwear when none is eligible', () => {
+    const weak = item('weak', 'outerwear', { warmth: 1 });
+    const out = finishOutfit(candidate, [weak], req({ outerwearRequired: true }), PREFS);
+    expect(out.outerwear).toBeUndefined();
+  });
+
+  it('picks outerwear closest in formality, then warmer, then id', () => {
+    const far = item('a-far', 'outerwear', { warmth: 5, formality: 4 });
+    const near = item('z-near', 'outerwear', { warmth: 3, formality: 3 });
+    const nearWarmer = item('y-near-warm', 'outerwear', { warmth: 4, formality: 3 });
+    const r = req({ outerwearRequired: true, warmth: [2, 3] });
+    expect(finishOutfit(candidate, [far, near], r, PREFS).outerwear?.id).toBe('z-near');
+    expect(finishOutfit(candidate, [far, near, nearWarmer], r, PREFS).outerwear?.id).toBe('y-near-warm');
+  });
+
+  it('adds at most one bag, closest formality, ties by id; ignores far bags', () => {
+    const bagTie = item('a-bag', 'accessories', {}, { isBag: true });
+    const bagFar = item('bag-far', 'accessories', { formality: 5 }, { isBag: true });
+    const out = finishOutfit(candidate, [bagNear, bagTie, bagFar], req(), PREFS);
+    expect(out.accessories.map(a => a.id)).toEqual(['a-bag']);
+    const none = finishOutfit(candidate, [bagFar], req(), PREFS);
+    expect(none.accessories).toEqual([]);
+  });
+
+  it('does not add non-bag accessories', () => {
+    const scarf = item('scarf', 'accessories');
+    expect(finishOutfit(candidate, [scarf], req(), PREFS).accessories).toEqual([]);
+  });
+});
+
+describe('templatedRationale', () => {
+  const plain = { core: [top, bottom], footwear: shoes, accessories: [] };
+  const layered = { ...plain, outerwear: item('coat', 'outerwear') };
+
+  it('uses the first two notes', () => {
+    expect(templatedRationale(plain, req(), ['fits the elegant look', 'matches your style', 'consistent dressiness'])).toBe(
+      'Interview, 41°F: fits the elegant look and matches your style.',
+    );
+  });
+  it('uses one note alone', () => {
+    expect(templatedRationale(plain, req(), ['matches your style'])).toBe('Interview, 41°F: matches your style.');
+  });
+  it('falls back to the label when notes are empty', () => {
+    expect(templatedRationale(plain, req(), [])).toBe('Interview, 41°F.');
+  });
+  it('appends the cold sentence when outerwear was added', () => {
+    expect(templatedRationale(layered, req(), ['matches your style'])).toBe(
+      'Interview, 41°F: matches your style. Layered for the cold.',
+    );
+    expect(templatedRationale(layered, req(), [])).toBe('Interview, 41°F. Layered for the cold.');
+  });
+});
+
+describe('gapRationale', () => {
+  it('joins reasons', () => {
+    expect(
+      gapRationale([
+        { slot: 'shoes', reason: 'no shoes at Business to Formal' },
+        { slot: 'top', reason: 'no top at Business' },
+      ]),
+    ).toBe('Your wardrobe has no shoes at Business to Formal; no top at Business for this day. Add pieces or tap Find to complete it.');
+  });
+  it('handles an empty list', () => {
+    expect(gapRationale([])).toBe('Your wardrobe has no complete outfit for this day. Add pieces or tap Find to complete it.');
+  });
+});

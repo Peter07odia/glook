@@ -114,10 +114,8 @@ import { plannedOutfitService } from '../../services/plannedOutfitService';
 import { widgetAutomationService } from '../../services/widgetAutomationService';
 import { selectWidgetTryOnItems } from '../../services/widgetTryOnSelection';
 import { structuredWeeklyPlannerService } from '../../services/structuredWeeklyPlannerService';
-import {
-  buildDailyWeatherContextByDate,
-  buildDailyWeatherSnapshot,
-} from '../../services/widgetWeather';
+import { buildStylistPrefs } from '../stylist/buildStylistPrefs';
+import { buildDailyWeatherSnapshot } from '../../services/widgetWeather';
 import { AppSpinner } from '../../components/ui/FashionLoader';
 import {
   applyWeeklyContextText,
@@ -3020,17 +3018,31 @@ const GeminiChatScreen: React.FC = () => {
       const preservedOutfits = Object.fromEntries(
         Object.entries(plannerDays).flatMap(([date, day]) => day.outfit ? [[date, day.outfit]] : []),
       );
-      const weatherByDate = buildDailyWeatherContextByDate(weeklyForecast);
+      const forecastByDate = Object.fromEntries((weeklyForecast?.days ?? []).map(day => [
+        day.date,
+        {
+          tempHighF: day.tempHighF,
+          tempLowF: day.tempLowF,
+          chanceOfRain: day.chanceOfRain,
+          condition: day.condition,
+        },
+      ]));
+      const userGender = onboardingProfile?.gender === 'male' || onboardingProfile?.gender === 'female'
+        ? onboardingProfile.gender
+        : null;
       const plan = await structuredWeeklyPlannerService.plan({
         wardrobeItems,
         context,
         startDate: new Date(),
-        weatherByDate,
+        userGender,
+        forecastByDate,
+        prefs: buildStylistPrefs({
+          styles: onboardingProfile?.styles,
+          favoriteColors: onboardingProfile?.favoriteColors,
+          recentlyWornIds: [],
+        }),
         preferenceText: useFeedbackStore.getState().getTasteProfile(),
         preservedOutfits,
-        // The wardrobe record already holds rich style metadata. Do not wait
-        // for seven additional image-AI calls before showing the week.
-        visualReviewLimit: 0,
       });
       const outfits = Object.fromEntries(plan.days.map(day => {
         const weather = buildDailyWeatherSnapshot(weeklyForecast, day.date);
@@ -3043,7 +3055,7 @@ const GeminiChatScreen: React.FC = () => {
       const incompleteCount = plan.days.filter(day => day.outfit.missingSlots?.length).length;
       const text = incompleteCount
         ? `I planned the week from your wardrobe. ${incompleteCount} ${incompleteCount === 1 ? 'day has' : 'days have'} honest gaps you can complete with Find or by adding more wardrobe items.`
-        : 'I planned the week from your saved wardrobe details.';
+        : 'I planned your week.';
 
       setMessages(prev => prev.map(message => message.id === messageId
         ? {
@@ -3071,7 +3083,7 @@ const GeminiChatScreen: React.FC = () => {
       weeklyPlanLaunchRef.current = false;
       setIsTyping(false);
     }
-  }, [filterWardrobeByGender, isTyping, persistSessionMessage, user?.id]);
+  }, [filterWardrobeByGender, isTyping, onboardingProfile, persistSessionMessage, user?.id]);
 
   const handleWeeklyContextPillPress = useCallback((message: ChatMessage, pillId: string) => {
     const session = message.weeklyContextSession;

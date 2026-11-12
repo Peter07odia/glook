@@ -11,7 +11,6 @@ import { readFileSync } from 'fs';
 import { join } from 'path';
 import { StructuredWeeklyPlannerService } from '../../../services/structuredWeeklyPlannerService';
 import { formatEvalReport, runEval } from './runEval';
-import type { EvalScenario } from './scenarios';
 
 const live = process.env.STYLIST_EVAL_LIVE === '1' ? describe : describe.skip;
 
@@ -25,16 +24,6 @@ function readEnv(): Record<string, string> {
       .map(line => line.match(/^([A-Z0-9_]+)=(.*)$/))
       .filter((m): m is RegExpMatchArray => !!m)
       .map(m => [m[1], m[2].trim()]),
-  );
-}
-
-/** Same text format the app passes to the planner (src/services/widgetWeather.ts). */
-function weatherText(scenario: EvalScenario): Record<string, string | null> {
-  return Object.fromEntries(
-    Object.entries(scenario.weather).map(([date, w]) => [
-      date,
-      w ? `${w.tempHighF} F/${w.tempLowF} F ${w.condition} (${w.chanceOfRain}% rain)` : null,
-    ]),
   );
 }
 
@@ -109,10 +98,11 @@ live('current planner baseline (live, paid)', () => {
           wardrobeItems: wardrobe.items,
           context: scenario.context,
           startDate: new Date(y, m - 1, d, 12),
-          weatherByDate: weatherText(scenario),
+          userGender: wardrobe.userGender,
+          forecastByDate: scenario.weather,
+          prefs: { preferredStyles: [], favoriteColors: [], avoidColors: [], recentlyWornIds: new Set() },
           preferenceText: null,
           preservedOutfits: {},
-          visualReviewLimit: 0, // as the app calls it
         });
         return draft.days.map(day => ({
           date: day.date,

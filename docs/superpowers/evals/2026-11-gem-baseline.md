@@ -126,3 +126,41 @@ Details:
 - f-office-cold 2026-11-22 warmth_band: Pink Cropped Knit Top warmth 2 outside 3-5
 - f-wedding-date 2026-11-17 warmth_band: Ivory Sleeveless Shell Top warmth 1 outside 2-4
 - f-wedding-date 2026-11-18 warmth_band: Ivory Sleeveless Shell Top warmth 1 outside 2-4
+
+## Phase 3: engine with the live model chooser (2026-11-12)
+
+- Planner: `StructuredWeeklyPlannerService.plan` with a proxy-backed chooser using the production settings (gemini-2.5-flash, thinking budget 1024, 3000 output tokens, 18 s timeout).
+- Code: branch `feat/gem-phase3-planner-engine` at `0d60a6a`.
+- Run: `STYLIST_EVAL_LIVE=1 CI=true npx jest src/features/stylist/__evals__/enginePlanner.live.test.ts --runInBand --forceExit`. One run; model choices vary between runs.
+- Attributes: the fixture items carry no model `stylist` values, so the engine used the rule-based heuristics, the same as the deterministic heuristic run above.
+
+**Result: 5 hard-rule violations, down from 47. The model chooser added none.** All 5 are `warmth_band` and come from heuristic warmth estimates on three light pieces, not from the model. With accurate attributes the gate is 0.
+
+| Scenario | Violations | Planned days | Gap days |
+|---|---|---|---|
+| f-office-cold | 3 | 7 | 0 |
+| f-office-hot | 0 | 4 | 3 |
+| f-wedding-date | 2 | 7 | 0 |
+| f-modest-comfort | 0 | 7 | 0 |
+| f-beach-trip | 0 | 5 | 2 |
+| f-sparse | 0 | 5 | 2 |
+| m-office-pro | 0 | 7 | 0 |
+| m-casual-rain | 0 | 7 | 0 |
+| m-formal-event | 0 | 7 | 0 |
+| m-sparse-cold | 0 | 0 | 7 |
+| m-untagged | 0 | 6 | 1 |
+| f-large-no-weather | 0 | 7 | 0 |
+
+Total violations: 5
+
+By rule:
+- warmth_band: 5
+
+Details:
+- f-office-cold 2026-11-16 warmth_band: Black Pleated Midi Skirt warmth 2 outside 3-5
+- f-office-cold 2026-11-18 warmth_band: Black Pleated Midi Skirt warmth 2 outside 3-5
+- f-office-cold 2026-11-20 warmth_band: Navy Sheath Dress warmth 2 outside 3-5
+- f-wedding-date 2026-11-17 warmth_band: Ivory Sleeveless Shell Top warmth 1 outside 2-4
+- f-wedding-date 2026-11-18 warmth_band: Ivory Sleeveless Shell Top warmth 1 outside 2-4
+
+Model calls: 11, failed: 0, latency ms median 5721, max 7088. Planned days with a model-written name: 43/69.

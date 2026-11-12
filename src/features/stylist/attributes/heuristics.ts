@@ -72,9 +72,32 @@ const OCCASION_RANK: Array<[RegExp, Level]> = [
   [/workout|gym|sport/, 1],
 ];
 
-const FLOOR_4 = /\bsuit\b|tuxedo|\bgown\b|court heel|sequin|bandage|embellished|rhinestone|crystal|satin evening/;
+const FLOOR_4 = /\bsuit\b|tuxedo|\bgown\b|court heel|sequin|bandage|embellished|rhinestone|satin.*evening|evening.*satin/;
+/** Crystal as a material or trim, not the colour words "crystal blue" or "crystal clear". */
+const CRYSTAL = /\bcrystals?\b(?! (?:blue|clear)\b)/;
 const FLOOR_3 = /blazer|loafer|trouser|blouse/;
 const CEILING_2 = /hoodie|sneaker|\btee\b|t-shirt|jogger|denim short|sweatshirt/;
+/** Occasions that do not mark an evening piece as casual-friendly. */
+const SOCIAL_OCCASION = /date|party/;
+
+const floor4Word = (text: string): boolean => FLOOR_4.test(text) || CRYSTAL.test(text);
+
+/** [low, high] from occasion tags alone, before garment floors and ceilings. */
+function occasionRange(occasions: string[]): [number, number] | null {
+  const tagged = occasions
+    .map(o => ({ o, r: OCCASION_RANK.find(([pattern]) => pattern.test(o))?.[1] }))
+    .filter((t): t is { o: string; r: Level } => !!t.r);
+  if (tagged.length === 0) return null;
+  const hi = Math.max(...tagged.map(t => t.r));
+  // An evening piece (two or more formal tags) is not made casual by 'date' or 'party'.
+  const evening = tagged.filter(t => t.r === 5).length >= 2;
+  const lowSource = evening ? tagged.filter(t => !SOCIAL_OCCASION.test(t.o)) : tagged;
+  let lo = Math.min(...lowSource.map(t => t.r));
+  if (evening) lo = Math.max(lo, 4);
+  // Tagged only work and business: a business piece, not smart casual.
+  if (lo === 3 && hi === 4) lo = 4;
+  return [lo, hi];
+}
 
 /**
  * Formality range [low, high]. Vision tags list every occasion an item suits,
@@ -83,14 +106,14 @@ const CEILING_2 = /hoodie|sneaker|\btee\b|t-shirt|jogger|denim short|sweatshirt/
  */
 function formalityRangeOf(s: ItemSignals, activity: Activity): [Level, Level] {
   if (activity !== 'everyday') return [1, 1];
-  const ranks = s.occasions.map(o => OCCASION_RANK.find(([pattern]) => pattern.test(o))?.[1]).filter((r): r is Level => !!r);
-  let lo: number = ranks.length ? Math.min(...ranks) : 2;
-  let hi: number = ranks.length ? Math.max(...ranks) : 2;
+  const fromOccasions = occasionRange(s.occasions);
+  let lo: number = fromOccasions?.[0] ?? 2;
+  let hi: number = fromOccasions?.[1] ?? 2;
   const floor = (n: number) => {
     lo = Math.max(lo, n);
     hi = Math.max(hi, n);
   };
-  if (FLOOR_4.test(s.text) || (s.category === 'footwear' && /oxford/.test(s.text))) floor(4);
+  if (floor4Word(s.text) || (s.category === 'footwear' && /oxford/.test(s.text))) floor(4);
   if (FLOOR_3.test(s.text)) floor(3);
   if (CEILING_2.test(s.text)) {
     lo = Math.min(lo, 2);

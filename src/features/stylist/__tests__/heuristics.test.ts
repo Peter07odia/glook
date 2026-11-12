@@ -60,13 +60,38 @@ describe('formality', () => {
 
   test('evening-only garment words raise the low end to 4', () => {
     const evening = { occasions: ['evening', 'formal', 'party', 'wedding', 'date'] };
-    expect(range(make('Sequin Mini Dress', 'dresses', evening))).toEqual([4, 5]);
-    expect(range(make('Bandage Dress', 'dresses', evening))).toEqual([4, 5]);
+    expect(range(make('Sequin Mini Dress', 'dresses', { occasions: ['date', 'party', 'evening'] }))).toEqual([4, 5]);
+    expect(range(make('Bandage Dress', 'dresses', { occasions: ['date', 'evening'] }))).toEqual([4, 5]);
     expect(range(make('Embellished Top', 'tops', { occasions: ['casual', 'party'] }))).toEqual([4, 4]);
     expect(range(make('Rhinestone Heels', 'footwear', { occasions: ['date'] }))).toEqual([4, 4]);
-    expect(range(make('Crystal Clutch', 'accessories', evening))).toEqual([4, 5]);
+    expect(range(make('Crystal Clutch', 'accessories', { occasions: ['date', 'evening'] }))).toEqual([4, 5]);
+    expect(range(make('Crystals Hair Clip', 'accessories', { occasions: ['casual'] }))).toEqual([4, 4]);
+    expect(range(make('Evening Satin Top', 'tops', { occasions: ['date'] }))).toEqual([4, 4]);
+    expect(range(make('Satin Mini Skirt For Evening', 'bottoms', { occasions: ['date'] }))).toEqual([4, 4]);
+    expect(range(make('Sequin Mini Dress', 'dresses', evening))).toEqual([5, 5]);
     expect(range(make('Satin Evening Dress', 'dresses', { occasions: ['date'] }))).toEqual([4, 4]);
     expect(range(make('Silk Gown', 'dresses'))).toEqual([4, 4]);
+  });
+
+  test("items tagged only work and business stay business: [3, 4] becomes [4, 4]", () => {
+    expect(range(make('Pumps', 'footwear', { occasions: ['work', 'business'] }))).toEqual([4, 4]);
+    expect(range(make('Shirt', 'tops', { occasions: ['business', 'work'] }))).toEqual([4, 4]);
+    expect(range(make('Top', 'tops', { occasions: ['work', 'business', 'evening'] }))).toEqual([3, 5]);
+    expect(range(make('Top', 'tops', { occasions: ['business', 'evening'] }))).toEqual([4, 5]);
+  });
+
+  test('date and party do not set the low end of evening pieces (two or more formal tags)', () => {
+    const evening = { occasions: ['evening', 'party', 'wedding', 'formal', 'date'] };
+    expect(range(make('Gold Clutch', 'accessories', evening))[0]).toBeGreaterThanOrEqual(4);
+    expect(range(make('Gold Heeled Sandals', 'footwear', evening))[0]).toBeGreaterThanOrEqual(4);
+    expect(range(make('Top', 'tops', { occasions: ['casual', 'evening', 'formal', 'date'] }))).toEqual([4, 5]);
+    // One formal tag: date still sets the low end.
+    expect(range(make('Top', 'tops', { occasions: ['date', 'party', 'evening'] }))).toEqual([3, 5]);
+  });
+
+  test('colour words do not count as crystal', () => {
+    expect(range(make('Crystal Blue Midi Dress', 'dresses', { occasions: ['casual'] }))).toEqual([2, 2]);
+    expect(range(make('Crystal Clear Tote', 'accessories', { occasions: ['casual'] }))).toEqual([2, 2]);
   });
 
   test('a ceiling word lowers both ends', () => {

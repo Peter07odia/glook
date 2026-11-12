@@ -18,6 +18,7 @@ export function statusCopyFor(
     return 'Styling your look...';
   }
   if (kind === 'search') return 'Finding real products...';
-  if (elapsedMs >= 5000) return 'Still thinking — good style takes a second...';
-  return 'Gem is thinking...';
+  // Plain chat: no label, the indicator shows typing dots. Only speak up if it runs long.
+  if (elapsedMs >= 5000) return 'Still working on it...';
+  return '';
 }

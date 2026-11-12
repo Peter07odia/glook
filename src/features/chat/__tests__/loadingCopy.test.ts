@@ -1,9 +1,9 @@
 import { statusCopyFor } from '../loadingCopy';
 
 describe('statusCopyFor', () => {
-  it('escalates regular copy over time', () => {
-    expect(statusCopyFor('regular', 0)).toBe('Gem is thinking...');
-    expect(statusCopyFor('regular', 6000)).toBe('Still thinking — good style takes a second...');
+  it('plain chat shows no label (typing dots only), then a gentle note if it runs long', () => {
+    expect(statusCopyFor('regular', 0)).toBe('');
+    expect(statusCopyFor('regular', 6000)).toBe('Still working on it...');
   });
 
   it('walks outfit copy through three phases', () => {
@@ -27,7 +27,7 @@ describe('statusCopyFor', () => {
     expect(statusCopyFor('outfit', 4500)).toBe('Choosing pieces that work together...');
     expect(statusCopyFor('outfit', 8999)).toBe('Choosing pieces that work together...');
     expect(statusCopyFor('outfit', 9000)).toBe('Almost there — finishing your look...');
-    expect(statusCopyFor('regular', 4999)).toBe('Gem is thinking...');
-    expect(statusCopyFor('regular', 5000)).toBe('Still thinking — good style takes a second...');
+    expect(statusCopyFor('regular', 4999)).toBe('');
+    expect(statusCopyFor('regular', 5000)).toBe('Still working on it...');
   });
 });

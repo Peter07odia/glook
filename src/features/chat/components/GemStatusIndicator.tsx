@@ -34,6 +34,29 @@ const GemStatusIndicator: React.FC<GemStatusIndicatorProps> = ({ kind, stage }) 
     return () => clearInterval(interval);
   }, [kind, stage]);
 
+  if (!copy) {
+    // Plain chat: a quiet typing indicator instead of a "thinking" label.
+    return (
+      <View style={styles.wrapper} accessible accessibilityLabel="Gem is typing">
+        {[0, 1, 2].map(index => (
+          <Animated.View
+            key={index}
+            testID="gem-typing-dot"
+            style={[
+              styles.dot,
+              {
+                opacity: pulse.interpolate({
+                  inputRange: [0.5, 1],
+                  outputRange: index === 1 ? [1, 0.4] : [0.4, 1],
+                }),
+              },
+            ]}
+          />
+        ))}
+      </View>
+    );
+  }
+
   return (
     <View style={styles.wrapper}>
       <Animated.View style={{ opacity: pulse }}>
@@ -46,6 +69,7 @@ const GemStatusIndicator: React.FC<GemStatusIndicatorProps> = ({ kind, stage }) 
 
 const styles = StyleSheet.create({
   text: { color: '#6B7280', fontSize: 13, fontWeight: '600' },
+  dot: { backgroundColor: '#9CA3AF', borderRadius: 4, height: 8, width: 8 },
   wrapper: {
     alignItems: 'center',
     alignSelf: 'flex-start',

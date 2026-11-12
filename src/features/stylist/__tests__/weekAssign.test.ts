@@ -143,3 +143,29 @@ describe('assignWeek', () => {
     ]);
   });
 });
+
+describe('assignWeek alternatives and scarcity', () => {
+  it('lists distinct cores first, then shoe variants of the same core', () => {
+    const out = assignWeek({
+      dates: ['d1'],
+      candidatesByDate: {
+        d1: [candWith(['a', 'b'], 's1', 90), candWith(['a', 'b'], 's2', 89), candWith(['a', 'b'], 's3', 88), candWith(['c', 'd'], 's4', 50)],
+      },
+    });
+    expect(out[0].alternatives.map(c => `${c.signature}/${c.footwear.id}`)).toEqual(['a|b/s1', 'c|d/s4', 'a|b/s2']);
+    expect(out[0].pick!.footwear.id).toBe('s1');
+  });
+
+  it('counts distinct core signatures, not shoe variants, when choosing the scarcest day', () => {
+    // d1 has one core in three shoes; d2 has two cores. d1 is scarcer and must go first.
+    const out = assignWeek({
+      dates: ['d2', 'd1'],
+      candidatesByDate: {
+        d1: [candWith(['x', 'y'], 's1', 50), candWith(['x', 'y'], 's2', 50), candWith(['x', 'y'], 's3', 50)],
+        d2: [candWith(['x', 'y'], 's4', 90), candWith(['p', 'q'], 's5', 40)],
+      },
+    });
+    expect(out[1].pick!.signature).toBe('x|y');
+    expect(out[0].pick!.signature).toBe('p|q');
+  });
+});

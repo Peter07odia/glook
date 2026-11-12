@@ -109,14 +109,36 @@ describe('finishOutfit', () => {
     expect(gym.accessories.map(a => a.id)).toEqual(['gym-bag']);
   });
 
-  it('rotates bags: fewest uses first, then formality distance, then id', () => {
+  it('picks only among bags at the smallest formality distance, then rotates by uses, then id', () => {
     const clutch = item('clutch', 'accessories', { formality: 4 }, { isBag: true });
     const tote = item('tote', 'accessories', {}, { isBag: true });
+    const shoulder = item('shoulder', 'accessories', {}, { isBag: true });
     const usedBags = new Map([['tote', 2]]);
-    expect(finishOutfit(candidate, [tote, clutch], req(), PREFS, { usedBags }).accessories.map(a => a.id)).toEqual(['clutch']);
+    // The closer tote wins over a fresh but dressier clutch.
+    expect(finishOutfit(candidate, [tote, clutch], req(), PREFS, { usedBags }).accessories.map(a => a.id)).toEqual(['tote']);
+    expect(finishOutfit(candidate, [tote, shoulder, clutch], req(), PREFS, { usedBags }).accessories.map(a => a.id)).toEqual([
+      'shoulder',
+    ]);
+    // A bag one level off is still used when it is the closest.
+    expect(finishOutfit(candidate, [clutch], req(), PREFS).accessories.map(a => a.id)).toEqual(['clutch']);
     expect(finishOutfit(candidate, [tote, clutch], req(), PREFS).accessories.map(a => a.id)).toEqual(['tote']);
     const even = new Map([['tote', 1], ['clutch', 1]]);
     expect(finishOutfit(candidate, [tote, clutch], req(), PREFS, { usedBags: even }).accessories.map(a => a.id)).toEqual(['tote']);
+  });
+
+  it('a graphic tee and jeans on a day off never get an evening clutch', () => {
+    const tee = item('tee', 'tops', { formality: 2, patternScale: 'bold' });
+    const jeans = item('jeans', 'bottoms', { formality: 2, formalityMax: 5 });
+    const casual: Candidate = { core: [tee, jeans], footwear: item('sneaker', 'footwear', { formality: 2 }), score: 1, notes: [], signature: 'jeans|tee' };
+    const clutch = item('clutch', 'accessories', { formality: 3, formalityMax: 5 }, { isBag: true });
+    const evening = item('evening-clutch', 'accessories', { formality: 5 }, { isBag: true });
+    const shoulder = item('shoulder', 'accessories', { formality: 2, formalityMax: 5 }, { isBag: true });
+    const dayOff = req({ formality: [2, 3] });
+    const usedBags = new Map([['shoulder', 5]]);
+    expect(finishOutfit(casual, [clutch, evening, shoulder], dayOff, PREFS, { usedBags }).accessories.map(a => a.id)).toEqual([
+      'shoulder',
+    ]);
+    expect(finishOutfit(casual, [evening], dayOff, PREFS).accessories).toEqual([]);
   });
 
   it('rotates outerwear among pieces within one level, never to a far piece', () => {

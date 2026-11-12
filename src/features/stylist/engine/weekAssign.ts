@@ -3,7 +3,8 @@
  * the best variety-adjusted score. Rotation (a core item at most maxUses times,
  * no repeated core signature) is a hard rule; footwear and core repeats are
  * soft penalties, and a pair already worn twice is dropped whenever any other
- * valid candidate exists. Pure; no runtime services.
+ * valid candidate exists. Alternatives list distinct cores first. Pure; no
+ * runtime services.
  */
 import type { Candidate } from './candidates';
 
@@ -35,7 +36,8 @@ export function assignWeek(input: {
   const signatures = new Set<string>(input.preservedSignatures ?? []);
   const results = new Map<string, WeekAssignment>();
 
-  const count = (d: string) => (input.candidatesByDate[d] ?? []).length;
+  /** Scarcity is the number of distinct cores a day can wear; shoe variants do not add options. */
+  const count = (d: string) => new Set((input.candidatesByDate[d] ?? []).map((c) => c.signature)).size;
   const order = input.dates
     .map((date, index) => ({ date, index }))
     .sort((a, b) => count(a.date) - count(b.date) || (a.date < b.date ? -1 : a.date > b.date ? 1 : a.index - b.index));
@@ -56,7 +58,11 @@ export function assignWeek(input: {
       .map((c) => ({ c, s: adjusted(c) }))
       .sort((a, b) => b.s - a.s || cmp(a.c.signature, b.c.signature) || cmp(a.c.footwear.id, b.c.footwear.id))
       .map((r) => r.c);
-    const alternatives = ranked.slice(0, MAX_ALTERNATIVES);
+    // Distinct cores first; shoe variants of a listed core only fill remaining slots.
+    const seen = new Set<string>();
+    const distinct = ranked.filter((c) => !seen.has(c.signature) && seen.add(c.signature));
+    const variants = ranked.filter((c) => !distinct.includes(c));
+    const alternatives = [...distinct, ...variants].slice(0, MAX_ALTERNATIVES);
     const pick = alternatives[0] ?? null;
     if (pick) {
       signatures.add(pick.signature);

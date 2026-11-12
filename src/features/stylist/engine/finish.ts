@@ -47,9 +47,14 @@ export function finishOutfit(
     )[0];
   }
 
-  const bag = items
-    .filter(i => i.isBag && activityAllowed(i, req) && distance(i) <= 1)
-    .sort((a, b) => bagUses(a) - bagUses(b) || distance(a) - distance(b) || byId(a, b))[0];
+  // Only the bags closest in dressiness are considered (none if the closest is
+  // more than a level off); rotation then picks among those.
+  const bags = items.filter(i => i.isBag && activityAllowed(i, req));
+  const closest = bags.length ? Math.min(...bags.map(distance)) : Infinity;
+  const bag =
+    closest <= 1
+      ? bags.filter(i => distance(i) === closest).sort((a, b) => bagUses(a) - bagUses(b) || byId(a, b))[0]
+      : undefined;
 
   return {
     core: candidate.core,

@@ -1,7 +1,7 @@
 import { FashionSuggestion } from '../../services/fashionSuggestionsService';
 import { SearchResult } from '../../services/search';
 import { VisionAnalysisResult } from '../../types/vision';
-import { PlannedOutfit } from '../planner/types';
+import { PlannedOutfit, WeeklyPlanningContext } from '../planner/types';
 import type { AdviceAnswer } from './adviceAnswerParser';
 import type { WeeklyContextSession } from './weeklyPlanningContext';
 
@@ -31,6 +31,8 @@ export interface ShoppingClarificationState {
 export interface WeeklyPlanData {
   outfits: Record<string, PlannedOutfit>;   // dateKey -> enriched outfit
   savedDays: Record<string, boolean>;       // dateKey -> saved flag
+  /** Context the plan was made with; enables "Try another look". Absent on older messages. */
+  planningContext?: WeeklyPlanningContext;
 }
 
 export interface ChatMessage {

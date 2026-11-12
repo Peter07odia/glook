@@ -1,0 +1,97 @@
+import React from 'react';
+import { act, create, type ReactTestRenderer } from 'react-test-renderer';
+import { TouchableOpacity } from 'react-native';
+import WeeklyPlanCollages from '../components/WeeklyPlanCollages';
+import type { WeeklyPlanData } from '../types';
+
+jest.mock('../../planner/components/OutfitCollage', () => {
+  const React = require('react');
+  return { OutfitCollage: (props: any) => React.createElement('MockCollage', props) };
+});
+jest.mock('../components/SkeletonOutfitCard', () => {
+  const React = require('react');
+  return { __esModule: true, default: () => React.createElement('MockSkeleton') };
+});
+jest.mock('lucide-react-native', () => {
+  const React = require('react');
+  return { CalendarCheck: () => React.createElement('MockIcon'), RefreshCw: () => React.createElement('MockIcon') };
+});
+
+const outfit = (name: string) => ({ name, items: [], createdAt: 1 });
+
+const data: WeeklyPlanData = {
+  outfits: {
+    '2026-11-17': outfit('Tue'),
+    '2026-11-16': outfit('Mon'),
+    '2026-11-18': outfit('Wed'),
+  },
+  savedDays: { '2026-11-17': true },
+};
+
+const noop = () => {};
+const baseProps = {
+  weeklyPlanData: data,
+  onEditDay: noop,
+  onSaveDay: noop,
+  onSaveAll: noop,
+  onSuggestionPress: noop,
+};
+
+describe('WeeklyPlanCollages "Try another look"', () => {
+  let tree: ReactTestRenderer;
+  afterEach(() => act(() => tree.unmount()));
+
+  const buttons = () => tree.root.findAllByType(TouchableOpacity).filter(
+    node => typeof node.props.accessibilityLabel === 'string'
+      && node.props.accessibilityLabel.startsWith('Try another look'),
+  );
+
+  it('shows no button without onRegenerateDay', () => {
+    act(() => { tree = create(<WeeklyPlanCollages {...baseProps} />); });
+    expect(buttons()).toHaveLength(0);
+  });
+
+  it('shows the button only on unsaved days, with weekday label and 44pt touch size', () => {
+    const onRegenerateDay = jest.fn();
+    act(() => { tree = create(<WeeklyPlanCollages {...baseProps} onRegenerateDay={onRegenerateDay} />); });
+
+    const found = buttons();
+    expect(found.map(b => b.props.accessibilityLabel)).toEqual([
+      'Try another look for Monday',
+      'Try another look for Wednesday',
+    ]);
+    const texts = tree.root.findAll(n => n.type === ('Text' as any) && n.props.children === 'Try another look');
+    expect(texts.length).toBeGreaterThanOrEqual(2);
+    for (const b of found) {
+      const style = [b.props.style].flat(Infinity).reduce((acc: any, s: any) => ({ ...acc, ...(s || {}) }), {});
+      expect(style.minHeight).toBeGreaterThanOrEqual(44);
+    }
+
+    act(() => found[1].props.onPress());
+    expect(onRegenerateDay).toHaveBeenCalledWith('2026-11-18');
+  });
+
+  it('shows the skeleton for the running day only and the inline note for a day with no other look', () => {
+    act(() => {
+      tree = create(
+        <WeeklyPlanCollages
+          {...baseProps}
+          onRegenerateDay={noop}
+          regeneratingDateKeys={['2026-11-16']}
+          dayNotes={{ '2026-11-18': 'No other look fits this day from your wardrobe.' }}
+        />,
+      );
+    });
+
+    expect(tree.root.findAllByType('MockSkeleton' as any)).toHaveLength(1);
+    expect(tree.root.findAllByType('MockCollage' as any).map(c => c.props.dateLabel)).toEqual([
+      '2026-11-17',
+      '2026-11-18',
+    ]);
+    expect(buttons().map(b => b.props.accessibilityLabel)).toEqual(['Try another look for Wednesday']);
+    const note = tree.root.findAll(
+      n => n.type === ('Text' as any) && n.props.children === 'No other look fits this day from your wardrobe.',
+    );
+    expect(note).toHaveLength(1);
+  });
+});

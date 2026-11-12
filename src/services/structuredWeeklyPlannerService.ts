@@ -1,6 +1,11 @@
 import type { SavedWardrobeItem } from './searchItemToWardrobeService';
-import type { PlannedOutfit, WeeklyPlanDraft, WeeklyPlanningContext } from '../features/planner/types';
-import { planWeek, type PlanWeekInput } from '../features/stylist/engine/planWeek';
+import type {
+  PlannedOutfit,
+  WeeklyPlanDraft,
+  WeeklyPlanDraftDay,
+  WeeklyPlanningContext,
+} from '../features/planner/types';
+import { planDay, planWeek, type PlanWeekInput } from '../features/stylist/engine/planWeek';
 import type { ChooserChoice, ChooserGenerate } from '../features/stylist/engine/chooser';
 import type { StylistPrefs } from '../features/stylist/engine/scoring';
 
@@ -91,6 +96,13 @@ export class StructuredWeeklyPlannerService {
       preservedOutfits: input.preservedOutfits,
       generate: this.generate,
     });
+  }
+
+  /** Re-plans one day against the other (preserved) days, skipping excluded signatures. */
+  async planDay(
+    input: Omit<PlanWeekInput, 'generate'> & { date: string; excludeSignatures: string[] },
+  ): Promise<WeeklyPlanDraftDay> {
+    return planDay({ ...input, generate: this.generate });
   }
 }
 

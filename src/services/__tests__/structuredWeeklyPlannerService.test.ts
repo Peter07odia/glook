@@ -8,6 +8,7 @@ jest.mock('../ai/base/GeminiService', () => ({
 
 import { StructuredWeeklyPlannerService, type StructuredWeeklyPlannerInput } from '../structuredWeeklyPlannerService';
 import { getFixtureWardrobe } from '../../features/stylist/__evals__/fixtures/wardrobes';
+import { buildRegenerateInput } from '../../features/stylist/buildRegenerateInput';
 import type { SavedWardrobeItem } from '../searchItemToWardrobeService';
 
 const fixture = getFixtureWardrobe('female-full');
@@ -177,5 +178,28 @@ describe('StructuredWeeklyPlannerService', () => {
     expect(settled).toBe(true);
     expect(result.days).toHaveLength(7);
     expect(result.days.every(day => day.outfit.items.length > 0)).toBe(true);
+  });
+
+  it('planDay re-plans one day to a different look using the injected generate', async () => {
+    const generate = jest.fn().mockResolvedValue({ days: [] });
+    const service = new StructuredWeeklyPlannerService({ generate });
+    const week = await service.plan(baseInput());
+    const outfits = Object.fromEntries(week.days.map(day => [day.date, day.outfit]));
+    const { startDate: _startDate, ...base } = baseInput();
+    const input = buildRegenerateInput({ date: '2026-11-18', outfits, base });
+    generate.mockClear();
+
+    const day = await service.planDay(input);
+
+    expect(day.date).toBe('2026-11-18');
+    expect(generate).toHaveBeenCalledTimes(1);
+    expect(input.excludeSignatures).toHaveLength(1);
+    expect(day.outfit.items.length).toBeGreaterThan(0);
+    const core = day.outfit.items
+      .filter(i => ['tops', 'bottoms', 'dresses', 'outfit_set'].includes(i.category ?? ''))
+      .map(i => i.wardrobeItemId ?? i.id)
+      .sort()
+      .join('|');
+    expect(input.excludeSignatures).not.toContain(core);
   });
 });

@@ -5,6 +5,15 @@ import { OutfitCollage } from '../../planner/components/OutfitCollage';
 import { WeeklyPlanData } from '../types';
 import { OutfitItem } from '../../planner/types';
 import { colors } from '../../../constants/colors';
+import SkeletonOutfitCard from './SkeletonOutfitCard';
+
+const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+/** Weekday name of a YYYY-MM-DD key, read in local time. */
+function weekdayOf(dateKey: string): string {
+  const [year, month, day] = dateKey.split('-').map(Number);
+  return WEEKDAYS[new Date(year, month - 1, day).getDay()] ?? dateKey;
+}
 
 interface WeeklyPlanCollagesProps {
   weeklyPlanData: WeeklyPlanData;
@@ -12,6 +21,12 @@ interface WeeklyPlanCollagesProps {
   onSaveDay: (dateKey: string) => void;
   onSaveAll: () => void;
   onSuggestionPress: (item: OutfitItem) => void;
+  /** When given, unsaved days show "Try another look". */
+  onRegenerateDay?: (dateKey: string) => void;
+  /** Days being re-planned; each shows the skeleton in place of its card. */
+  regeneratingDateKeys?: string[];
+  /** Per-day inline note, e.g. when no other look fits. */
+  dayNotes?: Record<string, string>;
 }
 
 const WeeklyPlanCollages: React.FC<WeeklyPlanCollagesProps> = ({
@@ -20,6 +35,9 @@ const WeeklyPlanCollages: React.FC<WeeklyPlanCollagesProps> = ({
   onSaveDay,
   onSaveAll,
   onSuggestionPress,
+  onRegenerateDay,
+  regeneratingDateKeys,
+  dayNotes,
 }) => {
   const sortedDateKeys = Object.keys(weeklyPlanData.outfits).sort();
   const allSaved = sortedDateKeys.every(dk => weeklyPlanData.savedDays[dk]);
@@ -43,18 +61,37 @@ const WeeklyPlanCollages: React.FC<WeeklyPlanCollagesProps> = ({
         const outfit = weeklyPlanData.outfits[dateKey];
         const isSaved = !!weeklyPlanData.savedDays[dateKey];
 
+        if (regeneratingDateKeys?.includes(dateKey)) {
+          return <SkeletonOutfitCard key={dateKey} />;
+        }
+        const note = dayNotes?.[dateKey];
+        const showRegenerate = Boolean(onRegenerateDay) && !isSaved;
+
         return (
-          <OutfitCollage
-            key={dateKey}
-            outfit={outfit}
-            dateLabel={dateKey}
-            compact
-            whiteBackground
-            onCollagePress={() => onEditDay(dateKey)}
-            onSave={() => onSaveDay(dateKey)}
-            onSuggestionPress={onSuggestionPress}
-            isSaved={isSaved}
-          />
+          <View key={dateKey}>
+            <OutfitCollage
+              outfit={outfit}
+              dateLabel={dateKey}
+              compact
+              whiteBackground
+              onCollagePress={() => onEditDay(dateKey)}
+              onSave={() => onSaveDay(dateKey)}
+              onSuggestionPress={onSuggestionPress}
+              isSaved={isSaved}
+            />
+            {note ? <Text style={styles.noteText}>{note}</Text> : null}
+            {showRegenerate ? (
+              <TouchableOpacity
+                style={styles.regenerateButton}
+                onPress={() => onRegenerateDay?.(dateKey)}
+                accessibilityRole="button"
+                accessibilityLabel={`Try another look for ${weekdayOf(dateKey)}`}
+                activeOpacity={0.7}
+              >
+                <Text style={styles.regenerateText}>Try another look</Text>
+              </TouchableOpacity>
+            ) : null}
+          </View>
         );
       })}
     </View>
@@ -92,5 +129,26 @@ const styles = StyleSheet.create({
   },
   saveAllTextDone: {
     color: '#4CAF50',
+  },
+  // Matches OutfitCollage's rationaleText so the note reads like the card's own copy.
+  noteText: {
+    fontSize: 13,
+    lineHeight: 18,
+    color: colors.text.secondary,
+    fontStyle: 'italic',
+    paddingHorizontal: 18,
+    marginTop: 6,
+  },
+  regenerateButton: {
+    alignSelf: 'flex-start',
+    justifyContent: 'center',
+    minHeight: 44,
+    minWidth: 44,
+    paddingHorizontal: 18,
+  },
+  regenerateText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: colors.primary,
   },
 });

@@ -56,14 +56,18 @@ live('engine planner (live, paid)', () => {
         'Content-Type': 'application/json',
       };
 
-      // Mirrors GeminiService.generateStructuredSingleTurn as the planner calls it.
+      // Mirrors the service's default generate (structuredWeeklyPlannerService.ts):
+      // Gem chooser instruction, thinking budget 1024, 3000 output tokens.
+      const latenciesMs: number[] = [];
+      let failedCalls = 0;
       const generate = async (prompt: string, schema: Record<string, unknown>) => {
+        const started = Date.now();
         const contents = [
           {
             role: 'user',
             parts: [
               {
-                text: 'You are Glook weekly planner. Select only exact owned wardrobe IDs supplied in the catalog. Never invent shopping suggestions.',
+                text: 'You are Gem, the stylist inside Glook. Choose only among the numbered outfits given and explain the choice to the user.',
               },
             ],
           },
@@ -77,21 +81,27 @@ live('engine planner (live, paid)', () => {
             model: MODEL,
             contents,
             config: {
-              thinkingConfig: { thinkingBudget: 0 },
-              maxOutputTokens: 6000,
+              thinkingConfig: { thinkingBudget: 1024 },
+              maxOutputTokens: 3000,
               responseMimeType: 'application/json',
               responseSchema: schema,
             },
           }),
         });
         const body = await res.json();
-        if (res.status !== 200) throw new Error(`gemini-chat ${res.status}: ${JSON.stringify(body).slice(0, 300)}`);
+        latenciesMs.push(Date.now() - started);
+        if (res.status !== 200) {
+          failedCalls += 1;
+          throw new Error(`gemini-chat ${res.status}: ${JSON.stringify(body).slice(0, 300)}`);
+        }
         const text: string = (body?.candidates?.[0]?.content?.parts ?? []).map((p: any) => p.text ?? '').join('');
         return JSON.parse(text.replace(/^```json\s*/i, '').replace(/```$/, '').trim());
       };
 
       const planner = new StructuredWeeklyPlannerService({ generate });
 
+      let plannedDays = 0;
+      let modelNamedDays = 0;
       const report = await runEval(async (scenario, wardrobe) => {
         const [y, m, d] = scenario.startDate.split('-').map(Number);
         const draft = await planner.plan({
@@ -104,6 +114,12 @@ live('engine planner (live, paid)', () => {
           preferenceText: null,
           preservedOutfits: {},
         });
+        for (const day of draft.days) {
+          if (!day.outfit.items.length) continue;
+          plannedDays += 1;
+          // Engine fallback names end in " look"; anything else came from the model.
+          if (!/ look$/.test(day.outfit.name)) modelNamedDays += 1;
+        }
         return draft.days.map(day => ({
           date: day.date,
           itemIds: day.outfit.items.filter(i => i.source === 'wardrobe').map(i => i.wardrobeItemId ?? i.id),
@@ -111,6 +127,12 @@ live('engine planner (live, paid)', () => {
       });
 
       console.log(formatEvalReport(report));
+      const sorted = [...latenciesMs].sort((a, b) => a - b);
+      console.log(
+        `Model calls: ${latenciesMs.length}, failed: ${failedCalls}, ` +
+          `latency ms median ${sorted[Math.floor(sorted.length / 2)] ?? 0}, max ${sorted[sorted.length - 1] ?? 0}. ` +
+          `Planned days with a model-written name: ${modelNamedDays}/${plannedDays}.`,
+      );
       expect(report.scenarios).toHaveLength(12);
     } finally {
       await admin.auth.admin.deleteUser(created.user.id);

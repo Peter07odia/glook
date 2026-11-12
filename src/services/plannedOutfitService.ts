@@ -78,11 +78,18 @@ class PlannedOutfitService {
       updated_at: new Date().toISOString(),
     };
 
-    const { data, error } = await (supabase as any)
+    const runUpsert = (row: Record<string, unknown>) => (supabase as any)
       .from('planned_outfits')
-      .upsert(payload, { onConflict: 'user_id,date' })
+      .upsert(row, { onConflict: 'user_id,date' })
       .select('*')
       .single();
+
+    // A re-planned outfit must not inherit the previous wear answer.
+    let { data, error } = await runUpsert({ ...payload, worn_status: null, worn_confirmed_at: null });
+    // Until the worn_status migration is applied, save without the wear columns.
+    if (error && /worn_status|worn_confirmed_at/.test(error.message || '')) {
+      ({ data, error } = await runUpsert(payload));
+    }
 
     if (error) {
       throw new Error(`Failed to save planned outfit: ${error.message}`);

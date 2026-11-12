@@ -104,6 +104,30 @@ describe('plannedOutfitService', () => {
     expect(mockSingle).toHaveBeenCalled();
   });
 
+  it('resets the wear answer when upserting a (re-planned) outfit', async () => {
+    await plannedOutfitService.upsertApprovedOutfit({
+      userId: 'user-1', dateKey: '2026-06-26', outfit, timezone: 'America/Toronto',
+      widgetTryOnEnabled: false, now: new Date('2026-06-25T15:00:00.000Z'),
+    });
+    expect(mockUpsert).toHaveBeenCalledWith(
+      expect.objectContaining({ worn_status: null, worn_confirmed_at: null }),
+      { onConflict: 'user_id,date' },
+    );
+  });
+
+  it('retries the upsert without wear columns when they do not exist yet', async () => {
+    mockSingle
+      .mockResolvedValueOnce({ data: null, error: { message: "Could not find the 'worn_status' column of 'planned_outfits'" } })
+      .mockResolvedValueOnce({ data: { id: 'planned-1' }, error: null });
+    await plannedOutfitService.upsertApprovedOutfit({
+      userId: 'user-1', dateKey: '2026-06-26', outfit, timezone: 'America/Toronto',
+      widgetTryOnEnabled: false, now: new Date('2026-06-25T15:00:00.000Z'),
+    });
+    expect(mockUpsert).toHaveBeenCalledTimes(2);
+    expect(mockUpsert.mock.calls[1][0]).not.toHaveProperty('worn_status');
+    expect(mockUpsert.mock.calls[1][0]).toHaveProperty('user_id', 'user-1');
+  });
+
   it('does not schedule an incomplete core outfit', async () => {
     await plannedOutfitService.upsertApprovedOutfit({
       userId: 'user-1',

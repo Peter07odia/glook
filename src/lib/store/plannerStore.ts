@@ -301,7 +301,11 @@ export const usePlannerStore = create<PlannerState>()((set, get) => ({
 
     applyStatus(status);
     plannedOutfitService.setWornStatus({ userId, dateKey, status }).catch(error => {
-      applyStatus(previous);
+      // Only revert if nothing else changed this day since the optimistic write.
+      const latest = get();
+      if (latest.activeUserId === userId && latest.days[dateKey]?.outfit?.wornStatus === status) {
+        applyStatus(previous);
+      }
       console.warn('Failed to save wear status:', error);
     });
   }

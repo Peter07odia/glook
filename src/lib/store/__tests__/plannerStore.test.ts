@@ -240,6 +240,42 @@ describe('plannerStore.setWornStatus', () => {
     warn.mockRestore();
   });
 
+  it('does not touch a different user\'s days when a failing save resolves after an account switch', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    let rejectSave: (e: Error) => void = () => undefined;
+    mockSetWornStatus.mockReturnValue(new Promise((_, reject) => { rejectSave = reject; }));
+    await usePlannerStore.getState().setActiveUser('user-a');
+    usePlannerStore.getState().setOutfitForDate('2026-06-18', outfit('A Look'));
+    usePlannerStore.getState().setWornStatus('2026-06-18', 'worn');
+
+    await usePlannerStore.getState().setActiveUser('user-b');
+    usePlannerStore.getState().setOutfitForDate('2026-06-18', { ...outfit('B Look'), wornStatus: 'worn' });
+    rejectSave(new Error('nope'));
+    await new Promise(resolve => setImmediate(resolve));
+
+    expect(usePlannerStore.getState().days['2026-06-18'].outfit?.name).toBe('B Look');
+    expect(usePlannerStore.getState().days['2026-06-18'].outfit?.wornStatus).toBe('worn');
+    expect(warn).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
+  });
+
+  it('does not overwrite a replaced outfit when the save fails', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    let rejectSave: (e: Error) => void = () => undefined;
+    mockSetWornStatus.mockReturnValue(new Promise((_, reject) => { rejectSave = reject; }));
+    await usePlannerStore.getState().setActiveUser('user-a');
+    usePlannerStore.getState().setOutfitForDate('2026-06-18', outfit('Old'));
+    usePlannerStore.getState().setWornStatus('2026-06-18', 'skipped');
+
+    usePlannerStore.getState().setOutfitForDate('2026-06-18', outfit('New'));
+    rejectSave(new Error('nope'));
+    await new Promise(resolve => setImmediate(resolve));
+
+    expect(usePlannerStore.getState().days['2026-06-18'].outfit?.name).toBe('New');
+    expect(warn).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
+  });
+
   it('does nothing without an active user or outfit', async () => {
     usePlannerStore.getState().setWornStatus('2026-06-18', 'worn');
     expect(mockSetWornStatus).not.toHaveBeenCalled();

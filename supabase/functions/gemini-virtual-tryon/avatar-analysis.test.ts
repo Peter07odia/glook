@@ -4,6 +4,7 @@ import {
   AVATAR_FACE_FIDELITY_CLAUSE,
   AVATAR_WHITE_BACKGROUND_INSTRUCTION,
   buildAvatarMultiReferenceInstruction,
+  buildBodyOnlyAvatarPrompt,
   getAvatarBaseClothingInstruction,
   normalizeAvatarImageSize,
   normalizeAvatarSourceAnalysis,
@@ -144,6 +145,61 @@ describe('avatar analysis helpers', () => {
       expect(shouldPreferRetryIdentityAttempt(attempt(true, 0.5, false), attempt(true, 0.7, false))).toBe(true);
       expect(shouldPreferRetryIdentityAttempt(attempt(true, 0.7, false), attempt(true, 0.5, false))).toBe(false);
       expect(shouldPreferRetryIdentityAttempt(attempt(true, 0.6, false), attempt(true, 0.6, false))).toBe(false);
+    });
+  });
+
+  describe('body-only avatar prompt', () => {
+    const analysis = normalizeAvatarSourceAnalysis({
+      image_quality: 'warn', detected_presentation: 'masculine', confidence: 0.9,
+      issues: ['bulky jacket'],
+    });
+
+    it('works from one photo and never refers to a selfie or second image', () => {
+      const prompt = buildBodyOnlyAvatarPrompt({ gender: 'male', sourceAnalysis: analysis });
+      expect(prompt).toMatch(/real person in this photo/i);
+      expect(prompt).not.toMatch(/selfie|second image|IMAGE 2/i);
+    });
+
+    it('keeps the head, gaze, and neck exactly as photographed so the face is copied, not re-imagined', () => {
+      const prompt = buildBodyOnlyAvatarPrompt({ gender: 'male' });
+      expect(prompt).toMatch(/same head angle and tilt/i);
+      expect(prompt).toMatch(/do not turn, tilt, raise or lower the head/i);
+      expect(prompt).toMatch(/keep the neck exactly as it appears in the photo/i);
+      expect(prompt).toMatch(/do not re-imagine, idealize or replace it/i);
+      expect(prompt).not.toMatch(/chin level/i);
+    });
+
+    it('removes clothing bulk without adding muscle or thickening facial hair', () => {
+      const prompt = buildBodyOnlyAvatarPrompt({ gender: 'male' });
+      expect(prompt).toMatch(/subtract that added bulk/i);
+      expect(prompt).toMatch(/do not add muscle/i);
+      expect(prompt).toMatch(/do not make facial hair thicker, darker/i);
+      expect(prompt).toMatch(/arms relaxed/i);
+    });
+
+    it('uses the gendered base outfit, white background, and source analysis', () => {
+      const female = buildBodyOnlyAvatarPrompt({ gender: 'female', sourceAnalysis: analysis });
+      expect(female).toContain(getAvatarBaseClothingInstruction('female'));
+      expect(female).toContain(AVATAR_WHITE_BACKGROUND_INSTRUCTION);
+      expect(female).toMatch(/key issues: bulky jacket/);
+    });
+
+    it('lets a custom intro replace the default opening but keeps every rule', () => {
+      const prompt = buildBodyOnlyAvatarPrompt({ gender: 'neutral', override: '  Custom intro.  ' });
+      expect(prompt.startsWith('Custom intro.')).toBe(true);
+      expect(prompt).toMatch(/same head angle and tilt/i);
+    });
+
+    it('uses a natural long-lens studio camera and the realism rule', () => {
+      const prompt = buildBodyOnlyAvatarPrompt({ gender: 'male' });
+      expect(prompt).toMatch(/85 mm portrait lens/);
+      expect(prompt).toMatch(/camera at waist height/);
+      expect(prompt).toMatch(/no wide-angle distortion/);
+      expect(prompt).toMatch(/PHOTOGRAPHIC REALISM/);
+    });
+
+    it('is versioned as the body-only prompt', () => {
+      expect(AVATAR_PROMPT_VERSION).toMatch(/body-only/);
     });
   });
 });

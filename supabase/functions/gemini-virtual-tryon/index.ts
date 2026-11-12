@@ -35,13 +35,9 @@ import {
   validateFrameLock,
 } from './tryon-helpers.ts';
 import {
-  AVATAR_FACE_FIDELITY_CLAUSE,
-  AVATAR_FIDELITY_CLAUSE,
   AVATAR_PROMPT_VERSION,
-  AVATAR_WHITE_BACKGROUND_INSTRUCTION,
-  buildAvatarMultiReferenceInstruction,
   buildAvatarSourceAnalysisPrompt,
-  getAvatarBaseClothingInstruction,
+  buildBodyOnlyAvatarPrompt,
   normalizeAvatarSourceAnalysis,
   resolveAvatarPromptGender,
   shouldPreferRetryIdentityAttempt,
@@ -50,6 +46,14 @@ import {
   fetchOpenAICompatibleImageDataUrl,
   generateOpenAIAvatar,
 } from './openai-avatar.ts';
+import { resolveVariationSourceUrl } from './variation-base.ts';
+import {
+  findPersistedVariation,
+  normalizePersistRequest,
+  persistVariation,
+  userOwnsTryOnResult,
+  variationTypeFromRequest,
+} from './variation-persist.ts';
 // =====================================
 // Helper Functions
 // =====================================
@@ -410,53 +414,6 @@ function parseJsonFromGeminiText(text) {
   }
   throw new Error('Unable to parse JSON from Gemini text response');
 }
-/**
- * Build presentation-aware avatar prompt with strict framing requirements.
- */ function buildAvatarPrompt(gender, override, sourceAnalysis = null, hasAdditionalViews = false, hasFaceReference = false) {
-  const normalizedGender = gender === 'male' || gender === 'female' ? gender : 'neutral';
-  const clothingInstruction = getAvatarBaseClothingInstruction(normalizedGender);
-  const multiRef = buildAvatarMultiReferenceInstruction(hasAdditionalViews);
-  const faceRefInstruction = hasFaceReference
-    ? 'A dedicated close-up face selfie is provided as the SECOND image. Treat that selfie as the definitive, highest-priority reference for the face — reproduce its facial features, structure, and smile exactly. The full-body image governs body, figure, and proportions.'
-    : '';
-  const analysisGuidance = sourceAnalysis ? `SOURCE PHOTO ANALYSIS:
-- detected presentation: ${sourceAnalysis.detected_presentation}
-- confidence: ${sourceAnalysis.confidence}
-- image quality: ${sourceAnalysis.image_quality}
-- key issues: ${Array.isArray(sourceAnalysis.issues) && sourceAnalysis.issues.length > 0 ? sourceAnalysis.issues.join('; ') : 'none reported'}` : '';
-  const dimensionGuidelines = `**CRITICAL OUTPUT DIMENSIONS (HIGHEST PRIORITY):**
-- Aspect Ratio:** The final image MUST have a 2:3 portrait aspect ratio. This is the most important rule`;
-  const requirements = `MANDATORY REQUIREMENTS:
-1. FULL BODY - The output image must show the complete full body from head to feet within the 2:3 aspect ratio.
-2. CAMERA DISTANCE - Use a realistic fashion-photo full-body composition. The person should occupy roughly 80-90% of the image height with small but visible margins above the head and below the feet. Keep the complete body and both feet inside the frame without excessive empty space.
-3. BACKGROUND - ${AVATAR_WHITE_BACKGROUND_INSTRUCTION}
-4. OUTFIT - ${clothingInstruction}
-5. IDENTITY - Preserve the person's exact face, hair, body shape, skin tone, and visual gender presentation from the source photo. Do not feminize or masculinize the person.
-6. FACE FIDELITY - ${AVATAR_FACE_FIDELITY_CLAUSE}${faceRefInstruction ? ` ${faceRefInstruction}` : ''}
-7. BODY FIDELITY - ${AVATAR_FIDELITY_CLAUSE}
-8. POSE - Maintain a standard relaxed standing pose with natural arms positioning and straight posture.
-9. QUALITY - Produce photorealistic, professional e-commerce quality imagery.
-10. LOWER BODY BASE CLOTHING - The lower garment must visibly remain full-length with two separate legs and a clear inseam.
-11. HANDLE CROPPED IMAGES - If the input image is cropped (e.g., only shows the upper body), you MUST realistically generate the missing parts of the body (legs, feet, etc.) to create a complete full-body image.
-${multiRef ? `12. MULTI-REFERENCE - ${multiRef}\n` : ''}OUTPUT - Return only the final image with no text or extra elements.`;
-  if (override && override.trim().length > 0) {
-    return `${override.trim()}
-
-${analysisGuidance}
-
-${dimensionGuidelines}
-
-${requirements}`;
-  }
-  return `You are an expert fashion photographer AI. Transform the person in this image into a full-body fashion model photo suitable for an e-commerce website.
-
-${analysisGuidance}
-
-${dimensionGuidelines}
-
-${requirements}`;
-}
-
 async function analyzeAvatarSourcePhoto({
   apiKey,
   model,
@@ -563,6 +520,7 @@ const AVAILABLE_TRYON_POSES = [
   'Jumping in the air',
   'Side profile view',
   'Arms crossed',
+  'Arms open, palms up',
   'Hand in pocket, casual stance',
   'Looking over shoulder',
   'Dynamic contrapposto pose',
@@ -1319,30 +1277,13 @@ serve(async (req)=>{
       } else {
         photoBase64 = userPhotoBase64;
       }
-      const { sidePhotoUrl, backPhotoUrl, facePhotoUrl } = body;
+      // Avatars are made from the single full-body photo only. A separate
+      // selfie or side/back views blended two faces and shortened the neck
+      // in testing, so they are no longer sent to the image model.
       const openAIReferenceImages = [userPhotoUrl
         ? await fetchOpenAICompatibleImageDataUrl(userPhotoUrl)
         : ensureImageDataUrl(photoBase64)];
-      let hasFaceReference = false;
-      if (facePhotoUrl) {
-        try {
-          openAIReferenceImages.push(await fetchOpenAICompatibleImageDataUrl(facePhotoUrl));
-          hasFaceReference = true;
-        } catch (e) {
-          console.warn('⚠️ Optional face reference fetch failed, skipping:', e?.message);
-        }
-      }
-      const attachedReferenceViews = { face: hasFaceReference, side: false, back: false };
-      for (const [label, url] of [['side', sidePhotoUrl], ['back', backPhotoUrl]]) {
-        if (!url) continue;
-        try {
-          openAIReferenceImages.push(await fetchOpenAICompatibleImageDataUrl(url));
-          attachedReferenceViews[label] = true;
-        } catch (e) {
-          console.warn(`⚠️ Optional ${label} reference fetch failed, skipping:`, e?.message);
-        }
-      }
-      const hasAdditionalViews = openAIReferenceImages.length > 1;
+      const attachedReferenceViews = { face: false, side: false, back: false };
       const { data: profile } = await supabase
         .from('profiles')
         .select('gender')
@@ -1370,7 +1311,7 @@ serve(async (req)=>{
       if (body.modelPrompt) {
         console.log('📝 Custom model prompt provided, merging with gender-specific requirements');
       }
-      const prompt = buildAvatarPrompt(gender, body.modelPrompt, avatarSourceAnalysis, hasAdditionalViews, hasFaceReference);
+      const prompt = buildBodyOnlyAvatarPrompt({ gender, override: body.modelPrompt, sourceAnalysis: avatarSourceAnalysis });
       console.log('🧾 Final avatar prompt preview:', prompt.substring(0, 120) + '...');
 
       const generateAvatarAttempt = () => generateOpenAIAvatar({
@@ -1384,8 +1325,8 @@ serve(async (req)=>{
       const avatarIdentityValidatorModel = (Deno.env.get('GEMINI_IDENTITY_VALIDATOR_MODEL') || '').trim() || 'gemini-2.5-flash';
       const avatarIdentityThresholdRaw = Number(Deno.env.get('AVATAR_IDENTITY_THRESHOLD'));
       const avatarIdentityThreshold = Number.isFinite(avatarIdentityThresholdRaw) ? Math.max(0, Math.min(1, avatarIdentityThresholdRaw)) : 0.75;
-      // Face selfie (when attached) is the second reference image and the best identity anchor.
-      const identityReferenceDataUrl = hasFaceReference ? openAIReferenceImages[1] : openAIReferenceImages[0];
+      // Judge identity against the same photo the image model saw.
+      const identityReferenceDataUrl = openAIReferenceImages[0];
       let avatarImageData = await generateAvatarAttempt();
       let avatarAttemptCount = 1;
       let avatarIdentityScore = null;
@@ -1770,6 +1711,24 @@ serve(async (req)=>{
         // fall back to the legacy text-prompted scene path for them.
         console.warn('⚠️ Unknown fixed scene id, using legacy text scene:', targetScene);
       }
+      // New app versions ask the server to save the result itself, so a pose
+      // change survives the app being backgrounded mid-request.
+      let persistRequest = normalizePersistRequest(body);
+      if (persistRequest && !(await userOwnsTryOnResult(supabase, userId, persistRequest.tryonResultId))) {
+        console.warn('⚠️ Variation persist requested for a try-on the user does not own; not saving');
+        persistRequest = null;
+      }
+      if (persistRequest) {
+        const alreadySaved = await findPersistedVariation(supabase, persistRequest.tryonResultId, persistRequest.requestId);
+        if (alreadySaved) {
+          console.log('♻️ Variation already saved for this request; returning it without charging again');
+          return new Response(JSON.stringify({
+            success: true,
+            message: 'Variation generated successfully',
+            data: { variationImageUrl: alreadySaved.image_url, persisted: true, variation: alreadySaved }
+          }), { status: 200, headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' } });
+        }
+      }
       if (allowUnlimitedTryOns) {
         console.log('🧪 ALLOW_UNLIMITED_TRYONS — skipping variation credit');
       } else {
@@ -1788,72 +1747,106 @@ serve(async (req)=>{
           });
         }
       }
-      console.log('🔄 Generating variation');
-      const baseImageBase64 = await urlToBase64(baseImageUrl);
-      const scenePlateBase64 = sceneDefinition?.plateUrl
-        ? await urlToBase64(sceneDefinition.plateUrl)
-        : null;
-      const usesMainVariationRoute = shouldUseMainVariationRoute({ targetPose, targetScene, targetColor });
-      const variationFrame = usesMainVariationRoute ? getImageDimensionsFromBase64(baseImageBase64) : null;
-      const variationAspectRatio = variationFrame?.width && variationFrame?.height
-        ? mapAspectRatioForGemini(variationFrame.width, variationFrame.height)
-        : null;
-      const variationModel = usesMainVariationRoute ? POSE_SCENE_VARIATION_MODEL : DEFAULT_VARIATION_MODEL;
-      console.log('🧭 Variation model routing:', {
-        usesMainVariationRoute,
-        model: variationModel,
-        imageSize: usesMainVariationRoute ? VARIATION_IMAGE_SIZE : null,
-        aspectRatio: variationAspectRatio,
-      });
-      const baseImagePart = createImagePart(baseImageBase64);
-      const scenePlatePart = scenePlateBase64
-        ? createImagePart(scenePlateBase64, 'image/png')
-        : null;
-      const prompt = buildTryOnVariationPrompt({
-        targetPose,
-        targetScene: sceneDefinition?.name || targetScene,
-        targetAngle,
-        targetColor,
-        targetCategory,
-        targetItemName,
-        // Only claim a scene plate in the prompt when the plate image is actually attached.
-        fixedScene: scenePlateBase64 ? sceneDefinition : null,
-      });
-      const geminiResp = await callGeminiAPI([
-        baseImagePart,
-        ...(scenePlatePart ? [scenePlatePart] : []),
-        {
-          text: prompt
+      const variationDb: any = supabase;
+      const runVariation = async () => {
+        console.log('🔄 Generating variation');
+        const variationSource = await resolveVariationSourceUrl(variationDb, userId, baseImageUrl, variationTypeFromRequest(body), typeof body.tryonResultId === 'string' ? body.tryonResultId : null);
+        if (variationSource.replacedSameType) {
+          console.log('🖼️ Same kind of change as the current image; starting from the image before it');
         }
-      ], geminiApiKey, variationModel, {
-        responseModalities: [
-          'IMAGE'
-        ],
-        candidateCount: 1,
-        temperature: 0.1,
-        aspectRatio: variationAspectRatio || undefined,
-        imageSize: usesMainVariationRoute ? VARIATION_IMAGE_SIZE : undefined
-      });
-      const variationImageData = extractFinalImageFromResponse(geminiResp);
-      // Upload variation to Supabase Storage
-      const timestamp = Date.now();
-      const filename = `${userId}/variation_${timestamp}.png`;
-      const base64Data = variationImageData.split(',')[1];
-      const binaryData = Uint8Array.from(atob(base64Data), (c)=>c.charCodeAt(0));
-      const { data: uploadData, error: uploadError } = await supabase.storage.from('tryon-results').upload(filename, binaryData, {
-        contentType: 'image/png',
-        upsert: false
-      });
-      if (uploadError) {
-        throw new Error(`Failed to upload variation: ${uploadError.message}`);
+        const baseImageBase64 = await urlToBase64(variationSource.url);
+        const scenePlateBase64 = sceneDefinition?.plateUrl
+          ? await urlToBase64(sceneDefinition.plateUrl)
+          : null;
+        const usesMainVariationRoute = shouldUseMainVariationRoute({ targetPose, targetScene, targetColor });
+        const variationFrame = usesMainVariationRoute ? getImageDimensionsFromBase64(baseImageBase64) : null;
+        const variationAspectRatio = variationFrame?.width && variationFrame?.height
+          ? mapAspectRatioForGemini(variationFrame.width, variationFrame.height)
+          : null;
+        const variationModel = usesMainVariationRoute ? POSE_SCENE_VARIATION_MODEL : DEFAULT_VARIATION_MODEL;
+        console.log('🧭 Variation model routing:', {
+          usesMainVariationRoute,
+          model: variationModel,
+          imageSize: usesMainVariationRoute ? VARIATION_IMAGE_SIZE : null,
+          aspectRatio: variationAspectRatio,
+        });
+        const baseImagePart = createImagePart(baseImageBase64);
+        const scenePlatePart = scenePlateBase64
+          ? createImagePart(scenePlateBase64, 'image/png')
+          : null;
+        const prompt = buildTryOnVariationPrompt({
+          targetPose,
+          targetScene: sceneDefinition?.name || targetScene,
+          targetAngle,
+          targetColor,
+          targetCategory,
+          targetItemName,
+          // Only claim a scene plate in the prompt when the plate image is actually attached.
+          fixedScene: scenePlateBase64 ? sceneDefinition : null,
+        });
+        const geminiResp = await callGeminiAPI([
+          baseImagePart,
+          ...(scenePlatePart ? [scenePlatePart] : []),
+          {
+            text: prompt
+          }
+        ], geminiApiKey, variationModel, {
+          responseModalities: [
+            'IMAGE'
+          ],
+          candidateCount: 1,
+          temperature: 0.1,
+          aspectRatio: variationAspectRatio || undefined,
+          imageSize: usesMainVariationRoute ? VARIATION_IMAGE_SIZE : undefined
+        });
+        const variationImageData = extractFinalImageFromResponse(geminiResp);
+        // Upload variation to Supabase Storage
+        const timestamp = Date.now();
+        const filename = `${userId}/variation_${timestamp}.png`;
+        const base64Data = variationImageData.split(',')[1];
+        const binaryData = Uint8Array.from(atob(base64Data), (c)=>c.charCodeAt(0));
+        const { data: uploadData, error: uploadError } = await variationDb.storage.from('tryon-results').upload(filename, binaryData, {
+          contentType: 'image/png',
+          upsert: false
+        });
+        if (uploadError) {
+          throw new Error(`Failed to upload variation: ${uploadError.message}`);
+        }
+        const { data: { publicUrl } } = variationDb.storage.from('tryon-results').getPublicUrl(filename);
+        console.log('✅ Variation generated successfully');
+        let savedVariation = null;
+        if (persistRequest) {
+          const variationType = variationTypeFromRequest(body);
+          if (variationType) {
+            savedVariation = await persistVariation(variationDb, {
+              userId,
+              tryonResultId: persistRequest.tryonResultId,
+              requestId: persistRequest.requestId,
+              variationType,
+              variationValue: typeof body.variationValue === 'string' ? body.variationValue : (targetPose || targetScene || targetColor || targetAngle || null),
+              imageUrl: publicUrl,
+              metadata: body.variationMetadata && typeof body.variationMetadata === 'object' ? body.variationMetadata : null,
+            });
+            console.log('💾 Variation saved to the try-on by the server');
+          }
+        }
+        return { publicUrl, savedVariation };
+      };
+      // Keep running after the app disconnects (iOS suspends backgrounded apps),
+      // the same way try-on jobs do, so the result and its save are not lost.
+      const variationWork = runVariation();
+      const variationEdgeRuntime = (globalThis as any).EdgeRuntime;
+      if (variationEdgeRuntime?.waitUntil) {
+        variationEdgeRuntime.waitUntil(variationWork.catch(() => undefined));
       }
-      const { data: { publicUrl } } = supabase.storage.from('tryon-results').getPublicUrl(filename);
-      console.log('✅ Variation generated successfully');
+      const { publicUrl, savedVariation } = await variationWork;
       return new Response(JSON.stringify({
         success: true,
         message: 'Variation generated successfully',
         data: {
-          variationImageUrl: publicUrl
+          variationImageUrl: publicUrl,
+          persisted: Boolean(savedVariation),
+          variation: savedVariation
         }
       }), {
         status: 200,

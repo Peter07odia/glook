@@ -1,9 +1,11 @@
+import { NATURAL_PHOTO_CLAUSE } from './tryon-helpers.ts';
+
 export type AvatarImageQuality = 'pass' | 'warn' | 'fail';
 export type AvatarDetectedPresentation = 'masculine' | 'feminine' | 'androgynous' | 'unknown';
 export type AvatarPromptGender = 'male' | 'female' | 'neutral';
 export type AvatarImageSize = '1K' | '2K' | '4K';
 
-export const AVATAR_PROMPT_VERSION = 'avatar-v4-2026-06-14';
+export const AVATAR_PROMPT_VERSION = 'avatar-v6-2026-11-11-body-only-head-locked';
 
 export const AVATAR_FIDELITY_CLAUSE =
   'Preserve the subject\'s natural body proportions — bust, waist, hip width, shoulder ' +
@@ -242,4 +244,68 @@ export function shouldPreferRetryIdentityAttempt(
   if (retry.validated !== first.validated) return retry.validated;
   if (retry.samePerson !== first.samePerson) return retry.samePerson;
   return retry.confidence > first.confidence;
+}
+
+// Matches the look of a high-end e-commerce studio shot: a long lens from
+// further back at waist height keeps the head and legs in true proportion.
+export const AVATAR_STUDIO_CAMERA_INSTRUCTION =
+  'CAMERA AND LIGHT: A full-length studio fashion photograph taken with an 85 mm portrait lens from about ' +
+  '4-5 meters away, camera at waist height, level and straight-on, so proportions look natural: no enlarged ' +
+  'head, no shortened legs, no wide-angle distortion. Lit by a large soft key light from the front-side with ' +
+  'gentle fill, like a high-end e-commerce studio, with crisp natural detail.';
+
+// Avatars are made from ONE full-body photo. Tested 2026-11-11: mixing a
+// separate selfie in shortened the neck and blended two faces. The head and
+// neck are kept exactly as photographed: re-angling the head forces the model
+// to re-imagine the face, which costs likeness.
+export function buildBodyOnlyAvatarPrompt(params: {
+  gender: AvatarPromptGender;
+  override?: string | null;
+  sourceAnalysis?: AvatarSourceAnalysis | null;
+}): string {
+  const { gender, override, sourceAnalysis } = params;
+  const analysisGuidance = sourceAnalysis
+    ? `SOURCE PHOTO ANALYSIS:
+- detected presentation: ${sourceAnalysis.detected_presentation}
+- confidence: ${sourceAnalysis.confidence}
+- image quality: ${sourceAnalysis.image_quality}
+- key issues: ${sourceAnalysis.issues.length > 0 ? sourceAnalysis.issues.join('; ') : 'none reported'}
+
+`
+    : '';
+  const intro = override && override.trim().length > 0
+    ? override.trim()
+    : 'Create a photorealistic full-body e-commerce avatar of the real person in this photo. It must look exactly like this specific person, not a generic model.';
+
+  return `${intro}
+
+${analysisGuidance}IDENTITY (highest priority):
+- Keep this person's exact face: face shape and width, cheeks, jawline, chin, eyes, eyebrows, nose, lips, ears, skin tone and complexion, hairline, haircut, hair texture and length, and any beard or moustache exactly as shown (same outline, density and length).
+- Do not slim, widen, sculpt, beautify, age or de-age the face. Keep natural skin texture, marks and asymmetries.
+- Do not make facial hair thicker, darker, fuller or neater than in the photo, and do not add facial hair that is not there.
+- Keep the person's visual gender presentation, ethnicity and skin tone. Do not feminize or masculinize the person.
+- The face is the most important part of this image. Copy it from the photo; do not re-imagine, idealize or replace it with a similar-looking face. Where the face is small or soft in the photo, stay faithful to what is visible rather than inventing new detail.
+
+HEAD AND NECK (keep exactly as in the photo):
+- Keep the head exactly as it is in the photo: the same head angle and tilt, the same direction of gaze, and the same expression. Do not turn, tilt, raise or lower the head, and do not redraw the face from a different angle.
+- Keep the neck exactly as it appears in the photo: the same length, thickness and angle. Do not reshape it.
+- Keep realistic head-to-body proportions, shoulder width relative to head width, torso length and leg length as in the photo.
+
+BODY:
+- Reproduce the real body as accurately as possible: height, overall build, shoulders, chest, bust, waist, hips, arms and legs.
+- Loose, layered or thick clothing (jackets, coats, hoodies, sweatshirts) and folded arms make a person look bulkier than they are. Estimate the body underneath that clothing and subtract that added bulk.
+- Do NOT add muscle, widen the shoulders or chest, or thicken the arms, neck or legs beyond what the photo clearly shows. When the build is uncertain, choose the leaner, more natural reading over an athletic or muscular one. Do not slim the body either.
+- If the photo is cropped, realistically complete the missing body parts so the full body is shown.
+
+OUTFIT: ${getAvatarBaseClothingInstruction(gender)} The lower garment must be full-length with two separate legs. The clothes must not add or hide bulk.
+
+POSE AND FRAMING: Standing straight, facing the camera, weight even, arms relaxed and hanging naturally at the sides with hands visible (not in pockets, not crossed), feet slightly apart. Full body from head to feet in a 2:3 portrait frame; the person fills about 85% of the image height with a small margin above the head and below the feet.
+
+${AVATAR_STUDIO_CAMERA_INSTRUCTION}
+
+BACKGROUND: ${AVATAR_WHITE_BACKGROUND_INSTRUCTION}
+
+${NATURAL_PHOTO_CLAUSE}
+
+Return only the final image with no text or extra elements.`;
 }

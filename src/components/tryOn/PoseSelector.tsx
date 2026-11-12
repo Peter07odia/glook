@@ -6,37 +6,14 @@
 import React from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, ScrollView, Image, ImageSourcePropType } from 'react-native';
 import { Sparkles } from 'lucide-react-native';
+import { FEMALE_DEFAULT_POSE } from '../../constants/poses';
+
+export { FEMALE_DEFAULT_POSE, MALE_DEFAULT_POSE, POSE_PROMPT_DESCRIPTIONS } from '../../constants/poses';
 
 interface PoseOption {
   name: string;
   image: ImageSourcePropType;
 }
-
-/**
- * Default pose for female try-on results. Pre-selected in the pose selector so
- * a female user sees the crossed-leg pose highlighted first. (Male default to
- * follow.)
- */
-export const FEMALE_DEFAULT_POSE = 'Confident pose, legs crossed';
-
-/**
- * Default pose for male try-on results. Pre-selected in the pose selector so a
- * male user sees the hand-in-pocket stance highlighted first.
- */
-export const MALE_DEFAULT_POSE = 'Hand in pocket, casual stance';
-
-/**
- * Rich text directives sent to Gemini for poses whose short selector label is
- * too terse to render reliably. The selector shows the short name; this map
- * expands it into the explicit description the image model needs. Poses not in
- * this map fall back to their plain name.
- */
-export const POSE_PROMPT_DESCRIPTIONS: Record<string, string> = {
-  'Confident pose, legs crossed':
-    'confident fashion pose, one hand on waist, other arm down naturally, legs crossed in front, elegant posture',
-  'Hand in pocket, casual stance':
-    'relaxed confident stance, one hand casually in pocket, other arm hanging naturally, weight slightly on one leg, easygoing posture',
-};
 
 const POSES: PoseOption[] = [
   { name: FEMALE_DEFAULT_POSE, image: require('../../../assets/poses/Crossed-Leg-Pose.png') },
@@ -47,6 +24,7 @@ const POSES: PoseOption[] = [
   { name: 'Jumping in the air', image: require('../../../assets/poses/jumping-in-the-air.png') },
   { name: 'Side profile view', image: require('../../../assets/poses/side-profile-view.png') },
   { name: 'Arms crossed', image: require('../../../assets/poses/arm-crossed.png') },
+  { name: 'Arms open, palms up', image: require('../../../assets/poses/arms-open-palms-up.png') },
   { name: 'Hand in pocket, casual stance', image: require('../../../assets/poses/hand-in-pocket-casual-stance.png') },
   { name: 'Looking over shoulder', image: require('../../../assets/poses/Looking-over-shoulder.png') },
   { name: 'Dynamic contrapposto pose', image: require('../../../assets/poses/dynamic-contrapposto-pose.png') },

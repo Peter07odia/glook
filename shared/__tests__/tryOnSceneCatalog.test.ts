@@ -29,7 +29,7 @@ describe('fixed try-on scene catalog', () => {
     for (const scene of TRYON_SCENE_CATALOG) {
       if (!scene.plateUrl) continue;
       expect(scene.plateUrl).toContain('/storage/v1/object/public/tryon-scenes/');
-      expect(scene.plateUrl.endsWith(`/${scene.id}.png`)).toBe(true);
+      expect(scene.plateUrl.endsWith(`/${scene.id}-v2.png`)).toBe(true);
     }
   });
 });

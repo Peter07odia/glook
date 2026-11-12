@@ -23,6 +23,8 @@ interface ZoomableImageProps {
   maxScale?: number;
   doubleTapScale?: number;
   onZoomChange?: (isZoomed: boolean) => void;
+  /** Fires on a single tap, only after a double tap (zoom) has been ruled out. */
+  onSingleTap?: () => void;
   resetKey?: string | number;
   onLoad?: (event: ImageLoadEventData) => void;
   onError?: (error: ImageErrorEventData) => void;
@@ -42,6 +44,7 @@ export default function ZoomableImage({
   maxScale = 4,
   doubleTapScale = 2,
   onZoomChange,
+  onSingleTap,
   resetKey,
   onLoad,
   onError,
@@ -159,9 +162,19 @@ export default function ZoomableImage({
       savedTranslateY.value = translateY.value;
     });
 
+  const fireSingleTap = useCallback(() => onSingleTap?.(), [onSingleTap]);
+  const singleTap = Gesture.Tap()
+    .numberOfTaps(1)
+    .maxDuration(250)
+    .onEnd((_e, success) => {
+      if (success) runOnJS(fireSingleTap)();
+    });
+
+  // Exclusive order: a double tap (zoom) wins; a single tap only fires once
+  // the double tap has failed, so zooming is unaffected.
   const composedGesture = Gesture.Simultaneous(
     pinch,
-    Gesture.Exclusive(doubleTap, pan),
+    Gesture.Exclusive(doubleTap, singleTap, pan),
   );
 
   const animatedStyle = useAnimatedStyle(() => ({

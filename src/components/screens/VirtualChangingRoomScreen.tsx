@@ -82,7 +82,7 @@ import { useUsageBalance } from '../../hooks/useUsageBalance';
 import { BackgroundTryOnService } from '../../services/backgroundTryOnService';
 import { PhotoUploadScreen } from '../tryOn/PhotoUploadScreen';
 import { AvatarWelcomePrompt, shouldShowAvatarWelcome } from '../tryOn/AvatarWelcomePrompt';
-import LottieLoader from '../common/LottieLoader';
+import { CompactLoadingAnimation } from '../tryOn/CompactLoadingAnimation';
 import { detectOutfitSetFromText } from '../../services/itemSetDetection';
 import {
   DEFAULT_MODEL_FALLBACK_ID,
@@ -1745,6 +1745,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
         newColor,
         {
           colorName: getColorName(newColor), // Color name for display
+          sourceImageUrl: canvasTryOnResult.result_image_url,
           targetCategory, // Scope color change to this category only
           targetItemId: targetItem.id,
           targetItemName: targetItem.name || targetItem.title
@@ -2728,13 +2729,11 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
     setIsRightSidebarCollapsed(true);
 
     try {
-      // Expand a terse selector label into the explicit pose description the
-      // image model needs (falls back to the label itself when unmapped).
-      const poseDirective = POSE_PROMPT_DESCRIPTIONS[newPose] || newPose;
-      debugLog('🎭 Generating pose variation:', newPose, '→', poseDirective);
+      debugLog('🎭 Generating pose variation:', newPose);
       const result = await virtualTryOnService.generatePoseVariation(
         canvasTryOnResult.id,
-        poseDirective
+        newPose,
+        canvasTryOnResult.result_image_url,
       );
       if (!canApplyCanvasAction(loadingId, resultId)) return;
 
@@ -2796,7 +2795,8 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
       debugLog('🎬 Generating scene variation:', newScene);
       const result = await virtualTryOnService.generateSceneVariation(
         canvasTryOnResult.id,
-        newScene
+        newScene,
+        canvasTryOnResult.result_image_url,
       );
       if (!canApplyCanvasAction(loadingId, resultId)) return;
 
@@ -2861,7 +2861,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
       const result = await virtualTryOnService.generateColorVariation(
         canvasTryOnResult.id,
         newColor,
-        { colorName: colorInfo?.name }
+        { colorName: colorInfo?.name, sourceImageUrl: canvasTryOnResult.result_image_url }
       );
       if (!canApplyCanvasAction(loadingId, resultId)) return;
 
@@ -3476,10 +3476,9 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
                   {isProcessingAvatar && (
                     <View style={[styles.avatarOptionContainer, styles.processingAvatarContainer]}>
                       <View style={styles.processingAvatarBox}>
-                        <LottieLoader
-                          size={50}
+                        <CompactLoadingAnimation
                           progress={avatarProcessingProgress / 100}
-                          showProgress={false}
+                          accessibilityLabel="Creating your avatar"
                         />
                       </View>
                       <Text style={styles.processingAvatarMessage} numberOfLines={2}>
@@ -5389,10 +5388,8 @@ const styles = StyleSheet.create({
   
   processingAvatarBox: {
     flex: 1,
-    backgroundColor: `${colors.primary}10`,
-    justifyContent: 'center',
-    alignItems: 'center',
-    gap: 4,
+    backgroundColor: '#FAFAFA',
+    overflow: 'hidden',
   },
   
   processingAvatarText: {

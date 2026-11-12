@@ -12,6 +12,7 @@ import {
   StatusBar,
   FlatList,
   ActivityIndicator,
+  Pressable,
 } from 'react-native';
 import {
   X,
@@ -35,6 +36,7 @@ import * as MediaLibrary from 'expo-media-library';
 import * as FileSystem from 'expo-file-system/legacy'; // Using legacy API for downloadAsync
 import { Image as ExpoImage } from 'expo-image';
 import { colors } from '../../constants/colors';
+import { getPoseLabel } from '../../constants/poses';
 import { toThumbnailUrl } from '../../lib/imageThumbnail';
 import { TryOnResult, TryOnVariation, virtualTryOnService } from '../../services/virtualTryOnService';
 import ModalSwipeBackHandler from '../shared/ModalSwipeBackHandler';
@@ -94,9 +96,13 @@ export default function TryOnResultModal({
 }: TryOnResultModalProps) {
   const [isDownloading, setIsDownloading] = useState(false);
   const [showVideo, setShowVideo] = useState(false);
+  // Tapping the photo or video hides every button for a clean view; the next tap brings them back.
+  const [controlsHidden, setControlsHidden] = useState(false);
+  const toggleControls = useCallback(() => setControlsHidden(hidden => !hidden), []);
   const flatListRef = useRef<FlatList<GalleryItem>>(null);
   const [activeIndex, setActiveIndex] = useState(0);
   const [isZoomed, setIsZoomed] = useState(false);
+  const showChrome = !isZoomed && !controlsHidden;
   const [showActions, setShowActions] = useState(false);
 
   const sortedVariations = useMemo(() => {
@@ -231,7 +237,7 @@ export default function TryOnResultModal({
   // the edge swipe-back; activeOffsetY claims only decisive vertical drags.
   const lookSwipeGesture = useMemo(() =>
     Gesture.Pan()
-      .enabled(Boolean(onNavigateLook) && !isZoomed && !showVideo)
+      .enabled(Boolean(onNavigateLook) && !isZoomed)
       .maxPointers(1)
       .activeOffsetY([-24, 24])
       .failOffsetX([-16, 16])
@@ -257,7 +263,7 @@ export default function TryOnResultModal({
           dragY.value = withSpring(0, { damping: 20, stiffness: 180 });
         }
       }),
-  [onNavigateLook, isZoomed, showVideo, hasPrevLook, hasNextLook, dragY, commitLookNavigation]);
+  [onNavigateLook, isZoomed, hasPrevLook, hasNextLook, dragY, commitLookNavigation]);
 
   const dragContentStyle = useAnimatedStyle(() => ({
     transform: [{ translateY: dragY.value }],
@@ -278,7 +284,7 @@ export default function TryOnResultModal({
       case 'look':
         return item.variationValue ? `Look: ${item.variationValue}` : 'Updated look';
       case 'pose':
-        return item.variationValue ? `Pose: ${item.variationValue}` : 'Pose variation';
+        return item.variationValue ? `Pose: ${getPoseLabel(item.variationValue)}` : 'Pose variation';
       case 'scene':
         return item.variationValue ? `Scene: ${item.variationValue}` : 'Scene variation';
       case 'color':
@@ -322,6 +328,7 @@ export default function TryOnResultModal({
     if (!visible) {
       setShowVideo(false);
     }
+    setControlsHidden(false);
   }, [visible]);
 
   useEffect(() => {
@@ -329,12 +336,6 @@ export default function TryOnResultModal({
       setShowVideo(false);
     }
   }, [tryOnResult?.id, visible]);
-
-  useEffect(() => {
-    if (!canShowVideo && showVideo) {
-      setShowVideo(false);
-    }
-  }, [canShowVideo, showVideo]);
 
   const requestMediaLibraryPermission = async () => {
     const { status } = await MediaLibrary.requestPermissionsAsync();
@@ -417,15 +418,6 @@ export default function TryOnResultModal({
     onClose();
   };
 
-
-  const handleVideoPress = () => {
-    if (!tryOnResult?.id) return;
-    // Playback only — video generation now lives in the Try On canvas's
-    // Avatar Settings panel (Bring to life), not on this modal.
-    if (activeItemIsVideoSource && tryOnResult.result_video_url) {
-      setShowVideo(prev => !prev);
-    }
-  };
 
   const handleMore = () => {
     Alert.alert(
@@ -525,32 +517,51 @@ export default function TryOnResultModal({
             ref={flatListRef}
           data={galleryItems}
           keyExtractor={(item) => item.key}
-          renderItem={({ item }) => (
-            <View style={styles.fullScreenImageWrapper}>
-              <ZoomableImage
-                uri={item.imageUrl}
-                width={width}
-                height={height}
-                resizeMode="contain"
-                placeholderUri={toThumbnailUrl(item.imageUrl, 300, 400)}
-                onZoomChange={setIsZoomed}
-                resetKey={`${item.key}-${activeIndex}-${visible ? 'open' : 'closed'}`}
-                onLoad={() => console.log('✅ TryOnResultModal: Image loaded successfully:', item.imageUrl)}
-                onError={(error) => console.error('❌ TryOnResultModal: Image failed to load:', error, 'URL:', item.imageUrl)}
-              />
-              {!isZoomed && tryOnResult?.result_video_url && item.isVideoSource && !showVideo && (
-                <TouchableOpacity
-                  style={styles.videoPlayOverlay}
-                  activeOpacity={0.85}
-                  onPress={handleVideoPress}
-                >
-                  <View style={styles.videoPlayButton}>
-                    <Play size={32} color="#fff" fill="#fff" />
-                  </View>
-                </TouchableOpacity>
-              )}
-            </View>
-          )}
+          // The video lives inside its own slide (not on top of the list), so
+          // swiping left/right keeps working while it plays. "Video" is a
+          // preference: slides without a video show their photo, and swiping
+          // back to the video's slide plays it again.
+          extraData={`${showVideo}-${controlsHidden}-${activeItem?.key ?? ''}`}
+          renderItem={({ item }) => {
+            const playsVideo = showVideo && Boolean(tryOnResult?.result_video_url) && item.isVideoSource;
+            const isActiveSlide = item.key === activeItem?.key;
+            return (
+              <View style={styles.fullScreenImageWrapper}>
+                {playsVideo ? (
+                  <Pressable
+                    style={styles.videoSlide}
+                    onPress={toggleControls}
+                    accessibilityRole="button"
+                    accessibilityLabel={controlsHidden ? 'Show controls' : 'Hide controls'}
+                    testID="result-video-surface"
+                  >
+                    <AVVideo
+                      source={{ uri: tryOnResult?.result_video_url as string }}
+                      style={styles.fullScreenVideo}
+                      useNativeControls={false}
+                      resizeMode={ResizeMode.CONTAIN}
+                      shouldPlay={isActiveSlide}
+                      isLooping
+                      isMuted
+                    />
+                  </Pressable>
+                ) : (
+                  <ZoomableImage
+                    uri={item.imageUrl}
+                    width={width}
+                    height={height}
+                    resizeMode="contain"
+                    placeholderUri={toThumbnailUrl(item.imageUrl, 300, 400)}
+                    onZoomChange={setIsZoomed}
+                    onSingleTap={toggleControls}
+                    resetKey={`${item.key}-${activeIndex}-${visible ? 'open' : 'closed'}`}
+                    onLoad={() => console.log('✅ TryOnResultModal: Image loaded successfully:', item.imageUrl)}
+                    onError={(error) => console.error('❌ TryOnResultModal: Image failed to load:', error, 'URL:', item.imageUrl)}
+                  />
+                )}
+              </View>
+            );
+          }}
             horizontal
             pagingEnabled
             initialNumToRender={1}
@@ -573,27 +584,9 @@ export default function TryOnResultModal({
               </View>
             )}
           />
-
-          {/* Video Overlay */}
-          {showVideo && canShowVideo && (
-            <View style={styles.videoOverlay}>
-              <AVVideo
-                source={{ uri: tryOnResult.result_video_url as string }}
-                style={styles.fullScreenImage}
-                useNativeControls
-                resizeMode={ResizeMode.CONTAIN}
-                shouldPlay
-                isLooping
-                isMuted
-              />
-              <View style={styles.videoIconBadge}>
-                <Play size={16} color="#fff" fill="#fff" />
-              </View>
-            </View>
-          )}
         </View>
 
-        {!isZoomed && activeItem && (
+        {showChrome && activeItem && (
           <View style={styles.galleryInfoBadge}>
             {activeColorHex && (
               <View style={[styles.colorSwatchIndicator, { backgroundColor: activeColorHex }]} />
@@ -602,7 +595,7 @@ export default function TryOnResultModal({
           </View>
         )}
 
-        {!isZoomed && galleryItems.length > 1 && (
+        {showChrome && galleryItems.length > 1 && (
           <View style={styles.galleryDots}>
             {galleryItems.map((item, index) => (
               <TouchableOpacity
@@ -613,7 +606,6 @@ export default function TryOnResultModal({
                 ]}
                 hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                 onPress={() => {
-                  setShowVideo(false);
                   try {
                     flatListRef.current?.scrollToIndex({ index, animated: true });
                   } catch (error) {
@@ -628,7 +620,7 @@ export default function TryOnResultModal({
         )}
 
         {/* Look position counter (swipe up/down to change looks) */}
-        {!isZoomed && lookPosition && lookPosition.total > 1 && (
+        {showChrome && lookPosition && lookPosition.total > 1 && (
           <View style={styles.lookCounterBadge}>
             <AppText style={styles.lookCounterText}>
               {lookPosition.current} / {lookPosition.total}
@@ -637,24 +629,44 @@ export default function TryOnResultModal({
         )}
 
         {/* Close Button */}
-        {!isZoomed && (
+        {showChrome && (
           <TouchableOpacity onPress={() => onClose('dismiss')} style={styles.closeButton}>
             <X size={28} color="white" />
           </TouchableOpacity>
         )}
 
-        {/* Back to Image Button (when video is playing) */}
-        {!isZoomed && showVideo && (
-          <TouchableOpacity 
-            onPress={() => setShowVideo(false)} 
-            style={[styles.closeButton, { left: 80 }]}
-          >
-            <ImageIcon size={28} color="white" />
-          </TouchableOpacity>
+        {/* Photo | Video switch: shown whenever this look has a video, so the
+            photo is always one tap away (the old white icon was invisible on
+            the white video background). */}
+        {showChrome && canShowVideo && activeItemIsVideoSource && (
+          <View style={styles.mediaSwitch} accessibilityRole="tablist" testID="result-media-switch">
+            <TouchableOpacity
+              style={[styles.mediaSwitchOption, !showVideo && styles.mediaSwitchOptionActive]}
+              onPress={() => setShowVideo(false)}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: !showVideo }}
+              accessibilityLabel="Show photo"
+              hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
+            >
+              <ImageIcon size={14} color={!showVideo ? '#111111' : '#FFFFFF'} />
+              <AppText style={[styles.mediaSwitchText, !showVideo && styles.mediaSwitchTextActive]}>Photo</AppText>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.mediaSwitchOption, showVideo && styles.mediaSwitchOptionActive]}
+              onPress={() => setShowVideo(true)}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: showVideo }}
+              accessibilityLabel="Show video"
+              hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
+            >
+              <Play size={12} color={showVideo ? '#111111' : '#FFFFFF'} fill={showVideo ? '#111111' : '#FFFFFF'} />
+              <AppText style={[styles.mediaSwitchText, showVideo && styles.mediaSwitchTextActive]}>Video</AppText>
+            </TouchableOpacity>
+          </View>
         )}
 
         {/* Three-dot toggle button (top right) */}
-        {!isZoomed && (
+        {showChrome && (
           <TouchableOpacity
             onPress={() => setShowActions(prev => !prev)}
             style={styles.menuToggleButton}
@@ -667,7 +679,7 @@ export default function TryOnResultModal({
         )}
 
         {/* Sidebar Action Icons - hidden until revealed */}
-        {!isZoomed && showActions && (
+        {showChrome && showActions && (
           <View style={styles.sidebarActions}>
             {/* Save Icon */}
             <TouchableOpacity
@@ -878,46 +890,20 @@ const styles = StyleSheet.create({
   deleteButton: {
     backgroundColor: 'rgba(239, 68, 68, 0.2)', // Red tint for destructive action
   },
-  videoOverlay: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
+  videoSlide: {
     width,
     height,
     justifyContent: 'center',
     alignItems: 'center',
     backgroundColor: colors.background.main,
   },
-  videoIconBadge: {
-    position: 'absolute',
-    top: 80,
-    left: 20,
-    backgroundColor: 'rgba(0, 0, 0, 0.8)',
-    borderRadius: 8,
-    paddingVertical: 4,
-    paddingHorizontal: 8,
-    flexDirection: 'row',
-    alignItems: 'center',
-    zIndex: 10,
+  // Try-on videos are 9:16; sizing to that shape avoids black letterbox bands.
+  fullScreenVideo: {
+    width,
+    height: Math.min(height, (width * 16) / 9),
+    backgroundColor: colors.background.main,
   },
-  videoPlayOverlay: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    justifyContent: 'center',
-    alignItems: 'center',
-    backgroundColor: 'rgba(0, 0, 0, 0.25)',
-  },
-  videoPlayButton: {
-    width: 72,
-    height: 72,
-    borderRadius: 36,
-    backgroundColor: 'rgba(0, 0, 0, 0.75)',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
+
   loadingOverlay: {
     position: 'absolute',
     top: 0,
@@ -928,6 +914,35 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     zIndex: 1000,
+  },
+  mediaSwitch: {
+    position: 'absolute',
+    bottom: 132,
+    alignSelf: 'center',
+    flexDirection: 'row',
+    padding: 4,
+    borderRadius: 22,
+    backgroundColor: 'rgba(17, 17, 17, 0.72)',
+    zIndex: 20,
+  },
+  mediaSwitchOption: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    minHeight: 32,
+    paddingHorizontal: 14,
+    borderRadius: 16,
+  },
+  mediaSwitchOptionActive: {
+    backgroundColor: '#FFFFFF',
+  },
+  mediaSwitchText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  mediaSwitchTextActive: {
+    color: '#111111',
   },
   galleryInfoBadge: {
     position: 'absolute',

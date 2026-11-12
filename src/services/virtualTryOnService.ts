@@ -1,5 +1,6 @@
 import { supabase } from '../lib/supabase';
 import { getCurrentUser } from '../lib/supabase';
+import { getPoseLabel, POSE_PROMPT_DESCRIPTIONS } from '../constants/poses';
 import {
   SUBSCRIPTION_TIERS,
   getTierIntroTryOnCredits,
@@ -29,6 +30,25 @@ export class TryOnServiceError extends Error {
     super(message);
     this.name = 'TryOnServiceError';
   }
+}
+
+// A pose/scene/color change takes ~20-40s. If the connection drops (iOS
+// suspends a backgrounded app), keep checking for the server-saved result.
+export const VARIATION_RECOVERY_TIMEOUT_MS = 150_000;
+export const VARIATION_RECOVERY_INTERVAL_MS = 3_000;
+
+export const createVariationRequestId = (): string =>
+  `var_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 12)}`;
+
+// A dropped connection (no HTTP response at all), as opposed to the server
+// answering with an error status.
+export function isConnectionDropError(error: unknown): boolean {
+  if (!error) return false;
+  const candidate = error as { name?: string; message?: string; context?: { status?: number } };
+  if (typeof candidate.context?.status === 'number') return false;
+  if (candidate.name === 'FunctionsFetchError') return true;
+  return /failed to send a request|network request failed|network error|the network connection was lost|request timed out|aborted|load failed/i
+    .test(candidate.message || '');
 }
 
 // Types for virtual try-on service
@@ -1171,10 +1191,117 @@ class VirtualTryOnService {
   }
 
   /**
+   * Runs one pose/scene/color change. The server saves the finished image to
+   * the try-on itself (keyed by a request id), so when iOS suspends the app and
+   * drops the connection mid-request, the app checks back for the saved result
+   * instead of reporting a failure for an image that was made and paid for.
+   */
+  private async requestVariation({
+    userId,
+    tryonResultId,
+    baseImageUrl,
+    label,
+    variationType,
+    variationValue,
+    variationMetadata,
+    targets,
+  }: {
+    userId: string;
+    tryonResultId: string;
+    baseImageUrl: string;
+    label: string;
+    variationType: 'pose' | 'scene' | 'color';
+    variationValue: string;
+    variationMetadata: Record<string, any>;
+    targets: Record<string, unknown>;
+  }): Promise<{ variationImageUrl: string; variationRecord: TryOnVariation }> {
+    const requestId = createVariationRequestId();
+    let response: { data: any; error: any };
+    try {
+      response = await supabase.functions.invoke('gemini-virtual-tryon', {
+        body: {
+          operation: 'generate_variation',
+          userId,
+          baseImageUrl,
+          ...targets,
+          tryonResultId,
+          requestId,
+          persistResult: true,
+          variationType,
+          variationValue,
+          variationMetadata,
+        },
+      });
+    } catch (error) {
+      response = { data: null, error };
+    }
+
+    if (response.error) {
+      if (isConnectionDropError(response.error)) {
+        console.warn(`📶 ${label} connection dropped; checking whether the server finished it`);
+        const saved = await this.waitForServerSavedVariation(tryonResultId, requestId);
+        if (saved?.image_url) {
+          return { variationImageUrl: saved.image_url, variationRecord: saved };
+        }
+        throw new TryOnServiceError(
+          `Your ${label.toLowerCase()} is still being made. It will appear on this look shortly.`,
+          'VARIATION_PENDING',
+          202,
+        );
+      }
+      throw await this.resolveVariationError(response.error, label);
+    }
+
+    const data = response.data;
+    const variationImageUrl = data?.data?.variationImageUrl;
+    if (!data?.success || !variationImageUrl) {
+      throw new Error(data?.error || `${label} failed`);
+    }
+
+    // The server already saved it: don't save a second copy.
+    if (data.data.persisted && data.data.variation) {
+      return { variationImageUrl, variationRecord: data.data.variation as TryOnVariation };
+    }
+
+    // Older server versions return the image only; save it here as before.
+    const variationRecord = await this.saveVariationSnapshot(
+      userId,
+      tryonResultId,
+      variationType,
+      variationValue,
+      variationImageUrl,
+      variationMetadata,
+    );
+    await this.updateTryOnImage(tryonResultId, variationImageUrl);
+    return { variationImageUrl, variationRecord };
+  }
+
+  /** Polls for a variation the server saved under this request id. */
+  private async waitForServerSavedVariation(
+    tryonResultId: string,
+    requestId: string,
+    { timeoutMs = VARIATION_RECOVERY_TIMEOUT_MS, intervalMs = VARIATION_RECOVERY_INTERVAL_MS } = {},
+  ): Promise<TryOnVariation | null> {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const { data, error } = await supabase
+        .from('virtual_tryon_variations')
+        .select('*')
+        .eq('tryon_result_id', tryonResultId)
+        .eq('metadata->>request_id', requestId)
+        .limit(1)
+        .maybeSingle();
+      if (!error && data) return data as TryOnVariation;
+      await new Promise(resolve => setTimeout(resolve, intervalMs));
+    }
+    return null;
+  }
+
+  /**
    * NEW GEMINI METHOD: Generate pose variation for existing try-on result
    * Dynamic pose changes while preserving outfit and styling
    */
-  async generatePoseVariation(tryonResultId: string, newPose: string): Promise<VirtualTryOnResponse> {
+  async generatePoseVariation(tryonResultId: string, newPose: string, sourceImageUrl?: string | null): Promise<VirtualTryOnResponse> {
     try {
       const user = await getCurrentUser();
       if (!user) {
@@ -1194,37 +1321,19 @@ class VirtualTryOnService {
       console.log('🎭 Generating pose variation:', newPose);
 
       const baseVariation = await this.ensureBaseVariation(user.id, existingResult);
+      const poseLabel = getPoseLabel(newPose);
 
-      const response = await supabase.functions.invoke('gemini-virtual-tryon', {
-        body: {
-          operation: 'generate_variation',
-          userId: user.id,
-          baseImageUrl: existingResult.result_image_url,
-          targetPose: newPose              // FIXED: Use targetPose instead of variationType/variationValue
-        }
-      });
-
-      if (response.error) {
-        throw await this.resolveVariationError(response.error, 'Pose variation');
-      }
-
-      const data = response.data;
-      const variationImageUrl = data?.data?.variationImageUrl;
-
-      if (!data.success || !variationImageUrl) {
-        throw new Error(data.error || 'Pose variation failed');
-      }
-
-      const variationRecord = await this.saveVariationSnapshot(
-        user.id,
+      const { variationImageUrl, variationRecord } = await this.requestVariation({
+        userId: user.id,
         tryonResultId,
-        'pose',
-        newPose,
-        variationImageUrl,
-        { pose: newPose },
-      );
-
-      await this.updateTryOnImage(tryonResultId, variationImageUrl);
+        // Build on the image the user is looking at, not just the latest saved one.
+        baseImageUrl: sourceImageUrl || existingResult.result_image_url,
+        label: 'Pose change',
+        variationType: 'pose',
+        variationValue: poseLabel,
+        variationMetadata: { pose: poseLabel },
+        targets: { targetPose: POSE_PROMPT_DESCRIPTIONS[poseLabel] || newPose },
+      });
 
       return {
         success: true,
@@ -1249,7 +1358,7 @@ class VirtualTryOnService {
    * NEW GEMINI METHOD: Generate scene variation for existing try-on result
    * Dynamic background/setting changes while preserving model and outfit
    */
-  async generateSceneVariation(tryonResultId: string, newScene: string): Promise<VirtualTryOnResponse> {
+  async generateSceneVariation(tryonResultId: string, newScene: string, sourceImageUrl?: string | null): Promise<VirtualTryOnResponse> {
     try {
       const user = await getCurrentUser();
       if (!user) {
@@ -1270,36 +1379,17 @@ class VirtualTryOnService {
 
       const baseVariation = await this.ensureBaseVariation(user.id, existingResult);
 
-      const response = await supabase.functions.invoke('gemini-virtual-tryon', {
-        body: {
-          operation: 'generate_variation',
-          userId: user.id,
-          baseImageUrl: existingResult.result_image_url,
-          targetScene: newScene            // FIXED: Use targetScene instead of variationType/variationValue
-        }
-      });
-
-      if (response.error) {
-        throw await this.resolveVariationError(response.error, 'Scene variation');
-      }
-
-      const data = response.data;
-      const variationImageUrl = data?.data?.variationImageUrl;
-
-      if (!data.success || !variationImageUrl) {
-        throw new Error(data.error || 'Scene variation failed');
-      }
-
-      const variationRecord = await this.saveVariationSnapshot(
-        user.id,
+      const { variationImageUrl, variationRecord } = await this.requestVariation({
+        userId: user.id,
         tryonResultId,
-        'scene',
-        newScene,
-        variationImageUrl,
-        { scene: newScene },
-      );
-
-      await this.updateTryOnImage(tryonResultId, variationImageUrl);
+        // Build on the image the user is looking at, not just the latest saved one.
+        baseImageUrl: sourceImageUrl || existingResult.result_image_url,
+        label: 'Scene change',
+        variationType: 'scene',
+        variationValue: newScene,
+        variationMetadata: { scene: newScene },
+        targets: { targetScene: newScene },
+      });
 
       return {
         success: true,
@@ -1333,6 +1423,7 @@ class VirtualTryOnService {
       targetCategory?: string; // NEW: Scope color change to specific layer
       targetItemId?: string;   // NEW: ID of item to change
       targetItemName?: string; // NEW: Name of item for better prompting
+      sourceImageUrl?: string | null; // The image on the canvas the change builds on
     } = {},
   ): Promise<TryOnResult | null> {
     try {
@@ -1341,7 +1432,7 @@ class VirtualTryOnService {
         throw new Error('User not authenticated');
       }
 
-      const { itemCategory, colorName, targetCategory, targetItemId, targetItemName } = options;
+      const { itemCategory, colorName, targetCategory, targetItemId, targetItemName, sourceImageUrl } = options;
 
       // Get existing try-on result
       const existingResult = await this.getTryOnResult(tryonResultId);
@@ -1359,36 +1450,15 @@ class VirtualTryOnService {
 
       const baseVariation = await this.ensureBaseVariation(user.id, existingResult);
 
-      const response = await supabase.functions.invoke('gemini-virtual-tryon', {
-        body: {
-          operation: 'generate_variation',
-          userId: user.id,
-          baseImageUrl: existingResult.result_image_url,
-          targetColor: color,              // Color to change to
-          targetCategory,                  // NEW: Scope to specific layer (tops, bottoms, etc.)
-          targetItemId,                    // NEW: ID of item being recolored
-          targetItemName                   // NEW: Name for better AI prompting
-        }
-      });
-
-      if (response.error) {
-        throw await this.resolveVariationError(response.error, 'Color variation');
-      }
-
-      const data = response.data;
-      const variationImageUrl = data?.data?.variationImageUrl;
-
-      if (!data.success || !variationImageUrl) {
-        throw new Error(data.error || 'Color variation failed');
-      }
-
-      const variationRecord = await this.saveVariationSnapshot(
-        user.id,
+      await this.requestVariation({
+        userId: user.id,
         tryonResultId,
-        'color',
-        color,
-        variationImageUrl,
-        {
+        // Build on the image the user is looking at, not just the latest saved one.
+        baseImageUrl: sourceImageUrl || existingResult.result_image_url,
+        label: 'Color change',
+        variationType: 'color',
+        variationValue: color,
+        variationMetadata: {
           colorHex: color,
           colorName: colorName ?? null,
           itemCategory: itemCategory ?? null,
@@ -1396,9 +1466,8 @@ class VirtualTryOnService {
           targetItemId: targetItemId ?? null,
           targetItemName: targetItemName ?? null,
         },
-      );
-
-      await this.updateTryOnImage(tryonResultId, variationImageUrl);
+        targets: { targetColor: color, targetCategory, targetItemId, targetItemName },
+      });
 
       // Fetch and return the updated try-on result
       const updatedResult = await this.getTryOnResult(tryonResultId);
@@ -2312,7 +2381,7 @@ class VirtualTryOnService {
 
     switch (variation.variation_type) {
       case 'pose':
-        return variation.variation_value ?? 'Pose variation';
+        return variation.variation_value ? getPoseLabel(variation.variation_value) : 'Pose variation';
       case 'scene':
         return variation.variation_value ?? 'Scene variation';
       case 'color':

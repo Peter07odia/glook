@@ -87,7 +87,7 @@ const LAYER_ORDER: TryOnCategory[] = ['outfit_set', 'dress', 'bottom', 'top', 'o
 const REALISTIC_FULL_BODY_COMPOSITION = `Composition requirements:
 - Use a realistic fashion/editorial full-body composition, not a tight catalog crop.
 - Subject should occupy roughly 55-65% of the image height, with visible space above the head, below the feet, and around both sides.
-- Use an eye-level or slight waist-level camera positioned 10-15 feet away with a natural lens perspective.
+- Use a waist-level camera with a long portrait lens (about 85 mm) positioned 15-20 feet away, so head, body and legs keep natural proportions.
 - Keep the complete body visible from head to feet without enlarged head, torso, legs, or shoes.
 - When a real scene change is explicitly requested, make the location feel physically real around the person with plausible ground contact, shadows, scale, and depth; otherwise preserve the first image's clean background without adding floor marks, gray bands, smudges, wall seams, or vignettes.
 - Match camera height, focal length, perspective lines, depth of field, and subject scale to the environment.`;
@@ -105,6 +105,36 @@ export const TRYON_BODY_FIDELITY_CLAUSE =
   'covered in the first image (for example bare legs under a dress or skirt, or bare arms), render those limbs ' +
   'at the volume the covered silhouette implies — the hips and thighs must stay as full as the first image shows. ' +
   'Do not slim the body, narrow the hips, thin the legs, or reshape the person toward a standard fashion-model body.';
+
+// Shared by avatar, try-on, and every variation: the user wants results that
+// read as real studio photographs, never as AI renders.
+export const NATURAL_PHOTO_CLAUSE =
+  'PHOTOGRAPHIC REALISM: The result must look like an unretouched photograph from a professional fashion ' +
+  'studio shoot, not AI art. Show real skin with natural pores, fine texture, and subtle variation in tone; ' +
+  'real fabric weave, natural creases, and believable drape; true-to-life color and contrast; soft natural ' +
+  'shading on the person and clothes. Do not airbrush or smooth the skin, and do not add glow, bloom, HDR, ' +
+  'over-sharpening, halos around edges, waxy or plastic surfaces, an illustrated or CGI look, or unnaturally ' +
+  'perfect symmetry.';
+
+// Pose and color edits must read as the next frame from the same shoot so the
+// image does not get softer or drift in framing, light, or background.
+export const VARIATION_CAMERA_LOCK_CLAUSE =
+  'SAME PHOTO SHOOT: The result must look like the next frame from the same photo shoot as the first image. ' +
+  'Keep the exact same camera distance, lens, camera height, framing, size of the person in the frame, ' +
+  'lighting direction and softness, white balance, background, and the same sharpness and level of fine ' +
+  'detail. Do not soften, blur, upscale-smooth, or re-render the image at lower detail.';
+
+// Scene changes looked pasted on: studio light on the person against hard
+// low sun in the plate, a soft blob instead of a matching shadow, and a cleaner
+// grade than the scene. These rules integrate the person into the photograph
+// while keeping the face itself untouched.
+export const SCENE_INTEGRATION_CLAUSE = `**Make it one real photograph:**
+- LIGHT: Work out the scene's main light from its own shadows and highlights — direction, height, hardness (hard sun or soft shade) and color warmth — and light the person the same way: the lit side brighter and warmer, the far side in matching shadow, a natural rim of light where the light comes from behind, plus the scene's ambient bounce from the ground and walls. If a written light description disagrees with the scene's visible shadows, follow the shadows.
+- SHADOW: The person casts a shadow on the ground that matches the other shadows in the scene (for example a lamp post or a tree) in direction, length, edge softness and darkness, attached at the shoes.
+- PHOTO MATCH: Match the scene's color grade, contrast, black levels, film grain and sharpness. The person must not look cleaner, crisper, smoother or more saturated than the rest of the photo. Keep the scene's natural lens depth of field: the person in sharp focus at the standing spot, the background softly out of focus.
+- CAMERA: Show the person as photographed by the same camera as the scene — the same camera height and lens — so their size and perspective match the ground they stand on.
+- STANCE: A relaxed, natural standing pose for being photographed in this place: weight slightly on one leg, shoulders relaxed, arms natural. Keep the exact same outfit; add no props.
+- FACE: Relighting may change only the light and shadow falling on the face. The facial features, face shape, expression, skin tone and identity must stay exactly as in the first image.`;
 
 export const TRYON_BACKGROUND_LOCK_CLAUSE =
   'BACKGROUND LOCK: Preserve the first image background exactly. If it is a clean white avatar canvas, keep it ' +
@@ -626,6 +656,7 @@ ${identityPreservationLine}
 - ${TRYON_FACE_FIDELITY_CLAUSE}
 - ${TRYON_BODY_FIDELITY_CLAUSE}
 - ${TRYON_BACKGROUND_LOCK_CLAUSE}
+- ${NATURAL_PHOTO_CLAUSE}
 - Preserve any garment already visible in the first image unless it is explicitly replaced by a garment reference in this pass.
 - Same-category garment references are replacements, not overlays: tops replace tops, bottoms replace bottoms, dresses replace both top and bottom, shoes replace shoes, and outfit sets replace every covered base garment.
 - Output must match the first image dimensions exactly: ${baseFrame.width}x${baseFrame.height}. Do not rotate or change aspect ratio.
@@ -684,6 +715,7 @@ export function buildTryOnVariationPrompt({
 3. Maintain the exact garment fit and style
 4. Preserve all garment graphics, logos, textures, and patterns
 5. ${TRYON_BODY_FIDELITY_CLAUSE}
+6. ${NATURAL_PHOTO_CLAUSE}
 
 **FULL BODY FRAMING (NO CROPPING):**
 - Output MUST show COMPLETE full body from head to feet
@@ -725,7 +757,8 @@ export function buildTryOnVariationPrompt({
 - Keep the exact same background, environment, floor, walls, props, shadows, lighting, camera angle, and framing
 - Do not change the room, studio, outdoor setting, backdrop, weather, time of day, or location
 - Keep all clothing details and fit intact
-- Maintain natural body proportions`;
+- Maintain natural body proportions
+- ${VARIATION_CAMERA_LOCK_CLAUSE}`;
   }
 
   if (targetAngle) {
@@ -757,6 +790,11 @@ export function buildTryOnVariationPrompt({
 - Maintain fabric texture and lighting
 - Keep all patterns and details visible`;
     }
+    prompt += `\n- Keep the person's pose and the background exactly as they are\n- ${VARIATION_CAMERA_LOCK_CLAUSE}`;
+  }
+
+  if (targetScene) {
+    prompt += `\n\n${SCENE_INTEGRATION_CLAUSE}`;
   }
 
   prompt += `\n\nReturn only the final image. No text or explanations.`;

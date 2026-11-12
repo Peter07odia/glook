@@ -4,6 +4,9 @@ import {
   buildQueuedTryOnMetadata,
   buildTryOnPrompt,
   buildTryOnVariationPrompt,
+  NATURAL_PHOTO_CLAUSE,
+  SCENE_INTEGRATION_CLAUSE,
+  VARIATION_CAMERA_LOCK_CLAUSE,
   shouldUseMainVariationRoute,
   checkFetchedImageResponse,
   extractFinalImageFromResponse,
@@ -106,7 +109,7 @@ describe('try-on helpers', () => {
     expect(prompt).toContain('Stable layer order for the garments in this pass: bottom -> top -> shoes.');
     expect(prompt).toContain('Output must match the first image dimensions exactly: 1200x1800.');
     expect(prompt).toContain('Subject should occupy roughly 55-65% of the image height');
-    expect(prompt).toContain('camera positioned 10-15 feet away');
+    expect(prompt).toContain('long portrait lens (about 85 mm) positioned 15-20 feet away');
     expect(prompt).toContain('BACKGROUND LOCK: Preserve the first image background exactly.');
   });
 
@@ -380,7 +383,7 @@ describe('try-on helpers', () => {
 
     expect(prompt).toContain('Generate the image in this new scene: "neutral-studio"');
     expect(prompt).toContain('Subject should occupy roughly 55-65% of the image height');
-    expect(prompt).toContain('camera positioned 10-15 feet away');
+    expect(prompt).toContain('long portrait lens (about 85 mm) positioned 15-20 feet away');
     expect(prompt).toContain('Make the location feel physically real around the person');
     expect(prompt).toContain('Do not paste the person onto a backdrop or make them look composited');
     expect(prompt).toContain('Align both feet to the scene ground plane');
@@ -425,7 +428,7 @@ describe('try-on helpers', () => {
     expect(prompt).toContain('Do not change the room, studio, outdoor setting, backdrop, weather, time of day, or location');
     expect(prompt).toContain('Change only the body positioning');
     expect(prompt).not.toContain('Make the location feel physically real around the person');
-    expect(prompt).not.toContain('Use an eye-level or slight waist-level camera positioned 10-15 feet away');
+    expect(prompt).not.toContain('Use an eye-level or slight waist-level long portrait lens (about 85 mm) positioned 15-20 feet away');
   });
 
   it('routes a single regular item to 4K try-on output', () => {
@@ -876,3 +879,42 @@ describe('accessory prompts', () => {
     expect(indexSource).toContain('accessoryType: garment.accessoryType');
   });
 });
+
+describe('natural photo look', () => {
+  it('asks every try-on for a real, unretouched studio photo', () => {
+    const prompt = buildTryOnPrompt({
+      garments: [{ category: 'top', name: 'White Shirt' }],
+      baseFrame: { width: 1200, height: 1800 },
+      passIndex: 1,
+      passCount: 1,
+      baseImageRole: 'avatar_reference',
+    });
+    expect(prompt).toContain(NATURAL_PHOTO_CLAUSE);
+    expect(NATURAL_PHOTO_CLAUSE).toMatch(/not AI art/);
+    expect(NATURAL_PHOTO_CLAUSE).toMatch(/do not airbrush/i);
+  });
+
+  it('keeps pose and color edits on the same camera, light, and sharpness', () => {
+    const pose = buildTryOnVariationPrompt({ targetPose: 'Walking towards camera' });
+    const color = buildTryOnVariationPrompt({ targetColor: 'Navy' });
+    for (const prompt of [pose, color]) {
+      expect(prompt).toContain(NATURAL_PHOTO_CLAUSE);
+      expect(prompt).toContain(VARIATION_CAMERA_LOCK_CLAUSE);
+    }
+    expect(VARIATION_CAMERA_LOCK_CLAUSE).toMatch(/same sharpness/);
+    expect(color).toMatch(/Keep the person's pose and the background exactly as they are/);
+  });
+
+  it('integrates the person into scenes with matching light, shadow, grade, camera and an untouched face', () => {
+    const scene = buildTryOnVariationPrompt({ targetScene: 'neutral-studio' });
+    expect(scene).toContain(NATURAL_PHOTO_CLAUSE);
+    expect(scene).toContain(SCENE_INTEGRATION_CLAUSE);
+    expect(SCENE_INTEGRATION_CLAUSE).toMatch(/follow the shadows/);
+    expect(SCENE_INTEGRATION_CLAUSE).toMatch(/lamp post/);
+    expect(SCENE_INTEGRATION_CLAUSE).toMatch(/must not look cleaner, crisper/);
+    expect(SCENE_INTEGRATION_CLAUSE).toMatch(/same camera height and lens/);
+    expect(SCENE_INTEGRATION_CLAUSE).toMatch(/weight slightly on one leg/);
+    expect(SCENE_INTEGRATION_CLAUSE).toMatch(/facial features, face shape, expression, skin tone and identity must stay exactly/);
+  });
+});
+

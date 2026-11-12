@@ -12,7 +12,10 @@ export interface TryOnSceneDefinition {
 const PLATE_BASE_URL =
   'https://jiwiclemrwjojoewmcnc.supabase.co/storage/v1/object/public/tryon-scenes';
 
-const plate = (id: string): string => `${PLATE_BASE_URL}/${id}.png`;
+// v2 plates (2026-11-11): shot at waist height with an 85 mm lens to match the
+// avatar camera, with real lens depth of field and clear shadows. The v1 files
+// are still in the bucket as a fallback.
+const plate = (id: string): string => `${PLATE_BASE_URL}/${id}-v2.png`;
 
 export const TRYON_SCENE_CATALOG: readonly TryOnSceneDefinition[] = [
   {
@@ -28,7 +31,7 @@ export const TRYON_SCENE_CATALOG: readonly TryOnSceneDefinition[] = [
     name: 'Downtown SoHo Street',
     plateUrl: plate('soho-street'),
     placement: 'standing on the clear bluestone sidewalk, approximately 3 m from the camera',
-    camera: 'standing eye level, 50 mm lens, soft mid-morning side-light from the left',
+    camera: 'waist-height camera, 85 mm lens, soft mid-morning side-light from the left',
     ambience: 'sparse-life',
   },
   {
@@ -36,7 +39,7 @@ export const TRYON_SCENE_CATALOG: readonly TryOnSceneDefinition[] = [
     name: 'Parisian Café Terrace',
     plateUrl: plate('paris-cafe'),
     placement: 'standing on the open pavement in front of the terrace, approximately 3 m from the camera',
-    camera: 'standing eye level, 50 mm lens, warm late-afternoon light from the right',
+    camera: 'waist-height camera, 85 mm lens, warm late-afternoon light from the right',
     ambience: 'sparse-life',
   },
   {
@@ -44,7 +47,7 @@ export const TRYON_SCENE_CATALOG: readonly TryOnSceneDefinition[] = [
     name: 'Cobblestone Bridge Street',
     plateUrl: plate('dumbo-cobblestone'),
     placement: 'standing on the clear foreground cobblestones, approximately 3 m from the camera',
-    camera: 'standing eye level, 50 mm lens, soft cool early-morning light',
+    camera: 'waist-height camera, 85 mm lens, soft cool early-morning light',
     ambience: 'sparse-life',
   },
   {
@@ -52,7 +55,7 @@ export const TRYON_SCENE_CATALOG: readonly TryOnSceneDefinition[] = [
     name: 'Grand Hotel Staircase',
     plateUrl: plate('hotel-staircase'),
     placement: 'standing on the open cream-marble floor before the staircase, approximately 3 m from the camera',
-    camera: 'standing eye level, 50 mm lens, warm soft interior light with gentle marble reflections',
+    camera: 'waist-height camera, 85 mm lens, warm soft interior light with gentle marble reflections',
     ambience: 'empty',
   },
   {
@@ -60,7 +63,7 @@ export const TRYON_SCENE_CATALOG: readonly TryOnSceneDefinition[] = [
     name: 'Designer Shopping Street',
     plateUrl: plate('boutique-street'),
     placement: 'standing on the wide clear sidewalk, approximately 3 m from the camera',
-    camera: 'standing eye level, 50 mm lens, bright late-morning sun with crisp natural shadows',
+    camera: 'waist-height camera, 85 mm lens, bright late-morning sun with crisp natural shadows',
     ambience: 'sparse-life',
   },
   {
@@ -68,7 +71,7 @@ export const TRYON_SCENE_CATALOG: readonly TryOnSceneDefinition[] = [
     name: 'Private Jet at Sunset',
     plateUrl: plate('private-jet'),
     placement: 'standing on the open tarmac before the lowered boarding stairs, approximately 3 m from the camera',
-    camera: 'standing eye level, 50 mm lens, low golden-hour light with warm sunset fill',
+    camera: 'waist-height camera, 85 mm lens, low golden-hour light with warm sunset fill',
     ambience: 'empty',
   },
   {
@@ -76,7 +79,7 @@ export const TRYON_SCENE_CATALOG: readonly TryOnSceneDefinition[] = [
     name: 'Santorini Steps',
     plateUrl: plate('santorini-steps'),
     placement: 'standing on the clear lower whitewashed landing, approximately 3 m from the camera',
-    camera: 'standing eye level, 50 mm lens, soft clear early-morning Mediterranean light',
+    camera: 'waist-height camera, 85 mm lens, soft clear early-morning Mediterranean light',
     ambience: 'empty',
   },
   {
@@ -84,7 +87,7 @@ export const TRYON_SCENE_CATALOG: readonly TryOnSceneDefinition[] = [
     name: 'Golden Hour Boardwalk',
     plateUrl: plate('beach-boardwalk'),
     placement: 'standing on the unobstructed foreground boardwalk, approximately 3 m from the camera',
-    camera: 'standing eye level, 50 mm lens, gentle golden-hour backlight from the low sun',
+    camera: 'waist-height camera, 85 mm lens, gentle golden-hour backlight from the low sun',
     ambience: 'empty',
   },
   {
@@ -92,7 +95,7 @@ export const TRYON_SCENE_CATALOG: readonly TryOnSceneDefinition[] = [
     name: 'Coastal Lemon Terrace',
     plateUrl: plate('amalfi-terrace'),
     placement: 'standing on the clear center of the stone terrace, approximately 3 m from the camera',
-    camera: 'standing eye level, 50 mm lens, bright soft late-morning coastal light',
+    camera: 'waist-height camera, 85 mm lens, bright soft late-morning coastal light',
     ambience: 'empty',
   },
   {
@@ -100,7 +103,7 @@ export const TRYON_SCENE_CATALOG: readonly TryOnSceneDefinition[] = [
     name: 'Golden Desert',
     plateUrl: plate('desert-palms'),
     placement: 'standing on the smooth clear foreground sand, approximately 3 m from the camera',
-    camera: 'standing eye level, 50 mm lens, low warm sun with long soft shadows',
+    camera: 'waist-height camera, 85 mm lens, low warm sun with long soft shadows',
     ambience: 'empty',
   },
   {
@@ -108,7 +111,7 @@ export const TRYON_SCENE_CATALOG: readonly TryOnSceneDefinition[] = [
     name: 'Blooming Flower Field',
     plateUrl: plate('flower-field'),
     placement: 'standing on the clear center path between the lavender rows, approximately 3 m from the camera',
-    camera: 'standing eye level, 50 mm lens, warm low evening backlight',
+    camera: 'waist-height camera, 85 mm lens, warm low evening backlight',
     ambience: 'empty',
   },
   {
@@ -116,7 +119,7 @@ export const TRYON_SCENE_CATALOG: readonly TryOnSceneDefinition[] = [
     name: 'Neon City Night',
     plateUrl: plate('neon-crossing'),
     placement: 'standing on the clear foreground crosswalk, approximately 3 m from the camera',
-    camera: 'standing eye level, 50 mm lens, balanced night exposure with pink, cyan, and amber reflected light',
+    camera: 'waist-height camera, 85 mm lens, balanced night exposure with pink, cyan, and amber reflected light',
     ambience: 'sparse-life',
   },
   {
@@ -124,7 +127,7 @@ export const TRYON_SCENE_CATALOG: readonly TryOnSceneDefinition[] = [
     name: 'Rooftop Bar at Night',
     plateUrl: plate('rooftop-bar'),
     placement: 'standing on the open smooth-stone floor at the center of the lounge, approximately 3 m from the camera',
-    camera: 'standing eye level, 50 mm lens, warm lounge key light against cool city ambience',
+    camera: 'waist-height camera, 85 mm lens, warm lounge key light against cool city ambience',
     ambience: 'sparse-life',
   },
   {
@@ -132,7 +135,7 @@ export const TRYON_SCENE_CATALOG: readonly TryOnSceneDefinition[] = [
     name: 'Grand Museum Steps',
     plateUrl: plate('museum-steps'),
     placement: 'standing on the clear foreground landing below the broad steps, approximately 3 m from the camera',
-    camera: 'standing eye level, 50 mm lens, warm late-afternoon side-light from the left',
+    camera: 'waist-height camera, 85 mm lens, warm late-afternoon side-light from the left',
     ambience: 'sparse-life',
   },
 ] as const;

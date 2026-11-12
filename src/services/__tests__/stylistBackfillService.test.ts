@@ -125,3 +125,18 @@ test('the wardrobe screen starts the backfill once per mount after loading', () 
   const source: string = readFileSync(join(__dirname, '../../components/screens/WardrobeScreen.tsx'), 'utf8');
   expect(source).toMatch(/if \(!stylistBackfillStartedRef\.current\) \{\s*stylistBackfillStartedRef\.current = true;\s*void stylistBackfillService\.run\(loadedItems\);/);
 });
+
+test('the prompt and schema ask for formalityMax', async () => {
+  let prompt = '';
+  let schema: Record<string, any> = {};
+  const { service } = harness({
+    generate: async (p, sc) => {
+      prompt = p;
+      schema = sc;
+      return { items: [] };
+    },
+  });
+  await service.run([item(1)]);
+  expect(prompt).toContain('formalityMax: highest level this item can be styled up to; equal to formality if single-purpose');
+  expect(schema.properties.items.items.properties.formalityMax).toEqual({ type: 'integer', minimum: 1, maximum: 5 });
+});

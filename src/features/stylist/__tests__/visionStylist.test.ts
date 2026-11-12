@@ -33,6 +33,17 @@ describe('vision prompt and schema', () => {
     expect(FASHION_ITEM_PROMPT).toContain(STYLIST_VISION_PROMPT_BLOCK);
   });
 
+  test('asks for formalityMax, the highest level the item can be styled up to', () => {
+    expect(STYLIST_VISION_SCHEMA.properties).toHaveProperty('formalityMax', { type: 'integer', minimum: 1, maximum: 5 });
+    expect(STYLIST_VISION_PROMPT_BLOCK).toContain(
+      '"formalityMax": highest level this item can be styled up to; equal to formality if single-purpose',
+    );
+    expect(buildCategorizationStylist({ stylist: { formality: 2, formalityMax: 5 } } as never)).toEqual({
+      formality: 2,
+      formalityMax: 5,
+    });
+  });
+
   test('categorization stores the stylist block', () => {
     const source = readFileSync(join(__dirname, '../../../services/itemCategorizationService.ts'), 'utf8');
     expect(source).toMatch(/stylist:\s*buildCategorizationStylist\(analysis\)/);

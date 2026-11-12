@@ -4,6 +4,7 @@ import { normalizeModelStylist, type ModelStylistAttributes } from './resolve';
 
 export const STYLIST_VISION_PROMPT_BLOCK = `  "stylist": {
     "formality": 1-5 (1 athletic or lounge, 2 casual, 3 smart casual, 4 business, 5 formal or evening),
+    "formalityMax": highest level this item can be styled up to; equal to formality if single-purpose,
     "warmth": 1-5 (1 hot weather only, 2 light, 3 mid-weight, 4 warm, 5 deep winter),
     "colorValue": "light|mid|dark",
     "patternScale": "solid|small|bold",
@@ -19,6 +20,7 @@ export const STYLIST_VISION_SCHEMA: Record<string, unknown> = {
   type: 'object',
   properties: {
     formality: level,
+    formalityMax: level,
     warmth: level,
     colorValue: { type: 'string', enum: ['light', 'mid', 'dark'] },
     patternScale: { type: 'string', enum: ['solid', 'small', 'bold'] },

@@ -60,6 +60,7 @@ function buildPrompt(items: SavedWardrobeItem[]): string {
   return [
     'For each wardrobe item below, return its stylist attributes:',
     '- formality 1-5: 1 athletic or lounge, 2 casual, 3 smart casual, 4 business, 5 formal or evening',
+    '- formalityMax: highest level this item can be styled up to; equal to formality if single-purpose',
     '- warmth 1-5: 1 hot weather only, 2 light, 3 mid-weight, 4 warm, 5 deep winter',
     '- colorValue light|mid|dark; patternScale solid|small|bold; statement true|false',
     '- coverage low|medium|high; activity everyday|athletic|swim|lounge|sleep; confidence 0.0-1.0',

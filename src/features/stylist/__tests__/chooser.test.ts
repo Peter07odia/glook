@@ -219,3 +219,14 @@ describe('applyChoices', () => {
     expect(out[1].pick).toBeNull();
   });
 });
+
+describe('chooser item description', () => {
+  test('shows the formality range for versatile items', () => {
+    const jeans = { ...item('j', 'Black Jeans', 'bottoms'), attrs: { formality: 2, formalityMax: 5, warmth: 3, colorFamily: 'black' } } as unknown as EngineItem;
+    const tee = { ...item('t', 'Graphic Tee', 'tops'), attrs: { formality: 2, warmth: 2, colorFamily: 'white' } } as unknown as EngineItem;
+    const c: Candidate = { core: [tee, jeans], footwear: shoe, score: 1, notes: [], signature: 'j|t' };
+    const prompt = buildChooserPrompt({ assignments: [asg('2026-11-16', [c])], requirements: { '2026-11-16': req('2026-11-16') }, userGender: null });
+    expect(prompt).toContain('[Black Jeans, bottoms, black, Casual to Formal, Medium]');
+    expect(prompt).toContain('[Graphic Tee, tops, white, Casual, Light]');
+  });
+});

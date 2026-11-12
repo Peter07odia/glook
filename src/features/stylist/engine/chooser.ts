@@ -53,7 +53,10 @@ const MAX_RATIONALE = 300;
 const describeItem = (item: EngineItem): string => {
   const parts = [item.name, item.category];
   if (item.attrs.colorFamily) parts.push(String(item.attrs.colorFamily));
-  const f = STYLIST_LEVEL_LABELS.formality[item.attrs.formality - 1];
+  const labels = STYLIST_LEVEL_LABELS.formality;
+  const lo = item.attrs.formality;
+  const hi = item.attrs.formalityMax ?? lo;
+  const f = hi > lo ? `${labels[lo - 1]} to ${labels[hi - 1]}` : labels[lo - 1];
   const w = STYLIST_LEVEL_LABELS.warmth[item.attrs.warmth - 1];
   if (f) parts.push(f);
   if (w) parts.push(w);

@@ -106,10 +106,7 @@ import { weatherService } from '../../services/weatherService';
 import { isGenderAllowed, wardrobeContextService } from '../../services/wardrobeContextService';
 import { gemMemoryService } from '../../services/gemMemoryService';
 import { savedItemsService } from '../../services/savedItemsService';
-import { buildStylingConstraints } from '../../services/styleRulesEngine';
-import { weeklyPlanPipeline, PipelineStage } from '../../services/weeklyPlanPipeline';
 import { useFeedbackStore } from '../../lib/store/feedbackStore';
-import { getWardrobeGraph, formatGapAnalysis } from '../../services/wardrobeGraphService';
 import { plannedOutfitService } from '../../services/plannedOutfitService';
 import { widgetAutomationService } from '../../services/widgetAutomationService';
 import { selectWidgetTryOnItems } from '../../services/widgetTryOnSelection';
@@ -146,7 +143,6 @@ const SHOW_ALL_COMMANDS = new Set(['show it', 'show them', 'show everything']);
 const SHOW_MORE_COMMANDS = new Set<string>();
 const suggestedItemSearchLimit = (queries: string[]) => Math.max(1, queries.length || 1);
 const styleSuggestionCache = new Map<string, string>();
-const STRUCTURED_WEEKLY_PLANNER_ENABLED = process.env.EXPO_PUBLIC_STRUCTURED_WEEKLY_PLANNER_V2 !== 'false';
 const WEEKLY_PREFLIGHT_TIMEOUT_MS = 12_000;
 
 async function withWeeklyPlannerTimeout<T>(promise: Promise<T>, label: string): Promise<T> {
@@ -2788,223 +2784,6 @@ const GeminiChatScreen: React.FC = () => {
     }));
   }, []);
 
-  const startLegacyWeeklyPlanChat = useCallback(async () => {
-    if (weeklyPlanLaunchRef.current || isTyping) return;
-    weeklyPlanLaunchRef.current = true;
-    Keyboard.dismiss();
-
-    // Show the user message and a working placeholder IMMEDIATELY —
-    // context fetching happens behind the placeholder, not before it.
-    const userMsg = 'Help me plan outfits for this week based on my wardrobe and the weather.';
-    const messageId = Date.now().toString();
-    const userMessage: ChatMessage = {
-      id: messageId,
-      text: userMsg,
-      isUser: true,
-      timestamp: new Date(),
-    };
-    appendMessage(userMessage);
-    // Await before any further session writes: persistSessionMessage does a
-    // non-atomic read-modify-write, so concurrent writes can drop messages.
-    const renderedUserSessionId = await persistSessionMessage(userMessage);
-
-    const assistantMessageId = (Date.now() + 1).toString();
-    const assistantMessage: ChatMessage = {
-      id: assistantMessageId,
-      text: 'Analyzing your wardrobe...',
-      isUser: false,
-      timestamp: new Date(),
-    };
-    appendMessage(assistantMessage);
-    setIsTyping(true);
-    setLoadingState({ kind: 'weekly_plan', stage: 'strategy' });
-
-    let delegatedToSendChat = false;
-
-    try {
-      // Plan from the first unplanned date so re-planning never overwrites
-      // already-saved days.
-      const planStartDate = computePlanStartDate(new Set(Object.keys(usePlannerStore.getState().days)));
-
-      // Fetch weather, rich wardrobe context, and rich items in parallel
-      const [weatherSummary, wardrobeSummary, richItems] = await Promise.all([
-        weatherService.getWeatherSummary().catch(() => null),
-        user?.id ? wardrobeContextService.getRichSummary(user.id, { allowedGenders }).catch(() => null) : null,
-        user?.id ? wardrobeContextService.getRichItems(user.id, { allowedGenders }).catch(() => []) : [],
-      ]);
-
-      // Build styling constraints from rules engine + wardrobe graph
-      let constraintsText: string | null = null;
-      const plannerDays = usePlannerStore.getState().days;
-      if (richItems.length > 0) {
-        const constraints = buildStylingConstraints(richItems, plannerDays, weatherSummary);
-        constraintsText = constraints.text;
-
-        // Add wardrobe graph insights (gap analysis)
-        try {
-          const graph = await getWardrobeGraph(plannerDays, richItems);
-          const gapText = formatGapAnalysis(graph);
-          if (gapText) {
-            constraintsText = constraintsText + '\n\n' + gapText;
-          }
-        } catch { /* non-critical */ }
-      }
-
-      // Prepend the gender line so both the pipeline (stylingConstraints) and
-      // the fallback contextParts path receive it.
-      if (genderLine) {
-        constraintsText = `[User]\n${genderLine}\n\n${constraintsText ?? ''}`.trim();
-      }
-
-      // Get taste profile from behavior feedback
-      const tasteProfile = useFeedbackStore.getState().getTasteProfile();
-
-      const stageLabels: Record<PipelineStage, string> = {
-        strategy: 'Analyzing your wardrobe...',
-        selection: 'Selecting outfits...',
-        critique: 'Quality checking...',
-        complete: '',
-        fallback: 'Generating plan...',
-      };
-
-      // Attempt the 3-step pipeline
-      if (wardrobeSummary) {
-        try {
-          const finalText = await weeklyPlanPipeline.execute(
-            {
-              wardrobeContext: wardrobeSummary,
-              weatherContext: weatherSummary,
-              stylingConstraints: constraintsText,
-              tasteProfile,
-              userMessage: userMsg,
-              startDate: planStartDate,
-            },
-            {
-              onStageChange: (stage) => {
-                setLoadingState({
-                  kind: 'weekly_plan',
-                  stage: stage === 'selection' || stage === 'critique' ? stage : 'strategy',
-                });
-                const label = stageLabels[stage];
-                if (label) {
-                  setMessages(prev => prev.map(msg =>
-                    msg.id === assistantMessageId ? { ...msg, text: label } : msg
-                  ));
-                }
-              },
-              onComplete: () => {},
-              onError: () => {},
-            }
-          );
-
-          // Parse and enrich the pipeline output
-          const isWeeklyPlan = isWeeklyPlanResponse(finalText);
-          let weeklyPlanData: ChatMessage['weeklyPlanData'] = undefined;
-
-          if (isWeeklyPlan) {
-            const parsed = parseWeeklyPlan(finalText, planStartDate);
-            if (parsed) {
-              if (wardrobeItemsRef.current.length === 0 && user?.id) {
-                try {
-                  wardrobeItemsRef.current = filterWardrobeByGender(await searchItemToWardrobeService.getWardrobeItems(user.id));
-                } catch { /* non-critical */ }
-              }
-              if (wardrobeItemsRef.current.length > 0) {
-                for (const dk of Object.keys(parsed.outfits)) {
-                  parsed.outfits[dk].items = enrichOutfitItems(parsed.outfits[dk].items, wardrobeItemsRef.current);
-                }
-              }
-              for (const dk of Object.keys(parsed.outfits)) {
-                const validation = validateOutfit(parsed.outfits[dk].items);
-                parsed.outfits[dk].missingSlots = validation.missingSlots.length ? validation.missingSlots : undefined;
-                parsed.outfits[dk].clashWarning = validation.clashWarning ?? undefined;
-                parsed.outfits[dk].duplicateSlots = validation.duplicateSlots.length ? validation.duplicateSlots : undefined;
-              }
-              weeklyPlanData = { outfits: parsed.outfits, savedDays: {} };
-            }
-          }
-
-          const introText = stripItemTags(finalText).split('\n').filter(l => l.trim()).slice(0, 2).join('\n').trim();
-
-          setMessages(prev => prev.map(msg => {
-            if (msg.id !== assistantMessageId) return msg;
-            return {
-              ...msg,
-              text: weeklyPlanData ? introText : finalText,
-              originalText: finalText,
-              isWeeklyPlan,
-              weeklyPlanData,
-              planSaved: false,
-            };
-          }));
-
-          if (weeklyPlanData) {
-            const planRef = weeklyPlanData;
-            enrichWeeklyPlanSuggestions(planRef.outfits).then(enrichedOutfits => {
-              setMessages(prev => prev.map(msg => {
-                if (msg.id !== assistantMessageId || !msg.weeklyPlanData) return msg;
-                return { ...msg, weeklyPlanData: { ...msg.weeklyPlanData, outfits: mergeEnrichedOutfits(msg.weeklyPlanData.outfits, enrichedOutfits) } };
-              }));
-            }).catch(() => { /* non-critical */ });
-          }
-
-          setIsTyping(false);
-          setLoadingState(null);
-
-          void persistSessionMessage({
-            id: assistantMessageId,
-            text: stripItemTags(finalText).slice(0, 500),
-            isUser: false,
-            timestamp: new Date(),
-            isWeeklyPlan,
-            weeklyPlanData,
-          });
-
-          setTimeout(() => textInputRef.current?.focus(), 120);
-          return;
-        } catch {
-          // Pipeline failed — fall through to single-pass
-        }
-      }
-
-      // Fallback: single-pass generation via sendChatMessage
-      setMessages(prev => prev.filter(msg => msg.id !== assistantMessageId));
-      setIsTyping(false);
-      // sendChatMessage below sets its own loadingState; clear ours first.
-      setLoadingState(null);
-
-      const contextParts: string[] = [];
-      if (weatherSummary) contextParts.push(`[Weather]\n${weatherSummary}`);
-      if (wardrobeSummary) contextParts.push(`[Wardrobe]\n${wardrobeSummary}`);
-      if (constraintsText) contextParts.push(constraintsText);
-      if (tasteProfile) contextParts.push(`[User Preferences]\n${tasteProfile}`);
-      contextParts.push('Instructions: Suggest a day-by-day lineup using wardrobe items where possible. Use [w:Item Name] for wardrobe items and [s:Item Description] for new suggestions.');
-
-      delegatedToSendChat = true;
-      void sendChatMessage(userMsg, {
-        skipSearch: true,
-        extraContext: contextParts.join('\n\n'),
-        preRenderedUserMessage: userMessage,
-        preRenderedSessionId: renderedUserSessionId,
-      });
-      setTimeout(() => textInputRef.current?.focus(), 120);
-    } catch (error) {
-      console.error('Weekly plan chat error', error);
-      setMessages(prev => prev.map(msg =>
-        msg.id === assistantMessageId
-          ? { ...msg, text: getChatFailureMessage(error), isError: true }
-          : msg
-      ));
-      setIsTyping(false);
-      setLoadingState(null);
-    } finally {
-      weeklyPlanLaunchRef.current = false;
-      // Guaranteed clear: no exit path may leave a stuck status/skeleton.
-      // Exception: when we delegated to sendChatMessage, it owns loadingState now.
-      if (!delegatedToSendChat) setLoadingState(null);
-    }
-  }, [sendChatMessage, user?.id, appendMessage, persistSessionMessage, isTyping, allowedGenders, genderLine, filterWardrobeByGender]);
-
   /** Wardrobe, forecast, gender, prefs and taste text shared by the structured planner calls. */
   const loadStructuredPlannerBase = useCallback(async (userId: string) => {
     const [weeklyForecast, rawWardrobeItems] = await Promise.all([
@@ -3192,10 +2971,6 @@ const GeminiChatScreen: React.FC = () => {
   }, [isTyping]);
 
   const startWeeklyPlanChat = useCallback(async () => {
-    if (!STRUCTURED_WEEKLY_PLANNER_ENABLED) {
-      await startLegacyWeeklyPlanChat();
-      return;
-    }
     if (weeklyPlanLaunchRef.current || isTyping) return;
     Keyboard.dismiss();
     const userMessage: ChatMessage = {
@@ -3217,7 +2992,7 @@ const GeminiChatScreen: React.FC = () => {
       weeklyContextSession: session,
     };
     appendMessage(assistantMessage);
-  }, [appendMessage, isTyping, persistSessionMessage, startLegacyWeeklyPlanChat]);
+  }, [appendMessage, isTyping, persistSessionMessage]);
 
   const OCCASIONS = useMemo(() => CHAT_OCCASIONS.map(occasion => ({
     ...occasion,

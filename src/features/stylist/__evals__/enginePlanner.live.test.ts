@@ -1,11 +1,11 @@
 /**
- * Baseline of the CURRENT weekly planner against the evaluation set.
+ * Runs the engine planner (planWeek via StructuredWeeklyPlannerService) against
+ * the evaluation set with a proxy-backed generate.
  *
- * Makes 12 paid gemini-2.5-flash calls (one per scenario) through the
- * authenticated gemini-chat proxy, using a throwaway user that is deleted
+ * Makes paid gemini-2.5-flash calls through the authenticated gemini-chat proxy, using a throwaway user that is deleted
  * afterwards. Skipped unless STYLIST_EVAL_LIVE=1.
  *
- * Run: STYLIST_EVAL_LIVE=1 CI=true npx jest src/features/stylist/__evals__/currentPlannerBaseline.live.test.ts --runInBand --forceExit
+ * Run: STYLIST_EVAL_LIVE=1 CI=true npx jest src/features/stylist/__evals__/enginePlanner.live.test.ts --runInBand --forceExit
  */
 import { readFileSync } from 'fs';
 import { join } from 'path';
@@ -27,7 +27,7 @@ function readEnv(): Record<string, string> {
   );
 }
 
-live('current planner baseline (live, paid)', () => {
+live('engine planner (live, paid)', () => {
   jest.setTimeout(15 * 60 * 1000);
 
   test('runs all 12 scenarios and prints the report', async () => {

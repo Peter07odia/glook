@@ -17,7 +17,11 @@ jest.mock('lucide-react-native', () => {
   return { CalendarCheck: () => React.createElement('MockIcon'), RefreshCw: () => React.createElement('MockIcon') };
 });
 
-const outfit = (name: string) => ({ name, items: [], createdAt: 1 });
+const outfit = (name: string) => ({
+  name,
+  items: [{ id: `top-${name}`, name: `${name} top`, source: 'wardrobe' as const, category: 'tops' as const }],
+  createdAt: 1,
+});
 
 const data: WeeklyPlanData = {
   outfits: {
@@ -125,6 +129,21 @@ describe('WeeklyPlanCollages "Try another look"', () => {
       act(() => b.props.onPress());
     }
     expect(onRegenerateDay).not.toHaveBeenCalled();
+  });
+
+  it('hides the button on uniform and gap days (no items)', () => {
+    const withEmpty: WeeklyPlanData = {
+      outfits: {
+        '2026-11-16': outfit('Mon'),
+        '2026-11-19': { name: 'Uniform day', items: [], createdAt: 1 },
+        '2026-11-20': { name: 'Work look', items: [], createdAt: 1, missingSlots: ['shoes'] },
+      },
+      savedDays: {},
+    };
+    act(() => {
+      tree = create(<WeeklyPlanCollages {...baseProps} weeklyPlanData={withEmpty} onRegenerateDay={noop} />);
+    });
+    expect(buttons().map(b => b.props.accessibilityLabel)).toEqual(['Try another look for Monday']);
   });
 
   it('enables the buttons when nothing is regenerating', () => {

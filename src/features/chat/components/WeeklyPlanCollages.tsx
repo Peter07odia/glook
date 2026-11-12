@@ -21,7 +21,7 @@ interface WeeklyPlanCollagesProps {
   onSaveDay: (dateKey: string) => void;
   onSaveAll: () => void;
   onSuggestionPress: (item: OutfitItem) => void;
-  /** When given, unsaved days show "Try another look". */
+  /** When given, unsaved days with items show "Try another look". */
   onRegenerateDay?: (dateKey: string) => void;
   /**
    * The day being re-planned, if any: it shows the skeleton in place of its card,
@@ -69,7 +69,8 @@ const WeeklyPlanCollages: React.FC<WeeklyPlanCollagesProps> = ({
           return <SkeletonOutfitCard key={dateKey} />;
         }
         const note = dayNotes?.[dateKey];
-        const showRegenerate = Boolean(onRegenerateDay) && !isSaved;
+        // Uniform and gap days have no items: there is no look to swap.
+        const showRegenerate = Boolean(onRegenerateDay) && !isSaved && outfit.items.length > 0;
 
         return (
           <View key={dateKey}>

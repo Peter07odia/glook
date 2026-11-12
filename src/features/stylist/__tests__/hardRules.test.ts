@@ -130,17 +130,35 @@ describe('violatedRules', () => {
       [outfit({ core: [item('t', 'tops', { warmth: 1 }), item('b', 'bottoms')] }), {}],
       [outfit({ core: [item('t', 'tops', { coverage: 'low' }), item('b', 'bottoms')] }), { modest: true }],
       [outfit({ core: [item('s', 'outfit_set'), item('t', 'tops')] }), {}],
+      [outfit({ outerwear: item('coat', 'outerwear', { warmth: 4 }) }), { outerwearRequired: true }],
+      [outfit({ outerwear: item('run', 'outerwear', { warmth: 4, activity: 'athletic' }) }), { outerwearRequired: true }],
+      [outfit({ accessories: [item('bag', 'accessories')] }), {}],
+      [outfit({ accessories: [item('gymbag', 'accessories', { activity: 'athletic' })] }), {}],
+      [
+        outfit({
+          outerwear: item('coat', 'outerwear', { warmth: 4 }),
+          accessories: [item('bag', 'accessories', { formality: 1 })],
+        }),
+        { outerwearRequired: true },
+      ],
     ];
     for (const [o, reqPart] of cases) {
       const req = { ...REQ, ...reqPart };
-      const all = [...o.core, ...(o.footwear ? [o.footwear] : []), ...o.accessories];
-      const audited = auditOutfit({
-        itemIds: all.map(i => i.id),
-        requirement: req,
-        catalog: new Map(all.map(i => [i.id, i])),
-        userGender: null,
-      }).map(v => v.code);
-      expect([...new Set(audited)].sort()).toEqual([...violatedRules(o, req, { eligibleOuterwearExists: false })].sort());
+      const all = [...o.core, ...(o.footwear ? [o.footwear] : []), ...(o.outerwear ? [o.outerwear] : []), ...o.accessories];
+      const catalog = new Map(all.map(i => [i.id, i]));
+      const audited = auditOutfit({ itemIds: all.map(i => i.id), requirement: req, catalog, userGender: null }).map(v => v.code);
+      const eligibleOuterwearExists = eligibleOuterwear([...catalog.values()], req).length > 0;
+      expect([...new Set(audited)].sort()).toEqual([...violatedRules(o, req, { eligibleOuterwearExists })].sort());
+    }
+    // Missing outerwear: both agree only athletic-everyday-ineligible outerwear is an honest gap.
+    const owned = outfit();
+    for (const wardrobeCoat of [item('coat', 'outerwear', { warmth: 4 }), item('run', 'outerwear', { warmth: 4, activity: 'athletic' })]) {
+      const req = { ...REQ, outerwearRequired: true };
+      const all = [...owned.core, owned.footwear!];
+      const catalog = new Map([...all, wardrobeCoat].map(i => [i.id, i]));
+      const audited = auditOutfit({ itemIds: all.map(i => i.id), requirement: req, catalog, userGender: null }).map(v => v.code);
+      const eligibleOuterwearExists = eligibleOuterwear([...catalog.values()], req).length > 0;
+      expect([...new Set(audited)].sort()).toEqual([...violatedRules(owned, req, { eligibleOuterwearExists })].sort());
     }
   });
 });
@@ -154,6 +172,12 @@ describe('eligibleOuterwear', () => {
   it('excludes a linen blazer (warmth 2) on a 3-5 day', () => {
     const ids = eligibleOuterwear([coat, linenBlazer, top], { ...REQ, warmth: [3, 5] }).map(i => i.id);
     expect(ids).toEqual(['coat']);
+  });
+
+  it('excludes non-everyday outerwear on an everyday day only', () => {
+    const runningJacket = item('run', 'outerwear', { warmth: 4, activity: 'athletic' });
+    expect(eligibleOuterwear([runningJacket, coat], REQ).map(i => i.id)).toEqual(['coat']);
+    expect(eligibleOuterwear([runningJacket], { ...REQ, activity: 'athletic' }).map(i => i.id)).toEqual(['run']);
   });
 
   it('limits formality to the band plus or minus one', () => {

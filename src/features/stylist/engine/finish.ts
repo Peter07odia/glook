@@ -5,7 +5,7 @@
 import type { DayRequirement } from '../types';
 import type { Candidate } from './candidates';
 import type { EngineItem, Outfit } from './engineItem';
-import { eligibleOuterwear } from './hardRules';
+import { activityAllowed, eligibleOuterwear } from './hardRules';
 import type { StylistPrefs } from './scoring';
 
 const meanFormality = (core: EngineItem[]): number =>
@@ -30,7 +30,7 @@ export function finishOutfit(
   }
 
   const bag = items
-    .filter(i => i.isBag && distance(i) <= 1)
+    .filter(i => i.isBag && activityAllowed(i, req) && distance(i) <= 1)
     .sort((a, b) => distance(a) - distance(b) || byId(a, b))[0];
 
   return {

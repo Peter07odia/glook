@@ -23,14 +23,19 @@ function compositionValid(core: EngineItem[], footwear: EngineItem | null): bool
   return coreOk && footwear !== null && footwear.category === 'footwear';
 }
 
-/** Outerwear that is warm enough and within one dressiness level of the day's band. */
+/** True when an item's activity suits the day: athletic, swim, lounge or sleep wear never suits an everyday day. */
+export const activityAllowed = (item: EngineItem, req: DayRequirement): boolean =>
+  !(req.activity === 'everyday' && NON_EVERYDAY.has(item.attrs.activity));
+
+/** Outerwear that is warm enough, suits the day's activity and is within one dressiness level of the day's band. */
 export function eligibleOuterwear(items: EngineItem[], req: DayRequirement): EngineItem[] {
   return items.filter(
     i =>
       i.category === 'outerwear' &&
       i.attrs.warmth >= req.warmth[0] &&
       i.attrs.formality >= req.formality[0] - 1 &&
-      i.attrs.formality <= req.formality[1] + 1,
+      i.attrs.formality <= req.formality[1] + 1 &&
+      activityAllowed(i, req),
   );
 }
 

@@ -143,6 +143,18 @@ describe('auditOutfit', () => {
     ).toEqual([]);
   });
 
+  test('athletic outerwear does not count as available on an everyday day', () => {
+    const runningJacket = item('runJacket', 'outerwear', { warmth: 4, activity: 'athletic' });
+    const onlyAthletic = catalogOf([...ITEMS.filter(i => i.category !== 'outerwear'), runningJacket]);
+    expect(
+      codes(auditOutfit({ itemIds: ['top3', 'bottom3', 'shoes3'], ...reqOuterwear(), catalog: onlyAthletic })),
+    ).toEqual([]);
+    const athleticDay = requirement({ outerwearRequired: true, activity: 'athletic' });
+    expect(
+      codes(auditOutfit({ itemIds: ['top3', 'bottom3', 'shoes3'], requirement: athleticDay, catalog: onlyAthletic, userGender: 'female' })),
+    ).toEqual(['outerwear_required']);
+  });
+
   test('outerwear far below the day’s dressiness does not count as available', () => {
     const puffer = item('puffer2', 'outerwear', { warmth: 5, formality: 2 });
     const onlyPuffer = catalogOf([...ITEMS.filter(i => i.category !== 'outerwear'), puffer]);

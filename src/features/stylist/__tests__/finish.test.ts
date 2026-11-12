@@ -98,6 +98,17 @@ describe('finishOutfit', () => {
     expect(none.accessories).toEqual([]);
   });
 
+  it('never adds athletic outerwear or a gym bag on an everyday day', () => {
+    const runningJacket = item('running-jacket', 'outerwear', { warmth: 4, activity: 'athletic' });
+    const gymBag = item('gym-bag', 'accessories', { activity: 'athletic' }, { isBag: true });
+    const casual = finishOutfit(candidate, [runningJacket, gymBag], req({ outerwearRequired: true }), PREFS);
+    expect(casual.outerwear).toBeUndefined();
+    expect(casual.accessories).toEqual([]);
+    const gym = finishOutfit(candidate, [runningJacket, gymBag], req({ outerwearRequired: true, activity: 'athletic' }), PREFS);
+    expect(gym.outerwear?.id).toBe('running-jacket');
+    expect(gym.accessories.map(a => a.id)).toEqual(['gym-bag']);
+  });
+
   it('does not add non-bag accessories', () => {
     const scarf = item('scarf', 'accessories');
     expect(finishOutfit(candidate, [scarf], req(), PREFS).accessories).toEqual([]);

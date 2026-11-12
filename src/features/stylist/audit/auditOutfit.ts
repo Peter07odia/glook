@@ -105,14 +105,17 @@ function checkOuterwear(
 ): Violation[] {
   if (!req.outerwearRequired || items.some(i => i.category === 'outerwear')) return [];
   const opposite = oppositeGender(userGender);
-  // Eligible = warm enough, allowed for the user, and within one dressiness level of the day's band.
+  // Eligible = warm enough, allowed for the user, suited to the day's activity
+  // (no athletic/swim/lounge/sleep outerwear on an everyday day), and within one
+  // dressiness level of the day's band.
   const eligibleExists = [...catalog.values()].some(
     i =>
       i.category === 'outerwear' &&
       i.attrs.warmth >= req.warmth[0] &&
       i.attrs.formality >= req.formality[0] - 1 &&
       i.attrs.formality <= req.formality[1] + 1 &&
-      i.attrs.effectiveGender !== opposite,
+      i.attrs.effectiveGender !== opposite &&
+      !(req.activity === 'everyday' && NON_EVERYDAY_ACTIVITIES.has(i.attrs.activity)),
   );
   return eligibleExists ? [violation('outerwear_required', req.date, 'outerwear required and available but missing')] : [];
 }

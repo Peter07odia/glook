@@ -156,3 +156,45 @@ describe('WeeklyPlanCollages "Try another look"', () => {
     }
   });
 });
+
+describe('WeeklyPlanCollages saving with empty days', () => {
+  let tree: ReactTestRenderer;
+  afterEach(() => act(() => tree.unmount()));
+
+  const withUniform = (savedDays: Record<string, boolean>): WeeklyPlanData => ({
+    outfits: {
+      '2026-11-16': outfit('Mon'),
+      '2026-11-17': outfit('Tue'),
+      '2026-11-19': { name: 'Uniform day', items: [], createdAt: 1 },
+    },
+    savedDays,
+  });
+  const saveAll = () => tree.root.findAllByType(TouchableOpacity)[0];
+
+  it('shows Save all as done once every day with items is saved, despite a uniform day', () => {
+    act(() => {
+      tree = create(
+        <WeeklyPlanCollages {...baseProps} weeklyPlanData={withUniform({ '2026-11-16': true, '2026-11-17': true })} />,
+      );
+    });
+    expect(saveAll().props.disabled).toBe(true);
+    expect(tree.root.findAll(n => n.type === ('Text' as any) && n.props.children === 'All days saved')).toHaveLength(1);
+  });
+
+  it('keeps Save all enabled while a day with items is unsaved', () => {
+    act(() => {
+      tree = create(<WeeklyPlanCollages {...baseProps} weeklyPlanData={withUniform({ '2026-11-16': true })} />);
+    });
+    expect(saveAll().props.disabled).toBe(false);
+  });
+
+  it('renders no save control on an empty card', () => {
+    act(() => {
+      tree = create(<WeeklyPlanCollages {...baseProps} weeklyPlanData={withUniform({})} />);
+    });
+    const collages = tree.root.findAllByType('MockCollage' as any);
+    const byDate = Object.fromEntries(collages.map(c => [c.props.dateLabel, c.props]));
+    expect(typeof byDate['2026-11-16'].onSave).toBe('function');
+    expect(byDate['2026-11-19'].onSave).toBeUndefined();
+  });
+});

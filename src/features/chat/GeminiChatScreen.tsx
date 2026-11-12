@@ -113,7 +113,12 @@ import { selectWidgetTryOnItems } from '../../services/widgetTryOnSelection';
 import { structuredWeeklyPlannerService } from '../../services/structuredWeeklyPlannerService';
 import { buildStylistPrefs } from '../stylist/buildStylistPrefs';
 import { buildRegenerateInput } from '../stylist/buildRegenerateInput';
-import { countUnplannedDays, NO_OTHER_LOOK_RATIONALE, plannableOutfits } from '../stylist/engine/planWeek';
+import {
+  countUnplannedDays,
+  NO_OTHER_LOOK_RATIONALE,
+  plannableOutfits,
+  unsavedPlannableDates,
+} from '../stylist/engine/planWeek';
 import { recentlyWornItemIds, withoutWearAnswer } from '../planner/wearPrompt';
 import { buildDailyWeatherSnapshot } from '../../services/widgetWeather';
 import { AppSpinner } from '../../components/ui/FashionLoader';
@@ -1763,9 +1768,11 @@ const GeminiChatScreen: React.FC = () => {
   // Save a single day to planner
   const handleSaveDayToPlanner = useCallback((messageId: string, dateKey: string) => {
     // Side effects run in event scope, not in setState updater (keeps updater pure)
-    const outfit = messagesRef.current.find(m => m.id === messageId)?.weeklyPlanData?.outfits[dateKey];
-    // An outfit with no items (gap, rotation-emptied or uniform day) is never saved.
-    if (!outfit || outfit.items.length === 0) return;
+    const planData = messagesRef.current.find(m => m.id === messageId)?.weeklyPlanData;
+    const outfit = planData?.outfits[dateKey];
+    // An outfit with no items (gap, rotation-emptied or uniform day) is never saved,
+    // and a saved day is not re-saved: that would reset its wear answer and repeat feedback.
+    if (!outfit || outfit.items.length === 0 || planData?.savedDays[dateKey]) return;
     syncApprovedPlannerOutfit(dateKey, outfit);
     // Record save feedback for taste profile
     useFeedbackStore.getState().recordSave({
@@ -3151,7 +3158,7 @@ const GeminiChatScreen: React.FC = () => {
           onEditDay={(dateKey) => setEditingDay({ messageId: item.id, dateKey })}
           onSaveDay={(dateKey) => handleSaveDayToPlanner(item.id, dateKey)}
           onSaveAll={() => {
-            Object.keys(plannableOutfits(item.weeklyPlanData!.outfits)).forEach(dateKey =>
+            unsavedPlannableDates(item.weeklyPlanData!.outfits, item.weeklyPlanData!.savedDays).forEach(dateKey =>
               handleSaveDayToPlanner(item.id, dateKey)
             );
           }}

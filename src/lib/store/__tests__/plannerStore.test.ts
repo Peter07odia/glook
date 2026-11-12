@@ -86,6 +86,16 @@ describe('plannerStore user isolation', () => {
     expect(await AsyncStorage.getItem('planner-storage')).toBeNull();
   });
 
+  it('setOutfitForDate replaces the stored outfit, so a cleared wear answer does not survive', async () => {
+    await usePlannerStore.getState().setActiveUser('user-a');
+    usePlannerStore.getState().setOutfitForDate('2026-06-18', { ...outfit('Worn Look'), wornStatus: 'worn' });
+    expect(usePlannerStore.getState().days['2026-06-18']?.outfit?.wornStatus).toBe('worn');
+    usePlannerStore.getState().setOutfitForDate('2026-06-18', outfit('Edited Look'));
+    const stored = usePlannerStore.getState().days['2026-06-18']?.outfit;
+    expect(stored?.name).toBe('Edited Look');
+    expect(stored?.wornStatus).toBeUndefined();
+  });
+
   it('ignores save attempts before auth binds a user', async () => {
     usePlannerStore.getState().setOutfitForDate('2026-06-18', outfit('Anonymous Look'));
 

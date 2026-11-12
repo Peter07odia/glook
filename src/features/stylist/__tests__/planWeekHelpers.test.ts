@@ -1,4 +1,4 @@
-import { countUnplannedDays, plannableOutfits } from '../engine/planWeek';
+import { countUnplannedDays, plannableOutfits, unsavedPlannableDates } from '../engine/planWeek';
 import type { OutfitItem, PlannedOutfit, WeeklyPlanDraftDay } from '../../planner/types';
 
 const piece = (id: string): OutfitItem => ({ id, name: id, source: 'wardrobe', category: 'tops' });
@@ -37,5 +37,20 @@ describe('plannableOutfits', () => {
       '2026-11-19': undefined,
     });
     expect(result).toEqual({ '2026-11-16': full });
+  });
+});
+
+describe('unsavedPlannableDates', () => {
+  it('lists dates with items that are not saved yet, in date order', () => {
+    const outfits = {
+      '2026-11-18': outfit('Look', [piece('t3')]),
+      '2026-11-16': outfit('Look', [piece('t1')]),
+      '2026-11-17': outfit('Look', [piece('t2')]),
+      '2026-11-19': outfit('Uniform day', []),
+    };
+    expect(unsavedPlannableDates(outfits, { '2026-11-17': true })).toEqual(['2026-11-16', '2026-11-18']);
+    expect(
+      unsavedPlannableDates(outfits, { '2026-11-16': true, '2026-11-17': true, '2026-11-18': true }),
+    ).toEqual([]);
   });
 });

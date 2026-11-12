@@ -130,6 +130,16 @@ export function plannableOutfits(
   return out;
 }
 
+/** Dates with a plannable outfit that are not saved yet, in date order (what "Save all" saves). */
+export function unsavedPlannableDates(
+  outfits: Record<string, PlannedOutfit | null | undefined>,
+  savedDays: Record<string, boolean | undefined>,
+): string[] {
+  return Object.keys(plannableOutfits(outfits))
+    .filter(date => !savedDays[date])
+    .sort();
+}
+
 /** Core wardrobe ids of an outfit (tops, bottoms, dresses, outfit_set), wardrobeItemId first. */
 function outfitCoreIds(outfit: PlannedOutfit): string[] {
   return outfit.items

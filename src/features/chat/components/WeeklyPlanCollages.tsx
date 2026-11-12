@@ -6,6 +6,7 @@ import { WeeklyPlanData } from '../types';
 import { OutfitItem } from '../../planner/types';
 import { colors } from '../../../constants/colors';
 import SkeletonOutfitCard from './SkeletonOutfitCard';
+import { unsavedPlannableDates } from '../../stylist/engine/planWeek';
 
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
@@ -44,7 +45,8 @@ const WeeklyPlanCollages: React.FC<WeeklyPlanCollagesProps> = ({
 }) => {
   const regenerateBusy = regeneratingDate != null;
   const sortedDateKeys = Object.keys(weeklyPlanData.outfits).sort();
-  const allSaved = sortedDateKeys.every(dk => weeklyPlanData.savedDays[dk]);
+  // Empty days (uniform, gaps) are never saved, so they do not count here.
+  const allSaved = unsavedPlannableDates(weeklyPlanData.outfits, weeklyPlanData.savedDays).length === 0;
 
   return (
     <View style={styles.container}>
@@ -80,7 +82,7 @@ const WeeklyPlanCollages: React.FC<WeeklyPlanCollagesProps> = ({
               compact
               whiteBackground
               onCollagePress={() => onEditDay(dateKey)}
-              onSave={() => onSaveDay(dateKey)}
+              onSave={outfit.items.length > 0 ? () => onSaveDay(dateKey) : undefined}
               onSuggestionPress={onSuggestionPress}
               isSaved={isSaved}
             />

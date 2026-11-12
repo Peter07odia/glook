@@ -74,7 +74,7 @@ const canonicalizeValues = (
   ),
 ];
 
-const canonicalColor = (value: string): string | null => {
+export const canonicalColor = (value: string): string | null => {
   if (/black/.test(value)) return 'black';
   if (/white|sail/.test(value)) return 'white';
   if (/grey|gray/.test(value)) return 'grey';

@@ -52,6 +52,29 @@ describe('GeminiService transient capacity handling', () => {
     );
   });
 
+  it('chat replies ask for no thinking, streamed and fallback, so a "hi" answers fast', async () => {
+    process.env.EXPO_PUBLIC_SUPABASE_URL = 'https://example.test';
+    process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY = 'anon';
+    mockInvoke.mockResolvedValueOnce({
+      data: { candidates: [{ content: { parts: [{ text: 'Hi! What are we styling today?' }] }, finishReason: 'STOP' }] },
+      error: null,
+    });
+
+    const { GeminiService } = require('../GeminiService');
+    const { fetch: expoFetch } = require('expo/fetch');
+    const service = new GeminiService();
+    await service.streamMessage({ message: 'hi', userId: 'u' }, { onChunk: () => {}, onComplete: () => {} });
+
+    const streamedBody = JSON.parse((expoFetch as jest.Mock).mock.calls.at(-1)[1].body);
+    expect(streamedBody.config).toEqual(expect.objectContaining({ thinkingConfig: { thinkingBudget: 0 } }));
+    expect(mockInvoke).toHaveBeenCalledWith(
+      'gemini-chat',
+      expect.objectContaining({
+        body: expect.objectContaining({ config: expect.objectContaining({ thinkingConfig: { thinkingBudget: 0 } }) }),
+      }),
+    );
+  });
+
   it('requests and parses schema-constrained JSON output', async () => {
     mockInvoke.mockResolvedValueOnce({
       data: {

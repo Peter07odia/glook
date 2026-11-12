@@ -86,6 +86,12 @@ interface GeminiCallResult {
   model: string;
 }
 
+/**
+ * Conversational replies skip model "thinking": it added seconds of
+ * "thinking..." before even a "hi". Structured planning calls pass their own config.
+ */
+const CHAT_REPLY_CONFIG: GenerateContentConfig = { thinkingConfig: { thinkingBudget: 0 } };
+
 export class GeminiService {
   private readonly model = 'gemini-2.5-flash';
   private readonly fallbackModels = ['gemini-2.5-flash-lite'];
@@ -100,7 +106,7 @@ export class GeminiService {
 
     try {
       const contents = this.buildGeminiContents(request);
-      const { response, model } = await this.callGemini(contents);
+      const { response, model } = await this.callGemini(contents, CHAT_REPLY_CONFIG);
       const responseText = this.extractText(response);
       const usage = this.extractUsageMetadata(response);
 
@@ -166,7 +172,7 @@ export class GeminiService {
       }
 
       // Get the full response first (standard Gemini call)
-      const { response, model } = await this.callGemini(contents);
+      const { response, model } = await this.callGemini(contents, CHAT_REPLY_CONFIG);
       const fullText = this.extractText(response);
       const usage = this.extractUsageMetadata(response);
 
@@ -509,7 +515,7 @@ export class GeminiService {
           Authorization: `Bearer ${session.access_token}`,
           apikey: anonKey,
         },
-        body: JSON.stringify({ model: this.model, contents, stream: true }),
+        body: JSON.stringify({ model: this.model, contents, stream: true, config: CHAT_REPLY_CONFIG }),
       });
 
       if (response.status === 429) {

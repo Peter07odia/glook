@@ -5,6 +5,7 @@
 import type { ColorFamily, DayRequirement } from '../types';
 import type { EngineItem, Outfit } from './engineItem';
 import { effectiveFormality } from './hardRules';
+import { styleTerms } from './styleRules';
 
 export interface StylistPrefs {
   preferredStyles: string[];
@@ -45,33 +46,16 @@ export function scoreOutfit(
   prefs: StylistPrefs,
 ): { score: number; notes: string[] } {
   const items = outfit.footwear ? [...outfit.core, outfit.footwear] : [...outfit.core];
-  let score = 50;
+  // Whole-outfit style rules (bridge, proportion, shoe weight, one statement,
+  // metal, texture, palette) judge every piece, outerwear and bag included.
+  // They replace the old neutral-palette and bold-pattern terms.
+  const style = styleTerms(outfit, req);
+  let score = 50 + style.points;
   // Only criteria that added points get a note; assembled most specific first.
   let lookNote: string | null = null;
   let styleNote: string | null = null;
   let colorLikeNote: string | null = null;
-  let harmonyNote: string | null = null;
   let dressinessNote: string | null = null;
-  let patternNote: string | null = null;
-
-  const families = nonNeutralFamilies(items);
-  if (families <= 1) {
-    score += 20;
-    harmonyNote = families === 0 ? 'neutral palette' : 'one accent colour against neutrals';
-  } else if (families === 2) {
-    score += 8;
-    harmonyNote = 'two colours that work together';
-  } else {
-    score -= 15;
-  }
-
-  const bold = items.filter(i => i.attrs.patternScale === 'bold').length;
-  if (bold <= 1) {
-    score += 10;
-    patternNote = 'clean solid palette';
-  } else {
-    score -= 15;
-  }
 
   const levels = items.map(i => effectiveFormality(i.attrs, req.formality));
   const spread = levels.length ? Math.max(...levels) - Math.min(...levels) : 0;
@@ -115,8 +99,9 @@ export function scoreOutfit(
     score -= 15;
   }
 
-  const notes = [lookNote, styleNote, colorLikeNote, harmonyNote, dressinessNote, patternNote].filter(
+  const notes = [lookNote, styleNote, ...style.notes, colorLikeNote, dressinessNote].filter(
     (n): n is string => n !== null,
   );
-  return { score: Math.max(0, Math.min(100, score)), notes };
+  // Not clamped: scores only rank outfits, and a cap would tie the best looks.
+  return { score, notes };
 }

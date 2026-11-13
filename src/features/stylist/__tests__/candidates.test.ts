@@ -78,7 +78,8 @@ describe('generateCandidates', () => {
       at('b', 'bottoms'),
       at('s1', 'footwear'),
       at('s2', 'footwear'),
-      at('s3', 'footwear', { isNeutral: false, colorFamily: 'red' }),
+      // A red shoe resolves as a statement piece, as the heuristics would mark it.
+      at('s3', 'footwear', { isNeutral: false, colorFamily: 'red', statement: true }),
       at('s4', 'footwear', { isNeutral: false, colorFamily: 'red', patternScale: 'bold' }),
       at('s5', 'footwear', { formality: 5 }),
     ];

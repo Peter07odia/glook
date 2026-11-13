@@ -35,7 +35,12 @@ export interface ModelStylistAttributes {
   metal?: string;
   role?: string;
   confidence?: number;
+  /** Tag version of the stored block; absent means version 1 (no style fields). */
+  stylistVersion?: number;
 }
+
+/** Bump when the model is asked for new fields, so stored items are re-tagged once. */
+export const STYLIST_VERSION = 2;
 
 type ModelFields = Partial<
   Pick<

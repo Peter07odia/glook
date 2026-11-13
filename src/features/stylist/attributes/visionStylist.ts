@@ -1,6 +1,26 @@
 /** Stylist attributes requested from the vision model when an item is added. */
 import type { VisionAnalysisResult } from '../../../types/vision';
-import { normalizeModelStylist, type ModelStylistAttributes } from './resolve';
+import {
+  LENGTHS,
+  METALS,
+  normalizeModelStylist,
+  SILHOUETTES,
+  STYLE_ROLES,
+  STYLIST_VERSION,
+  TEXTURES,
+  VISUAL_WEIGHTS,
+  type ModelStylistAttributes,
+} from './resolve';
+
+/** One line per style field, shared by the vision prompt and the text backfill prompt. */
+export const STYLE_FIELD_MEANINGS: Array<[field: string, values: readonly string[], meaning: string]> = [
+  ['silhouette', SILHOUETTES, 'how the piece sits on the body'],
+  ['length', LENGTHS, 'cropped sits above the waist or ankle; long is midi, maxi or a below-hip layer'],
+  ['texture', TEXTURES, 'the main surface the eye reads'],
+  ['visualWeight', VISUAL_WEIGHTS, 'how heavy it looks, mainly shoes and bags: delicate sandal light, sneaker medium, chunky boot heavy'],
+  ['metal', METALS, 'colour of hardware or metallic finish'],
+  ['role', STYLE_ROLES, 'base is a quiet foundation, statement draws the eye, layer is worn over other pieces'],
+];
 
 export const STYLIST_VISION_PROMPT_BLOCK = `  "stylist": {
     "formality": 1-5 (1 athletic or lounge, 2 casual, 3 smart casual, 4 business, 5 formal or evening),
@@ -11,6 +31,7 @@ export const STYLIST_VISION_PROMPT_BLOCK = `  "stylist": {
     "statement": true|false,
     "coverage": "low|medium|high",
     "activity": "everyday|athletic|swim|lounge|sleep",
+${STYLE_FIELD_MEANINGS.map(([field, values, meaning]) => `    "${field}": "${values.join('|')}" (${meaning}),`).join('\n')}
     "confidence": 0.0-1.0
   }`;
 
@@ -27,11 +48,12 @@ export const STYLIST_VISION_SCHEMA: Record<string, unknown> = {
     statement: { type: 'boolean' },
     coverage: { type: 'string', enum: ['low', 'medium', 'high'] },
     activity: { type: 'string', enum: ['everyday', 'athletic', 'swim', 'lounge', 'sleep'] },
+    ...Object.fromEntries(STYLE_FIELD_MEANINGS.map(([field, values]) => [field, { type: 'string', enum: [...values] }])),
     confidence: { type: 'number' },
   },
 };
 
 export function buildCategorizationStylist(analysis: VisionAnalysisResult): ModelStylistAttributes | undefined {
   const normalized = normalizeModelStylist(analysis.stylist);
-  return Object.keys(normalized).length ? normalized : undefined;
+  return Object.keys(normalized).length ? { ...normalized, stylistVersion: STYLIST_VERSION } : undefined;
 }

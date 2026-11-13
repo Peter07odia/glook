@@ -7,11 +7,11 @@ describe('buildCategorizationStylist', () => {
   test('returns the normalised stylist block', () => {
     expect(
       buildCategorizationStylist({ stylist: { formality: 4, warmth: 2, coverage: 'medium', confidence: 0.8 } } as never),
-    ).toEqual({ formality: 4, warmth: 2, coverage: 'medium', confidence: 0.8 });
+    ).toEqual({ formality: 4, warmth: 2, coverage: 'medium', confidence: 0.8, stylistVersion: 2 });
   });
 
   test('drops out-of-range values', () => {
-    expect(buildCategorizationStylist({ stylist: { formality: 7, warmth: 3 } } as never)).toEqual({ warmth: 3 });
+    expect(buildCategorizationStylist({ stylist: { formality: 7, warmth: 3 } } as never)).toEqual({ warmth: 3, stylistVersion: 2 });
   });
 
   test('undefined when absent or empty', () => {
@@ -41,7 +41,29 @@ describe('vision prompt and schema', () => {
     expect(buildCategorizationStylist({ stylist: { formality: 2, formalityMax: 5 } } as never)).toEqual({
       formality: 2,
       formalityMax: 5,
+      stylistVersion: 2,
     });
+  });
+
+  test.each([
+    ['silhouette', ['fitted', 'regular', 'relaxed', 'oversized']],
+    ['length', ['cropped', 'regular', 'long']],
+    [
+      'texture',
+      ['knit', 'denim', 'leather', 'suede', 'silk_satin', 'cotton', 'wool_tailored', 'sheer_lace', 'technical', 'sequin_embellished', 'fur_shearling', 'other'],
+    ],
+    ['visualWeight', ['light', 'medium', 'heavy']],
+    ['metal', ['gold', 'silver', 'mixed', 'none']],
+    ['role', ['base', 'statement', 'layer']],
+  ])('asks for %s with its exact values', (field, values) => {
+    expect(STYLIST_VISION_SCHEMA.properties).toHaveProperty(field, { type: 'string', enum: values });
+    expect(STYLIST_VISION_PROMPT_BLOCK).toContain(`"${field}": "${values.join('|')}"`);
+  });
+
+  test('stores the new style fields, validated', () => {
+    expect(
+      buildCategorizationStylist({ stylist: { texture: 'denim', silhouette: 'baggy', role: 'layer', metal: 'none' } } as never),
+    ).toEqual({ texture: 'denim', role: 'layer', metal: 'none', stylistVersion: 2 });
   });
 
   test('categorization stores the stylist block', () => {

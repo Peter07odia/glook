@@ -1,4 +1,17 @@
 import { StylistBackfillService, type BackfillDeps } from '../stylistBackfillService';
+
+const mockDb: { row: Record<string, unknown>; updates: Array<Record<string, unknown>> } = { row: {}, updates: [] };
+jest.mock('../../lib/supabase', () => ({
+  supabase: {
+    from: () => ({
+      select: () => ({ eq: () => ({ single: async () => ({ data: mockDb.row, error: null }) }) }),
+      update: (payload: Record<string, unknown>) => {
+        mockDb.updates.push(payload);
+        return { eq: async () => ({ error: null }) };
+      },
+    }),
+  },
+}));
 import type { SavedWardrobeItem } from '../searchItemToWardrobeService';
 
 const item = (n: number, stylist?: Record<string, unknown>): SavedWardrobeItem => ({
@@ -38,10 +51,88 @@ function harness(over: Partial<BackfillDeps> = {}) {
 
 const many = (n: number) => Array.from({ length: n }, (_, i) => item(i + 1));
 
-test('needsBackfill is true only without a stylist block', () => {
+test('needsBackfill is true without a stylist block or below stylist version 2', () => {
   const { service } = harness();
   expect(service.needsBackfill(item(1))).toBe(true);
-  expect(service.needsBackfill(item(2, { formality: 3 }))).toBe(false);
+  expect(service.needsBackfill(item(2, { formality: 3 }))).toBe(true);
+  expect(service.needsBackfill(item(3, { formality: 3, stylistVersion: 1 }))).toBe(true);
+  expect(service.needsBackfill(item(4, { formality: 3, stylistVersion: 2 }))).toBe(false);
+});
+
+test('a version-1 item is re-sent; a version-2 item is not', async () => {
+  const { service, calls } = harness();
+  await service.run([item(1, { formality: 3, warmth: 2 }), item(2, { formality: 3, stylistVersion: 2 })]);
+  expect(calls).toEqual([['item-1']]);
+});
+
+test('items attempted under the version-1 key are sent once more, then remembered under v2', async () => {
+  const { service, calls, store } = harness();
+  store.set('gem_stylist_backfill_attempted_v1', JSON.stringify(['item-1']));
+  await service.run([item(1)]);
+  await service.run([item(1)]);
+  expect(calls).toEqual([['item-1']]);
+  expect(JSON.parse(store.get('gem_stylist_backfill_attempted_v2')!)).toEqual(['item-1']);
+});
+
+test('saved stylist data carries stylistVersion 2', async () => {
+  const { service, saved } = harness();
+  await service.run([item(1)]);
+  expect(saved.get('item-1')).toEqual({ formality: 3, warmth: 2, confidence: 0.8, stylistVersion: 2 });
+});
+
+test('a visit sends at most 5 batches (100 items)', async () => {
+  const { service, calls } = harness();
+  const result = await service.run(many(130));
+  expect(calls.map(c => c.length)).toEqual([20, 20, 20, 20, 20]);
+  expect(result).toEqual({ processed: 100, remaining: 30 });
+});
+
+test('the new style fields are validated before saving', async () => {
+  const { service, saved } = harness({
+    generate: async () => ({
+      items: [{ id: 'item-1', silhouette: 'fitted', texture: 'velvet', metal: 'gold', role: 'hero', length: 'long', visualWeight: 'heavy' }],
+    }),
+  });
+  await service.run([item(1)]);
+  expect(saved.get('item-1')).toEqual({ silhouette: 'fitted', metal: 'gold', length: 'long', visualWeight: 'heavy', stylistVersion: 2 });
+});
+
+test('saving merges into the existing stylist block and never touches attribute_overrides', async () => {
+  mockDb.updates = [];
+  mockDb.row = {
+    style_attributes: {
+      extraction: { kind: 'piece' },
+      categorization: {
+        colors: { primary: 'black' },
+        stylist: { formality: 3, formalityMax: 4, warmth: 2, coverage: 'high', confidence: 0.9 },
+      },
+    },
+    attribute_overrides: { formality: 4, warmth: 3, gender: 'female', colors: ['navy'] },
+  };
+  const service = new StylistBackfillService({
+    generate: async () => ({ items: [{ id: 'item-1', warmth: 3, texture: 'knit', silhouette: 'relaxed', confidence: 0.7 }] }),
+    storage: { getItem: async () => null, setItem: async () => undefined },
+  });
+  await service.run([item(1, { formality: 3 })]);
+  expect(mockDb.updates).toHaveLength(1);
+  expect(Object.keys(mockDb.updates[0])).toEqual(['style_attributes']);
+  expect(mockDb.updates[0].style_attributes).toEqual({
+    extraction: { kind: 'piece' },
+    categorization: {
+      colors: { primary: 'black' },
+      stylist: {
+        formality: 3,
+        formalityMax: 4,
+        warmth: 3,
+        coverage: 'high',
+        texture: 'knit',
+        silhouette: 'relaxed',
+        confidence: 0.7,
+        stylistVersion: 2,
+      },
+      stylistSource: 'text_backfill',
+    },
+  });
 });
 
 test('45 items with defaults: 3 calls of 20, 20 and 5', async () => {
@@ -59,7 +150,7 @@ test('maxBatches 1 processes 20 and reports 25 remaining', async () => {
 
 test('items that already have stylist attributes are not sent', async () => {
   const { service, calls } = harness();
-  await service.run([item(1, { formality: 2 }), item(2)]);
+  await service.run([item(1, { formality: 2, stylistVersion: 2 }), item(2)]);
   expect(calls).toEqual([['item-2']]);
 });
 
@@ -76,7 +167,7 @@ test('out-of-range values are dropped before saving', async () => {
     generate: async () => ({ items: [{ id: 'item-1', formality: 9, warmth: 4 }] }),
   });
   await service.run([item(1)]);
-  expect(saved.get('item-1')).toEqual({ warmth: 4 });
+  expect(saved.get('item-1')).toEqual({ warmth: 4, stylistVersion: 2 });
 });
 
 test('a failing batch is skipped; the others are still saved', async () => {
@@ -139,4 +230,23 @@ test('the prompt and schema ask for formalityMax', async () => {
   await service.run([item(1)]);
   expect(prompt).toContain('formalityMax: highest level this item can be styled up to; equal to formality if single-purpose');
   expect(schema.properties.items.items.properties.formalityMax).toEqual({ type: 'integer', minimum: 1, maximum: 5 });
+});
+
+test('the prompt and schema ask for the six style fields', async () => {
+  let prompt = '';
+  let schema: Record<string, any> = {};
+  const { service } = harness({
+    generate: async (p, sc) => {
+      prompt = p;
+      schema = sc;
+      return { items: [] };
+    },
+  });
+  await service.run([item(1)]);
+  for (const field of ['silhouette', 'length', 'texture', 'visualWeight', 'metal', 'role']) {
+    expect(prompt).toContain(`- ${field} `);
+    expect(schema.properties.items.items.properties[field]).toMatchObject({ type: 'string', enum: expect.any(Array) });
+  }
+  expect(prompt).toContain('fitted|regular|relaxed|oversized');
+  expect(prompt).toContain('sequin_embellished');
 });

@@ -1,12 +1,17 @@
 /**
  * Fills `style_attributes.categorization.stylist` for wardrobe items saved
- * before the vision prompt asked for it. Text-only: sends the stored analysis
- * (name, tags), never the image. Each item is sent at most once per install.
+ * before the vision prompt asked for it, or tagged at an older stylist version.
+ * Text-only: sends the stored analysis (name, tags), never the image. Each
+ * item is sent at most once per install per tag version.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { SavedWardrobeItem } from './searchItemToWardrobeService';
-import { normalizeModelStylist, type ModelStylistAttributes } from '../features/stylist/attributes/resolve';
-import { STYLIST_VISION_SCHEMA } from '../features/stylist/attributes/visionStylist';
+import {
+  normalizeModelStylist,
+  STYLIST_VERSION,
+  type ModelStylistAttributes,
+} from '../features/stylist/attributes/resolve';
+import { STYLE_FIELD_MEANINGS, STYLIST_VISION_SCHEMA } from '../features/stylist/attributes/visionStylist';
 
 type BackfillResponse = { items: Array<{ id: string } & ModelStylistAttributes> };
 
@@ -16,9 +21,10 @@ export interface BackfillDeps {
   storage?: { getItem(key: string): Promise<string | null>; setItem(key: string, value: string): Promise<void> };
 }
 
-const ATTEMPTED_KEY = 'gem_stylist_backfill_attempted_v1';
+/** Versioned with STYLIST_VERSION so a new tag version sends every item once more. */
+const ATTEMPTED_KEY = `gem_stylist_backfill_attempted_v${STYLIST_VERSION}`;
 const DEFAULT_BATCH_SIZE = 20;
-const DEFAULT_MAX_BATCHES = 3;
+const DEFAULT_MAX_BATCHES = 5;
 const MAX_OUTPUT_TOKENS = 4000;
 
 const RESPONSE_SCHEMA: Record<string, unknown> = {
@@ -64,6 +70,7 @@ function buildPrompt(items: SavedWardrobeItem[]): string {
     '- warmth 1-5: 1 hot weather only, 2 light, 3 mid-weight, 4 warm, 5 deep winter',
     '- colorValue light|mid|dark; patternScale solid|small|bold; statement true|false',
     '- coverage low|medium|high; activity everyday|athletic|swim|lounge|sleep; confidence 0.0-1.0',
+    ...STYLE_FIELD_MEANINGS.map(([field, values, meaning]) => `- ${field} ${values.join('|')}: ${meaning}`),
     '',
     'Items:',
     ...items.map(i => JSON.stringify(describe(i))),
@@ -81,14 +88,21 @@ async function defaultGenerate(prompt: string, schema: Record<string, unknown>):
   );
 }
 
+/**
+ * Read-merge-write of style_attributes only: new model fields merge into the
+ * stored stylist block, so fields the model did not return survive. The
+ * attribute_overrides column (user edits) is never written.
+ */
 async function defaultSave(itemId: string, stylist: ModelStylistAttributes): Promise<void> {
   const { supabase } = require('../lib/supabase') as typeof import('../lib/supabase');
   const { data, error } = await supabase.from('fashion_items').select('style_attributes').eq('id', itemId).single();
   if (error) throw new Error(error.message);
   const current = (data?.style_attributes as Record<string, any> | null) ?? {};
+  const categorization = current.categorization ?? {};
+  const existing = categorization.stylist && typeof categorization.stylist === 'object' ? categorization.stylist : {};
   const updated = {
     ...current,
-    categorization: { ...(current.categorization ?? {}), stylist, stylistSource: 'text_backfill' },
+    categorization: { ...categorization, stylist: { ...existing, ...stylist }, stylistSource: 'text_backfill' },
   };
   const { error: updateError } = await supabase.from('fashion_items').update({ style_attributes: updated }).eq('id', itemId);
   if (updateError) throw new Error(updateError.message);
@@ -107,7 +121,10 @@ export class StylistBackfillService {
   }
 
   needsBackfill(item: SavedWardrobeItem): boolean {
-    return !item.style_attributes?.categorization?.stylist;
+    const stylist = item.style_attributes?.categorization?.stylist;
+    if (!stylist) return true;
+    const version = typeof stylist.stylistVersion === 'number' ? stylist.stylistVersion : 1;
+    return version < STYLIST_VERSION;
   }
 
   run(items: SavedWardrobeItem[], opts: { batchSize?: number; maxBatches?: number } = {}) {
@@ -151,7 +168,8 @@ export class StylistBackfillService {
         const { confidence, ...fields } = normalizeModelStylist(byId.get(item.id));
         if (!Object.keys(fields).length) continue;
         try {
-          await this.save(item.id, confidence === undefined ? fields : { ...fields, confidence });
+          const tagged = { ...fields, ...(confidence === undefined ? {} : { confidence }), stylistVersion: STYLIST_VERSION };
+          await this.save(item.id, tagged);
           processed += 1;
         } catch {
           // e.g. a shared catalogue row this user cannot update: do not retry it every visit

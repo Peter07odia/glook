@@ -88,9 +88,38 @@ async function defaultGenerate(prompt: string, schema: Record<string, unknown>):
   );
 }
 
+/** The fields a re-tag adds to an existing stylist block. */
+const STYLE_FIELDS = STYLE_FIELD_MEANINGS.map(([field]) => field);
+
 /**
- * Read-merge-write of style_attributes only: new model fields merge into the
- * stored stylist block, so fields the model did not return survive. The
+ * The style_attributes to write for a backfill result. An item with no
+ * stylist block gets every model field. An existing block is re-tagged: it
+ * gains only the six style fields and the version, and keeps every other
+ * field (formality, warmth, confidence, stylistSource ...). Exported for tests.
+ */
+export function mergeBackfillStylist(
+  current: Record<string, any>,
+  stylist: ModelStylistAttributes,
+): Record<string, any> {
+  const categorization = current.categorization ?? {};
+  const existing = categorization.stylist;
+  if (!existing || typeof existing !== 'object' || Array.isArray(existing)) {
+    return { ...current, categorization: { ...categorization, stylist, stylistSource: 'text_backfill' } };
+  }
+  const styleOnly = Object.fromEntries(
+    STYLE_FIELDS.filter(f => (stylist as Record<string, unknown>)[f] !== undefined).map(f => [
+      f,
+      (stylist as Record<string, unknown>)[f],
+    ]),
+  );
+  return {
+    ...current,
+    categorization: { ...categorization, stylist: { ...existing, ...styleOnly, stylistVersion: STYLIST_VERSION } },
+  };
+}
+
+/**
+ * Read-merge-write of style_attributes only (see mergeBackfillStylist). The
  * attribute_overrides column (user edits) is never written.
  */
 async function defaultSave(itemId: string, stylist: ModelStylistAttributes): Promise<void> {
@@ -98,12 +127,7 @@ async function defaultSave(itemId: string, stylist: ModelStylistAttributes): Pro
   const { data, error } = await supabase.from('fashion_items').select('style_attributes').eq('id', itemId).single();
   if (error) throw new Error(error.message);
   const current = (data?.style_attributes as Record<string, any> | null) ?? {};
-  const categorization = current.categorization ?? {};
-  const existing = categorization.stylist && typeof categorization.stylist === 'object' ? categorization.stylist : {};
-  const updated = {
-    ...current,
-    categorization: { ...categorization, stylist: { ...existing, ...stylist }, stylistSource: 'text_backfill' },
-  };
+  const updated = mergeBackfillStylist(current, stylist);
   const { error: updateError } = await supabase.from('fashion_items').update({ style_attributes: updated }).eq('id', itemId);
   if (updateError) throw new Error(updateError.message);
 }

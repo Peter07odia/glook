@@ -97,39 +97,62 @@ test('the new style fields are validated before saving', async () => {
   expect(saved.get('item-1')).toEqual({ silhouette: 'fitted', metal: 'gold', length: 'long', visualWeight: 'heavy', stylistVersion: 2 });
 });
 
-test('saving merges into the existing stylist block and never touches attribute_overrides', async () => {
+const retag = { id: 'item-1', formality: 4, warmth: 3, coverage: 'low', texture: 'knit', silhouette: 'relaxed', role: 'base', confidence: 0.7 };
+const saveVia = async (row: Record<string, unknown>, stored?: Record<string, unknown>) => {
   mockDb.updates = [];
-  mockDb.row = {
-    style_attributes: {
-      extraction: { kind: 'piece' },
-      categorization: {
-        colors: { primary: 'black' },
-        stylist: { formality: 3, formalityMax: 4, warmth: 2, coverage: 'high', confidence: 0.9 },
-      },
-    },
-    attribute_overrides: { formality: 4, warmth: 3, gender: 'female', colors: ['navy'] },
-  };
+  mockDb.row = row;
   const service = new StylistBackfillService({
-    generate: async () => ({ items: [{ id: 'item-1', warmth: 3, texture: 'knit', silhouette: 'relaxed', confidence: 0.7 }] }),
+    generate: async () => ({ items: [retag] }),
     storage: { getItem: async () => null, setItem: async () => undefined },
   });
-  await service.run([item(1, { formality: 3 })]);
-  expect(mockDb.updates).toHaveLength(1);
-  expect(Object.keys(mockDb.updates[0])).toEqual(['style_attributes']);
-  expect(mockDb.updates[0].style_attributes).toEqual({
+  await service.run([item(1, stored)]);
+  return mockDb.updates;
+};
+
+test('re-tagging an existing v1 block writes only the six style fields and the version', async () => {
+  const updates = await saveVia(
+    {
+      style_attributes: {
+        extraction: { kind: 'piece' },
+        categorization: {
+          colors: { primary: 'black' },
+          stylist: { formality: 3, formalityMax: 4, warmth: 2, coverage: 'high', confidence: 0.9 },
+          stylistSource: 'vision',
+        },
+      },
+      attribute_overrides: { formality: 4, warmth: 3, gender: 'female', colors: ['navy'] },
+    },
+    { formality: 3 },
+  );
+  expect(updates).toHaveLength(1);
+  expect(Object.keys(updates[0])).toEqual(['style_attributes']);
+  expect(updates[0].style_attributes).toEqual({
     extraction: { kind: 'piece' },
     categorization: {
       colors: { primary: 'black' },
       stylist: {
         formality: 3,
         formalityMax: 4,
-        warmth: 3,
+        warmth: 2,
         coverage: 'high',
+        confidence: 0.9,
         texture: 'knit',
         silhouette: 'relaxed',
-        confidence: 0.7,
+        role: 'base',
         stylistVersion: 2,
       },
+      stylistSource: 'vision',
+    },
+  });
+});
+
+test('an item with no stylist block gets the full set of fields', async () => {
+  const updates = await saveVia({ style_attributes: { categorization: { colors: { primary: 'black' } } } });
+  const { id: _id, ...fields } = retag;
+  expect(updates[0].style_attributes).toEqual({
+    categorization: {
+      colors: { primary: 'black' },
+      stylist: { ...fields, stylistVersion: 2 },
       stylistSource: 'text_backfill',
     },
   });

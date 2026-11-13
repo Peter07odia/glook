@@ -26,7 +26,6 @@ import { assignWeek } from './weekAssign';
 
 export const ENGINE_GUIDE_VERSION = 'stylist-engine-v1';
 
-const MAX_USES = 2;
 /**
  * Candidates kept per day for week assignment. generateCandidates' default (8)
  * suits a single day, but tied scores sort by signature, so the top 8 can reuse
@@ -103,7 +102,7 @@ const gapOutfit = (req: DayRequirement, gaps: GapReason[]): PlannedOutfit => ({
 });
 
 export const ROTATION_GAP_RATIONALE =
-  'The pieces that suit this day are already planned twice this week. Add more pieces or tap Find to complete it.';
+  'The pieces that suit this day are already planned as often as a week allows. Add more pieces or tap Find to complete it.';
 export const NO_OTHER_LOOK_RATIONALE = 'No other look fits this day from your wardrobe.';
 
 /** A day whose valid outfits were all ruled out by rotation or exclusion: the wardrobe is not missing a slot. */
@@ -255,7 +254,6 @@ async function planDates(
     preservedFootwearUse: rotation.footwearUse,
     preservedRecipeUse: preservedRecipes(preserved, byId),
     preservedBagUse: preservedBags(preserved, byId),
-    maxUses: MAX_USES,
   });
 
   const choices = input.generate
@@ -264,7 +262,7 @@ async function planDates(
         input.generate,
       )
     : {};
-  const picks = applyChoices(assignments, choices, MAX_USES, rotation);
+  const picks = applyChoices(assignments, choices, rotation);
 
   // Bags and outerwear rotate across the week, in date order.
   const usedBags = new Map<string, number>();

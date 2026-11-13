@@ -218,18 +218,18 @@ describe('rotation gaps', () => {
   const s = scenario('m-office-pro');
   const w = getFixtureWardrobe('male-full');
 
-  test('one bottom over five workdays: days 3-5 say the pieces are already planned twice', async () => {
+  test('one bottom over five workdays: it is worn three times (the bottoms cap), then days say the pieces are used up', async () => {
     const ids = ['mf-005', 'mf-006', 'mf-011', 'mf-019', 'mf-030', 'mf-025'];
     const items = withTruthAsModel(w).filter(i => ids.includes(i.id));
     const draft = await planWeek(toInput(s, items, w.userGender));
     const [mon, tue, wed, thu, fri, sat] = draft.days;
 
-    for (const d of [mon, tue]) expect(d.outfit.items.map(i => i.id)).toContain('mf-019');
-    for (const d of [wed, thu, fri]) {
+    for (const d of [mon, tue, wed]) expect(d.outfit.items.map(i => i.id)).toContain('mf-019');
+    for (const d of [thu, fri]) {
       expect(d.outfit.items).toEqual([]);
-      expect(d.outfit.name).toBe(d === wed ? 'Interview look' : 'Business professional workday look');
+      expect(d.outfit.name).toBe('Business professional workday look');
       expect(d.outfit.rationale).toBe(
-        'The pieces that suit this day are already planned twice this week. Add more pieces or tap Find to complete it.',
+        'The pieces that suit this day are already planned as often as a week allows. Add more pieces or tap Find to complete it.',
       );
       expect(d.outfit.missingSlots).toBeUndefined();
     }

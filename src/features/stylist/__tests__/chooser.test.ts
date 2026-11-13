@@ -184,10 +184,10 @@ describe('applyChoices', () => {
   it('rejects a choice that breaks preserved use or signatures', () => {
     const a = [asg('d1', [cand(['a']), cand(['b'])])];
     expect(
-      ids(applyChoices(a, { d1: choice('d1', 2) }, 2, { use: { b: 2 }, signatures: [] })[0].pick),
+      ids(applyChoices(a, { d1: choice('d1', 2) }, { use: { b: 2 }, signatures: [] })[0].pick),
     ).toEqual(['a']);
     expect(
-      ids(applyChoices(a, { d1: choice('d1', 2) }, 2, { use: {}, signatures: ['b'] })[0].pick),
+      ids(applyChoices(a, { d1: choice('d1', 2) }, { use: {}, signatures: ['b'] })[0].pick),
     ).toEqual(['a']);
   });
 
@@ -196,20 +196,33 @@ describe('applyChoices', () => {
     const preserved = { use: { t: 3, x: 1, y: 1, z: 1 }, signatures: ['t|x', 't|y', 't|z'] };
     const a = [asg('d1', [cand(['a']), cand(['b']), cand(['t', 'q'])])];
 
-    const other = applyChoices(a, { d1: choice('d1', 2) }, 2, preserved)[0];
+    const other = applyChoices(a, { d1: choice('d1', 2) }, preserved)[0];
     expect(ids(other.pick)).toEqual(['b']);
     expect(other.name).toBe('Easy Monday');
     expect(other.rationale).toBe('Works for the office.');
 
-    const same = applyChoices(a, { d1: choice('d1', 1) }, 2, preserved)[0];
+    const same = applyChoices(a, { d1: choice('d1', 1) }, preserved)[0];
     expect(ids(same.pick)).toEqual(['a']);
     expect(same.name).toBe('Easy Monday');
     expect(same.rationale).toBe('Works for the office.');
 
     // A choice that makes the existing violation worse is still rejected.
-    const worse = applyChoices(a, { d1: choice('d1', 3) }, 2, preserved)[0];
+    const worse = applyChoices(a, { d1: choice('d1', 3) }, preserved)[0];
     expect(ids(worse.pick)).toEqual(['a']);
     expect(worse.name).toBeUndefined();
+  });
+
+  it('rotation caps follow the category: a bottom may be chosen a third time, a top may not', () => {
+    const bottom = (id: string) => item(id, `Name ${id}`, 'bottoms');
+    const top = (id: string) => item(id, `Name ${id}`, 'tops');
+    const pair = (t: string, b: string): Candidate => ({
+      core: [top(t), bottom(b)], footwear: shoe, score: 1, notes: [], signature: [t, b].sort().join('|'),
+    });
+    const a = [asg('d1', [pair('t1', 'b1'), pair('t2', 'jeans')])];
+    const bottomOut = applyChoices(a, { d1: choice('d1', 2) }, { use: { jeans: 2 }, signatures: [] })[0];
+    expect(ids(bottomOut.pick)).toEqual(['t2', 'jeans']);
+    const topOut = applyChoices(a, { d1: choice('d1', 2) }, { use: { t2: 2 }, signatures: [] })[0];
+    expect(ids(topOut.pick)).toEqual(['t1', 'b1']);
   });
 
   it('keeps input order and null picks', () => {

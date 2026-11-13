@@ -8,6 +8,7 @@ import { STYLIST_LEVEL_LABELS } from '../../wardrobe/wardrobeItemDetails';
 import type { DayRequirement } from '../types';
 import type { Candidate } from './candidates';
 import type { EngineItem } from './engineItem';
+import { weeklyCap } from './rotation';
 import type { WeekAssignment } from './weekAssign';
 
 export interface ChooserChoice {
@@ -133,12 +134,19 @@ export async function chooseAndExplain(
 export function applyChoices(
   assignments: WeekAssignment[],
   choices: Record<string, ChooserChoice>,
-  maxUses = 2,
   preserved?: { use: Record<string, number>; signatures: string[] },
 ): Array<{ date: string; pick: Candidate | null; name?: string; rationale?: string }> {
   const current = new Map<string, Candidate | null>(assignments.map((a) => [a.date, a.pick]));
+  /** Weekly cap per core id, from the categories of every offered option. */
+  const caps = new Map<string, number>();
+  for (const a of assignments) {
+    for (const c of a.alternatives) for (const i of c.core) caps.set(i.id, weeklyCap(i.category));
+    if (a.pick) for (const i of a.pick.core) caps.set(i.id, weeklyCap(i.category));
+  }
+  /** Items seen only on saved days keep the strictest cap. */
+  const capOf = (id: string) => caps.get(id) ?? 2;
 
-  /** Rotation excess per key: core-item uses over maxUses, and repeats of a core signature. */
+  /** Rotation excess per key: core-item uses over the category cap, and repeats of a core signature. */
   const excessOf = (date: string, swap: Candidate | null): Map<string, number> => {
     const uses = new Map<string, number>(Object.entries(preserved?.use ?? {}));
     const sigs = new Map<string, number>();
@@ -150,7 +158,7 @@ export function applyChoices(
       for (const i of c.core) uses.set(i.id, (uses.get(i.id) ?? 0) + 1);
     }
     const excess = new Map<string, number>();
-    for (const [id, n] of uses) if (n > maxUses) excess.set(`use:${id}`, n - maxUses);
+    for (const [id, n] of uses) if (n > capOf(id)) excess.set(`use:${id}`, n - capOf(id));
     for (const [s, n] of sigs) if (n > 1) excess.set(`sig:${s}`, n - 1);
     return excess;
   };

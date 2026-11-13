@@ -24,7 +24,12 @@ interface AuditWeekInput {
 
 const CORE: ReadonlySet<WardrobeCategory> = new Set(['tops', 'bottoms', 'dresses', 'outfit_set']);
 const NON_EVERYDAY_ACTIVITIES = new Set(['athletic', 'swim', 'lounge', 'sleep']);
-const MAX_CORE_USES_PER_WEEK = 2;
+/**
+ * Most weekly uses of a core piece, by category (approved plan change: bottoms
+ * may repeat three times). Kept here rather than imported, so the auditor stays
+ * independent of the engine.
+ */
+const MAX_USES_PER_WEEK: Partial<Record<WardrobeCategory, number>> = { tops: 2, bottoms: 3, dresses: 2, outfit_set: 2 };
 
 const isCore = (i: StylistItem) => CORE.has(i.category);
 const isFootwear = (i: StylistItem) => i.category === 'footwear';
@@ -183,7 +188,7 @@ function checkRotation(days: AuditWeekInput['days'], catalog: Map<string, Stylis
     for (const id of coreIds) {
       const count = (uses.get(id) ?? 0) + 1;
       uses.set(id, count);
-      if (count > MAX_CORE_USES_PER_WEEK) {
+      if (count > (MAX_USES_PER_WEEK[catalog.get(id)!.category] ?? Infinity)) {
         found.push(violation('rotation', day.date, `${catalog.get(id)!.name} used ${count} times this week`, id));
       }
     }

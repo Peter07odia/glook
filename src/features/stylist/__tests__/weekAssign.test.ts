@@ -237,4 +237,28 @@ describe('assignWeek alternatives and scarcity', () => {
     });
     expect(saved[0].pick!.bag!.id).toBe('clutch');
   });
+
+  it('caps weekly uses by category: bottoms three times, sets twice', () => {
+    const piece = (id: string, category: string) => ({ id, category }) as unknown as EngineItem;
+    const outfitOf = (core: EngineItem[], score: number, n: number): Candidate => ({
+      core,
+      footwear: shoe(`shoe${n}`),
+      score,
+      notes: [],
+      signature: core.map((i) => i.id).sort().join('|'),
+    });
+    const candidatesByDate: Record<string, Candidate[]> = {};
+    days.forEach((d, i) => {
+      candidatesByDate[d] = [
+        outfitOf([piece(`t${i}`, 'tops'), piece('jeans', 'bottoms')], 100, i),
+        // A set over a different top each day, so only the cap (not the signature rule) limits it.
+        outfitOf([piece('set', 'outfit_set'), piece(`s${i}`, 'tops')], 90, i),
+        outfitOf([piece(`x${i}`, 'tops'), piece(`y${i}`, 'bottoms')], 1, i),
+      ];
+    });
+    const out = assignWeek({ dates: days, candidatesByDate });
+    const usesOf = (id: string) => out.filter((a) => a.pick!.core.some((c) => c.id === id)).length;
+    expect(usesOf('jeans')).toBe(3);
+    expect(usesOf('set')).toBe(2);
+  });
 });

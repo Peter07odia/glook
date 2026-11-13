@@ -218,6 +218,24 @@ describe('auditWeek rotation', () => {
     expect(codes(auditWeek({ days: twoIdenticalOutfits, ...weekBase }))).toEqual(['rotation']);
   });
 
+  test('per-category caps: a bottom three times is fine, four times breaks rotation', () => {
+    const bottomDays = (n: number) => dates.slice(0, n).map((date, i) => day(date, [`wTop${i}`, 'wBottom0', 'shoes3']));
+    expect(codes(auditWeek({ days: bottomDays(3), ...weekBase }))).toEqual([]);
+    expect(codes(auditWeek({ days: bottomDays(4), ...weekBase }))).toEqual(['rotation']);
+  });
+
+  test('per-category caps: a dress or a set three times breaks rotation', () => {
+    const extra = [...weekItems, item('wDress', 'dresses'), item('wSet', 'outfit_set')];
+    const catalog = catalogOf(extra);
+    // A lone dress also repeats its signature each day; the cap adds one more on day three.
+    const dressDays = dates.slice(0, 3).map(date => day(date, ['wDress', 'shoes3']));
+    const dressViolations = auditWeek({ days: dressDays, catalog, userGender: 'female' });
+    expect(dressViolations.filter(v => v.detail.includes('used 3 times'))).toHaveLength(1);
+    expect(dressViolations.filter(v => v.detail.includes('used 2 times'))).toHaveLength(0);
+    const setDays = dates.slice(0, 3).map((date, i) => day(date, ['wSet', `wTop${i}`, 'shoes3']));
+    expect(codes(auditWeek({ days: setDays, catalog, userGender: 'female' }))).toEqual(['rotation']);
+  });
+
   test('footwear may repeat all week', () => {
     expect(codes(auditWeek({ days: sameShoesAllWeek, ...weekBase }))).toEqual([]);
   });

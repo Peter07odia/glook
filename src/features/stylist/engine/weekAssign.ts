@@ -1,7 +1,8 @@
 /**
  * Week assignment: scarcest day first, each day takes the valid candidate with
- * the best variety-adjusted score. Rotation (a core item at most maxUses times,
- * no repeated core signature) is a hard rule; footwear and core repeats are
+ * the best variety-adjusted score. Rotation (a core item at most its category's
+ * weekly cap: tops 2, bottoms 3, dresses and sets 2; no repeated core
+ * signature) is a hard rule; footwear and core repeats are
  * soft penalties, and a pair already worn twice is dropped whenever any other
  * valid candidate exists. A recipe already used this week costs 6 per prior
  * use ('free' never), and a bag already carried 8 per use. Alternatives list
@@ -9,6 +10,7 @@
  * runtime services.
  */
 import type { Candidate } from './candidates';
+import { weeklyCap } from './rotation';
 
 export interface WeekAssignment {
   date: string;
@@ -38,9 +40,7 @@ export function assignWeek(input: {
   preservedRecipeUse?: Record<string, number>;
   /** Bag uses on saved days, by bag id. */
   preservedBagUse?: Record<string, number>;
-  maxUses?: number;
 }): WeekAssignment[] {
-  const maxUses = input.maxUses ?? 2;
   const uses = new Map<string, number>(Object.entries(input.preservedUse ?? {}));
   const footwearUses = new Map<string, number>(Object.entries(input.preservedFootwearUse ?? {}));
   const recipeUses = new Map<string, number>(Object.entries(input.preservedRecipeUse ?? {}));
@@ -65,7 +65,7 @@ export function assignWeek(input: {
 
   for (const { date } of order) {
     const valid = (input.candidatesByDate[date] ?? []).filter(
-      (c) => !signatures.has(c.signature) && c.core.every((i) => (uses.get(i.id) ?? 0) < maxUses),
+      (c) => !signatures.has(c.signature) && c.core.every((i) => (uses.get(i.id) ?? 0) < weeklyCap(i.category)),
     );
     const fresh = valid.filter((c) => shoeUses(c) < FOOTWEAR_SOFT_MAX);
     const pool = fresh.length > 0 ? fresh : valid;

@@ -97,9 +97,10 @@ const MATCHES: Match[] = [
     isAccent(p) && isAccent(o) && p.attrs.colorFamily === o.attrs.colorFamily
       ? `${label(p)} ${verb(p, 'repeats', 'repeat')} the ${p.attrs.colorFamily} of ${label(o)}`
       : null,
+  // Plain cotton is the default cloth, so repeating it is not an intentional echo.
   (p, o) => {
     const t = knownTexture(p);
-    return t && t === knownTexture(o) ? `${label(p)} ${verb(p, 'echoes', 'echo')} the ${TEXTURE_WORDS[t]} of ${label(o)}` : null;
+    return t && t !== 'cotton' && t === knownTexture(o) ? `${label(p)} ${verb(p, 'echoes', 'echo')} the ${TEXTURE_WORDS[t]} of ${label(o)}` : null;
   },
   (p, o) => {
     const m = realMetal(p);

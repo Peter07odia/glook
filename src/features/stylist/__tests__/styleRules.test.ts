@@ -104,6 +104,16 @@ describe('bridgeRule', () => {
     expect(metal).toEqual({ points: 15, note: 'the red sandals repeat the gold of the yellow skirt' });
   });
 
+  it('plain cotton is not a texture echo; the colour echo is used instead', () => {
+    const r = bridgeRule(
+      look([item('Black Cotton Tee', 'tops', { texture: 'cotton' }), item('Blue Skirt', 'bottoms', blue)], item('Red Sneakers', 'footwear', red), {
+        bag: bag('Black Canvas Tote', { texture: 'cotton' }),
+      }),
+      REQ,
+    );
+    expect(r).toEqual({ points: 15, note: 'the black canvas tote repeats the black of the black cotton tee' });
+  });
+
   it('-10 when there are shoes or a bag but nothing repeats', () => {
     const r = bridgeRule(
       look([item('Red Top', 'tops', red), item('Blue Skirt', 'bottoms', blue)], item('Green Sneakers', 'footwear', green), {

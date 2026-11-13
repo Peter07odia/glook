@@ -242,3 +242,117 @@ test('an item with no style_attributes still gets a full record', () => {
     source: 'heuristic',
   });
 });
+
+describe('style fields', () => {
+  const style = (item: SavedWardrobeItem) => {
+    const a = deriveStylistAttributes(item);
+    return { silhouette: a.silhouette, length: a.length, texture: a.texture, visualWeight: a.visualWeight, metal: a.metal, role: a.role };
+  };
+
+  test.each([
+    ['Fitted Ribbed Top', 'tops', 'fitted'],
+    ['Black Bodycon Dress', 'dresses', 'fitted'],
+    ['Skinny Jeans', 'bottoms', 'fitted'],
+    ['Slim Trousers', 'bottoms', 'fitted'],
+    ['Satin Corset Top', 'tops', 'fitted'],
+    ['Wide-Leg Trousers', 'bottoms', 'relaxed'],
+    ['Wide Leg Jeans', 'bottoms', 'relaxed'],
+    ['Relaxed Linen Shirt', 'tops', 'relaxed'],
+    ['Loose Tee', 'tops', 'relaxed'],
+    ['Flowy Maxi Skirt', 'bottoms', 'relaxed'],
+    ['Slouchy Sweater', 'tops', 'relaxed'],
+    ['Oversized Blazer', 'outerwear', 'oversized'],
+    ['Boyfriend Jeans', 'bottoms', 'oversized'],
+    ['Straight Jeans', 'bottoms', 'regular'],
+  ] as const)('silhouette: %s is %s', (name, category, silhouette) => {
+    expect(deriveStylistAttributes(make(name, category)).silhouette).toBe(silhouette);
+  });
+
+  test.each([
+    ['Cropped Cardigan', 'outerwear', 'cropped'],
+    ['Crop Top', 'tops', 'cropped'],
+    ['Maxi Dress', 'dresses', 'long'],
+    ['Midi Skirt', 'bottoms', 'long'],
+    ['Long Wool Coat', 'outerwear', 'long'],
+    ['Camel Trench', 'outerwear', 'long'],
+    ['Navy Coat', 'outerwear', 'long'],
+    ['Long Sleeve Tee', 'tops', 'regular'],
+    ['White Shirt', 'tops', 'regular'],
+  ] as const)('length: %s is %s', (name, category, length) => {
+    expect(deriveStylistAttributes(make(name, category)).length).toBe(length);
+  });
+
+  test.each([
+    ['Chunky Knit Sweater', {}, 'knit'],
+    ['Jumper', { materials: ['cashmere'] }, 'knit'],
+    ['Straight Jeans', {}, 'denim'],
+    ['Biker Jacket', { materials: ['faux leather'] }, 'leather'],
+    ['Suede Ankle Boots', {}, 'suede'],
+    ['Slip Dress', { materials: ['satin'] }, 'silk_satin'],
+    ['Silk Blouse', {}, 'silk_satin'],
+    ['Cotton Tee', {}, 'cotton'],
+    ['Shirt', { materials: ['linen'] }, 'cotton'],
+    ['Wool Tailored Trousers', {}, 'wool_tailored'],
+    ['Tweed Blazer', {}, 'wool_tailored'],
+    ['Lace Blouse', {}, 'sheer_lace'],
+    ['Top', { materials: ['mesh'] }, 'sheer_lace'],
+    ['Nylon Windbreaker', {}, 'technical'],
+    ['Sequin Mini Dress', {}, 'sequin_embellished'],
+    ['Embellished Denim Jacket', {}, 'sequin_embellished'],
+    ['Faux Fur Jacket', {}, 'fur_shearling'],
+    ['Shearling Coat', {}, 'fur_shearling'],
+    ['Mystery Top', {}, 'other'],
+  ] as const)('texture: %s %p is %s', (name, categorization, texture) => {
+    expect(deriveStylistAttributes(make(name, 'tops', categorization as Record<string, unknown>)).texture).toBe(texture);
+  });
+
+  test.each([
+    ['Strappy Sandals', 'light'],
+    ['Ballet Flats', 'light'],
+    ['Slingback Heels', 'light'],
+    ['Black Pumps', 'light'],
+    ['Kitten Heels', 'light'],
+    ['White Sneakers', 'medium'],
+    ['Penny Loafers', 'medium'],
+    ['Ankle Boots', 'heavy'],
+    ['Combat Boots', 'heavy'],
+    ['Platform Sandals', 'heavy'],
+    ['Chunky Loafers', 'heavy'],
+  ] as const)('visualWeight: %s is %s', (name, weight) => {
+    expect(deriveStylistAttributes(make(name, 'footwear')).visualWeight).toBe(weight);
+  });
+
+  test.each([
+    ['Gold Chain Clutch', {}, 'gold'],
+    ['Bag', { colors: { primary: 'black', accents: ['brass'] } }, 'gold'],
+    ['Silver Hoop Earrings', {}, 'silver'],
+    ['Chrome Buckle Belt', {}, 'silver'],
+    ['Gunmetal Watch', {}, 'silver'],
+    ['Pewter Cuff', {}, 'silver'],
+    ['Gold and Silver Bangle', {}, 'mixed'],
+    ['Black Canvas Tote', {}, 'none'],
+  ] as const)('metal: %s %p is %s', (name, categorization, metal) => {
+    expect(deriveStylistAttributes(make(name, 'accessories', categorization as Record<string, unknown>)).metal).toBe(metal);
+  });
+
+  test.each([
+    ['Navy Parka', 'outerwear', 'layer'],
+    ['Black Blazer', 'tops', 'layer'],
+    ['Grey Cardigan', 'tops', 'layer'],
+    ['Silver Sequin Top', 'tops', 'statement'],
+    ['Black Tee', 'tops', 'base'],
+  ] as const)('role: %s is %s', (name, category, role) => {
+    expect(deriveStylistAttributes(make(name, category, { colors: { primary: 'black' } })).role).toBe(role);
+  });
+
+  test('every style field is filled for an item with no tags', () => {
+    expect(style(make('Mystery', 'tops'))).toEqual({
+      silhouette: 'regular',
+      length: 'regular',
+      texture: 'other',
+      visualWeight: 'medium',
+      metal: 'none',
+      role: 'base',
+    });
+  });
+});

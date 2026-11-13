@@ -21,6 +21,25 @@ export type EffectiveGender = 'male' | 'female' | 'unisex' | 'unknown';
 
 export type Activity = 'everyday' | 'athletic' | 'swim' | 'lounge' | 'sleep';
 
+export type Silhouette = 'fitted' | 'regular' | 'relaxed' | 'oversized';
+export type GarmentLength = 'cropped' | 'regular' | 'long';
+export type Texture =
+  | 'knit'
+  | 'denim'
+  | 'leather'
+  | 'suede'
+  | 'silk_satin'
+  | 'cotton'
+  | 'wool_tailored'
+  | 'sheer_lace'
+  | 'technical'
+  | 'sequin_embellished'
+  | 'fur_shearling'
+  | 'other';
+export type VisualWeight = 'light' | 'medium' | 'heavy';
+export type Metal = 'gold' | 'silver' | 'mixed' | 'none';
+export type StyleRole = 'base' | 'statement' | 'layer';
+
 export interface StylistAttributes {
   /** 1 athletic/lounge, 2 casual, 3 smart casual, 4 business, 5 formal/evening */
   formality: Level;
@@ -40,6 +59,19 @@ export interface StylistAttributes {
   coverage: 'low' | 'medium' | 'high';
   activity: Activity;
   effectiveGender: EffectiveGender;
+  /**
+   * Style facts for whole-outfit judgement. Optional so older records and
+   * hand-built attributes stay valid; resolution always fills them.
+   */
+  silhouette?: Silhouette;
+  length?: GarmentLength;
+  texture?: Texture;
+  /** How heavy a piece looks; mainly footwear and bags. */
+  visualWeight?: VisualWeight;
+  /** Hardware or metallic finish family. */
+  metal?: Metal;
+  /** Part the piece plays in a look. */
+  role?: StyleRole;
   source: 'override' | 'model' | 'heuristic';
 }
 

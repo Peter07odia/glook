@@ -139,3 +139,55 @@ describe('toStylistItem', () => {
     expect(toStylistItem(suit)).toMatchObject({ id: suit.id, name: suit.name, category: 'outfit_set' });
   });
 });
+
+describe('style fields', () => {
+  const style = {
+    silhouette: 'relaxed',
+    length: 'cropped',
+    texture: 'knit',
+    visualWeight: 'heavy',
+    metal: 'gold',
+    role: 'statement',
+  };
+
+  test('normalizeModelStylist keeps the exact style values', () => {
+    expect(normalizeModelStylist(style)).toEqual(style);
+  });
+
+  test('normalizeModelStylist drops garbage style values', () => {
+    expect(
+      normalizeModelStylist({
+        silhouette: 'baggy',
+        length: 'Long',
+        texture: 'velvet',
+        visualWeight: 3,
+        metal: 'rose gold',
+        role: ['base'],
+      }),
+    ).toEqual({});
+  });
+
+  test('model style values beat the heuristic', () => {
+    const item = {
+      ...base,
+      style_attributes: { categorization: { colors: { primary: 'white' }, stylist: { texture: 'silk_satin', silhouette: 'fitted' } } },
+    } as SavedWardrobeItem;
+    expect(resolveStylistAttributes(item)).toMatchObject({ texture: 'silk_satin', silhouette: 'fitted', length: 'regular', source: 'model' });
+  });
+
+  test('without a model role, the role follows the resolved statement', () => {
+    const item = {
+      ...base,
+      style_attributes: { categorization: { colors: { primary: 'white' }, stylist: { statement: true } } },
+    } as SavedWardrobeItem;
+    expect(resolveStylistAttributes(item).role).toBe('statement');
+  });
+
+  test('garbage style values fall through to the heuristic', () => {
+    const item = {
+      ...base,
+      style_attributes: { categorization: { colors: { primary: 'white' }, stylist: { texture: 'velvet' } } },
+    } as SavedWardrobeItem;
+    expect(resolveStylistAttributes(item)).toMatchObject({ texture: 'cotton', source: 'heuristic' });
+  });
+});

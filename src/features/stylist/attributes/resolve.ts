@@ -4,7 +4,18 @@
  */
 import type { SavedWardrobeItem } from '../../../services/searchItemToWardrobeService';
 import { wardrobeItemCategory } from '../../chat/categoryInference';
-import type { Activity, Level, StylistAttributes, StylistItem } from '../types';
+import type {
+  Activity,
+  GarmentLength,
+  Level,
+  Metal,
+  Silhouette,
+  StyleRole,
+  StylistAttributes,
+  StylistItem,
+  Texture,
+  VisualWeight,
+} from '../types';
 import { colorFamilyOf, colorValueOf, isNeutralColor } from './color';
 import { deriveStylistAttributes } from './heuristics';
 
@@ -17,11 +28,33 @@ export interface ModelStylistAttributes {
   statement?: boolean;
   coverage?: string;
   activity?: string;
+  silhouette?: string;
+  length?: string;
+  texture?: string;
+  visualWeight?: string;
+  metal?: string;
+  role?: string;
   confidence?: number;
 }
 
 type ModelFields = Partial<
-  Pick<StylistAttributes, 'formality' | 'formalityMax' | 'warmth' | 'colorValue' | 'patternScale' | 'statement' | 'coverage' | 'activity'>
+  Pick<
+    StylistAttributes,
+    | 'formality'
+    | 'formalityMax'
+    | 'warmth'
+    | 'colorValue'
+    | 'patternScale'
+    | 'statement'
+    | 'coverage'
+    | 'activity'
+    | 'silhouette'
+    | 'length'
+    | 'texture'
+    | 'visualWeight'
+    | 'metal'
+    | 'role'
+  >
 >;
 
 const COLOR_VALUES = ['light', 'mid', 'dark'] as const;
@@ -29,6 +62,25 @@ const PATTERN_SCALES = ['solid', 'small', 'bold'] as const;
 const COVERAGES = ['low', 'medium', 'high'] as const;
 const ACTIVITIES: readonly Activity[] = ['everyday', 'athletic', 'swim', 'lounge', 'sleep'];
 const GENDERS = ['male', 'female', 'unisex'] as const;
+export const SILHOUETTES: readonly Silhouette[] = ['fitted', 'regular', 'relaxed', 'oversized'];
+export const LENGTHS: readonly GarmentLength[] = ['cropped', 'regular', 'long'];
+export const TEXTURES: readonly Texture[] = [
+  'knit',
+  'denim',
+  'leather',
+  'suede',
+  'silk_satin',
+  'cotton',
+  'wool_tailored',
+  'sheer_lace',
+  'technical',
+  'sequin_embellished',
+  'fur_shearling',
+  'other',
+];
+export const VISUAL_WEIGHTS: readonly VisualWeight[] = ['light', 'medium', 'heavy'];
+export const METALS: readonly Metal[] = ['gold', 'silver', 'mixed', 'none'];
+export const STYLE_ROLES: readonly StyleRole[] = ['base', 'statement', 'layer'];
 
 const isLevel = (v: unknown): v is Level => typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 5;
 const oneOf = <T extends string>(options: readonly T[], v: unknown): v is T =>
@@ -46,6 +98,12 @@ export function normalizeModelStylist(raw: unknown): ModelFields & { confidence?
   if (typeof r.statement === 'boolean') out.statement = r.statement;
   if (oneOf(COVERAGES, r.coverage)) out.coverage = r.coverage;
   if (oneOf(ACTIVITIES, r.activity)) out.activity = r.activity;
+  if (oneOf(SILHOUETTES, r.silhouette)) out.silhouette = r.silhouette;
+  if (oneOf(LENGTHS, r.length)) out.length = r.length;
+  if (oneOf(TEXTURES, r.texture)) out.texture = r.texture;
+  if (oneOf(VISUAL_WEIGHTS, r.visualWeight)) out.visualWeight = r.visualWeight;
+  if (oneOf(METALS, r.metal)) out.metal = r.metal;
+  if (oneOf(STYLE_ROLES, r.role)) out.role = r.role;
   if (typeof r.confidence === 'number' && r.confidence >= 0 && r.confidence <= 1) out.confidence = r.confidence;
   return out;
 }
@@ -79,7 +137,10 @@ export function resolveStylistAttributes(item: SavedWardrobeItem): StylistAttrib
       ? 'model'
       : 'heuristic';
 
-  return { ...heuristic, ...model, ...fromOverrides, source };
+  const resolved: StylistAttributes = { ...heuristic, ...model, ...fromOverrides, source };
+  // Without a model role, a non-layer piece's role follows the resolved statement flag.
+  if (!model.role && heuristic.role !== 'layer') resolved.role = resolved.statement ? 'statement' : 'base';
+  return resolved;
 }
 
 export function toStylistItem(item: SavedWardrobeItem): StylistItem | null {

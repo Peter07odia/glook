@@ -7,7 +7,18 @@ import type { SavedWardrobeItem } from '../../../services/searchItemToWardrobeSe
 import { inferGenderSignalFromText, normalizeItemTarget } from '../../../lib/personalization';
 import { wardrobeItemCategory } from '../../chat/categoryInference';
 import type { WardrobeCategory } from '../../planner/types';
-import type { Activity, EffectiveGender, Level, StylistAttributes } from '../types';
+import type {
+  Activity,
+  EffectiveGender,
+  GarmentLength,
+  Level,
+  Metal,
+  Silhouette,
+  StyleRole,
+  StylistAttributes,
+  Texture,
+  VisualWeight,
+} from '../types';
 import { colorFamilyOf, colorValueOf, isNeutralColor } from './color';
 import { impliedGenderFromGarment } from './garmentGender';
 
@@ -20,6 +31,10 @@ const lowerList = (value: unknown): string[] =>
 
 interface ItemSignals {
   text: string;
+  /** Name and detected sub-category only: shape words from a description often describe the rest of the styled photo. */
+  garmentText: string;
+  /** Primary, secondary and accent colour names. */
+  colorWords: string[];
   category: WardrobeCategory | undefined;
   occasions: string[];
   seasons: string[];
@@ -35,8 +50,17 @@ function signalsOf(item: SavedWardrobeItem): ItemSignals {
     .join(' ')
     .toLowerCase();
   const primary = typeof cat.colors?.primary === 'string' ? cat.colors.primary : null;
+  const garmentText = [item.name, cat.detectedSubCategory]
+    .filter((v): v is string => typeof v === 'string' && v.length > 0)
+    .join(' ')
+    .toLowerCase();
+  const colorWords = [primary, cat.colors?.secondary, ...lowerList(cat.colors?.accents)]
+    .filter((v): v is string => typeof v === 'string' && v.length > 0)
+    .map(v => v.toLowerCase());
   return {
     text,
+    garmentText,
+    colorWords,
     category: wardrobeItemCategory(item) ?? item.category_type ?? undefined,
     occasions: lowerList(cat.occasions),
     seasons: lowerList(cat.seasons),
@@ -182,6 +206,76 @@ function coverageOf(s: ItemSignals): StylistAttributes['coverage'] {
   return 'medium';
 }
 
+// ── style facts: silhouette, length, texture, weight, metal, role ──────────
+
+const OVERSIZED = /\boversized?\b|boyfriend/;
+const FITTED = /\bfitted\b|bodycon|skinny|\bslim\b|corset/;
+const RELAXED = /wide[- ]leg|relaxed|\bloose\b|flowy|slouchy/;
+
+function silhouetteOf(s: ItemSignals): Silhouette {
+  if (OVERSIZED.test(s.garmentText)) return 'oversized';
+  if (FITTED.test(s.garmentText)) return 'fitted';
+  if (RELAXED.test(s.garmentText)) return 'relaxed';
+  return 'regular';
+}
+
+const CROPPED = /\bcrop/;
+/** "Long sleeve" is not a long garment. */
+const LONG = /\bmaxi\b|\bmidi\b|\blong\b(?![- ]sleeve)|longline|trench|coat\b/;
+
+function lengthOf(s: ItemSignals): GarmentLength {
+  if (CROPPED.test(s.garmentText)) return 'cropped';
+  if (LONG.test(s.garmentText)) return 'long';
+  return 'regular';
+}
+
+/** First match wins: surface finishes, then hides, then cloth. */
+const TEXTURE_WORDS: Array<[RegExp, Texture]> = [
+  [/sequin|embellish|beaded|rhinestone|glitter|\bcrystals?\b/, 'sequin_embellished'],
+  [/\bfur\b|shearling|sherpa|teddy/, 'fur_shearling'],
+  [/\blace\b|sheer|\bmesh\b|tulle|chiffon|organza/, 'sheer_lace'],
+  [/leather|patent|\bpu\b/, 'leather'],
+  [/suede/, 'suede'],
+  [/denim|\bjeans?\b|chambray/, 'denim'],
+  [/\bknit|sweater|jumper|cardigan|cashmere|merino|crochet|cable/, 'knit'],
+  [/\bsilk|satin|charmeuse/, 'silk_satin'],
+  [/wool|tweed|gabardine|suiting|tailored/, 'wool_tailored'],
+  [/nylon|technical|performance|gore[- ]?tex|softshell|waterproof|windbreaker|puffer/, 'technical'],
+  [/cotton|linen|poplin|jersey|twill|seersucker|canvas|\btee\b|t-shirt/, 'cotton'],
+];
+
+function textureOf(s: ItemSignals): Texture {
+  const haystack = `${s.materials.join(' ')} ${s.garmentText}`;
+  return TEXTURE_WORDS.find(([pattern]) => pattern.test(haystack))?.[1] ?? 'other';
+}
+
+const HEAVY = /boot|combat|platform|chunky/;
+const LIGHT = /sandal|\bflats?\b|slingback|\bpumps?\b|kitten/;
+
+function visualWeightOf(s: ItemSignals): VisualWeight {
+  if (HEAVY.test(s.garmentText)) return 'heavy';
+  if (LIGHT.test(s.garmentText)) return 'light';
+  return 'medium';
+}
+
+function metalOf(s: ItemSignals): Metal {
+  const haystack = [s.garmentText, ...s.colorWords, ...s.materials].join(' ');
+  const gold = /gold|brass/.test(haystack);
+  const silver = /silver|chrome|gunmetal|pewter/.test(haystack);
+  if (gold && silver) return 'mixed';
+  if (gold) return 'gold';
+  if (silver) return 'silver';
+  return 'none';
+}
+
+const LAYER_WORDS = /blazer|cardigan/;
+
+/** Layer pieces first; otherwise a statement piece; otherwise a base. */
+function styleRoleOf(category: WardrobeCategory | undefined, garmentText: string, statement: boolean): StyleRole {
+  if (category === 'outerwear' || LAYER_WORDS.test(garmentText)) return 'layer';
+  return statement ? 'statement' : 'base';
+}
+
 // ── gender ──────────────────────────────────────────────────────────────────
 
 function effectiveGenderOf(item: SavedWardrobeItem, s: ItemSignals): EffectiveGender {
@@ -204,6 +298,7 @@ export function deriveStylistAttributes(item: SavedWardrobeItem): StylistAttribu
   const colorValue = colorValueOf(colorSource);
 
   const [formality, formalityMax] = formalityRangeOf(s, activity);
+  const statement = patternScale === 'bold' || (!isNeutral && colorValue !== 'dark') || STATEMENT_WORDS.test(s.text);
 
   return {
     formality,
@@ -213,10 +308,16 @@ export function deriveStylistAttributes(item: SavedWardrobeItem): StylistAttribu
     colorValue,
     isNeutral,
     patternScale,
-    statement: patternScale === 'bold' || (!isNeutral && colorValue !== 'dark') || STATEMENT_WORDS.test(s.text),
+    statement,
     coverage: coverageOf(s),
     activity,
     effectiveGender: effectiveGenderOf(item, s),
+    silhouette: silhouetteOf(s),
+    length: lengthOf(s),
+    texture: textureOf(s),
+    visualWeight: visualWeightOf(s),
+    metal: metalOf(s),
+    role: styleRoleOf(s.category, s.garmentText, statement),
     source: 'heuristic',
   };
 }

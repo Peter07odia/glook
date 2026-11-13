@@ -153,6 +153,22 @@ describe('finishOutfit', () => {
     expect(finishOutfit(candidate, [trench, denim, fur], r, PREFS, { usedOuterwear: heavy }).outerwear?.id).toBe('trench');
   });
 
+  it('only fills gaps: keeps the outerwear and bag already in the candidate', () => {
+    const trench = item('trench', 'outerwear', { warmth: 4 });
+    const tote = item('tote', 'accessories', {}, { isBag: true });
+    const assembled: Candidate = { ...candidate, outerwear: trench, bag: tote };
+    const out = finishOutfit(assembled, [coat, bagNear, trench, tote], req({ outerwearRequired: true }), PREFS, {
+      usedBags: new Map([['tote', 5]]),
+      usedOuterwear: new Map([['trench', 5]]),
+    });
+    expect(out.outerwear?.id).toBe('trench');
+    expect(out.accessories.map(a => a.id)).toEqual(['tote']);
+    // A candidate without them still gets them filled in.
+    const filled = finishOutfit(candidate, [coat, bagNear], req({ outerwearRequired: true }), PREFS);
+    expect(filled.outerwear?.id).toBe('coat');
+    expect(filled.accessories.map(a => a.id)).toEqual(['bag-near']);
+  });
+
   it('does not add non-bag accessories', () => {
     const scarf = item('scarf', 'accessories');
     expect(finishOutfit(candidate, [scarf], req(), PREFS).accessories).toEqual([]);

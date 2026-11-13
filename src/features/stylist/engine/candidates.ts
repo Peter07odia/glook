@@ -1,13 +1,16 @@
 /**
  * Candidate generation: ranks eligible items per slot, builds cores
- * (top x bottom, dress, set), pairs each with its best few footwear options
- * (each its own candidate, for week-level shoe variety) and returns the top
- * outfits for one day. Outerwear is added later, so candidates carry
- * none and are not rejected for outerwear_required. Pure; no runtime services.
+ * (top x bottom, dress, set) and assembles each with footwear, an outer layer
+ * (required on cold days, optional when it makes a layered recipe) and up to
+ * two of the closest bags, scoring the whole outfit together. Each core keeps
+ * its best few shoes (each its own candidate, for week-level shoe variety).
+ * Candidates are not rejected for outerwear_required: when no eligible layer
+ * exists, the day honestly goes without. Pure; no runtime services.
  */
 import { STYLIST_LEVEL_LABELS } from '../../wardrobe/wardrobeItemDetails';
 import type { DayRequirement } from '../types';
 import { inBand, type EngineItem, type Outfit } from './engineItem';
+import { closestBags, outerwearOptions } from './finish';
 import { formalityOverlaps, violatedRules } from './hardRules';
 import { recipeOf, type RecipeId } from './recipes';
 import { scoreOutfit, type StylistPrefs } from './scoring';
@@ -15,6 +18,10 @@ import { scoreOutfit, type StylistPrefs } from './scoring';
 export interface Candidate {
   core: EngineItem[];
   footwear: EngineItem;
+  /** Outer layer the candidate was scored with. */
+  outerwear?: EngineItem;
+  /** Bag the candidate was scored with. */
+  bag?: EngineItem;
   score: number;
   notes: string[];
   /** Sorted core ids joined by '|'. */
@@ -32,6 +39,8 @@ const DEFAULT_PER_SLOT = 12;
 const DEFAULT_KEEP = 8;
 /** Footwear options kept per core, so the week can rotate shoes. */
 const FOOTWEAR_PER_CORE = 3;
+/** Bag options kept per core and shoe pair. */
+const BAGS_PER_OUTFIT = 2;
 const NON_EVERYDAY = new Set(['athletic', 'swim', 'lounge', 'sleep']);
 
 const activityOk = (item: EngineItem, req: DayRequirement) =>
@@ -93,9 +102,53 @@ function gapsFor(all: EngineItem[], req: DayRequirement, footwearEligible: numbe
 
 const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
-/** Score descending, then core signature, then footwear id. */
+/** Score descending, then core signature, footwear id, bag id and outerwear id. */
 export const compareCandidates = (a: Candidate, b: Candidate): number =>
-  b.score - a.score || cmp(a.signature, b.signature) || cmp(a.footwear.id, b.footwear.id);
+  b.score - a.score ||
+  cmp(a.signature, b.signature) ||
+  cmp(a.footwear.id, b.footwear.id) ||
+  cmp(a.bag?.id ?? '', b.bag?.id ?? '') ||
+  cmp(a.outerwear?.id ?? '', b.outerwear?.id ?? '');
+
+/** Recipes an optional outer layer can create on a day that needs none. */
+const LAYER_RECIPES: ReadonlySet<string> = new Set(['statement-coat', 'long-layer-dress', 'structured-layer-denim']);
+
+function toCandidate(outfit: Outfit, signature: string, req: DayRequirement, prefs: StylistPrefs): Candidate {
+  const { score, notes } = scoreOutfit(outfit, req, prefs);
+  const bag = outfit.accessories.find(a => a.isBag);
+  return {
+    core: outfit.core,
+    footwear: outfit.footwear!,
+    ...(outfit.outerwear ? { outerwear: outfit.outerwear } : {}),
+    ...(bag ? { bag } : {}),
+    score,
+    notes,
+    signature,
+    recipe: recipeOf(outfit),
+  };
+}
+
+/**
+ * The outfit with its best outer layer. On a day that needs outerwear, the
+ * best-scoring option; otherwise a layer only when it makes a layered recipe
+ * and does not lower the score.
+ */
+function withOuterwear(bare: Outfit, layers: EngineItem[], req: DayRequirement, prefs: StylistPrefs): Outfit {
+  let best = bare;
+  let bestScore = req.outerwearRequired ? -Infinity : scoreOutfit(bare, req, prefs).score;
+  for (const layer of layers) {
+    const layered: Outfit = { ...bare, outerwear: layer };
+    if (!req.outerwearRequired && !LAYER_RECIPES.has(recipeOf(layered))) continue;
+    const score = scoreOutfit(layered, req, prefs).score;
+    // An optional layer may tie the bare look; later layers must beat the current best.
+    const better = !req.outerwearRequired && best === bare ? score >= bestScore : score > bestScore;
+    if (better) {
+      best = layered;
+      bestScore = score;
+    }
+  }
+  return best;
+}
 
 export function generateCandidates(
   items: EngineItem[],
@@ -124,15 +177,23 @@ export function generateCandidates(
   const candidates: Candidate[] = [];
   for (const core of cores) {
     const signature = core.map(i => i.id).sort().join('|');
-    const options: Candidate[] = [];
+    const layers = outerwearOptions(core, items, req);
+    const bags = closestBags(core, items, req);
+    const byShoe: Candidate[][] = [];
     for (const shoes of footwear) {
-      const outfit: Outfit = { core, footwear: shoes, accessories: [] };
-      if (violatedRules(outfit, req, { eligibleOuterwearExists: false }).length > 0) continue;
-      const { score, notes } = scoreOutfit(outfit, req, prefs);
-      options.push({ core, footwear: shoes, score, notes, signature, recipe: recipeOf(outfit) });
+      const bare: Outfit = { core, footwear: shoes, accessories: [] };
+      if (violatedRules(bare, req, { eligibleOuterwearExists: false }).length > 0) continue;
+      const dressed = withOuterwear(bare, layers, req, prefs);
+      const variants = (bags.length ? bags.map(bag => ({ ...dressed, accessories: [bag] })) : [dressed])
+        .filter(o => violatedRules(o, req, { eligibleOuterwearExists: false }).length === 0)
+        .map(o => toCandidate(o, signature, req, prefs))
+        .sort(compareCandidates)
+        .slice(0, BAGS_PER_OUTFIT);
+      if (variants.length) byShoe.push(variants);
     }
-    options.sort(compareCandidates);
-    candidates.push(...options.slice(0, FOOTWEAR_PER_CORE));
+    // Shoes ranked by their best assembled outfit; each keeps its bag options.
+    byShoe.sort((a, b) => compareCandidates(a[0], b[0]));
+    candidates.push(...byShoe.slice(0, FOOTWEAR_PER_CORE).flat());
   }
 
   candidates.sort(compareCandidates);

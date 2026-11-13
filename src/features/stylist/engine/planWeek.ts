@@ -32,9 +32,10 @@ const MAX_USES = 2;
  * suits a single day, but tied scores sort by signature, so the top 8 can reuse
  * the same two or three tops and run out under the twice-a-week limit. A wider
  * pool lets assignWeek find fresh combinations. Each core appears with up to
- * three footwear options, so the pool is three times the old 64 cores.
+ * three footwear options, each with up to two bags, so the pool is six times
+ * the old 64 cores.
  */
-const WEEK_POOL = 192;
+const WEEK_POOL = 384;
 const ALL_SLOTS = ['top', 'bottoms', 'shoes'] as const;
 
 export interface PlanWeekInput {
@@ -198,6 +199,18 @@ function preservedRecipes(outfits: PlannedOutfit[], byId: ReadonlyMap<string, En
   return uses;
 }
 
+/** Bag uses of saved outfits, for bag rotation. */
+function preservedBags(outfits: PlannedOutfit[], byId: ReadonlyMap<string, EngineItem>): Record<string, number> {
+  const uses: Record<string, number> = {};
+  for (const outfit of outfits) {
+    for (const item of outfit.items) {
+      const id = item.wardrobeItemId ?? item.id;
+      if (byId.get(id)?.isBag) uses[id] = (uses[id] ?? 0) + 1;
+    }
+  }
+  return uses;
+}
+
 /**
  * Plans `targets` (dates not preserved) given the saved outfits of other days.
  * Returns a PlannedOutfit per target date.
@@ -241,6 +254,7 @@ async function planDates(
     preservedSignatures: rotation.signatures,
     preservedFootwearUse: rotation.footwearUse,
     preservedRecipeUse: preservedRecipes(preserved, byId),
+    preservedBagUse: preservedBags(preserved, byId),
     maxUses: MAX_USES,
   });
 

@@ -123,10 +123,12 @@ describe('StructuredWeeklyPlannerService', () => {
     const linesNamingItems = prompt.split('\n').filter(line => line.includes('['));
     expect(linesNamingItems).toEqual(optionLines);
 
-    // Every named piece in an option is an owned core or footwear item.
+    // Every named piece in an option is an owned garment, shoe, outer layer or bag.
     const allowedNames = new Set(
       fixture.items
-        .filter(item => ['tops', 'bottoms', 'dresses', 'outfit_set', 'footwear'].includes(item.category_type as string))
+        .filter(item =>
+          ['tops', 'bottoms', 'dresses', 'outfit_set', 'footwear', 'outerwear', 'accessories'].includes(item.category_type as string),
+        )
         .map(item => item.name),
     );
     for (const line of optionLines) {

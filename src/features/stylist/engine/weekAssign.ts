@@ -4,7 +4,8 @@
  * no repeated core signature) is a hard rule; footwear and core repeats are
  * soft penalties, and a pair already worn twice is dropped whenever any other
  * valid candidate exists. A recipe already used this week costs 6 per prior
- * use ('free' never). Alternatives list distinct cores first. Pure; no
+ * use ('free' never), and a bag already carried 8 per use. Alternatives list
+ * distinct cores first. Pure; no
  * runtime services.
  */
 import type { Candidate } from './candidates';
@@ -20,6 +21,8 @@ const FOOTWEAR_REPEAT_PENALTY = 15;
 const CORE_REPEAT_PENALTY = 10;
 /** Per prior use this week of the same recipe; 'free' is never penalised. */
 const RECIPE_REPEAT_PENALTY = 6;
+/** Per prior use this week of the same bag, so bags rotate. */
+const BAG_REPEAT_PENALTY = 8;
 const FOOTWEAR_SOFT_MAX = 2;
 
 const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
@@ -33,12 +36,15 @@ export function assignWeek(input: {
   preservedFootwearUse?: Record<string, number>;
   /** Recipe uses on saved days, by recipe id. */
   preservedRecipeUse?: Record<string, number>;
+  /** Bag uses on saved days, by bag id. */
+  preservedBagUse?: Record<string, number>;
   maxUses?: number;
 }): WeekAssignment[] {
   const maxUses = input.maxUses ?? 2;
   const uses = new Map<string, number>(Object.entries(input.preservedUse ?? {}));
   const footwearUses = new Map<string, number>(Object.entries(input.preservedFootwearUse ?? {}));
   const recipeUses = new Map<string, number>(Object.entries(input.preservedRecipeUse ?? {}));
+  const bagUses = new Map<string, number>(Object.entries(input.preservedBagUse ?? {}));
   const signatures = new Set<string>(input.preservedSignatures ?? []);
   const results = new Map<string, WeekAssignment>();
 
@@ -54,6 +60,7 @@ export function assignWeek(input: {
     c.score -
     FOOTWEAR_REPEAT_PENALTY * shoeUses(c) -
     RECIPE_REPEAT_PENALTY * recipeRepeats(c) -
+    BAG_REPEAT_PENALTY * (c.bag ? bagUses.get(c.bag.id) ?? 0 : 0) -
     CORE_REPEAT_PENALTY * c.core.reduce((sum, i) => sum + (uses.get(i.id) ?? 0), 0);
 
   for (const { date } of order) {
@@ -77,6 +84,7 @@ export function assignWeek(input: {
       for (const item of pick.core) uses.set(item.id, (uses.get(item.id) ?? 0) + 1);
       footwearUses.set(pick.footwear.id, shoeUses(pick) + 1);
       if (pick.recipe && pick.recipe !== 'free') recipeUses.set(pick.recipe, (recipeUses.get(pick.recipe) ?? 0) + 1);
+      if (pick.bag) bagUses.set(pick.bag.id, (bagUses.get(pick.bag.id) ?? 0) + 1);
     }
     results.set(date, { date, pick, alternatives });
   }

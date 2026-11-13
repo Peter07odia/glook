@@ -64,7 +64,9 @@ const describeItem = (item: EngineItem): string => {
 };
 
 const describeCandidate = (c: Candidate): string =>
-  [...c.core, c.footwear].map((i) => `[${describeItem(i)}]`).join(' + ');
+  [...c.core, c.footwear, ...(c.outerwear ? [c.outerwear] : []), ...(c.bag ? [c.bag] : [])]
+    .map((i) => `[${describeItem(i)}]`)
+    .join(' + ');
 
 export function buildChooserPrompt(input: ChooserInput): string {
   const lines: string[] = [

@@ -1,18 +1,59 @@
 /**
- * Finishing: adds outerwear (cold days) and at most one bag to a chosen
- * candidate, rotating both across the week when given the uses so far.
+ * Finishing: the outerwear and bag options candidates are assembled from, and
+ * gap filling for a chosen candidate (outerwear on cold days, at most one bag),
+ * rotating both across the week when given the uses so far.
  * Pure; no runtime services.
  */
 import type { DayRequirement } from '../types';
 import type { Candidate } from './candidates';
-import type { EngineItem, Outfit } from './engineItem';
-import { activityAllowed, effectiveFormality, eligibleOuterwear } from './hardRules';
+import { inBand, type EngineItem, type Outfit } from './engineItem';
+import { activityAllowed, effectiveFormality, eligibleOuterwear, formalityOverlaps } from './hardRules';
 import type { StylistPrefs } from './scoring';
 
 const meanFormality = (core: EngineItem[], req: DayRequirement): number =>
   core.length === 0 ? 3 : core.reduce((sum, i) => sum + effectiveFormality(i.attrs, req.formality), 0) / core.length;
 
 const byId = (a: EngineItem, b: EngineItem) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+
+/** Dressiness distance from an item to the core's mean worn level. */
+const distanceFrom = (core: EngineItem[], req: DayRequirement) => {
+  const target = meanFormality(core, req);
+  return (i: EngineItem) => Math.abs(effectiveFormality(i.attrs, req.formality) - target);
+};
+
+/**
+ * Bags a core may carry: only those closest in dressiness (none if the closest
+ * is more than a level off), suited to the day's activity. Sorted by id.
+ */
+export function closestBags(core: EngineItem[], items: EngineItem[], req: DayRequirement): EngineItem[] {
+  const distance = distanceFrom(core, req);
+  const bags = items.filter(i => i.isBag && activityAllowed(i, req));
+  const closest = bags.length ? Math.min(...bags.map(distance)) : Infinity;
+  return closest <= 1 ? bags.filter(i => distance(i) === closest).sort(byId) : [];
+}
+
+/**
+ * Outer layers a core may wear: eligible outerwear within one dressiness level
+ * of the core (the closest ones when none is that near). On a day that needs no
+ * outerwear, only layers whose warmth suits the day's band.
+ */
+export function outerwearOptions(core: EngineItem[], items: EngineItem[], req: DayRequirement): EngineItem[] {
+  const distance = distanceFrom(core, req);
+  const eligible = req.outerwearRequired
+    ? eligibleOuterwear(items, req)
+    : items.filter(
+        i =>
+          i.category === 'outerwear' &&
+          inBand(i.attrs.warmth, req.warmth) &&
+          formalityOverlaps(i.attrs, [req.formality[0] - 1, req.formality[1] + 1]) &&
+          activityAllowed(i, req),
+      );
+  const near = eligible.filter(i => distance(i) <= 1);
+  if (near.length) return [...near].sort(byId);
+  if (!req.outerwearRequired || eligible.length === 0) return [];
+  const closest = Math.min(...eligible.map(distance));
+  return eligible.filter(i => distance(i) === closest).sort(byId);
+}
 
 export interface FinishUses {
   /** Bag uses so far this week, by item id. */
@@ -21,6 +62,10 @@ export interface FinishUses {
   usedOuterwear?: ReadonlyMap<string, number>;
 }
 
+/**
+ * Completes a chosen candidate. Candidates already carry the outerwear and bag
+ * they were scored with; this only fills a slot the candidate left empty.
+ */
 export function finishOutfit(
   candidate: Candidate,
   items: EngineItem[],
@@ -30,11 +75,10 @@ export function finishOutfit(
 ): Outfit {
   const bagUses = (i: EngineItem) => used.usedBags?.get(i.id) ?? 0;
   const outerwearUses = (i: EngineItem) => used.usedOuterwear?.get(i.id) ?? 0;
-  const target = meanFormality(candidate.core, req);
-  const distance = (i: EngineItem) => Math.abs(effectiveFormality(i.attrs, req.formality) - target);
+  const distance = distanceFrom(candidate.core, req);
 
-  let outerwear: EngineItem | undefined;
-  if (req.outerwearRequired) {
+  let outerwear: EngineItem | undefined = candidate.outerwear;
+  if (!outerwear && req.outerwearRequired) {
     const eligible = eligibleOuterwear(items, req);
     // Rotate only among pieces within one dressiness level; otherwise the closest wins.
     const near = eligible.filter(i => distance(i) <= 1);
@@ -47,14 +91,8 @@ export function finishOutfit(
     )[0];
   }
 
-  // Only the bags closest in dressiness are considered (none if the closest is
-  // more than a level off); rotation then picks among those.
-  const bags = items.filter(i => i.isBag && activityAllowed(i, req));
-  const closest = bags.length ? Math.min(...bags.map(distance)) : Infinity;
-  const bag =
-    closest <= 1
-      ? bags.filter(i => distance(i) === closest).sort((a, b) => bagUses(a) - bagUses(b) || byId(a, b))[0]
-      : undefined;
+  // Rotation picks among the closest bags.
+  const bag = candidate.bag ?? [...closestBags(candidate.core, items, req)].sort((a, b) => bagUses(a) - bagUses(b) || byId(a, b))[0];
 
   return {
     core: candidate.core,

@@ -216,4 +216,25 @@ describe('assignWeek alternatives and scarcity', () => {
     });
     expect(out[0].pick!.recipe).toBe('knit-skirt');
   });
+
+  it('penalises a bag already carried this week, saved days included', () => {
+    const bagged = (ids: string[], score: number, bag: string): Candidate => ({
+      ...candWith(ids, `shoe-${ids[0]}`, score),
+      bag: { id: bag, category: 'accessories', isBag: true } as unknown as EngineItem,
+    });
+    const out = assignWeek({
+      dates: ['d1', 'd2'],
+      candidatesByDate: {
+        d1: [bagged(['a1', 'b1'], 50, 'tote')],
+        d2: [bagged(['a2', 'b2'], 50, 'tote'), bagged(['a3', 'b3'], 45, 'clutch')],
+      },
+    });
+    expect(out[1].pick!.bag!.id).toBe('clutch');
+    const saved = assignWeek({
+      dates: ['d1'],
+      candidatesByDate: { d1: [bagged(['a2', 'b2'], 50, 'tote'), bagged(['a3', 'b3'], 45, 'clutch')] },
+      preservedBagUse: { tote: 1 },
+    });
+    expect(saved[0].pick!.bag!.id).toBe('clutch');
+  });
 });

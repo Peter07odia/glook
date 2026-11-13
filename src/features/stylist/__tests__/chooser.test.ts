@@ -229,4 +229,15 @@ describe('chooser item description', () => {
     expect(prompt).toContain('[Black Jeans, bottoms, black, Casual to Formal, Medium]');
     expect(prompt).toContain('[Graphic Tee, tops, white, Casual, Light]');
   });
+
+  test('lists the outer layer and bag the option was scored with', () => {
+    const tee = { ...item('t', 'Graphic Tee', 'tops'), attrs: { formality: 2, warmth: 2, colorFamily: 'white' } } as unknown as EngineItem;
+    const jeans = { ...item('j', 'Black Jeans', 'bottoms'), attrs: { formality: 2, warmth: 3, colorFamily: 'black' } } as unknown as EngineItem;
+    const coat = { ...item('c', 'Camel Trench', 'outerwear'), attrs: { formality: 3, warmth: 3, colorFamily: 'brown' } } as unknown as EngineItem;
+    const tote = { ...item('b', 'Tan Tote', 'accessories'), attrs: { formality: 2, warmth: 3, colorFamily: 'beige' } } as unknown as EngineItem;
+    const c: Candidate = { core: [tee, jeans], footwear: shoe, outerwear: coat, bag: tote, score: 1, notes: [], signature: 'j|t' };
+    const prompt = buildChooserPrompt({ assignments: [asg('2026-11-16', [c])], requirements: { '2026-11-16': req('2026-11-16') }, userGender: null });
+    expect(prompt).toContain('[Camel Trench, outerwear, brown');
+    expect(prompt).toContain('[Tan Tote, accessories, beige');
+  });
 });

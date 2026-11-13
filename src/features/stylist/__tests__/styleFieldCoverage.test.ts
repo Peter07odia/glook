@@ -82,7 +82,11 @@ describe('style field coverage on the multi-occasion wardrobe', () => {
       expect(model + heuristic + fallback).toBe(MULTI_OCCASION_WARDROBE.length);
     }
     // Garments carry all six model fields; shoes and bags only the four that apply.
-    expect(c.texture.model).toBe(34);
-    expect(c.silhouette.model).toBe(21);
+    const tagged = MULTI_OCCASION_WARDROBE.filter(i => i.style_attributes?.categorization?.stylist);
+    const taggedGarments = tagged.filter(i => i.category_type !== 'footwear' && i.category_type !== 'accessories');
+    expect(tagged.length).toBeGreaterThan(0);
+    expect(taggedGarments.length).toBeGreaterThan(0);
+    for (const field of ['texture', 'visualWeight', 'metal', 'role'] as const) expect(c[field].model).toBe(tagged.length);
+    for (const field of ['silhouette', 'length'] as const) expect(c[field].model).toBe(taggedGarments.length);
   });
 });

@@ -221,7 +221,7 @@ function silhouetteOf(s: ItemSignals): Silhouette {
 
 const CROPPED = /\bcrop/;
 /** "Long sleeve" is not a long garment. */
-const LONG = /\bmaxi\b|\bmidi\b|\blong\b(?![- ]sleeve)|longline|trench|coat\b/;
+const LONG = /\bmaxi\b|\bmidi\b|\blong\b(?![- ]sleeve)|longline|trench|\b(?:over|rain)?coats?\b/;
 
 function lengthOf(s: ItemSignals): GarmentLength {
   if (CROPPED.test(s.garmentText)) return 'cropped';
@@ -239,9 +239,11 @@ const TEXTURE_WORDS: Array<[RegExp, Texture]> = [
   [/denim|\bjeans?\b|chambray/, 'denim'],
   [/\bknit|sweater|jumper|cardigan|cashmere|merino|crochet|cable/, 'knit'],
   [/\bsilk|satin|charmeuse/, 'silk_satin'],
-  [/wool|tweed|gabardine|suiting|tailored/, 'wool_tailored'],
+  [/wool|tweed|gabardine|suiting/, 'wool_tailored'],
   [/nylon|technical|performance|gore[- ]?tex|softshell|waterproof|windbreaker|puffer/, 'technical'],
   [/cotton|linen|poplin|jersey|twill|seersucker|canvas|\btee\b|t-shirt/, 'cotton'],
+  // Last, so a named cloth such as cotton wins over the cut word.
+  [/tailored/, 'wool_tailored'],
 ];
 
 function textureOf(s: ItemSignals): Texture {
@@ -260,8 +262,8 @@ function visualWeightOf(s: ItemSignals): VisualWeight {
 
 function metalOf(s: ItemSignals): Metal {
   const haystack = [s.garmentText, ...s.colorWords, ...s.materials].join(' ');
-  const gold = /gold|brass/.test(haystack);
-  const silver = /silver|chrome|gunmetal|pewter/.test(haystack);
+  const gold = /\bgold\b|\bbrass\b/.test(haystack);
+  const silver = /\bsilver\b|\bchrome\b|\bgunmetal\b|\bpewter\b/.test(haystack);
   if (gold && silver) return 'mixed';
   if (gold) return 'gold';
   if (silver) return 'silver';

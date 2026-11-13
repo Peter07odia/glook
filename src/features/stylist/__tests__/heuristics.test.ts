@@ -277,6 +277,7 @@ describe('style fields', () => {
     ['Camel Trench', 'outerwear', 'long'],
     ['Navy Coat', 'outerwear', 'long'],
     ['Long Sleeve Tee', 'tops', 'regular'],
+    ['Lace Petticoat Skirt', 'bottoms', 'regular'],
     ['White Shirt', 'tops', 'regular'],
   ] as const)('length: %s is %s', (name, category, length) => {
     expect(deriveStylistAttributes(make(name, category)).length).toBe(length);
@@ -302,6 +303,8 @@ describe('style fields', () => {
     ['Faux Fur Jacket', {}, 'fur_shearling'],
     ['Shearling Coat', {}, 'fur_shearling'],
     ['Mystery Top', {}, 'other'],
+    ['Tailored Trousers', { materials: ['cotton'] }, 'cotton'],
+    ['Tailored Trousers', {}, 'wool_tailored'],
   ] as const)('texture: %s %p is %s', (name, categorization, texture) => {
     expect(deriveStylistAttributes(make(name, 'tops', categorization as Record<string, unknown>)).texture).toBe(texture);
   });
@@ -331,6 +334,8 @@ describe('style fields', () => {
     ['Pewter Cuff', {}, 'silver'],
     ['Gold and Silver Bangle', {}, 'mixed'],
     ['Black Canvas Tote', {}, 'none'],
+    ['Marigold Scarf', {}, 'none'],
+    ['Brassy Orange Bag', {}, 'none'],
   ] as const)('metal: %s %p is %s', (name, categorization, metal) => {
     expect(deriveStylistAttributes(make(name, 'accessories', categorization as Record<string, unknown>)).metal).toBe(metal);
   });

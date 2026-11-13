@@ -34,8 +34,12 @@ const SINGLE_GARMENT_CATEGORY: Array<[RegExp, WardrobeCategory]> = [
   [/\b(?:jeans?|skirts?|trousers?|pants|shorts?)\b/, 'bottoms'],
   [/\b(?:shirts?|tops?|blouses?)\b/, 'tops'],
 ];
+/** One-piece words: a dress, gown or jumpsuit is one garment whatever else the name says ("Blazer Dress"). */
+const ONE_PIECE = /\b(?:dress(?:es)?|gowns?|jumpsuits?)\b/;
 /** One garment whose name holds two garment words. */
 const COMPOUND_GARMENT = /\bshirt[- ]?jackets?\b|\bshackets?\b/g;
+/** A layer word before "top" describes the top ("Jacket Top", "Vest Top"); it is one top, not two garments. */
+const LAYER_STYLE_TOP = /\b(?:jackets?|vests?|cardigans?)[- ]tops?\b/g;
 
 const singular = (word: string) => word.replace(/(?<!s)s$/, '');
 
@@ -54,7 +58,8 @@ function joinsTwoGarments(text: string): boolean {
 
 /** Garment categories named in a text ("Plaid Blazer Mini Skirt" names outerwear and bottoms). */
 function garmentCategoriesIn(text: string): WardrobeCategory[] {
-  const cleaned = text.replace(COMPOUND_GARMENT, ' jacket ');
+  if (ONE_PIECE.test(text)) return ['dresses'];
+  const cleaned = text.replace(LAYER_STYLE_TOP, ' top ').replace(COMPOUND_GARMENT, ' jacket ');
   return SINGLE_GARMENT_CATEGORY.filter(([pattern]) => pattern.test(cleaned)).map(([, category]) => category);
 }
 

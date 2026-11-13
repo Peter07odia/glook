@@ -84,6 +84,18 @@ describe('wardrobeItemCategory: mis-filed sets', () => {
     expect(wardrobeItemCategory(storedAsSet(name))).toBe(category);
   });
 
+  it.each([
+    ['Denim Shirt Dress', 'dresses'],
+    ['Blazer Dress', 'dresses'],
+    ['Black Satin Gown', 'dresses'],
+    ['Wide Leg Jumpsuit', 'dresses'],
+    ['Jacket Top', 'tops'],
+    ['Knit Vest Top', 'tops'],
+    ['Cropped Cardigan Top', 'tops'],
+  ])('single-garment %s stored as outfit_set resolves to %s', (name, category) => {
+    expect(wardrobeItemCategory(storedAsSet(name))).toBe(category);
+  });
+
   it('reads a single garment from the detected sub-category', () => {
     const item = storedAsSet('Patbo Look 12');
     item.style_attributes.categorization = { categoryType: 'outfit_set', detectedSubCategory: 'denim jacket' } as never;

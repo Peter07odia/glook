@@ -58,3 +58,51 @@ describe('wardrobeItemCategory', () => {
     expect(wardrobeItemCategory({ name: 'Chain handbag' })).toBe('accessories');
   });
 });
+
+describe('wardrobeItemCategory: mis-filed sets', () => {
+  // How the vision path stores an item it maps to outfit_set.
+  const storedAsSet = (name: string, extra: Record<string, unknown> = {}) => ({
+    category_type: 'outfit_set',
+    name,
+    style_attributes: { extraction: { kind: 'set' }, categorization: { categoryType: 'outfit_set' } },
+    ...extra,
+  });
+
+  it.each([
+    ['Blue Patbo Fitted Embellished Denim Jacket', 'outerwear'],
+    ['White Relaxed Synthetic Blend Cropped Zip-up Jacket', 'outerwear'],
+    ['Camel Wool Coat', 'outerwear'],
+    ['Black Satin Bomber', 'outerwear'],
+    ['Quilted Vest', 'outerwear'],
+    ['Long Trench', 'outerwear'],
+    ['Pleated Midi Skirt', 'bottoms'],
+    ['Wide Leg Trousers', 'bottoms'],
+    ['Ivory Silk Blouse', 'tops'],
+  ])('%s stored as outfit_set resolves to %s', (name, category) => {
+    expect(wardrobeItemCategory(storedAsSet(name))).toBe(category);
+  });
+
+  it('reads a single garment from the detected sub-category', () => {
+    const item = storedAsSet('Patbo Look 12');
+    item.style_attributes.categorization = { categoryType: 'outfit_set', detectedSubCategory: 'denim jacket' } as never;
+    expect(wardrobeItemCategory(item)).toBe('outerwear');
+  });
+
+  it.each([
+    'Strapless Eyelet Top & Wide Leg Pants Set',
+    'Conjunto de Pantalón Janice Blazer and',
+    'Linen Shirt and Shorts',
+    'Knit Co-ord',
+    'Two-Piece Suit',
+    'Grey Tracksuit',
+    'Matching Blazer Look',
+  ])('%s stays an outfit_set', name => {
+    expect(wardrobeItemCategory(storedAsSet(name))).toBe('outfit_set');
+  });
+
+  it('a user category override always wins', () => {
+    expect(wardrobeItemCategory(storedAsSet('Denim Jacket', { category_override: 'outfit_set' }))).toBe('outfit_set');
+    expect(wardrobeItemCategory(storedAsSet('Two-Piece Suit', { category_override: 'outerwear' }))).toBe('outerwear');
+    expect(wardrobeItemCategory({ category_type: 'tops', category_override: 'outerwear', name: 'Shacket' })).toBe('outerwear');
+  });
+});

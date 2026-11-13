@@ -10,6 +10,9 @@ const EXTRA_FAMILIES: Array<[RegExp, ColorFamily]> = [
   [/\bwash\b|chambray|indigo/, 'blue'],
 ];
 
+/** Trend colours and prints that style as neutrals even though their family is not neutral. */
+const TREND_NEUTRALS = /chocolate|espresso|burgundy|oxblood|\bwine\b|camel|cream|taupe|olive|leopard|animal print/;
+
 const NEUTRAL_FAMILIES: ReadonlySet<ColorFamily> = new Set(['black', 'white', 'grey', 'beige', 'brown']);
 
 const LIGHT = /white|ivory|cream|pastel|blush|sky|light|pale|beige|sand|nude/;
@@ -27,6 +30,7 @@ export function isNeutralColor(name: string | null | undefined): boolean {
   const value = name?.trim().toLowerCase();
   if (!value) return false;
   if (/navy|denim|\bwash\b|chambray/.test(value)) return true;
+  if (TREND_NEUTRALS.test(value)) return true;
   const family = colorFamilyOf(value);
   return family !== null && NEUTRAL_FAMILIES.has(family);
 }

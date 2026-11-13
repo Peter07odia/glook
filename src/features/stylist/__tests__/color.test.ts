@@ -27,8 +27,25 @@ describe('isNeutralColor', () => {
   test.each(['navy', 'light wash denim', 'black', 'charcoal', 'camel', 'brown', 'ivory'])('%s is neutral', name => {
     expect(isNeutralColor(name)).toBe(true);
   });
-  test.each(['cobalt', 'red', 'olive', 'pink', undefined])('%s is not neutral', name => {
+  test.each(['cobalt', 'red', 'pink', 'emerald', 'mustard', undefined])('%s is not neutral', name => {
     expect(isNeutralColor(name)).toBe(false);
+  });
+  test.each([
+    'chocolate',
+    'espresso',
+    'burgundy',
+    'oxblood',
+    'wine',
+    'camel',
+    'cream',
+    'taupe',
+    'olive',
+    'olive green',
+    'leopard',
+    'leopard print',
+    'animal print',
+  ])('trend colour %s is treated as a neutral', name => {
+    expect(isNeutralColor(name)).toBe(true);
   });
 });
 

@@ -25,28 +25,51 @@ export function inferCategory(name: string): WardrobeCategory | undefined {
 
 /** Words that say an item really is a coordinated set. */
 const SET_WORDS = /\bsets?\b|\bco[-\s]?ords?\b|\b(?:two|2)[-\s]?piece\b|\bconjunto\b|\bmatching\b|\bsuits?\b|\btracksuits?\b/;
-const GARMENT = '(?:tops?|shirts?|blouses?|tees?|tanks?|camis?|bras?|bralettes?|sweaters?|hoodies?|jackets?|blazers?|cardigans?|vests?|coats?|pants|trousers?|jeans?|skirts?|shorts|leggings?|joggers?)';
-/** Two garments joined by "and" or "&": "Linen Shirt and Shorts". */
-const JOINED_GARMENTS = new RegExp(`\\b${GARMENT}\\b.*(?:\\band\\b|&).*\\b${GARMENT}\\b`);
+const GARMENT_WORD = /\b(?:tops?|shirts?|blouses?|tees?|tanks?|camis?|bras?|bralettes?|sweaters?|hoodies?|jackets?|blazers?|cardigans?|vests?|coats?|pants|trousers?|jeans?|skirts?|shorts|leggings?|joggers?)\b/g;
+/** Joiners between two garments: "Shirt and Shorts", "Top & Pants", "Blazer with Shorts", "Jacket + Trousers", "Top, Skirt". */
+const JOINER = /\band\b|&|\bwith\b|\+|,/;
 /** Single-garment words that undo an automatic outfit_set filing. */
 const SINGLE_GARMENT_CATEGORY: Array<[RegExp, WardrobeCategory]> = [
   [/\b(?:jackets?|coats?|blazers?|trench(?:es)?|bombers?|cardigans?|vests?)\b/, 'outerwear'],
-  [/\b(?:jeans?|skirts?|trousers?|pants)\b/, 'bottoms'],
+  [/\b(?:jeans?|skirts?|trousers?|pants|shorts?)\b/, 'bottoms'],
   [/\b(?:shirts?|tops?|blouses?)\b/, 'tops'],
 ];
+/** One garment whose name holds two garment words. */
+const COMPOUND_GARMENT = /\bshirt[- ]?jackets?\b|\bshackets?\b/g;
+
+const singular = (word: string) => word.replace(/(?<!s)s$/, '');
+
+/** Two different garment words with a joiner between them. */
+function joinsTwoGarments(text: string): boolean {
+  const matches = [...text.matchAll(GARMENT_WORD)];
+  for (let i = 0; i < matches.length; i += 1) {
+    for (let j = i + 1; j < matches.length; j += 1) {
+      if (singular(matches[i][0]) === singular(matches[j][0])) continue;
+      const between = text.slice(matches[i].index! + matches[i][0].length, matches[j].index);
+      if (JOINER.test(between)) return true;
+    }
+  }
+  return false;
+}
+
+/** Garment categories named in a text ("Plaid Blazer Mini Skirt" names outerwear and bottoms). */
+function garmentCategoriesIn(text: string): WardrobeCategory[] {
+  const cleaned = text.replace(COMPOUND_GARMENT, ' jacket ');
+  return SINGLE_GARMENT_CATEGORY.filter(([pattern]) => pattern.test(cleaned)).map(([, category]) => category);
+}
 
 /**
- * For an item filed as outfit_set: the single garment its name or detected
- * sub-category names, unless either text says it is a set. Null when the
+ * For an item filed as outfit_set: 'outfit_set' when its name or detected
+ * sub-category says it is a set (set words, two garments joined, or garments
+ * from two categories); otherwise the single garment named. Null when the
  * text does not settle it.
  */
-function singleGarmentOfMisfiledSet(texts: string[]): WardrobeCategory | null {
+function categoryOfFiledSet(texts: string[]): WardrobeCategory | null {
   const lower = texts.map(t => t.toLowerCase());
-  if (lower.some(t => SET_WORDS.test(t) || JOINED_GARMENTS.test(t))) return null;
-  for (const [pattern, category] of SINGLE_GARMENT_CATEGORY) {
-    if (lower.some(t => pattern.test(t))) return category;
-  }
-  return null;
+  if (lower.some(t => SET_WORDS.test(t) || joinsTwoGarments(t))) return 'outfit_set';
+  const categories = new Set(lower.flatMap(garmentCategoriesIn));
+  if (categories.size > 1) return 'outfit_set';
+  return categories.size === 1 ? [...categories][0] : null;
 }
 
 const USER_CATEGORIES: ReadonlySet<string> = new Set([
@@ -75,22 +98,24 @@ export function wardrobeItemCategory(item: {
     return item.category_type as WardrobeCategory;
   }
 
-  const subCategory = item.style_attributes?.categorization?.detectedSubCategory;
-  const texts = [item.name, typeof subCategory === 'string' ? subCategory : ''].filter(Boolean);
-  const extractedAsSet = item.style_attributes?.extraction?.kind === 'set';
-  if (item.category_type === 'outfit_set' || extractedAsSet) {
-    const single = singleGarmentOfMisfiledSet(texts);
-    if (single) return single;
-  }
-
+  const categorization = item.style_attributes?.categorization;
+  const subCategory = typeof categorization?.detectedSubCategory === 'string' ? categorization.detectedSubCategory : '';
+  const description = item.ai_analysis?.description
+    ?? (typeof categorization?.description === 'string' ? categorization.description : undefined);
   const textDetection = detectOutfitSetFromText({
     name: item.name,
     category: item.category_type,
-    description: item.ai_analysis?.description,
+    subCategory,
+    description,
   });
-  if (extractedAsSet || textDetection.isSet) {
-    return 'outfit_set';
+  if (textDetection.isSet) return 'outfit_set';
+
+  const extractedAsSet = item.style_attributes?.extraction?.kind === 'set';
+  if (item.category_type === 'outfit_set' || extractedAsSet) {
+    const fromText = categoryOfFiledSet([item.name, subCategory].filter(Boolean));
+    if (fromText) return fromText;
   }
+  if (extractedAsSet) return 'outfit_set';
 
   return inferCategory(item.name);
 }

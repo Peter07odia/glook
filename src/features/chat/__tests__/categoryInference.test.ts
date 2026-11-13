@@ -78,6 +78,8 @@ describe('wardrobeItemCategory: mis-filed sets', () => {
     ['Pleated Midi Skirt', 'bottoms'],
     ['Wide Leg Trousers', 'bottoms'],
     ['Ivory Silk Blouse', 'tops'],
+    ['Denim Shorts', 'bottoms'],
+    ['Denim Shirt Jacket', 'outerwear'],
   ])('%s stored as outfit_set resolves to %s', (name, category) => {
     expect(wardrobeItemCategory(storedAsSet(name))).toBe(category);
   });
@@ -96,8 +98,24 @@ describe('wardrobeItemCategory: mis-filed sets', () => {
     'Two-Piece Suit',
     'Grey Tracksuit',
     'Matching Blazer Look',
+    'Plaid Blazer Mini Skirt',
+    'Blazer with Shorts',
+    'Jacket + Trousers',
+    'Top, Skirt',
+    'Cropped Top Pants Set',
   ])('%s stays an outfit_set', name => {
     expect(wardrobeItemCategory(storedAsSet(name))).toBe('outfit_set');
+  });
+
+  it('keeps a set that the description names, when the name has no garment word', () => {
+    expect(wardrobeItemCategory(storedAsSet('Janice Look', {
+      ai_analysis: { description: 'A matching set of a cropped top and wide leg pants' },
+    }))).toBe('outfit_set');
+  });
+
+  it('a two-garment name stays a set even without the extraction flag', () => {
+    expect(wardrobeItemCategory({ category_type: 'outfit_set', name: 'Plaid Blazer Mini Skirt' })).toBe('outfit_set');
+    expect(wardrobeItemCategory({ category_type: 'outfit_set', name: 'Blazer with Shorts' })).toBe('outfit_set');
   });
 
   it('a user category override always wins', () => {

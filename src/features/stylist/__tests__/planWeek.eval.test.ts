@@ -8,8 +8,10 @@ import { toEngineItems, CORE_CATEGORIES, type EngineItem } from '../engine/engin
 import { activityAllowed, effectiveFormality, eligibleOuterwear, violatedRules } from '../engine/hardRules';
 import { planDay, planWeek, type PlanWeekInput } from '../engine/planWeek';
 import type { ChooserGenerate } from '../engine/chooser';
+import { scoreOutfit } from '../engine/scoring';
+import { bridgeRule, statementRule } from '../engine/styleRules';
 import type { SavedWardrobeItem } from '../../../services/searchItemToWardrobeService';
-import type { PlannedOutfit, WeeklyPlanDraftDay } from '../../planner/types';
+import type { PlannedOutfit, WeeklyPlanDraftDay, WeeklyPlanningContext } from '../../planner/types';
 
 const CORE = new Set(['tops', 'bottoms', 'dresses', 'outfit_set']);
 
@@ -345,3 +347,102 @@ describe('multi-occasion wardrobe: day-off week', () => {
     }
   });
 });
+
+describe('style eval: multi-occasion wardrobe', () => {
+  const items = toEngineItems(MULTI_OCCASION_WARDROBE, 'female');
+  const byName = (name: string) => {
+    const found = items.find(i => i.name === name);
+    if (!found) throw new Error(`fixture item missing: ${name}`);
+    return found;
+  };
+  const byId = new Map(items.map(i => [i.id, i]));
+  const prefs = { preferredStyles: [], favoriteColors: [], avoidColors: [], recentlyWornIds: new Set<string>() };
+  const mild = { tempHighF: 63, tempLowF: 52, chanceOfRain: 10, condition: 'Partly cloudy' };
+  const dates = weekDates('2026-11-16');
+  const forecastByDate = Object.fromEntries(dates.map(d => [d, mild]));
+
+  test('styled vs random: a curated coordinated look outscores a valid but random one', () => {
+    const req = buildDayRequirement({ events: [], travel: [], special: [], noWork: true }, dates[0], mild);
+    // Tonal warm neutrals, a suede echo between boots and bag, a long layer over a long dress.
+    const styled = {
+      core: [byName('Camel Knit Midi Dress')],
+      footwear: byName('Brown Suede Knee Boots'),
+      outerwear: byName('Camel Trench Coat'),
+      accessories: [byName('Tan Suede Shoulder Bag')],
+    };
+    // Valid on the same day, but nothing repeats: two statements, four colours, light runners.
+    const random = {
+      core: [byName('Ivory Lace Blouse'), byName('Black Leather Mini Skirt')],
+      footwear: byName('Grey Runner Sneakers'),
+      accessories: [byName('Tan Suede Shoulder Bag')],
+    };
+    for (const outfit of [styled, random]) {
+      expect(violatedRules(outfit, req, { eligibleOuterwearExists: false })).toEqual([]);
+    }
+    const a = scoreOutfit(styled, req, prefs);
+    const b = scoreOutfit(random, req, prefs);
+    console.log(`Styled ${a.score}: ${a.notes.join('; ')}\nRandom ${b.score}: ${b.notes.join('; ')}`);
+    expect(a.score).toBeGreaterThan(b.score + 30);
+    expect(bridgeRule(styled, req).points).toBeGreaterThan(0);
+    expect(bridgeRule(random, req).points).toBeLessThan(0);
+  });
+
+  const weekReport = (title: string, days: WeeklyPlanDraftDay[]) =>
+    `${title}:\n${days
+      .map(d => {
+        const names = d.outfit.items.map(i => i.name).join(' + ');
+        return `${d.date}: ${names || '(empty)'}\n    ${d.outfit.rationale ?? ''}`;
+      })
+      .join('\n')}`;
+
+  const outfitsOf = (days: WeeklyPlanDraftDay[]) =>
+    days
+      .filter(d => d.outfit.items.length > 0)
+      .map(d => {
+        const its = d.outfit.items.map(i => byId.get(i.wardrobeItemId!)!);
+        return {
+          date: d.date,
+          core: its.filter(i => CORE_CATEGORIES.has(i.category)),
+          footwear: its.find(i => i.category === 'footwear') ?? null,
+          outerwear: its.find(i => i.category === 'outerwear'),
+          accessories: its.filter(i => i.category === 'accessories'),
+        };
+      });
+
+  test('day-off week: every planned look has a bridge and at most one statement', async () => {
+    const context = { events: [], travel: [], special: [], noWork: true };
+    const draft = await planWeek({ wardrobeItems: MULTI_OCCASION_WARDROBE, userGender: 'female', context, dates, forecastByDate, prefs });
+    console.log(weekReport('Day-off week, styled (multi-occasion wardrobe)', draft.days));
+    const outfits = outfitsOf(draft.days);
+    expect(outfits.length).toBeGreaterThanOrEqual(6);
+    for (const o of outfits) {
+      const req = buildDayRequirement(context, o.date, mild);
+      expect({ date: o.date, bridge: bridgeRule(o, req).points > 0 }).toEqual({ date: o.date, bridge: true });
+      expect({ date: o.date, statement: statementRule(o, req).points >= 0 }).toEqual({ date: o.date, statement: true });
+    }
+  });
+
+  test('office week: rule-clean and printed with rationales', async () => {
+    const context: WeeklyPlanningContext = {
+      events: [],
+      travel: [],
+      special: [],
+      workdays: ['mon', 'tue', 'wed', 'thu', 'fri'],
+      dressCode: 'business-casual',
+    };
+    const draft = await planWeek({ wardrobeItems: MULTI_OCCASION_WARDROBE, userGender: 'female', context, dates, forecastByDate, prefs });
+    console.log(weekReport('Office week, business casual (multi-occasion wardrobe)', draft.days));
+    const audited = auditWeek({
+      days: draft.days.map(d => ({
+        date: d.date,
+        itemIds: d.outfit.items.map(i => i.wardrobeItemId!),
+        requirement: buildDayRequirement(context, d.date, mild),
+      })),
+      catalog: byId,
+      userGender: 'female',
+    });
+    expect(audited).toEqual([]);
+    expect(outfitsOf(draft.days).length).toBeGreaterThanOrEqual(5);
+  });
+});
+

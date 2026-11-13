@@ -5,7 +5,8 @@ import type { Outfit } from './engineItem';
 
 export function templatedRationale(outfit: Outfit, req: DayRequirement, notes: string[]): string {
   const lead = notes.length > 0 ? `${req.label}: ${notes.slice(0, 2).join(' and ')}.` : `${req.label}.`;
-  return outfit.outerwear ? `${lead} Layered for the cold.` : lead;
+  // An optional layer on a mild day is styling, not warmth; its note says why it is there.
+  return outfit.outerwear && req.outerwearRequired ? `${lead} Layered for the cold.` : lead;
 }
 
 export function gapRationale(gaps: GapReason[]): string {

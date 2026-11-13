@@ -190,11 +190,15 @@ describe('templatedRationale', () => {
   it('falls back to the label when notes are empty', () => {
     expect(templatedRationale(plain, req(), [])).toBe('Interview, 41°F.');
   });
-  it('appends the cold sentence when outerwear was added', () => {
-    expect(templatedRationale(layered, req(), ['matches your style'])).toBe(
+  it('appends the cold sentence when the day needed outerwear', () => {
+    const cold = req({ outerwearRequired: true });
+    expect(templatedRationale(layered, cold, ['matches your style'])).toBe(
       'Interview, 41°F: matches your style. Layered for the cold.',
     );
-    expect(templatedRationale(layered, req(), [])).toBe('Interview, 41°F. Layered for the cold.');
+    expect(templatedRationale(layered, cold, [])).toBe('Interview, 41°F. Layered for the cold.');
+  });
+  it('an optional layer on a mild day gets no cold sentence', () => {
+    expect(templatedRationale(layered, req(), ['matches your style'])).toBe('Interview, 41°F: matches your style.');
   });
 });
 

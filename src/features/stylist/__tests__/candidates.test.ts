@@ -1,4 +1,5 @@
 import { generateCandidates } from '../engine/candidates';
+import { recipeOf } from '../engine/recipes';
 import { violatedRules } from '../engine/hardRules';
 import type { EngineItem } from '../engine/engineItem';
 import type { StylistPrefs } from '../engine/scoring';
@@ -87,6 +88,14 @@ describe('generateCandidates', () => {
     expect(candidates.map(c => c.signature)).toEqual(['b|t', 'b|t', 'b|t']);
     expect(candidates.map(c => c.footwear.id)).toEqual(['s1', 's2', 's3']);
     expect(candidates[0].score).toBeGreaterThanOrEqual(candidates[2].score);
+  });
+
+  it('tags each candidate with the recipe it satisfies', () => {
+    const req = interviewDay();
+    const { candidates } = generateCandidates(female, req, PREFS);
+    for (const c of candidates) {
+      expect(c.recipe).toBe(recipeOf({ core: c.core, footwear: c.footwear, accessories: [] }));
+    }
   });
 
   it('keep limits the result', () => {

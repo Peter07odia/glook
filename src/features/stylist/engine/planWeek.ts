@@ -20,6 +20,7 @@ import { applyChoices, chooseAndExplain, type ChooserGenerate } from './chooser'
 import { CORE_CATEGORIES, toEngineItems, type EngineItem, type Outfit } from './engineItem';
 import { finishOutfit } from './finish';
 import { gapRationale, templatedRationale } from './rationale';
+import { recipeOf } from './recipes';
 import type { StylistPrefs } from './scoring';
 import { assignWeek } from './weekAssign';
 
@@ -177,6 +178,26 @@ function preservedRotation(outfits: PlannedOutfit[]): {
   return { use, signatures, footwearUse };
 }
 
+/** Recipe uses of saved outfits whose items are still in the wardrobe, for recipe variety. */
+function preservedRecipes(outfits: PlannedOutfit[], byId: ReadonlyMap<string, EngineItem>): Record<string, number> {
+  const uses: Record<string, number> = {};
+  for (const outfit of outfits) {
+    const items = outfit.items
+      .map(i => byId.get(i.wardrobeItemId ?? i.id))
+      .filter((i): i is EngineItem => i !== undefined);
+    const core = items.filter(i => CORE_CATEGORIES.has(i.category));
+    if (core.length === 0) continue;
+    const recipe = recipeOf({
+      core,
+      footwear: items.find(i => i.category === 'footwear') ?? null,
+      ...(items.some(i => i.category === 'outerwear') ? { outerwear: items.find(i => i.category === 'outerwear') } : {}),
+      accessories: items.filter(i => i.category === 'accessories'),
+    });
+    if (recipe !== 'free') uses[recipe] = (uses[recipe] ?? 0) + 1;
+  }
+  return uses;
+}
+
 /**
  * Plans `targets` (dates not preserved) given the saved outfits of other days.
  * Returns a PlannedOutfit per target date.
@@ -219,6 +240,7 @@ async function planDates(
     preservedUse: rotation.use,
     preservedSignatures: rotation.signatures,
     preservedFootwearUse: rotation.footwearUse,
+    preservedRecipeUse: preservedRecipes(preserved, byId),
     maxUses: MAX_USES,
   });
 

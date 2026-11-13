@@ -168,4 +168,52 @@ describe('assignWeek alternatives and scarcity', () => {
     expect(out[1].pick!.signature).toBe('x|y');
     expect(out[0].pick!.signature).toBe('p|q');
   });
+
+  it('penalises a recipe already used this week by 6 per prior use; free is never penalised', () => {
+    const withRecipe = (ids: string[], score: number, recipe: Candidate['recipe']): Candidate => ({
+      ...candWith(ids, `shoe-${ids[0]}`, score),
+      recipe,
+    });
+    // d1 is scarcest (one core), so it is assigned first and uses the tonal recipe.
+    const out = assignWeek({
+      dates: ['d1', 'd2'],
+      candidatesByDate: {
+        d1: [withRecipe(['a1', 'b1'], 50, 'tonal-monochrome')],
+        d2: [withRecipe(['a2', 'b2'], 50, 'tonal-monochrome'), withRecipe(['a3', 'b3'], 45, 'knit-skirt')],
+      },
+    });
+    expect(out[1].pick!.recipe).toBe('knit-skirt');
+
+    const narrow = assignWeek({
+      dates: ['d1', 'd2'],
+      candidatesByDate: {
+        d1: [withRecipe(['a1', 'b1'], 50, 'tonal-monochrome')],
+        d2: [withRecipe(['a2', 'b2'], 50, 'tonal-monochrome'), withRecipe(['a3', 'b3'], 43, 'knit-skirt')],
+      },
+    });
+    expect(narrow[1].pick!.recipe).toBe('tonal-monochrome');
+
+    const free = assignWeek({
+      dates: ['d1', 'd2'],
+      candidatesByDate: {
+        d1: [withRecipe(['a1', 'b1'], 50, 'free')],
+        d2: [withRecipe(['a2', 'b2'], 50, 'free'), withRecipe(['a3', 'b3'], 49, 'knit-skirt')],
+      },
+    });
+    expect(free[1].pick!.recipe).toBe('free');
+  });
+
+  it('counts recipes on saved days', () => {
+    const out = assignWeek({
+      dates: ['d1'],
+      candidatesByDate: {
+        d1: [
+          { ...candWith(['a2', 'b2'], 's1', 50), recipe: 'co-ord' },
+          { ...candWith(['a3', 'b3'], 's2', 40), recipe: 'knit-skirt' },
+        ],
+      },
+      preservedRecipeUse: { 'co-ord': 2 },
+    });
+    expect(out[0].pick!.recipe).toBe('knit-skirt');
+  });
 });

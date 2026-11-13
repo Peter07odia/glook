@@ -81,7 +81,10 @@ const knownTexture = (i: EngineItem): Texture | null =>
 const realMetal = (i: EngineItem): 'gold' | 'silver' | null =>
   i.attrs.metal === 'gold' || i.attrs.metal === 'silver' ? i.attrs.metal : null;
 
-const isStatementPiece = (i: EngineItem) =>
+/** Colour group of a piece: its neutral group or accent family; null for metallics. */
+export const colourGroup = (i: EngineItem): string | null => (isAccent(i) ? i.attrs.colorFamily : neutralGroup(i));
+
+export const isStatementPiece = (i: EngineItem) =>
   i.attrs.role === 'statement' || i.attrs.statement || i.attrs.patternScale === 'bold';
 
 // ── bridge ──────────────────────────────────────────────────────────────────

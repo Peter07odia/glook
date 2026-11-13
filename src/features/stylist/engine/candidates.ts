@@ -9,6 +9,7 @@ import { STYLIST_LEVEL_LABELS } from '../../wardrobe/wardrobeItemDetails';
 import type { DayRequirement } from '../types';
 import { inBand, type EngineItem, type Outfit } from './engineItem';
 import { formalityOverlaps, violatedRules } from './hardRules';
+import { recipeOf, type RecipeId } from './recipes';
 import { scoreOutfit, type StylistPrefs } from './scoring';
 
 export interface Candidate {
@@ -18,6 +19,8 @@ export interface Candidate {
   notes: string[];
   /** Sorted core ids joined by '|'. */
   signature: string;
+  /** The recipe the outfit satisfies; absent counts as 'free'. */
+  recipe?: RecipeId | 'free';
 }
 
 export interface GapReason {
@@ -126,7 +129,7 @@ export function generateCandidates(
       const outfit: Outfit = { core, footwear: shoes, accessories: [] };
       if (violatedRules(outfit, req, { eligibleOuterwearExists: false }).length > 0) continue;
       const { score, notes } = scoreOutfit(outfit, req, prefs);
-      options.push({ core, footwear: shoes, score, notes, signature });
+      options.push({ core, footwear: shoes, score, notes, signature, recipe: recipeOf(outfit) });
     }
     options.sort(compareCandidates);
     candidates.push(...options.slice(0, FOOTWEAR_PER_CORE));

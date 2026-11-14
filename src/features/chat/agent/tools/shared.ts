@@ -93,23 +93,36 @@ export function bandLabel([lo, hi]: readonly [number, number]): string {
 }
 
 /**
- * Maps model-supplied ids to wardrobe ids. History shows ids as "#" plus the
- * first 8 characters, so a unique prefix (6+ characters, "#" optional) resolves too.
+ * Maps model-supplied ids to wardrobe ids, ignoring case. History shows ids as
+ * "#" plus the first 8 characters, so a unique prefix (6+ characters, "#"
+ * optional) resolves too.
  */
-export function resolveItemIds(ids: string[], known: Iterable<string>): { resolved: string[]; unknown: string[] } {
+export function resolveItemIds(
+  ids: string[],
+  known: Iterable<string>,
+): { resolved: string[]; unknown: string[]; ambiguous: string[] } {
   const all = [...known];
-  const exact = new Set(all);
   const resolved: string[] = [];
   const unknown: string[] = [];
+  const ambiguous: string[] = [];
   for (const raw of ids) {
-    const id = raw.replace(/^#/, '');
-    if (exact.has(id)) {
-      resolved.push(id);
+    const id = raw.replace(/^#/, '').toLowerCase();
+    const exact = all.find(k => k.toLowerCase() === id);
+    if (exact) {
+      resolved.push(exact);
       continue;
     }
-    const matches = id.length >= 6 ? all.filter(k => k.startsWith(id)) : [];
+    const matches = id.length >= 6 ? all.filter(k => k.toLowerCase().startsWith(id)) : [];
     if (matches.length === 1) resolved.push(matches[0]);
+    else if (matches.length > 1) ambiguous.push(raw);
     else unknown.push(raw);
   }
-  return { resolved: [...new Set(resolved)], unknown };
+  return { resolved: [...new Set(resolved)], unknown, ambiguous };
+}
+
+/** The error for ids that did not resolve, or null when all did. */
+export function idError(r: { unknown: string[]; ambiguous: string[] }): string | null {
+  if (r.ambiguous.length) return `Ambiguous item id: ${r.ambiguous.join(', ')}`;
+  if (r.unknown.length) return `Unknown item ids: ${r.unknown.join(', ')}`;
+  return null;
 }

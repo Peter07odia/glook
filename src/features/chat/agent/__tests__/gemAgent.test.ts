@@ -209,6 +209,65 @@ describe('runGemTurn', () => {
     expect(result.text).toBe('Lead-in.');
   });
 
+  it('answers calls beyond 4 in one round with an error, in order', async () => {
+    const calls = Array.from({ length: 6 }, (_, i) => ({ name: 'get_weather', args: { date: `2026-11-1${i}` }, id: `c${i}` }));
+    const forecast = jest.fn(async () => null);
+    const { streamTurn, requests } = scripted([turn('', calls), turn('Done.')]);
+    await runGemTurn(input({ streamTurn, ctx: { ...ctx, getForecast: forecast } }));
+    expect(forecast).toHaveBeenCalledTimes(4);
+    const parts = (requests[1].contents[2].parts ?? []) as Array<{ functionResponse: { id?: string; response: unknown } }>;
+    expect(parts.map(p => p.functionResponse.id)).toEqual(['c0', 'c1', 'c2', 'c3', 'c4', 'c5']);
+    expect(parts.slice(0, 4).every(p => (p.functionResponse.response as { unavailable?: boolean }).unavailable)).toBe(true);
+    expect(parts.slice(4).map(p => p.functionResponse.response)).toEqual([
+      { error: 'Too many calls in one step' },
+      { error: 'Too many calls in one step' },
+    ]);
+  });
+
+  it('allows at most 2 search_products calls per turn', async () => {
+    const searchProducts = jest.fn(async () => []);
+    const search = (q: string) => ({ name: 'search_products', args: { query: q } });
+    const { streamTurn, requests } = scripted([
+      turn('', [search('a'), search('b')]),
+      turn('', [search('c')]),
+      turn('Nothing found.'),
+    ]);
+    const result = await runGemTurn(input({ streamTurn, ctx: { ...ctx, searchProducts } }));
+    expect(searchProducts).toHaveBeenCalledTimes(2);
+    const third = (requests[2].contents[4].parts ?? [])[0] as { functionResponse: { response: unknown } };
+    expect(third.functionResponse.response).toEqual({ error: 'Search limit reached for this message' });
+    expect(result.toolCalls.map(c => c.ok)).toEqual([true, true, false]);
+  });
+
+  it('does not execute tools in the final round', async () => {
+    const execute = jest.fn(async () => ({ response: { ok: true } }));
+    const tool: GemTool = { name: 'probe', declaration: { name: 'probe', description: 'probe tool', parameters: { type: 'object', properties: {} } }, statusLabel: () => 'Probing', execute };
+    const { streamTurn } = scripted([turn('', [{ name: 'probe', args: {} }])]);
+    const result = await runGemTurn(input({ streamTurn, tools: [tool] }));
+    expect(streamTurn).toHaveBeenCalledTimes(4);
+    expect(execute).toHaveBeenCalledTimes(3);
+    expect(result.toolCalls[3]).toEqual({ name: 'probe', args: {}, ok: false });
+  });
+
+  it('empty text and no UI falls back even when the model finished', async () => {
+    const { streamTurn } = scripted([turn('')]);
+    const result = await runGemTurn(input({ streamTurn }));
+    expect(result.text).toBe(TURN_FALLBACK_TEXT);
+  });
+
+  it('a later-round failure after stop reports aborted', async () => {
+    const controller = new AbortController();
+    const streamTurn = jest
+      .fn()
+      .mockResolvedValueOnce(turn('Lead-in.', [{ name: 'get_weather', args: {} }]))
+      .mockImplementationOnce(async () => {
+        controller.abort();
+        throw new Error('aborted');
+      });
+    const result = await runGemTurn(input({ streamTurn, signal: controller.signal }));
+    expect(result).toMatchObject({ aborted: true, text: 'Lead-in.' });
+  });
+
   it('rethrows a first-round failure', async () => {
     const streamTurn = jest.fn().mockRejectedValue(new Error('429'));
     await expect(runGemTurn(input({ streamTurn }))).rejects.toThrow('429');

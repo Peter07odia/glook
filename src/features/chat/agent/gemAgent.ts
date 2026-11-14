@@ -9,6 +9,14 @@ import type { GemTool, ToolContext, ToolResult, UiBlock } from './types';
 
 export const DEFAULT_MAX_ROUNDS = 4;
 export const TURN_FALLBACK_TEXT = "I couldn't finish that. Try rephrasing?";
+export const MAX_CALLS_PER_ROUND = 4;
+/** Calls that cost money per execution, capped per user turn. */
+const PAID_TOOLS: ReadonlySet<string> = new Set(['search_products']);
+export const MAX_PAID_CALLS_PER_TURN = 2;
+
+const TOO_MANY_CALLS = { error: 'Too many calls in one step' };
+const SEARCH_LIMIT = { error: 'Search limit reached for this message' };
+const OUT_OF_STEPS = { error: 'Out of steps' };
 
 export interface GemTurnInput {
   systemInstruction: string;
@@ -68,7 +76,7 @@ export async function runGemTurn(input: GemTurnInput): Promise<GemTurnResult> {
   const declarations = input.tools.length ? [{ functionDeclarations: input.tools.map(t => t.declaration) }] : undefined;
   const contents = startContents(input.history, input.userText);
   const result: GemTurnResult = { text: '', ui: [], toolCalls: [], aborted: false, rounds: 0 };
-  let finished = false;
+  let paidCalls = 0;
 
   while (result.rounds < maxRounds) {
     if (signal?.aborted) {
@@ -89,7 +97,7 @@ export async function runGemTurn(input: GemTurnInput): Promise<GemTurnResult> {
     } catch (e) {
       // A later round failing must not lose a card or text already produced.
       if (result.rounds > 1 && (result.ui.length || result.text)) {
-        finished = true;
+        result.aborted = !!signal?.aborted;
         break;
       }
       throw e;
@@ -102,20 +110,28 @@ export async function runGemTurn(input: GemTurnInput): Promise<GemTurnResult> {
       break;
     }
     if (!turn.functionCalls.length) {
-      finished = true;
       break;
     }
 
     const responses: Part[] = [];
     let endsTurn = false;
     let anyError = false;
-    for (const call of turn.functionCalls) {
+    // The model never sees results from the last round, so its calls are answered, not run.
+    const finalRound = result.rounds >= maxRounds;
+    for (const [index, call] of turn.functionCalls.entries()) {
       if (signal?.aborted) {
         result.aborted = true;
         break;
       }
       const args = call.args && typeof call.args === 'object' ? call.args : {};
-      const outcome = await runTool(toolsByName.get(call.name), args, input);
+      let outcome: ToolResult;
+      if (finalRound) outcome = { response: OUT_OF_STEPS };
+      else if (index >= MAX_CALLS_PER_ROUND) outcome = { response: TOO_MANY_CALLS };
+      else if (PAID_TOOLS.has(call.name) && paidCalls >= MAX_PAID_CALLS_PER_TURN) outcome = { response: SEARCH_LIMIT };
+      else {
+        if (PAID_TOOLS.has(call.name)) paidCalls += 1;
+        outcome = await runTool(toolsByName.get(call.name), args, input);
+      }
       const ok = !hasError(outcome);
       result.toolCalls.push({ name: call.name, args, ok });
       if (ok && outcome.ui) result.ui.push(outcome.ui);
@@ -128,11 +144,10 @@ export async function runGemTurn(input: GemTurnInput): Promise<GemTurnResult> {
     if (result.aborted) break;
     contents.push({ role: 'user', parts: responses });
     if (endsTurn && !anyError) {
-      finished = true;
       break;
     }
   }
 
-  if (!finished && !result.aborted && !result.text) result.text = TURN_FALLBACK_TEXT;
+  if (!result.aborted && !result.text && !result.ui.length) result.text = TURN_FALLBACK_TEXT;
   return result;
 }

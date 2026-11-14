@@ -74,7 +74,7 @@ describe('tool registry', () => {
     for (const tool of GEM_TOOLS) {
       expect(tool.declaration.name).toBe(tool.name);
       expect(tool.declaration.description.length).toBeGreaterThan(20);
-      expect(tool.declaration.parameters.type).toBe('object');
+      if (tool.name !== 'start_week_plan') expect(tool.declaration.parameters?.type).toBe('object');
     }
     expect(getTool('nope')).toBeUndefined();
   });
@@ -350,6 +350,10 @@ describe('get_planner', () => {
 });
 
 describe('start_week_plan', () => {
+  it('declares no parameters', () => {
+    expect(Object.prototype.hasOwnProperty.call(getTool('start_week_plan')!.declaration, 'parameters')).toBe(false);
+  });
+
   it('opens the week intake and ends the turn', async () => {
     const result = await run('start_week_plan', {});
     expect(result).toEqual({ response: { started: true }, ui: { kind: 'week_plan_intake' }, endsTurn: true });
@@ -372,5 +376,40 @@ describe('id prefixes from history', () => {
     for (const option of ok.response.options as Option[]) expect(option.items.map(i => i.id)).toContain('1234567890abcdef-uuid');
     const bad = await run('build_outfit', { occasion: 'interview', mustIncludeItemIds: ['123'] }, ctx());
     expect(bad.response.error).toBe('Unknown item ids: 123');
+  });
+});
+
+describe('id matching', () => {
+  it('matches ids and prefixes case-insensitively', async () => {
+    const result = await run('present_outfit', { title: 'x', itemIds: ['FF-004', 'ff-014', 'Ff-031'], rationale: '' });
+    expect(result.response).toEqual({ shown: true });
+    if (result.ui?.kind !== 'outfit') throw new Error('expected outfit');
+    expect(result.ui.outfit.items.map(i => i.id)).toEqual(['ff-004', 'ff-014', 'ff-031']);
+  });
+
+  it('reports an ambiguous prefix', async () => {
+    const a = { ...FEMALE.items[3], id: 'abcdef12-one' };
+    const b = { ...FEMALE.items[13], id: 'abcdef12-two' };
+    const ctx = makeCtx({ wardrobe: [...FEMALE.items, a, b] });
+    const shown = await run('present_outfit', { title: 'x', itemIds: ['#abcdef12', 'ff-031'], rationale: '' }, ctx);
+    expect(shown.response).toEqual({ error: 'Ambiguous item id: #abcdef12' });
+    const built = await run('build_outfit', { occasion: 'dinner', mustIncludeItemIds: ['abcdef12'] }, ctx);
+    expect(built.response).toEqual({ error: 'Ambiguous item id: abcdef12' });
+  });
+});
+
+describe('present_outfit ownership', () => {
+  it('requires at least one owned piece', async () => {
+    const result = await run('present_outfit', {
+      title: 'All new',
+      itemIds: [],
+      suggestions: [
+        { description: 'Navy dress', category: 'dresses' },
+        { description: 'Black flats', category: 'footwear' },
+      ],
+      rationale: '',
+    });
+    expect(result.response).toEqual({ error: 'Include at least one piece from the wardrobe' });
+    expect(result.ui).toBeUndefined();
   });
 });

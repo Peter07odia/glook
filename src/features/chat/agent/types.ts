@@ -40,7 +40,8 @@ export interface ToolResult {
 
 export interface GemTool {
   name: string;
-  declaration: { name: string; description: string; parameters: Record<string, unknown> };
+  /** `parameters` is omitted for a tool without arguments (an empty object schema can be rejected). */
+  declaration: { name: string; description: string; parameters?: Record<string, unknown> };
   /** Shown while the tool runs. */
   statusLabel: (args: Record<string, unknown>) => string;
   execute: (args: Record<string, unknown>, ctx: ToolContext) => Promise<ToolResult>;

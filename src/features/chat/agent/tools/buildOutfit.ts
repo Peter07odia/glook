@@ -5,7 +5,7 @@ import { activityAllowed, formalityOverlaps } from '../../../stylist/engine/hard
 import { occasionToRequirement } from '../../../stylist/occasionBand';
 import type { DayRequirement, Level } from '../../../stylist/types';
 import type { GemTool } from '../types';
-import { bandLabel, dressinessArg, engineItemsOf, errorResult, isDateKey, resolveItemIds, str, strList } from './shared';
+import { bandLabel, dressinessArg, engineItemsOf, errorResult, idError, isDateKey, resolveItemIds, str, strList } from './shared';
 
 const MAX_OPTIONS = 3;
 /** Candidates scored before must-include filtering, so a must-include piece still finds partners. */
@@ -72,8 +72,10 @@ export const buildOutfitTool: GemTool = {
 
     const all = engineItemsOf(ctx);
     const byId = new Map(all.map(i => [i.id, i]));
-    const { resolved: mustIds, unknown } = resolveItemIds(strList(args, 'mustIncludeItemIds'), byId.keys());
-    if (unknown.length) return errorResult(`Unknown item ids: ${unknown.join(', ')}`);
+    const mustResolution = resolveItemIds(strList(args, 'mustIncludeItemIds'), byId.keys());
+    const mustError = idError(mustResolution);
+    if (mustError) return errorResult(mustError);
+    const mustIds = mustResolution.resolved;
     const must = mustIds.map(id => byId.get(id)!);
     const avoidIds = resolveItemIds(strList(args, 'avoidItemIds'), byId.keys()).resolved;
     const avoid = new Set(avoidIds.filter(id => !mustIds.includes(id)));

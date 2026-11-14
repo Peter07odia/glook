@@ -3,7 +3,7 @@ import { CORE_CATEGORIES, toEngineItems, type EngineItem } from '../../../stylis
 import { violatedRules } from '../../../stylist/engine/hardRules';
 import type { DayRequirement, HardRuleCode, StylistAttributes } from '../../../stylist/types';
 import type { GemTool } from '../types';
-import { WARDROBE_CATEGORIES, errorResult, isWardrobeCategory, resolveItemIds, str, strList } from './shared';
+import { WARDROBE_CATEGORIES, errorResult, idError, isWardrobeCategory, resolveItemIds, str, strList } from './shared';
 
 const MAX_FOLLOW_UPS = 3;
 const MAX_SUGGESTIONS = 4;
@@ -130,8 +130,11 @@ export const presentOutfitTool: GemTool = {
     if (typeof suggestions === 'string') return errorResult(suggestions);
 
     const savedById = new Map(ctx.wardrobe.map(i => [i.id, i]));
-    const { resolved: itemIds, unknown } = resolveItemIds(strList(args, 'itemIds'), savedById.keys());
-    if (unknown.length) return errorResult(`Unknown item ids: ${unknown.join(', ')}`);
+    const resolution = resolveItemIds(strList(args, 'itemIds'), savedById.keys());
+    const unresolved = idError(resolution);
+    if (unresolved) return errorResult(unresolved);
+    const itemIds = resolution.resolved;
+    if (!itemIds.length) return errorResult('Include at least one piece from the wardrobe');
 
     // Resolve without the gender filter so a wrong-gender piece is reported, not silently dropped.
     const owned = toEngineItems(itemIds.map(id => savedById.get(id)!), null);

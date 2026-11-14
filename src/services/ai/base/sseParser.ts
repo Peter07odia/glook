@@ -18,7 +18,10 @@ const toEvent = (payload: string): GeminiStreamEvent | null => {
     return null;
   }
   const candidate = json?.candidates?.[0];
-  if (!candidate || typeof candidate !== 'object') return null;
+  if (!candidate || typeof candidate !== 'object') {
+    // A prompt rejected before generation carries only promptFeedback.blockReason.
+    return json?.promptFeedback?.blockReason ? { parts: [], finishReason: 'BLOCKED' } : null;
+  }
   const rawParts = candidate.content?.parts;
   const parts = Array.isArray(rawParts)
     ? rawParts.filter((part: unknown): part is Record<string, unknown> => typeof part === 'object' && part !== null)

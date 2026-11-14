@@ -90,4 +90,10 @@ describe('createSseEventAccumulator', () => {
     const noise = ': keepalive\n\ndata: [DONE]\n\ndata: {not json\n\n';
     expect(acc.push(noise + dataFrame({ finishReason: 'STOP' }))).toEqual([{ parts: [], finishReason: 'STOP' }]);
   });
+
+  it('surfaces a promptFeedback block as a BLOCKED finish event', () => {
+    const acc = createSseEventAccumulator();
+    const blocked = `data: ${JSON.stringify({ promptFeedback: { blockReason: 'SAFETY' } })}\n\n`;
+    expect(acc.push(blocked)).toEqual([{ parts: [], finishReason: 'BLOCKED' }]);
+  });
 });

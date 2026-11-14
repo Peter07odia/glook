@@ -35,6 +35,8 @@ export interface StreamTurnRequest {
   contents: Content[];
   tools?: Array<{ functionDeclarations: unknown[] }>;
   config?: GenerateContentConfig;
+  /** Keep the caller's thinkingConfig; otherwise chat turns force thinkingBudget 0. */
+  allowThinking?: boolean;
   signal?: AbortSignal;
   onText?: (delta: string, accumulated: string) => void;
 }
@@ -88,11 +90,31 @@ const dailyLimitError = () => new GeminiServiceError(
   429,
 );
 
+const toolRoundLimitError = () => new GeminiServiceError(
+  "I've done as much as I can for now today. Send a new message to keep going.",
+  undefined,
+  429,
+  'TOOL_ROUND_LIMIT',
+);
+
+/** Reads a small JSON error body from a non-OK proxy response; null when unreadable. */
+async function readErrorBody(response: { text?: () => Promise<string> }): Promise<{ code?: string; error?: string } | null> {
+  if (typeof response.text !== 'function') return null;
+  try {
+    const parsed = JSON.parse(await response.text());
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
 export class GeminiServiceError extends Error {
   constructor(
     message: string,
     public originalError?: any,
-    public statusCode?: number
+    public statusCode?: number,
+    /** Machine-readable reason, e.g. TOOL_ROUND_LIMIT or UPSTREAM_ERROR. */
+    public code?: string,
   ) {
     super(message);
     this.name = 'GeminiServiceError';
@@ -596,7 +618,9 @@ export class GeminiService {
     const turn: ModelTurn = { parts: [], text: '', functionCalls: [], aborted: false };
     if (signal?.aborted) return { ...turn, aborted: true };
 
-    const config: GenerateContentConfig = { ...CHAT_REPLY_CONFIG, ...request.config };
+    const config: GenerateContentConfig = request.allowThinking
+      ? { ...CHAT_REPLY_CONFIG, ...request.config }
+      : { ...request.config, thinkingConfig: CHAT_REPLY_CONFIG.thinkingConfig };
     const extraBody: Record<string, unknown> = {};
     if (request.systemInstruction) extraBody.systemInstruction = { parts: [{ text: request.systemInstruction }] };
     if (request.tools?.length) extraBody.tools = request.tools;
@@ -632,7 +656,21 @@ export class GeminiService {
       }
     }
 
-    if (response?.status === 429) throw dailyLimitError();
+    if (response?.status === 429) {
+      const detail = await readErrorBody(response);
+      throw detail?.error === 'tool_round_limit' ? toolRoundLimitError() : dailyLimitError();
+    }
+    if (response && !response.ok && response.status === 502) {
+      // The proxy reached Gemini and Gemini rejected the request; retrying
+      // non-streaming would only bill a second identical call.
+      const detail = await readErrorBody(response);
+      if (detail?.code === 'UPSTREAM_ERROR') {
+        throw new GeminiServiceError(detail.error || 'Chat request failed', undefined, 502, 'UPSTREAM_ERROR');
+      }
+    } else if (response && !response.ok) {
+      (response.body as { cancel?: () => Promise<void> } | null)?.cancel?.()?.catch?.(() => {});
+    }
+    if (signal?.aborted) return { ...turn, aborted: true };
 
     if (response && response.ok && response.body) {
       const reader = response.body.getReader();

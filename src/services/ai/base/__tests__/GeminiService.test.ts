@@ -355,4 +355,88 @@ describe('GeminiService.streamTurn', () => {
     expect(body.config).toEqual({ thinkingConfig: { thinkingBudget: 0 }, temperature: 0.4 });
     expect(init.headers).toEqual(expect.objectContaining({ Authorization: 'Bearer t', apikey: 'anon' }));
   });
+
+  it('forces no thinking even when the caller config asks for it, unless allowThinking is set', async () => {
+    const { service, expoFetch } = setup();
+    expoFetch
+      .mockResolvedValueOnce(streamingResponse([sse({ content: { parts: [{ text: 'a' }] } })]))
+      .mockResolvedValueOnce(streamingResponse([sse({ content: { parts: [{ text: 'b' }] } })]));
+
+    await service.streamTurn({ ...baseRequest, config: { thinkingConfig: { thinkingBudget: 512 } } });
+    await service.streamTurn({ ...baseRequest, config: { thinkingConfig: { thinkingBudget: 512 } }, allowThinking: true });
+
+    expect(JSON.parse(expoFetch.mock.calls[0][1].body).config).toEqual({ thinkingConfig: { thinkingBudget: 0 } });
+    expect(JSON.parse(expoFetch.mock.calls[1][1].body).config).toEqual({ thinkingConfig: { thinkingBudget: 512 } });
+  });
+
+  it('throws a distinguishable error for the tool-round limit', async () => {
+    const { service, expoFetch } = setup();
+    expoFetch.mockResolvedValueOnce({
+      ok: false,
+      status: 429,
+      body: {},
+      text: () => Promise.resolve(JSON.stringify({ success: false, code: 'CHAT_LIMIT_EXCEEDED', error: 'tool_round_limit' })),
+    });
+
+    await expect(service.streamTurn(baseRequest)).rejects.toMatchObject({ statusCode: 429, code: 'TOOL_ROUND_LIMIT' });
+  });
+
+  it('keeps the daily-limit error for an ordinary 429', async () => {
+    const { service, expoFetch } = setup();
+    expoFetch.mockResolvedValueOnce({
+      ok: false,
+      status: 429,
+      body: {},
+      text: () => Promise.resolve(JSON.stringify({ code: 'CHAT_LIMIT_EXCEEDED', error: 'Daily chat limit reached.' })),
+    });
+
+    const error = await service.streamTurn(baseRequest).catch((e: unknown) => e);
+    expect(error).toMatchObject({ statusCode: 429 });
+    expect((error as { code?: string }).code).not.toBe('TOOL_ROUND_LIMIT');
+  });
+
+  it('throws without a second billed request when the proxy reports UPSTREAM_ERROR', async () => {
+    const { service, expoFetch } = setup();
+    expoFetch.mockResolvedValueOnce({
+      ok: false,
+      status: 502,
+      body: {},
+      text: () => Promise.resolve(JSON.stringify({ success: false, code: 'UPSTREAM_ERROR', error: 'Gemini returned HTTP 400' })),
+    });
+
+    await expect(service.streamTurn(baseRequest)).rejects.toMatchObject({ statusCode: 502, code: 'UPSTREAM_ERROR' });
+    expect(mockInvoke).not.toHaveBeenCalled();
+  });
+
+  it('cancels a non-OK response body before falling back', async () => {
+    const { service, expoFetch } = setup();
+    const cancel = jest.fn(() => Promise.resolve());
+    expoFetch.mockResolvedValueOnce({ ok: false, status: 500, body: { cancel } });
+    mockInvoke.mockResolvedValueOnce({
+      data: { candidates: [{ content: { parts: [{ text: 'ok' }] }, finishReason: 'STOP' }] },
+      error: null,
+    });
+
+    await service.streamTurn(baseRequest);
+
+    expect(cancel).toHaveBeenCalled();
+    expect(mockInvoke).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not start reading when the signal aborts while the response is arriving', async () => {
+    const { service, expoFetch } = setup();
+    const controller = new AbortController();
+    const getReader = jest.fn();
+    expoFetch.mockImplementationOnce(async () => {
+      controller.abort();
+      return { ok: true, status: 200, body: { getReader, cancel: jest.fn(() => Promise.resolve()) } };
+    });
+
+    const turn = await service.streamTurn({ ...baseRequest, signal: controller.signal });
+
+    expect(turn.aborted).toBe(true);
+    expect(getReader).not.toHaveBeenCalled();
+    expect(mockInvoke).not.toHaveBeenCalled();
+  });
 });
+

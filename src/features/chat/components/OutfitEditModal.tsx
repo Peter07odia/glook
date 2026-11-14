@@ -25,11 +25,11 @@ import { inferCategory, wardrobeItemCategory } from '../categoryInference';
 import { hydrateOutfitItemCategories } from '../enrichPlanItems';
 import { validateOutfit } from '../outfitValidator';
 import { AppSpinner } from '../../../components/ui/FashionLoader';
-import { rankWardrobeSwapCandidates, type RankedSwap } from '../../stylist/engine/swapRanking';
+import { useRankedSwapCandidates } from './useRankedSwapCandidates';
 import type { DayRequirement } from '../../stylist/types';
 
 // Maps validateOutfit's missingSlots words ('top' | 'bottoms' | 'shoes') to
-// WardrobeCategory values used by wardrobeItemCategory/getFilteredWardrobe.
+// WardrobeCategory values used by wardrobeItemCategory and the swap candidate filter.
 const SLOT_TO_CATEGORY: Record<string, string> = {
   set: 'outfit_set',
   dress: 'dresses',
@@ -324,30 +324,26 @@ const OutfitEditModal: React.FC<OutfitEditModalProps> = ({
     setExpandedIndex(addIndex);
   };
 
-  // Filter wardrobe items by category when swapping. Uses the same category
-  // logic as outfit matching (stored category, else name inference) and never
-  // falls back to the full wardrobe — wrong-category swaps are worse than an
-  // empty list with a clear message.
-  const getFilteredWardrobe = useMemo(() => {
-    return (categoryType?: string) => {
-      if (!categoryType) return wardrobeItems;
-      return wardrobeItems.filter(wi => wardrobeItemCategory(wi) === categoryType);
-    };
-  }, [wardrobeItems]);
-
   // Best matches first: each candidate is scored as the outfit with it swapped
   // in. Rule-breaking pieces go last with a "less ideal" label, never hidden.
-  const rankCandidates = useCallback(
-    (slotIndex: number, candidates: SavedWardrobeItem[]): RankedSwap<SavedWardrobeItem>[] =>
-      rankWardrobeSwapCandidates({
-        outfitItems: categoryAwareItems,
-        slotIndex,
-        candidates,
-        wardrobeItems,
-        req: dayRequirement,
-      }),
-    [categoryAwareItems, dayRequirement, wardrobeItems],
-  );
+  // Only the open slot is ranked, and only when its inputs change.
+  const expandedItem = expandedIndex !== null ? categoryAwareItems[expandedIndex] : undefined;
+  const rankedItemCandidates = useRankedSwapCandidates({
+    slotIndex: expandedItem ? expandedIndex : null,
+    category: expandedItem ? expandedItem.category || inferCategory(expandedItem.name) : undefined,
+    matchResults: expandedIndex !== null ? wardrobeMatchResults[`item:${expandedIndex}`] : undefined,
+    outfitItems: categoryAwareItems,
+    wardrobeItems,
+    req: dayRequirement,
+  });
+  const rankedSlotCandidates = useRankedSwapCandidates({
+    slotIndex: expandedAddSlot ? categoryAwareItems.length : null,
+    category: expandedAddSlot ? SLOT_TO_CATEGORY[expandedAddSlot] : undefined,
+    matchResults: expandedAddSlot ? wardrobeMatchResults[`slot:${expandedAddSlot}`] : undefined,
+    outfitItems: categoryAwareItems,
+    wardrobeItems,
+    req: dayRequirement,
+  });
 
   const renderLessIdeal = (lessIdeal: boolean) =>
     lessIdeal ? <Text style={styles.pickerLessIdeal}>Less ideal</Text> : null;
@@ -427,8 +423,7 @@ const OutfitEditModal: React.FC<OutfitEditModalProps> = ({
             const isSuggestion = item.source === 'suggestion';
             const isExpanded = expandedIndex === index;
             const category = item.category || inferCategory(item.name);
-            const candidates = wardrobeMatchResults[`item:${index}`] ?? getFilteredWardrobe(category);
-            const rankedCandidates = isExpanded ? rankCandidates(index, candidates) : [];
+            const rankedCandidates = isExpanded ? rankedItemCandidates : [];
             const categoryDisplay = category ? CATEGORY_DISPLAY[category] : 'items';
             const selectedWebResult = selectedWebResults[index];
             const hasSearchedWeb = searchResults[index] !== undefined;
@@ -657,8 +652,7 @@ const OutfitEditModal: React.FC<OutfitEditModalProps> = ({
               {[...completionSlots, ...(showOptionalOuterwear ? ['outerwear'] : [])].map((slot) => {
                 const slotCategory = SLOT_TO_CATEGORY[slot];
                 const expanded = expandedAddSlot === slot;
-                const candidates = wardrobeMatchResults[`slot:${slot}`] ?? getFilteredWardrobe(slotCategory);
-                const rankedCandidates = expanded ? rankCandidates(categoryAwareItems.length, candidates) : [];
+                const rankedCandidates = expanded ? rankedSlotCandidates : [];
                 const isSearching = searchingSlot === slot;
                 const slotSearchResults = addSearchResults[slot];
                 const isOptionalOuterwear = slot === 'outerwear';

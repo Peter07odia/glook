@@ -75,6 +75,13 @@ export function rankSwapCandidates(
     .map(({ order: _order, ...ranked }) => ranked);
 }
 
+/** Engine items by wardrobe id, built once per wardrobe (resolving attributes is the costly part). */
+export type SwapIndex = ReadonlyMap<string, EngineItem>;
+
+export function buildSwapIndex(wardrobeItems: SavedWardrobeItem[]): SwapIndex {
+  return new Map(toEngineItems(wardrobeItems, null).map(i => [i.id, i]));
+}
+
 /**
  * Wardrobe-level adapter for the swap UI: resolves the outfit and candidates
  * to engine items and ranks them. Candidates the engine cannot resolve keep
@@ -86,9 +93,13 @@ export function rankWardrobeSwapCandidates(args: {
   candidates: SavedWardrobeItem[];
   wardrobeItems: SavedWardrobeItem[];
   req?: DayRequirement | null;
+  /** A prebuilt index of wardrobeItems; candidates missing from it are resolved here. */
+  index?: SwapIndex;
 }): RankedSwap<SavedWardrobeItem>[] {
   const { outfitItems, slotIndex, candidates, wardrobeItems } = args;
-  const byId = new Map(toEngineItems(wardrobeItems.concat(candidates), null).map(i => [i.id, i]));
+  const base = args.index ?? buildSwapIndex(wardrobeItems);
+  const extra = candidates.filter(c => !base.has(c.id));
+  const byId: SwapIndex = extra.length ? new Map([...base, ...buildSwapIndex(extra)]) : base;
   const resolved = outfitItems.map(i => (i.wardrobeItemId ? byId.get(i.wardrobeItemId) ?? null : null));
   const known = candidates.filter(c => byId.has(c.id));
   const savedById = new Map(candidates.map(c => [c.id, c]));

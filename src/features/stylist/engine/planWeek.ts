@@ -198,6 +198,18 @@ function preservedRecipes(outfits: PlannedOutfit[], byId: ReadonlyMap<string, En
   return uses;
 }
 
+/** Outerwear uses of saved outfits, for coat rotation. */
+function preservedOuterwear(outfits: PlannedOutfit[], byId: ReadonlyMap<string, EngineItem>): Record<string, number> {
+  const uses: Record<string, number> = {};
+  for (const outfit of outfits) {
+    for (const item of outfit.items) {
+      const id = item.wardrobeItemId ?? item.id;
+      if (byId.get(id)?.category === 'outerwear') uses[id] = (uses[id] ?? 0) + 1;
+    }
+  }
+  return uses;
+}
+
 /** Bag uses of saved outfits, for bag rotation. */
 function preservedBags(outfits: PlannedOutfit[], byId: ReadonlyMap<string, EngineItem>): Record<string, number> {
   const uses: Record<string, number> = {};
@@ -254,6 +266,7 @@ async function planDates(
     preservedFootwearUse: rotation.footwearUse,
     preservedRecipeUse: preservedRecipes(preserved, byId),
     preservedBagUse: preservedBags(preserved, byId),
+    preservedOuterwearUse: preservedOuterwear(preserved, byId),
   });
 
   const choices = input.generate

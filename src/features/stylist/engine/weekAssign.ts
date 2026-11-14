@@ -5,7 +5,7 @@
  * signature) is a hard rule; footwear and core repeats are
  * soft penalties, and a pair already worn twice is dropped whenever any other
  * valid candidate exists. A recipe already used this week costs 6 per prior
- * use ('free' never), and a bag already carried 8 per use. Alternatives list
+ * use ('free' never), a bag already carried 8 per use, and an outer layer already worn 6 per use. Alternatives list
  * distinct cores first. Pure; no
  * runtime services.
  */
@@ -25,6 +25,8 @@ const CORE_REPEAT_PENALTY = 10;
 const RECIPE_REPEAT_PENALTY = 6;
 /** Per prior use this week of the same bag, so bags rotate. */
 const BAG_REPEAT_PENALTY = 8;
+/** Per prior use this week of the same outer layer, so coats rotate when there is a choice. */
+const OUTERWEAR_REPEAT_PENALTY = 6;
 const FOOTWEAR_SOFT_MAX = 2;
 
 const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
@@ -40,11 +42,14 @@ export function assignWeek(input: {
   preservedRecipeUse?: Record<string, number>;
   /** Bag uses on saved days, by bag id. */
   preservedBagUse?: Record<string, number>;
+  /** Outerwear uses on saved days, by item id. */
+  preservedOuterwearUse?: Record<string, number>;
 }): WeekAssignment[] {
   const uses = new Map<string, number>(Object.entries(input.preservedUse ?? {}));
   const footwearUses = new Map<string, number>(Object.entries(input.preservedFootwearUse ?? {}));
   const recipeUses = new Map<string, number>(Object.entries(input.preservedRecipeUse ?? {}));
   const bagUses = new Map<string, number>(Object.entries(input.preservedBagUse ?? {}));
+  const outerwearUses = new Map<string, number>(Object.entries(input.preservedOuterwearUse ?? {}));
   const signatures = new Set<string>(input.preservedSignatures ?? []);
   const results = new Map<string, WeekAssignment>();
 
@@ -61,6 +66,7 @@ export function assignWeek(input: {
     FOOTWEAR_REPEAT_PENALTY * shoeUses(c) -
     RECIPE_REPEAT_PENALTY * recipeRepeats(c) -
     BAG_REPEAT_PENALTY * (c.bag ? bagUses.get(c.bag.id) ?? 0 : 0) -
+    OUTERWEAR_REPEAT_PENALTY * (c.outerwear ? outerwearUses.get(c.outerwear.id) ?? 0 : 0) -
     CORE_REPEAT_PENALTY * c.core.reduce((sum, i) => sum + (uses.get(i.id) ?? 0), 0);
 
   for (const { date } of order) {
@@ -85,6 +91,7 @@ export function assignWeek(input: {
       footwearUses.set(pick.footwear.id, shoeUses(pick) + 1);
       if (pick.recipe && pick.recipe !== 'free') recipeUses.set(pick.recipe, (recipeUses.get(pick.recipe) ?? 0) + 1);
       if (pick.bag) bagUses.set(pick.bag.id, (bagUses.get(pick.bag.id) ?? 0) + 1);
+      if (pick.outerwear) outerwearUses.set(pick.outerwear.id, (outerwearUses.get(pick.outerwear.id) ?? 0) + 1);
     }
     results.set(date, { date, pick, alternatives });
   }

@@ -261,4 +261,21 @@ describe('assignWeek alternatives and scarcity', () => {
     expect(usesOf('jeans')).toBe(3);
     expect(usesOf('set')).toBe(2);
   });
+
+  it('penalises outerwear already worn this week: 3 coats over 5 cold days, none more than twice', () => {
+    const coat = (id: string) => ({ id, category: 'outerwear' }) as unknown as EngineItem;
+    const dates5 = days.slice(0, 5);
+    const candidatesByDate: Record<string, Candidate[]> = {};
+    dates5.forEach((d, i) => {
+      // Coat A is always the best-scoring layer; B and C trail by a few points.
+      candidatesByDate[d] = ['a', 'b', 'c'].map((c, k) => ({
+        ...candWith([`t${i}${c}`, `b${i}${c}`], `shoe${i}${c}`, 50 - 4 * k),
+        outerwear: coat(`coat-${c}`),
+      }));
+    });
+    const out = assignWeek({ dates: dates5, candidatesByDate });
+    const uses = new Map<string, number>();
+    for (const a of out) uses.set(a.pick!.outerwear!.id, (uses.get(a.pick!.outerwear!.id) ?? 0) + 1);
+    expect(Math.max(...uses.values())).toBeLessThanOrEqual(2);
+  });
 });

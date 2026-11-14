@@ -25,6 +25,8 @@ import { inferCategory, wardrobeItemCategory } from '../categoryInference';
 import { hydrateOutfitItemCategories } from '../enrichPlanItems';
 import { validateOutfit } from '../outfitValidator';
 import { AppSpinner } from '../../../components/ui/FashionLoader';
+import { rankWardrobeSwapCandidates, type RankedSwap } from '../../stylist/engine/swapRanking';
+import type { DayRequirement } from '../../stylist/types';
 
 // Maps validateOutfit's missingSlots words ('top' | 'bottoms' | 'shoes') to
 // WardrobeCategory values used by wardrobeItemCategory/getFilteredWardrobe.
@@ -65,6 +67,8 @@ interface OutfitEditModalProps {
   onShopItem?: (item: OutfitItem) => void;
   onTryOnItem?: (item: OutfitItem) => void;
   searchGenderToken?: 'men' | 'women' | null;
+  /** The day's requirement, for ranking swaps; the regular day band when absent. */
+  dayRequirement?: DayRequirement | null;
 }
 
 const OutfitEditModal: React.FC<OutfitEditModalProps> = ({
@@ -85,6 +89,7 @@ const OutfitEditModal: React.FC<OutfitEditModalProps> = ({
   onShopItem,
   onTryOnItem,
   searchGenderToken,
+  dayRequirement,
 }) => {
   const [expandedIndex, setExpandedIndex] = useState<number | null>(null);
   const [searchResults, setSearchResults] = useState<Record<number, SearchResult[]>>({});
@@ -330,6 +335,23 @@ const OutfitEditModal: React.FC<OutfitEditModalProps> = ({
     };
   }, [wardrobeItems]);
 
+  // Best matches first: each candidate is scored as the outfit with it swapped
+  // in. Rule-breaking pieces go last with a "less ideal" label, never hidden.
+  const rankCandidates = useCallback(
+    (slotIndex: number, candidates: SavedWardrobeItem[]): RankedSwap<SavedWardrobeItem>[] =>
+      rankWardrobeSwapCandidates({
+        outfitItems: categoryAwareItems,
+        slotIndex,
+        candidates,
+        wardrobeItems,
+        req: dayRequirement,
+      }),
+    [categoryAwareItems, dayRequirement, wardrobeItems],
+  );
+
+  const renderLessIdeal = (lessIdeal: boolean) =>
+    lessIdeal ? <Text style={styles.pickerLessIdeal}>Less ideal</Text> : null;
+
   const handleSelectReplacement = (itemIndex: number, wardrobeItem: SavedWardrobeItem) => {
     onSwapItem(itemIndex, {
       id: `wardrobe-${wardrobeItem.id}-${Date.now()}`,
@@ -406,6 +428,7 @@ const OutfitEditModal: React.FC<OutfitEditModalProps> = ({
             const isExpanded = expandedIndex === index;
             const category = item.category || inferCategory(item.name);
             const candidates = wardrobeMatchResults[`item:${index}`] ?? getFilteredWardrobe(category);
+            const rankedCandidates = isExpanded ? rankCandidates(index, candidates) : [];
             const categoryDisplay = category ? CATEGORY_DISPLAY[category] : 'items';
             const selectedWebResult = selectedWebResults[index];
             const hasSearchedWeb = searchResults[index] !== undefined;
@@ -521,25 +544,26 @@ const OutfitEditModal: React.FC<OutfitEditModalProps> = ({
                         <Text style={styles.pickerTextButtonText}>Done</Text>
                       </TouchableOpacity>
                     </View>
-                    {candidates.length ? (
+                    {rankedCandidates.length ? (
                       <FlatList
-                        data={candidates}
+                        data={rankedCandidates}
                         horizontal
                         showsHorizontalScrollIndicator={false}
-                        keyExtractor={wi => wi.id}
+                        keyExtractor={ranked => ranked.item.id}
                         contentContainerStyle={styles.pickerList}
-                        renderItem={({ item: wi }) => (
+                        renderItem={({ item: { item: wi, lessIdeal } }) => (
                           <TouchableOpacity
                             style={styles.pickerItem}
                             onPress={() => handleSelectReplacement(index, wi)}
                             accessibilityRole="button"
-                            accessibilityLabel={`Use ${wi.name} from your wardrobe`}
+                            accessibilityLabel={`Use ${wi.name} from your wardrobe${lessIdeal ? ', less ideal for this day' : ''}`}
                           >
                             <Image
                               source={{ uri: wi.flat_lay_url || wi.image_url }}
-                              style={styles.pickerImage}
+                              style={[styles.pickerImage, lessIdeal && styles.pickerImageLessIdeal]}
                             />
                             <Text style={styles.pickerName} numberOfLines={1}>{wi.name}</Text>
+                            {renderLessIdeal(lessIdeal)}
                           </TouchableOpacity>
                         )}
                       />
@@ -634,6 +658,7 @@ const OutfitEditModal: React.FC<OutfitEditModalProps> = ({
                 const slotCategory = SLOT_TO_CATEGORY[slot];
                 const expanded = expandedAddSlot === slot;
                 const candidates = wardrobeMatchResults[`slot:${slot}`] ?? getFilteredWardrobe(slotCategory);
+                const rankedCandidates = expanded ? rankCandidates(categoryAwareItems.length, candidates) : [];
                 const isSearching = searchingSlot === slot;
                 const slotSearchResults = addSearchResults[slot];
                 const isOptionalOuterwear = slot === 'outerwear';
@@ -677,25 +702,26 @@ const OutfitEditModal: React.FC<OutfitEditModalProps> = ({
                             <Text style={styles.pickerTextButtonText}>Done</Text>
                           </TouchableOpacity>
                         </View>
-                        {candidates.length ? (
+                        {rankedCandidates.length ? (
                           <FlatList
-                            data={candidates}
+                            data={rankedCandidates}
                             horizontal
                             showsHorizontalScrollIndicator={false}
-                            keyExtractor={(wi) => wi.id}
+                            keyExtractor={(ranked) => ranked.item.id}
                             contentContainerStyle={styles.pickerList}
-                            renderItem={({ item: wi }) => (
+                            renderItem={({ item: { item: wi, lessIdeal } }) => (
                               <TouchableOpacity
                                 style={styles.pickerItem}
                                 onPress={() => handleSelectAddSlotWardrobe(slot, wi)}
                                 accessibilityRole="button"
-                                accessibilityLabel={`Use ${wi.name} from your wardrobe`}
+                                accessibilityLabel={`Use ${wi.name} from your wardrobe${lessIdeal ? ', less ideal for this day' : ''}`}
                               >
                                 <Image
                                   source={{ uri: wi.flat_lay_url || wi.image_url }}
-                                  style={styles.pickerImage}
+                                  style={[styles.pickerImage, lessIdeal && styles.pickerImageLessIdeal]}
                                 />
                                 <Text style={styles.pickerName} numberOfLines={1}>{wi.name}</Text>
+                                {renderLessIdeal(lessIdeal)}
                               </TouchableOpacity>
                             )}
                           />
@@ -1000,6 +1026,15 @@ const styles = StyleSheet.create({
   pickerName: {
     fontSize: 10,
     color: colors.text.secondary,
+    textAlign: 'center'
+  },
+  pickerImageLessIdeal: {
+    opacity: 0.6
+  },
+  pickerLessIdeal: {
+    fontSize: 9,
+    color: colors.text.secondary,
+    fontStyle: 'italic',
     textAlign: 'center'
   },
   pickerPrice: {

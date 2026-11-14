@@ -113,6 +113,7 @@ import { selectWidgetTryOnItems } from '../../services/widgetTryOnSelection';
 import { structuredWeeklyPlannerService } from '../../services/structuredWeeklyPlannerService';
 import { buildStylistPrefs } from '../stylist/buildStylistPrefs';
 import { buildRegenerateInput } from '../stylist/buildRegenerateInput';
+import { buildDayRequirement } from '../stylist/dayRequirements';
 import {
   countUnplannedDays,
   NO_OTHER_LOOK_RATIONALE,
@@ -3950,10 +3951,14 @@ const GeminiChatScreen: React.FC = () => {
         const msg = messages.find(m => m.id === editingDay.messageId);
         const outfit = msg?.weeklyPlanData?.outfits[editingDay.dateKey];
         if (!outfit) return null;
+        const planningContext = msg?.weeklyPlanData?.planningContext;
         return (
           <OutfitEditModal
             visible
             dateKey={editingDay.dateKey}
+            dayRequirement={planningContext
+              ? buildDayRequirement(planningContext, editingDay.dateKey, outfit.weather ?? null)
+              : null}
             outfit={outfit}
             wardrobeItems={wardrobeItemsRef.current}
             onClose={() => setEditingDay(null)}

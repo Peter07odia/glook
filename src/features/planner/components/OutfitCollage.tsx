@@ -1,15 +1,5 @@
-import React, { useRef, useState } from 'react';
-import {
-  View,
-  Text,
-  Image,
-  ScrollView,
-  StyleSheet,
-  Dimensions,
-  TouchableOpacity,
-  NativeSyntheticEvent,
-  NativeScrollEvent,
-} from 'react-native';
+import React from 'react';
+import { View, Text, Image, StyleSheet, TouchableOpacity } from 'react-native';
 import { Plus, Check, RefreshCw, Pin } from 'lucide-react-native';
 import { colors } from '../../../constants/colors';
 import { PlannedOutfit, OutfitItem } from '../types';
@@ -33,9 +23,17 @@ interface OutfitCollageProps {
   onTogglePin?: (item: OutfitItem, index: number) => void;
 }
 
-const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const CARD_PADDING = 16;
-const ITEM_SIZE = SCREEN_WIDTH * 0.38;
+/**
+ * Complete-look grid: two columns up to four pieces, three from five.
+ * Percentage widths and gutters (margins, which every RN version lays out)
+ * leave a little slack so rounding never wraps a row early.
+ */
+const GRID = {
+  two: { columns: 2, width: '48%', gutter: '3%' },
+  three: { columns: 3, width: '31%', gutter: '2.5%' },
+} as const;
+export const gridFor = (count: number) => (count <= 4 ? GRID.two : GRID.three);
 
 export const OutfitCollage: React.FC<OutfitCollageProps> = ({
   outfit,
@@ -50,8 +48,6 @@ export const OutfitCollage: React.FC<OutfitCollageProps> = ({
   pinnedItemIds,
   onTogglePin,
 }) => {
-  const [activeIndex, setActiveIndex] = useState(0);
-
   // Only YYYY-MM-DD labels are formatted; anything else is hidden.
   const formattedDate = React.useMemo(() => {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(dateLabel)) return null;
@@ -60,13 +56,7 @@ export const OutfitCollage: React.FC<OutfitCollageProps> = ({
   }, [dateLabel]);
 
   const totalItems = outfit.items.length;
-  const visibleCount = Math.min(totalItems, 3); // max 3 dots
-
-  const handleScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
-    const x = e.nativeEvent.contentOffset.x;
-    const idx = Math.round(x / (ITEM_SIZE + 12));
-    if (idx !== activeIndex) setActiveIndex(idx);
-  };
+  const grid = gridFor(totalItems);
 
   const renderItem = (item: OutfitItem, index: number) => {
     const isSuggestion = item.source === 'suggestion' && !item.image;
@@ -121,27 +111,44 @@ export const OutfitCollage: React.FC<OutfitCollageProps> = ({
       </View>
     );
 
+    let tile = card;
     if (isSuggestion && onSuggestionPress) {
-      return (
-        <TouchableOpacity key={item.id} activeOpacity={0.7} onPress={() => onSuggestionPress(item)}>
+      tile = (
+        <TouchableOpacity
+          activeOpacity={0.7}
+          onPress={() => onSuggestionPress(item)}
+          accessibilityRole="button"
+          accessibilityLabel={`Find ${item.name}`}
+        >
+          {card}
+        </TouchableOpacity>
+      );
+    } else if (onItemPress && item.image) {
+      tile = (
+        <TouchableOpacity
+          activeOpacity={0.8}
+          onPress={() => onItemPress(item, index)}
+          accessibilityRole="button"
+          accessibilityLabel={`View ${item.name}`}
+        >
           {card}
         </TouchableOpacity>
       );
     }
 
-    if (onItemPress && item.image) {
-      return (
-        <TouchableOpacity key={item.id} activeOpacity={0.8} onPress={() => onItemPress(item, index)}>
-          {card}
-        </TouchableOpacity>
-      );
-    }
-
-    return <View key={item.id}>{card}</View>;
+    return (
+      <View
+        key={item.id}
+        testID="outfit-collage-tile"
+        style={[
+          styles.tile,
+          { width: grid.width, marginRight: index % grid.columns === grid.columns - 1 ? 0 : grid.gutter },
+        ]}
+      >
+        {tile}
+      </View>
+    );
   };
-
-  // Compute dot count: one per item, max 5
-  const dotCount = Math.min(totalItems, 5);
 
   const content = (
     <View style={styles.card}>
@@ -167,33 +174,12 @@ export const OutfitCollage: React.FC<OutfitCollageProps> = ({
         ) : null}
       </View>
 
-      {/* Scrollable items */}
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={styles.scrollContent}
-        onScroll={handleScroll}
-        scrollEventThrottle={16}
-        decelerationRate="fast"
-        snapToInterval={ITEM_SIZE + 12}
-      >
-        {outfit.items.map((item, index) => renderItem(item, index))}
-      </ScrollView>
-
-      {/* Scroll dots */}
-      {totalItems > 2 && (
-        <View style={styles.dotsRow}>
-          {Array.from({ length: dotCount }).map((_, i) => (
-            <View
-              key={i}
-              style={[
-                styles.dot,
-                i === Math.min(activeIndex, dotCount - 1) && styles.dotActive,
-              ]}
-            />
-          ))}
+      {/* Complete look: every piece at once, no swiping */}
+      {totalItems > 0 ? (
+        <View style={styles.grid}>
+          {outfit.items.map((item, index) => renderItem(item, index))}
         </View>
-      )}
+      ) : null}
 
       {/* Styling rationale */}
       {outfit.rationale ? (
@@ -301,28 +287,33 @@ const styles = StyleSheet.create({
   saveCheckActive: {
     backgroundColor: '#4CAF50',
   },
-  scrollContent: {
-    gap: 12,
+  grid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'flex-start',
     paddingHorizontal: 2,
   },
+  tile: {
+    marginBottom: 10,
+  },
   itemCard: {
-    width: ITEM_SIZE,
+    width: '100%',
     gap: 6,
   },
   itemMedia: {
-    width: ITEM_SIZE,
-    height: ITEM_SIZE,
+    width: '100%',
+    aspectRatio: 1,
     position: 'relative',
   },
   itemImage: {
-    width: ITEM_SIZE,
-    height: ITEM_SIZE,
+    width: '100%',
+    height: '100%',
     borderRadius: 14,
     backgroundColor: '#f5f5f5',
   },
   suggestionCard: {
-    width: ITEM_SIZE,
-    height: ITEM_SIZE,
+    width: '100%',
+    height: '100%',
     borderRadius: 14,
     borderWidth: 1.5,
     borderColor: 'rgba(0,0,0,0.1)',
@@ -332,8 +323,8 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(0,0,0,0.015)',
   },
   placeholderCard: {
-    width: ITEM_SIZE,
-    height: ITEM_SIZE,
+    width: '100%',
+    height: '100%',
     borderRadius: 14,
     backgroundColor: '#f0f0f0',
     alignItems: 'center',
@@ -383,25 +374,6 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: colors.text.secondary,
     textAlign: 'center',
-  },
-  dotsRow: {
-    flexDirection: 'row',
-    justifyContent: 'center',
-    alignItems: 'center',
-    gap: 5,
-    marginTop: 12,
-  },
-  dot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: 'rgba(0,0,0,0.12)',
-  },
-  dotActive: {
-    backgroundColor: colors.text.primary,
-    width: 8,
-    height: 8,
-    borderRadius: 4,
   },
   rationaleContainer: {
     marginTop: 12,

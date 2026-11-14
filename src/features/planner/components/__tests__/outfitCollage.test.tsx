@@ -68,3 +68,51 @@ describe('OutfitCollage "Keep this piece"', () => {
     expect(pins()).toHaveLength(3);
   });
 });
+
+describe('OutfitCollage complete-look grid', () => {
+  let tree: ReactTestRenderer;
+  afterEach(() => act(() => tree.unmount()));
+
+  const { ScrollView, FlatList } = require('react-native');
+  const flat = (style: unknown): Record<string, unknown> =>
+    ([style].flat(Infinity as 1) as unknown[]).reduce<Record<string, unknown>>(
+      (acc, s) => ({ ...acc, ...((s as object) || {}) }),
+      {},
+    );
+  const tiles = () => tree.root.findAll(n => n.props.testID === 'outfit-collage-tile' && typeof n.type === 'string');
+
+  const fivePiece: PlannedOutfit = {
+    name: 'Cold Monday',
+    items: [
+      piece('top', 'tops'),
+      piece('jeans', 'bottoms'),
+      piece('boots', 'footwear'),
+      piece('coat', 'outerwear'),
+      piece('tote', 'accessories'),
+    ],
+    createdAt: 1,
+    rationale: 'Monday, 41°F: the tote repeats the black of the coat.',
+  };
+
+  it('shows all five pieces at once in three columns, with no horizontal scroller', () => {
+    const onItemPress = jest.fn();
+    act(() => { tree = create(<OutfitCollage outfit={fivePiece} dateLabel="2026-11-16" onItemPress={onItemPress} />); });
+    expect(tiles()).toHaveLength(5);
+    expect(tree.root.findAllByType(ScrollView)).toHaveLength(0);
+    expect(tree.root.findAllByType(FlatList)).toHaveLength(0);
+    expect(tiles().map(tile => flat(tile.props.style).width)).toEqual(Array(5).fill('31%'));
+    // Gutters only between columns: the third tile of each row has none.
+    expect(tiles().map(tile => flat(tile.props.style).marginRight)).toEqual(['2.5%', '2.5%', 0, '2.5%', '2.5%']);
+    // Per-item taps and the rationale stay.
+    const pressables = tree.root.findAllByType(TouchableOpacity).filter(n => n.props.accessibilityLabel === 'View tote name');
+    act(() => pressables[0].props.onPress());
+    expect(onItemPress).toHaveBeenCalledWith(fivePiece.items[4], 4);
+    expect(tree.root.findAll(n => n.props.children === fivePiece.rationale && typeof n.type === 'string')).toHaveLength(1);
+  });
+
+  it('uses two columns for up to four pieces', () => {
+    act(() => { tree = create(<OutfitCollage outfit={outfit} dateLabel="2026-11-16" />); });
+    expect(tiles()).toHaveLength(3);
+    for (const tile of tiles()) expect(flat(tile.props.style).width).toBe('48%');
+  });
+});

@@ -1,25 +1,41 @@
 /**
- * Accumulates raw SSE text from Gemini's `streamGenerateContent?alt=sse`
- * and yields plain text deltas. Chunks may split anywhere (mid-line,
- * mid-JSON); frames are delimited by a blank line (\n\n or \r\n\r\n).
+ * Parses raw SSE text from Gemini's `streamGenerateContent?alt=sse`.
+ * Chunks may split anywhere (mid-line, mid-JSON); frames are delimited by a
+ * blank line (\n\n or \r\n\r\n). Each `data:` frame is one GenerateContentResponse.
  */
-export function createSseAccumulator(): { push(chunk: string): string[] } {
+
+export interface GeminiStreamEvent {
+  /** `candidates[0].content.parts` exactly as received, unknown fields included. */
+  parts: Array<Record<string, unknown>>;
+  finishReason?: string;
+}
+
+const toEvent = (payload: string): GeminiStreamEvent | null => {
+  let json: any;
+  try {
+    json = JSON.parse(payload);
+  } catch {
+    return null;
+  }
+  const candidate = json?.candidates?.[0];
+  if (!candidate || typeof candidate !== 'object') return null;
+  const rawParts = candidate.content?.parts;
+  const parts = Array.isArray(rawParts)
+    ? rawParts.filter((part: unknown): part is Record<string, unknown> => typeof part === 'object' && part !== null)
+    : [];
+  const event: GeminiStreamEvent = { parts };
+  if (typeof candidate.finishReason === 'string') event.finishReason = candidate.finishReason;
+  return event;
+};
+
+/** Yields one event per complete SSE data frame. */
+export function createSseEventAccumulator(): { push(chunk: string): GeminiStreamEvent[] } {
   let buffer = '';
 
-  const extractDelta = (payload: string): string => {
-    try {
-      const json = JSON.parse(payload);
-      const parts: Array<{ text?: string }> = json?.candidates?.[0]?.content?.parts ?? [];
-      return parts.map(part => part?.text ?? '').join('');
-    } catch {
-      return '';
-    }
-  };
-
   return {
-    push(chunk: string): string[] {
+    push(chunk: string): GeminiStreamEvent[] {
       buffer += chunk;
-      const deltas: string[] = [];
+      const events: GeminiStreamEvent[] = [];
       let boundary = buffer.search(/\r?\n\r?\n/);
       while (boundary !== -1) {
         const frame = buffer.slice(0, boundary);
@@ -28,10 +44,25 @@ export function createSseAccumulator(): { push(chunk: string): string[] } {
           if (!line.startsWith('data:')) continue;
           const payload = line.slice(5).trim();
           if (!payload || payload === '[DONE]') continue;
-          const delta = extractDelta(payload);
-          if (delta) deltas.push(delta);
+          const event = toEvent(payload);
+          if (event) events.push(event);
         }
         boundary = buffer.search(/\r?\n\r?\n/);
+      }
+      return events;
+    },
+  };
+}
+
+/** Text-only view: yields the concatenated text of each frame that has any. */
+export function createSseAccumulator(): { push(chunk: string): string[] } {
+  const events = createSseEventAccumulator();
+  return {
+    push(chunk: string): string[] {
+      const deltas: string[] = [];
+      for (const event of events.push(chunk)) {
+        const delta = event.parts.map(part => (typeof part.text === 'string' ? part.text : '')).join('');
+        if (delta) deltas.push(delta);
       }
       return deltas;
     },

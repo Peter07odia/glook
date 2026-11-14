@@ -3,7 +3,8 @@
 // runaway or abusive clients cannot inflate the bill.
 import { serve } from 'https://deno.land/std@0.177.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
-import { buildGeminiPayload, isToolContinuation } from './payload.ts';
+import { buildGeminiPayload, meteringKind } from './payload.ts';
+import { parseDailyLimit, parseToolRoundRatio } from './metering.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -51,12 +52,17 @@ serve(async (req) => {
     }
 
     const today = new Date().toISOString().slice(0, 10);
-    if (isToolContinuation(body)) {
+    const dailyLimit = parseDailyLimit(Deno.env.get('CHAT_DAILY_MESSAGE_LIMIT'));
+    if (meteringKind(body, model) === 'tool_round') {
       // Tool rounds answer a model function call; they get their own counter,
-      // capped at a multiple of today's typed messages.
-      const ratio = Number(Deno.env.get('CHAT_TOOL_ROUND_RATIO') || 3);
-      const { data: rounds, error: roundError } = await serviceClient
-        .rpc('increment_chat_tool_round', { p_user_id: userId, p_day: today, p_max_ratio: ratio });
+      // capped at ratio x min(today's typed messages, daily limit), minimum ratio x 1.
+      const ratio = parseToolRoundRatio(Deno.env.get('CHAT_TOOL_ROUND_RATIO'));
+      const { data: rounds, error: roundError } = await serviceClient.rpc('increment_chat_tool_round', {
+        p_user_id: userId,
+        p_day: today,
+        p_max_ratio: ratio,
+        p_daily_limit: dailyLimit,
+      });
       if (roundError) {
         console.error('chat tool round increment failed:', roundError.message);
       } else if (Number(rounds) === -1) {
@@ -67,9 +73,10 @@ serve(async (req) => {
         }, 429);
       }
     } else {
-      const dailyLimit = Number(Deno.env.get('CHAT_DAILY_MESSAGE_LIMIT') || 300);
+      // Counts only while under the limit, so rejected requests cannot inflate
+      // message_count (which also sets the tool-round allowance).
       const { data: count, error: usageError } = await serviceClient
-        .rpc('increment_chat_usage', { p_user_id: userId, p_day: today });
+        .rpc('increment_chat_usage_capped', { p_user_id: userId, p_day: today, p_limit: dailyLimit });
       if (usageError) {
         // Metering must never take chat down; log and continue.
         console.error('chat usage increment failed:', usageError.message);

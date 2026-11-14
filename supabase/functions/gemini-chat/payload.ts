@@ -10,6 +10,42 @@ type Json = Record<string, unknown>;
 const isObject = (value: unknown): value is Json =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
+/** Text chat models whose tool-continuation requests use the tool-round counter. */
+export const CHAT_MODELS = new Set(['gemini-2.5-flash', 'gemini-2.5-flash-lite']);
+
+export const MAX_OUTPUT_TOKENS = 8192;
+export const MAX_THINKING_BUDGET = 2048;
+
+const isNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
+const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
+
+/**
+ * Server-side allowlist for generationConfig. Unknown keys are dropped;
+ * maxOutputTokens <= 8192, thinkingBudget in [0, 2048], candidateCount forced to 1.
+ */
+export function sanitizeGenerationConfig(value: unknown): Json | undefined {
+  if (!isObject(value)) return undefined;
+  const config: Json = {};
+  if (isNumber(value.temperature)) config.temperature = value.temperature;
+  if (isNumber(value.topP)) config.topP = value.topP;
+  if (isNumber(value.topK)) config.topK = value.topK;
+  if (isNumber(value.maxOutputTokens)) {
+    config.maxOutputTokens = clamp(Math.floor(value.maxOutputTokens), 1, MAX_OUTPUT_TOKENS);
+  }
+  if (typeof value.responseMimeType === 'string') config.responseMimeType = value.responseMimeType;
+  if (isObject(value.responseSchema)) config.responseSchema = value.responseSchema;
+  if (Array.isArray(value.stopSequences) && value.stopSequences.every((s) => typeof s === 'string')) {
+    config.stopSequences = value.stopSequences;
+  }
+  if (isObject(value.thinkingConfig) && isNumber(value.thinkingConfig.thinkingBudget)) {
+    config.thinkingConfig = {
+      thinkingBudget: clamp(Math.floor(value.thinkingConfig.thinkingBudget), 0, MAX_THINKING_BUDGET),
+    };
+  }
+  if (value.candidateCount !== undefined) config.candidateCount = 1;
+  return Object.keys(config).length > 0 ? config : undefined;
+}
+
 /** Accepts only `{ parts: [{ text: string }, ...] }`; anything else is dropped. */
 function sanitizeSystemInstruction(value: unknown): Json | undefined {
   if (!isObject(value) || !Array.isArray(value.parts) || value.parts.length === 0) return undefined;
@@ -35,7 +71,8 @@ function sanitizeTools(value: unknown): Json[] | undefined {
  */
 export function buildGeminiPayload(body: Json): Json {
   const payload: Json = { contents: body.contents };
-  if (isObject(body.config)) payload.generationConfig = body.config;
+  const generationConfig = sanitizeGenerationConfig(body.config);
+  if (generationConfig) payload.generationConfig = generationConfig;
   const systemInstruction = sanitizeSystemInstruction(body.systemInstruction);
   if (systemInstruction) payload.systemInstruction = systemInstruction;
   const tools = sanitizeTools(body.tools);
@@ -51,4 +88,15 @@ export function isToolContinuation(body: Json): boolean {
   const last = contents[contents.length - 1];
   if (!isObject(last) || !Array.isArray(last.parts)) return false;
   return last.parts.some((part) => isObject(part) && isObject(part.functionResponse));
+}
+
+/**
+ * Which daily counter a request uses. Only a chat-model request that answers a
+ * function call and still declares valid tools is a tool round; everything else
+ * (including the image model) counts as a typed message.
+ */
+export function meteringKind(body: Json, model: string): 'tool_round' | 'message' {
+  if (!CHAT_MODELS.has(model)) return 'message';
+  if (!sanitizeTools(body.tools)) return 'message';
+  return isToolContinuation(body) ? 'tool_round' : 'message';
 }

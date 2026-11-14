@@ -53,8 +53,19 @@ Sources:
 
 ## Usage metering
 
-Typed user messages count against `CHAT_DAILY_MESSAGE_LIMIT` (default 300) via
-`increment_chat_usage`. Tool-continuation requests (last `contents` entry has a
-`functionResponse` part) go through `increment_chat_tool_round` with ratio
-`CHAT_TOOL_ROUND_RATIO` (default 3) and receive `429 { error: 'tool_round_limit' }` once
-today's rounds reach ratio x messages.
+- Typed messages: `increment_chat_usage_capped(user, day, CHAT_DAILY_MESSAGE_LIMIT)` counts only
+  while `message_count < limit` (default 300), so rejected requests cannot inflate the count.
+  The old `increment_chat_usage(uuid, date)` is left in place for the deployed function.
+- Tool rounds: a request is a tool round only when the model is `gemini-2.5-flash` or
+  `gemini-2.5-flash-lite`, it carries valid function tools, and its last `contents` entry has a
+  `functionResponse` part. Everything else, the image model included, counts as a message.
+  `increment_chat_tool_round(user, day, ratio, limit)` allows
+  `tool_round_count < ratio * greatest(1, least(message_count, limit))`, so a day with no row
+  allows `ratio * 1`. `CHAT_TOOL_ROUND_RATIO` falls back to 3 when missing or invalid. At the cap
+  the proxy returns `429 { error: 'tool_round_limit' }`, which `streamTurn` raises with code
+  `TOOL_ROUND_LIMIT`.
+- Worst case per user per day: `limit` messages and `ratio * limit` tool rounds (300 and 900).
+  The rules are mirrored in `supabase/functions/gemini-chat/metering.ts`.
+- `generationConfig` is allowlisted server-side (`sanitizeGenerationConfig`):
+  `maxOutputTokens <= 8192`, `thinkingBudget` clamped to 0-2048, `candidateCount` forced to 1.
+- Deploy order (Task 12): apply the migration before deploying the function.

@@ -1,20 +1,7 @@
 // Runs under both `deno test supabase/functions/gemini-chat/` and jest.
 // No runtime-specific imports, so the jest suite can collect it too.
-import { buildGeminiPayload, isToolContinuation } from './payload.ts';
-
-type TestFn = () => void | Promise<void>;
-const runtime = globalThis as unknown as {
-  Deno?: { test: (name: string, fn: TestFn) => void };
-  it?: (name: string, fn: TestFn) => void;
-};
-const test = (name: string, fn: TestFn) =>
-  runtime.Deno ? runtime.Deno.test(name, fn) : runtime.it!(name, fn);
-
-function assertEquals(actual: unknown, expected: unknown) {
-  const a = JSON.stringify(actual);
-  const e = JSON.stringify(expected);
-  if (a !== e) throw new Error(`Expected ${e}\n     got ${a}`);
-}
+import { buildGeminiPayload, isToolContinuation, meteringKind, sanitizeGenerationConfig } from './payload.ts';
+import { assertEquals, test } from './testRuntime.ts';
 
 const userText = { role: 'user', parts: [{ text: 'what should I wear?' }] };
 const modelCall = {
@@ -100,4 +87,77 @@ test('buildGeminiPayload never forwards unknown top-level keys', () => {
 test('buildGeminiPayload keeps model parts verbatim, including thought signatures', () => {
   const payload = buildGeminiPayload({ contents: [userText, modelCall, toolReply] });
   assertEquals(payload.contents, [userText, modelCall, toolReply]);
+});
+
+const validTools = [{ functionDeclarations: [{ name: 'build_outfit' }] }];
+
+test('meteringKind: a functionResponse turn with valid tools on a chat model is a tool round', () => {
+  for (const model of ['gemini-2.5-flash', 'gemini-2.5-flash-lite']) {
+    assertEquals(meteringKind({ contents: [userText, modelCall, toolReply], tools: validTools }, model), 'tool_round');
+  }
+});
+
+test('meteringKind: a functionResponse turn without valid tools is a message', () => {
+  assertEquals(meteringKind({ contents: [userText, modelCall, toolReply] }, 'gemini-2.5-flash'), 'message');
+  assertEquals(meteringKind({ contents: [userText, modelCall, toolReply], tools: [{ googleSearch: {} }] }, 'gemini-2.5-flash'), 'message');
+});
+
+test('meteringKind: the image model is always metered as a message', () => {
+  assertEquals(
+    meteringKind({ contents: [userText, modelCall, toolReply], tools: validTools }, 'gemini-3-pro-image-preview'),
+    'message',
+  );
+});
+
+test('meteringKind: a typed turn is a message', () => {
+  assertEquals(meteringKind({ contents: [userText], tools: validTools }, 'gemini-2.5-flash'), 'message');
+});
+
+test('sanitizeGenerationConfig keeps allowed keys and drops the rest', () => {
+  const schema = { type: 'object', properties: { days: { type: 'array' } } };
+  assertEquals(sanitizeGenerationConfig({
+    temperature: 0.2,
+    topP: 0.95,
+    topK: 40,
+    maxOutputTokens: 4000,
+    responseMimeType: 'application/json',
+    responseSchema: schema,
+    stopSequences: ['END'],
+    thinkingConfig: { thinkingBudget: 1024, includeThoughts: true },
+    responseModalities: ['IMAGE'],
+    mediaResolution: 'HIGH',
+    seed: 7,
+  }), {
+    temperature: 0.2,
+    topP: 0.95,
+    topK: 40,
+    maxOutputTokens: 4000,
+    responseMimeType: 'application/json',
+    responseSchema: schema,
+    stopSequences: ['END'],
+    thinkingConfig: { thinkingBudget: 1024 },
+  });
+});
+
+test('sanitizeGenerationConfig clamps output tokens, thinking budget and candidate count', () => {
+  assertEquals(sanitizeGenerationConfig({
+    maxOutputTokens: 64000,
+    thinkingConfig: { thinkingBudget: 24576 },
+    candidateCount: 8,
+  }), {
+    maxOutputTokens: 8192,
+    thinkingConfig: { thinkingBudget: 2048 },
+    candidateCount: 1,
+  });
+  assertEquals(sanitizeGenerationConfig({ thinkingConfig: { thinkingBudget: -1 } }), { thinkingConfig: { thinkingBudget: 0 } });
+});
+
+test('sanitizeGenerationConfig drops wrongly typed values and returns undefined when nothing is left', () => {
+  assertEquals(sanitizeGenerationConfig({ temperature: 'hot', maxOutputTokens: 'lots', thinkingConfig: 'none' }), undefined);
+  assertEquals(sanitizeGenerationConfig('config'), undefined);
+});
+
+test('buildGeminiPayload sends the sanitized generationConfig', () => {
+  const payload = buildGeminiPayload({ contents: [userText], config: { maxOutputTokens: 99999, safetySettings: [] } });
+  assertEquals(payload.generationConfig, { maxOutputTokens: 8192 });
 });

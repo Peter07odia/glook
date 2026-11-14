@@ -184,6 +184,14 @@ describe('templatedRationale', () => {
       'Interview, 41°F: fits the elegant look and matches your style.',
     );
   });
+  it('joins a fragment second note with a semicolon, a full clause with "and"', () => {
+    expect(templatedRationale(plain, req(), ['the tote repeats the black of the jacket', 'a quiet neutral look'])).toBe(
+      'Interview, 41°F: the tote repeats the black of the jacket; a quiet neutral look.',
+    );
+    expect(
+      templatedRationale(plain, req(), ['the tote repeats the black of the jacket', 'the fitted top balances the relaxed jeans']),
+    ).toBe('Interview, 41°F: the tote repeats the black of the jacket and the fitted top balances the relaxed jeans.');
+  });
   it('uses one note alone', () => {
     expect(templatedRationale(plain, req(), ['matches your style'])).toBe('Interview, 41°F: matches your style.');
   });

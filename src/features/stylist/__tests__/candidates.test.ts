@@ -86,7 +86,8 @@ describe('generateCandidates', () => {
     ];
     const { candidates } = generateCandidates(items, req, PREFS);
     expect(candidates.map(c => c.signature)).toEqual(['b|t', 'b|t', 'b|t']);
-    expect(candidates.map(c => c.footwear.id)).toEqual(['s1', 's2', 's3']);
+    // The bold red shoe is a hero print against solids (+4), so it edges out the plain red one.
+    expect(candidates.map(c => c.footwear.id)).toEqual(['s1', 's2', 's4']);
     expect(candidates[0].score).toBeGreaterThanOrEqual(candidates[2].score);
   });
 
@@ -198,7 +199,7 @@ describe('whole-outfit assembly', () => {
     const { candidates } = generateCandidates(items, REQ(), PREFS);
     expect(candidates.map(c => c.bag?.id)).toEqual(['bag-blue', 'bag-red']);
     // The bridging bags beat the one that repeats nothing; the far bag is never offered.
-    expect(candidates[0].notes[0]).toBe('the bag-blue repeats the blue of the b');
+    expect(candidates[0].notes[0]).toBe('the bag repeats the blue of the b');
   });
 
   it('a candidate without any eligible bag has none', () => {

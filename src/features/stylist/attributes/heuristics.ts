@@ -295,7 +295,9 @@ export function deriveStylistAttributes(item: SavedWardrobeItem): StylistAttribu
   const activity = activityOf(s);
   const colorSource = s.primaryColor ?? item.name;
   const patternScale = patternScaleOf(s);
-  const colorFamily = colorFamilyOf(colorSource) ?? colorFamilyOf(item.name) ?? 'grey';
+  const namedFamily = colorFamilyOf(colorSource) ?? colorFamilyOf(item.name);
+  // Grey is only a default when nothing names a colour; colorKnown records that.
+  const colorFamily = namedFamily ?? 'grey';
   const isNeutral = colorFamilyOf(colorSource) ? isNeutralColor(colorSource) : true;
   const colorValue = colorValueOf(colorSource);
 
@@ -307,6 +309,7 @@ export function deriveStylistAttributes(item: SavedWardrobeItem): StylistAttribu
     formalityMax,
     warmth: warmthOf(s),
     colorFamily,
+    colorKnown: namedFamily !== null,
     colorValue,
     isNeutral,
     patternScale,

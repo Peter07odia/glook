@@ -51,6 +51,8 @@ export interface StylistAttributes {
   /** 1 hot weather only ... 5 deep winter */
   warmth: Level;
   colorFamily: ColorFamily;
+  /** False only when colorFamily is a default (no colour given and none in the name). */
+  colorKnown?: boolean;
   colorValue: 'light' | 'mid' | 'dark';
   /** black, white, grey, beige, brown, navy, denim blue */
   isNeutral: boolean;

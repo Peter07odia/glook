@@ -9,6 +9,7 @@ import { activityAllowed, effectiveFormality, eligibleOuterwear, violatedRules }
 import { planDay, planWeek, type PlanWeekInput } from '../engine/planWeek';
 import type { ChooserGenerate } from '../engine/chooser';
 import { scoreOutfit } from '../engine/scoring';
+import { templatedRationale } from '../engine/rationale';
 import { bridgeRule, statementRule } from '../engine/styleRules';
 import type { SavedWardrobeItem } from '../../../services/searchItemToWardrobeService';
 import type { PlannedOutfit, WeeklyPlanDraftDay, WeeklyPlanningContext } from '../../planner/types';
@@ -385,6 +386,29 @@ describe('style eval: multi-occasion wardrobe', () => {
     expect(a.score).toBeGreaterThan(b.score + 30);
     expect(bridgeRule(styled, req).points).toBeGreaterThan(0);
     expect(bridgeRule(random, req).points).toBeLessThan(0);
+  });
+
+  test.each([
+    // An untagged tank's colour is a default: no colour note from it.
+    [['Ribbed Tank Top', 'Notched Mini Skirt'], 'Red Pointed Pumps', null, 'Brown Leather Crossbody Bag',
+      'Day off, 58°F: the pumps keep the mini skirt light; one focal point, the pumps.'],
+    // Gold buttons on a polo are not a metal bridge; a fragment joins with "; ".
+    [['Cream Cropped Knit Polo', 'Dark Wash Straight Jeans'], 'Nude Slingback Pumps', null, 'Tan Suede Shoulder Bag',
+      'Day off, 58°F: the shoulder bag repeats the warm tone of the polo; a quiet neutral look.'],
+    // Leather pumps do not "echo the leather" of a leather skirt.
+    [['White Poplin Shirt', 'Black Leather Mini Skirt'], 'Black Pointed Pumps', null, 'Black Canvas Tote',
+      'Day off, 58°F: the tote repeats the black of the mini skirt and the relaxed shirt balances the fitted mini skirt.'],
+    [['Camel Knit Midi Dress'], 'Brown Suede Knee Boots', 'Camel Trench Coat', 'Tan Suede Shoulder Bag',
+      'Day off, 58°F: the shoulder bag echoes the suede of the knee boots and the fitted midi dress balances the relaxed trench.'],
+  ] as const)('rationale for %j is pinned', (core, shoe, outer, bag, expected) => {
+    const req = buildDayRequirement({ events: [], travel: [], special: [], noWork: true }, dates[0], mild);
+    const outfit = {
+      core: core.map(byName),
+      footwear: byName(shoe),
+      ...(outer ? { outerwear: byName(outer) } : {}),
+      accessories: [byName(bag)],
+    };
+    expect(templatedRationale(outfit, req, scoreOutfit(outfit, req, prefs).notes)).toBe(expected);
   });
 
   const weekReport = (title: string, days: WeeklyPlanDraftDay[]) =>

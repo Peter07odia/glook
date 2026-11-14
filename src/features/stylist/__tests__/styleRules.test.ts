@@ -1,5 +1,6 @@
 import {
   bridgeRule,
+  heroPrintRule,
   metalRule,
   paletteRule,
   proportionRule,
@@ -78,7 +79,7 @@ describe('bridgeRule', () => {
       }),
       REQ,
     );
-    expect(r).toEqual({ points: 15, note: 'the tan suede bag repeats the warm tone of the camel knit sweater' });
+    expect(r).toEqual({ points: 15, note: 'the bag repeats the warm tone of the sweater' });
   });
 
   it('prefers a repeated accent colour, with plural verbs for shoes', () => {
@@ -86,7 +87,7 @@ describe('bridgeRule', () => {
       look([item('Red Silk Top', 'tops', red), item('Black Trousers', 'bottoms')], item('Red Pointed Pumps', 'footwear', red)),
       REQ,
     );
-    expect(r).toEqual({ points: 15, note: 'the red pointed pumps repeat the red of the red silk top' });
+    expect(r).toEqual({ points: 15, note: 'the pumps repeat the red of the top' });
   });
 
   it('counts a repeated texture or metal', () => {
@@ -95,13 +96,13 @@ describe('bridgeRule', () => {
         item('Grey Suede Boots', 'footwear', { colorFamily: 'grey', texture: 'suede' })),
       REQ,
     );
-    expect(tex).toEqual({ points: 15, note: 'the grey suede boots echo the suede of the blue suede skirt' });
+    expect(tex).toEqual({ points: 15, note: 'the boots echo the suede of the skirt' });
     const metal = bridgeRule(
       look([item('Green Top', 'tops', green), item('Yellow Skirt', 'bottoms', { ...yellow, metal: 'gold' })],
         item('Red Sandals', 'footwear', { ...red, metal: 'gold' })),
       REQ,
     );
-    expect(metal).toEqual({ points: 15, note: 'the red sandals repeat the gold of the yellow skirt' });
+    expect(metal).toEqual({ points: 15, note: 'the sandals repeat the gold of the skirt' });
   });
 
   it('plain cotton is not a texture echo; the colour echo is used instead', () => {
@@ -111,7 +112,7 @@ describe('bridgeRule', () => {
       }),
       REQ,
     );
-    expect(r).toEqual({ points: 15, note: 'the black canvas tote repeats the black of the black cotton tee' });
+    expect(r).toEqual({ points: 15, note: 'the tote repeats the black of the tee' });
   });
 
   it('-10 when there are shoes or a bag but nothing repeats', () => {
@@ -167,7 +168,7 @@ describe('paletteRule', () => {
 describe('statementRule', () => {
   it('+8 for exactly one statement piece', () => {
     const r = statementRule(look([item('Leopard Skirt', 'bottoms', { patternScale: 'bold' }), item('Black Tee', 'tops')], item('Black Boots', 'footwear')), REQ);
-    expect(r).toEqual({ points: 8, note: 'one focal point, the leopard skirt' });
+    expect(r).toEqual({ points: 8, note: 'one focal point, the skirt' });
   });
 
   it('a model statement role counts', () => {
@@ -203,7 +204,7 @@ describe('proportionRule', () => {
       look([item('Black Bodysuit', 'tops', { silhouette: 'fitted' }), item('Wide Leg Trousers', 'bottoms', { silhouette: 'relaxed' })], item('Loafers', 'footwear')),
       REQ,
     );
-    expect(r).toEqual({ points: 8, note: 'the fitted black bodysuit balances the relaxed wide leg trousers' });
+    expect(r).toEqual({ points: 8, note: 'the fitted bodysuit balances the relaxed trousers' });
   });
 
   it('+8 for a cropped top with a long bottom', () => {
@@ -211,7 +212,7 @@ describe('proportionRule', () => {
       look([item('Cropped Tank', 'tops', { silhouette: 'regular', length: 'cropped' }), item('Maxi Skirt', 'bottoms', { silhouette: 'regular', length: 'long' })], item('Sandals', 'footwear')),
       REQ,
     );
-    expect(r).toEqual({ points: 8, note: 'the cropped tank sits over the maxi skirt' });
+    expect(r).toEqual({ points: 8, note: 'the tank sits over the skirt' });
   });
 
   it('-8 for oversized with oversized and no long layer; a long coat makes it fine', () => {
@@ -268,7 +269,7 @@ describe('shoeWeightRule', () => {
       look([item('Knit Midi Dress', 'dresses', { silhouette: 'fitted', length: 'long', texture: 'knit' })], item('Suede Knee Boots', 'footwear', { visualWeight: 'heavy' })),
       REQ,
     );
-    expect(r).toEqual({ points: 6, note: 'the suede knee boots carry the volume of the knit midi dress' });
+    expect(r).toEqual({ points: 6, note: 'the knee boots carry the volume of the midi dress' });
   });
 
   it('+6 for light shoes with a slim skirt or dress', () => {
@@ -276,7 +277,7 @@ describe('shoeWeightRule', () => {
       look([item('Sequin Mini Dress', 'dresses', { silhouette: 'fitted', length: 'regular', texture: 'sequin_embellished', visualWeight: 'light' })], item('Black Pumps', 'footwear', { visualWeight: 'light' })),
       REQ,
     );
-    expect(r).toEqual({ points: 6, note: 'the black pumps keep the sequin mini dress light' });
+    expect(r).toEqual({ points: 6, note: 'the pumps keep the mini dress light' });
   });
 
   it('-4 for heavy boots with a slim mini dress and a light top', () => {
@@ -303,7 +304,7 @@ describe('shoeWeightRule', () => {
 describe('metalRule', () => {
   it('+4 for one metal family across pieces', () => {
     const r = metalRule(look([item('Top', 'tops'), item('Jeans', 'bottoms')], item('Gold Sandals', 'footwear', { metal: 'gold' }), { bag: bag('Chain Bag', { metal: 'gold' }) }), REQ);
-    expect(r).toEqual({ points: 4, note: 'gold on the chain bag and the gold sandals' });
+    expect(r).toEqual({ points: 4, note: 'gold on the bag and the sandals' });
   });
 
   it('-6 for clashing gold and silver statement metals', () => {
@@ -327,8 +328,86 @@ describe('styleTerms', () => {
       }),
       REQ,
     );
-    expect(r.notes[0]).toBe('the tan suede bag repeats the warm tone of the camel knit sweater');
-    expect(r.notes[1]).toBe('the relaxed camel knit sweater balances the fitted black slim trousers');
+    expect(r.notes[0]).toBe('the bag repeats the warm tone of the sweater');
+    expect(r.notes[1]).toBe('the relaxed sweater balances the fitted trousers');
     expect(r.points).toBe(15 + 8 + 8 + 8 + 4);
+  });
+});
+
+describe('fix round: bridge wording and evidence', () => {
+  it('names the garment noun and uses plural verbs only for plural shoe nouns', () => {
+    const r = bridgeRule(
+      look([item('Red Silk Top', 'tops', red), item('Black Trousers', 'bottoms')], item('Red Pointed Pumps', 'footwear', red), {
+        bag: bag('Black Canvas Tote', { colorFamily: 'grey' }),
+      }),
+      REQ,
+    );
+    expect(r.note).toBe('the pumps repeat the red of the top');
+    const single = bridgeRule(
+      look([item('Camel Knit Sweater', 'tops', camel), item('Black Trousers', 'bottoms')], item('Grey Runners', 'footwear', { colorFamily: 'grey' }), {
+        bag: bag('Tan Canvas Tote', { colorFamily: 'beige' }),
+      }),
+      REQ,
+    );
+    expect(single.note).toBe('the tote repeats the warm tone of the sweater');
+    // A name ending in "s" is not plural unless the noun is a known plural.
+    const glass = bridgeRule(
+      look([item('Red Silk Top', 'tops', red), item('Black Trousers', 'bottoms')], item('Grey Runners', 'footwear', { colorFamily: 'grey' }), {
+        bag: bag('Red Glass', red),
+      }),
+      REQ,
+    );
+    expect(glass.note).toBe('the red glass repeats the red of the top');
+  });
+
+  it('leather is never a bridging echo from a shoe or bag', () => {
+    const r = bridgeRule(
+      look([item('Blue Top', 'tops', blue), item('Green Leather Skirt', 'bottoms', { ...green, texture: 'leather' })], item('Red Leather Boots', 'footwear', { ...red, texture: 'leather' })),
+      REQ,
+    );
+    expect(r).toEqual({ points: -10 });
+  });
+
+  it('a metal echo needs a prominent piece and comes after the neutral echo', () => {
+    const plainHardware = bridgeRule(
+      look([item('Blue Top', 'tops', blue), item('Green Jeans', 'bottoms', { ...green, statement: false, metal: 'silver' })], item('Red Flats', 'footwear', red), {
+        bag: bag('Yellow Bag', { ...yellow, metal: 'silver' }),
+      }),
+      REQ,
+    );
+    expect(plainHardware).toEqual({ points: -10 });
+    const statementMetal = bridgeRule(
+      look([item('Blue Top', 'tops', blue), item('Green Skirt', 'bottoms', { ...green, metal: 'gold', role: 'statement' })], item('Red Flats', 'footwear', red), {
+        bag: bag('Yellow Bag', { ...yellow, metal: 'gold' }),
+      }),
+      REQ,
+    );
+    expect(statementMetal.note).toBe('the bag repeats the gold of the skirt');
+    const neutralFirst = bridgeRule(
+      look([item('Black Top', 'tops', { metal: 'gold', role: 'statement' }), item('Blue Skirt', 'bottoms', blue)], item('Red Flats', 'footwear', red), {
+        bag: bag('Black Bag', { metal: 'gold' }),
+      }),
+      REQ,
+    );
+    expect(neutralFirst.note).toBe('the bag repeats the black of the top');
+  });
+
+  it('an item whose colour was defaulted never makes a colour note', () => {
+    const unknown = item('Ribbed Tank', 'tops', { colorFamily: 'grey', colorKnown: false });
+    const r = bridgeRule(look([unknown, item('Blue Skirt', 'bottoms', blue)], item('Grey Runners', 'footwear', { colorFamily: 'grey' })), REQ);
+    expect(r).toEqual({ points: -10 });
+    const palette = paletteRule(look([unknown, item('Black Jeans', 'bottoms')], item('Black Boots', 'footwear')), REQ);
+    expect(palette.note).toBe('a tonal black palette');
+  });
+});
+
+describe('heroPrintRule', () => {
+  it('+4 for one bold print with every other core piece solid', () => {
+    const r = heroPrintRule(look([item('Leopard Skirt', 'bottoms', { patternScale: 'bold' }), item('Black Tee', 'tops')], item('Black Boots', 'footwear')), REQ);
+    expect(r).toEqual({ points: 4, note: 'one print against solids' });
+  });
+  it('0 when another core piece has a pattern, or with no print', () => {
+    expect(heroPrintRule(look([item('Leopard Skirt', 'bottoms', { patternScale: 'bold' }), item('Striped Tee', 'tops', { patternScale: 'small' })], item('Boots', 'footwear')), REQ).points).toBe(0);
+    expect(heroPrintRule(look([item('Black Skirt', 'bottoms'), item('Black Tee', 'tops')], item('Boots', 'footwear')), REQ).points).toBe(0);
   });
 });

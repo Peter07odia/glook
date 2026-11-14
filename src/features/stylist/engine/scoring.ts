@@ -45,7 +45,7 @@ export function scoreOutfit(
   req: DayRequirement,
   prefs: StylistPrefs,
 ): { score: number; notes: string[] } {
-  const items = outfit.footwear ? [...outfit.core, outfit.footwear] : [...outfit.core];
+  const items = outfit.footwear ? outfit.core.concat(outfit.footwear) : outfit.core;
   // Whole-outfit style rules (bridge, proportion, shoe weight, one statement,
   // metal, texture, palette) judge every piece, outerwear and bag included.
   // They replace the old neutral-palette and bold-pattern terms.
@@ -57,8 +57,14 @@ export function scoreOutfit(
   let colorLikeNote: string | null = null;
   let dressinessNote: string | null = null;
 
-  const levels = items.map(i => effectiveFormality(i.attrs, req.formality));
-  const spread = levels.length ? Math.max(...levels) - Math.min(...levels) : 0;
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (const i of items) {
+    const level = effectiveFormality(i.attrs, req.formality);
+    if (level < lo) lo = level;
+    if (level > hi) hi = level;
+  }
+  const spread = items.length ? hi - lo : 0;
   if (spread === 0) {
     score += 10;
     dressinessNote = 'consistent dressiness';
@@ -99,7 +105,7 @@ export function scoreOutfit(
     score -= 15;
   }
 
-  const notes = [lookNote, styleNote, ...style.notes, colorLikeNote, dressinessNote].filter(
+  const notes = [lookNote, styleNote].concat(style.notes, [colorLikeNote, dressinessNote]).filter(
     (n): n is string => n !== null,
   );
   // Not clamped: scores only rank outfits, and a cap would tie the best looks.

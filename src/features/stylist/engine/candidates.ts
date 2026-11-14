@@ -128,17 +128,44 @@ function toCandidate(outfit: Outfit, signature: string, req: DayRequirement, pre
   };
 }
 
+/** Outer layers scored per core and shoe pair (required or optional). */
+const LAYERS_PER_OUTFIT = 3;
+/** Bags scored per core and shoe pair. */
+const BAG_SHORTLIST = 3;
+
+/** Cheap check: does the piece repeat a colour family, texture or metal of the outfit? */
+function echoesOutfit(piece: EngineItem, outfit: Outfit): boolean {
+  const pieces = [...outfit.core, ...(outfit.footwear ? [outfit.footwear] : []), ...(outfit.outerwear ? [outfit.outerwear] : [])];
+  const known = (i: EngineItem) => i.attrs.colorKnown !== false;
+  return pieces.some(
+    i =>
+      (known(piece) && known(i) && i.attrs.colorFamily === piece.attrs.colorFamily) ||
+      (!!piece.attrs.texture && piece.attrs.texture !== 'other' && i.attrs.texture === piece.attrs.texture) ||
+      ((piece.attrs.metal === 'gold' || piece.attrs.metal === 'silver') && i.attrs.metal === piece.attrs.metal),
+  );
+}
+
+/** Up to three bags to score: those that echo the outfit first, then the rest of the closest bags. */
+function bagShortlist(outfit: Outfit, bags: EngineItem[]): EngineItem[] {
+  const echoing = bags.filter(b => echoesOutfit(b, outfit));
+  const rest = bags.filter(b => !echoing.includes(b));
+  return [...echoing, ...rest].slice(0, BAG_SHORTLIST);
+}
+
 /**
  * The outfit with its best outer layer. On a day that needs outerwear, the
  * best-scoring option; otherwise a layer only when it makes a layered recipe
- * and does not lower the score.
+ * and does not lower the score. At most three layers are scored per pair.
  */
-function withOuterwear(bare: Outfit, layers: EngineItem[], req: DayRequirement, prefs: StylistPrefs): Outfit {
+function withOuterwear(bare: Outfit, bareScore: number, layers: EngineItem[], req: DayRequirement, prefs: StylistPrefs): Outfit {
   let best = bare;
-  let bestScore = req.outerwearRequired ? -Infinity : scoreOutfit(bare, req, prefs).score;
-  for (const layer of layers) {
+  let bestScore = req.outerwearRequired ? -Infinity : bareScore;
+  // Shortlist: layers that echo the outfit first, then the closest. On mild
+  // days `layers` already make a layered recipe.
+  const echoing = layers.filter(l => echoesOutfit(l, bare));
+  const pool = echoing.concat(layers.filter(l => !echoing.includes(l))).slice(0, LAYERS_PER_OUTFIT);
+  for (const layer of pool) {
     const layered: Outfit = { ...bare, outerwear: layer };
-    if (!req.outerwearRequired && !LAYER_RECIPES.has(recipeOf(layered))) continue;
     const score = scoreOutfit(layered, req, prefs).score;
     // An optional layer may tie the bare look; later layers must beat the current best.
     const better = !req.outerwearRequired && best === bare ? score >= bestScore : score > bestScore;
@@ -177,23 +204,32 @@ export function generateCandidates(
   const candidates: Candidate[] = [];
   for (const core of cores) {
     const signature = core.map(i => i.id).sort().join('|');
-    const layers = outerwearOptions(core, items, req);
+    const options = outerwearOptions(core, items, req);
+    // Layered recipes depend on the core and the layer only, so the check runs once per core.
+    const layers = req.outerwearRequired
+      ? options
+      : options.filter(layer => LAYER_RECIPES.has(recipeOf({ core, footwear: null, outerwear: layer, accessories: [] })));
     const bags = closestBags(core, items, req);
-    const byShoe: Candidate[][] = [];
+    // Shoes ranked on the bare outfit; only the best few are dressed with a layer and bags.
+    const bareOptions: Array<{ outfit: Outfit; score: number }> = [];
     for (const shoes of footwear) {
       const bare: Outfit = { core, footwear: shoes, accessories: [] };
       if (violatedRules(bare, req, { eligibleOuterwearExists: false }).length > 0) continue;
-      const dressed = withOuterwear(bare, layers, req, prefs);
-      const variants = (bags.length ? bags.map(bag => ({ ...dressed, accessories: [bag] })) : [dressed])
-        .filter(o => violatedRules(o, req, { eligibleOuterwearExists: false }).length === 0)
-        .map(o => toCandidate(o, signature, req, prefs))
-        .sort(compareCandidates)
-        .slice(0, BAGS_PER_OUTFIT);
-      if (variants.length) byShoe.push(variants);
+      bareOptions.push({ outfit: bare, score: scoreOutfit(bare, req, prefs).score });
     }
-    // Shoes ranked by their best assembled outfit; each keeps its bag options.
-    byShoe.sort((a, b) => compareCandidates(a[0], b[0]));
-    candidates.push(...byShoe.slice(0, FOOTWEAR_PER_CORE).flat());
+    bareOptions.sort((x, y) => y.score - x.score || cmp(x.outfit.footwear!.id, y.outfit.footwear!.id));
+    for (const { outfit: bare, score: bareScore } of bareOptions.slice(0, FOOTWEAR_PER_CORE)) {
+      const dressed = withOuterwear(bare, bareScore, layers, req, prefs);
+      const shortlist = bagShortlist(dressed, bags);
+      const variants = (shortlist.length ? shortlist.map(bag => ({ ...dressed, accessories: [bag] })) : [dressed])
+        .map(o => ({ o, c: toCandidate(o, signature, req, prefs) }))
+        .sort((x, y) => compareCandidates(x.c, y.c))
+        .slice(0, BAGS_PER_OUTFIT)
+        // One full hard-rule check on each assembled candidate.
+        .filter(({ o }) => violatedRules(o, req, { eligibleOuterwearExists: false }).length === 0)
+        .map(({ c }) => c);
+      candidates.push(...variants);
+    }
   }
 
   candidates.sort(compareCandidates);

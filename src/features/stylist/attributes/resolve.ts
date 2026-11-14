@@ -132,6 +132,7 @@ export function resolveStylistAttributes(item: SavedWardrobeItem): StylistAttrib
   const overrideFamily = overrideColor ? colorFamilyOf(overrideColor) : null;
   if (overrideColor && overrideFamily) {
     fromOverrides.colorFamily = overrideFamily;
+    fromOverrides.colorKnown = true;
     fromOverrides.isNeutral = isNeutralColor(overrideColor);
     fromOverrides.colorValue = colorValueOf(overrideColor);
   }

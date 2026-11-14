@@ -3,8 +3,14 @@ import type { DayRequirement } from '../types';
 import type { GapReason } from './candidates';
 import type { Outfit } from './engineItem';
 
+/** A note with its own verb ("the tote repeats ...") joins with "and"; a fragment ("a quiet neutral look") with "; ". */
+const CLAUSE_VERB = /\b(?:repeats?|echo(?:es)?|balances?|sits?|keeps?|carr(?:y|ies)|suits?|fits|matches|uses)\b/;
+const isClause = (note: string) => CLAUSE_VERB.test(note);
+
 export function templatedRationale(outfit: Outfit, req: DayRequirement, notes: string[]): string {
-  const lead = notes.length > 0 ? `${req.label}: ${notes.slice(0, 2).join(' and ')}.` : `${req.label}.`;
+  const [first, second] = notes;
+  const joined = second ? `${first}${isClause(second) ? ' and ' : '; '}${second}` : first;
+  const lead = first ? `${req.label}: ${joined}.` : `${req.label}.`;
   // An optional layer on a mild day is styling, not warmth; its note says why it is there.
   return outfit.outerwear && req.outerwearRequired ? `${lead} Layered for the cold.` : lead;
 }

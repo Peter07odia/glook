@@ -23,24 +23,65 @@ const NONE: RuleResult = { points: 0 };
 
 // ── shared helpers ──────────────────────────────────────────────────────────
 
-/** Garments: core plus the outer layer. */
-const clothesOf = (o: Outfit): EngineItem[] => (o.outerwear ? [...o.core, o.outerwear] : [...o.core]);
-/** Every piece of the look. */
-const piecesOf = (o: Outfit): EngineItem[] => [
-  ...o.core,
-  ...(o.footwear ? [o.footwear] : []),
-  ...(o.outerwear ? [o.outerwear] : []),
-  ...o.accessories,
-];
-/** Bag first, then shoes: the pieces that can bridge a look. */
-const bridgePiecesOf = (o: Outfit): EngineItem[] => [
-  ...o.accessories.filter(a => a.isBag),
-  ...(o.footwear ? [o.footwear] : []),
-];
+interface Parts {
+  clothes: EngineItem[];
+  pieces: EngineItem[];
+  bridges: EngineItem[];
+}
 
-const label = (i: EngineItem) => `the ${i.name.toLowerCase()}`;
-/** Shoe names are plural ("pumps", "boots"); bags and garments are singular. */
-const isPlural = (i: EngineItem) => /[^s]s$/i.test(i.name.trim());
+/** Piece lists per outfit, built once: the rules run thousands of times per plan. */
+const PARTS = new WeakMap<Outfit, Parts>();
+
+function partsOf(o: Outfit): Parts {
+  const cached = PARTS.get(o);
+  if (cached) return cached;
+  const clothes = o.core.slice();
+  if (o.outerwear) clothes.push(o.outerwear);
+  const pieces = o.core.slice();
+  if (o.footwear) pieces.push(o.footwear);
+  if (o.outerwear) pieces.push(o.outerwear);
+  for (const a of o.accessories) pieces.push(a);
+  const bridges = o.accessories.filter(a => a.isBag);
+  if (o.footwear) bridges.push(o.footwear);
+  const parts = { clothes, pieces, bridges };
+  PARTS.set(o, parts);
+  return parts;
+}
+
+/** Garments: core plus the outer layer. */
+const clothesOf = (o: Outfit): EngineItem[] => partsOf(o).clothes;
+/** Every piece of the look. */
+const piecesOf = (o: Outfit): EngineItem[] => partsOf(o).pieces;
+/** Bag first, then shoes: the pieces that can bridge a look. */
+const bridgePiecesOf = (o: Outfit): EngineItem[] => partsOf(o).bridges;
+
+/** Garment nouns, multi-word phrases first, matched as whole words in the item name. */
+const NOUNS = [
+  'knee boots', 'ankle boots', 'combat boots', 'boots', 'pumps', 'sneakers', 'sandals', 'loafers', 'heels', 'flats',
+  'mules', 'trainers', 'runners', 'shoes',
+  'shoulder bag', 'crossbody', 'tote', 'clutch', 'backpack', 'bag',
+  'trench', 'blazer', 'leather jacket', 'denim jacket', 'jacket', 'coat', 'cardigan', 'vest', 'parka', 'bomber',
+  'midi dress', 'mini dress', 'maxi dress', 'slip dress', 'shirt dress', 'sundress', 'dress', 'gown', 'jumpsuit',
+  'jeans', 'trousers', 'shorts', 'pants', 'leggings', 'mini skirt', 'midi skirt', 'skirt',
+  'graphic tee', 'tee', 't-shirt', 'tank top', 'tank', 'corset top', 'polo', 'blouse', 'shirt', 'sweater', 'knit',
+  'hoodie', 'bodysuit', 'cami', 'top',
+].map(noun => ({ noun, pattern: new RegExp(`\\b${noun.replace('-', '[- ]')}\\b`, 'i') }));
+
+/** Nouns that take a plural verb ("the boots echo"). */
+const PLURAL_NOUNS = /\b(?:boots|pumps|sneakers|sandals|loafers|heels|flats|mules|trainers|runners|shoes|jeans|trousers|shorts|pants|leggings)$/;
+
+/** The garment noun of an item ("the tote", "the knee boots"); the full name when none is found. */
+const NOUN_CACHE = new Map<string, string>();
+const nounOf = (i: EngineItem): string => {
+  let noun = NOUN_CACHE.get(i.name);
+  if (noun === undefined) {
+    noun = NOUNS.find(n => n.pattern.test(i.name))?.noun ?? i.name.toLowerCase();
+    NOUN_CACHE.set(i.name, noun);
+  }
+  return noun;
+};
+const label = (i: EngineItem) => `the ${nounOf(i)}`;
+const isPlural = (i: EngineItem) => PLURAL_NOUNS.test(nounOf(i));
 const verb = (i: EngineItem, singular: string, plural: string) => (isPlural(i) ? plural : singular);
 
 /** Neutral colour group; beige and brown read as one warm neutral. Null for metallics, which go with anything. */
@@ -50,10 +91,17 @@ function neutralGroup(i: EngineItem): string | null {
   return colorFamily === 'beige' || colorFamily === 'brown' ? 'warm' : colorFamily;
 }
 
-const isAccent = (i: EngineItem) => !i.attrs.isNeutral && i.attrs.colorFamily !== 'metallic';
-const isNeutralPiece = (i: EngineItem) => i.attrs.isNeutral && i.attrs.colorFamily !== 'metallic';
+/** False only when the colour family was a default, not read from the item. */
+const colourKnown = (i: EngineItem) => i.attrs.colorKnown !== false;
+const isAccent = (i: EngineItem) => colourKnown(i) && !i.attrs.isNeutral && i.attrs.colorFamily !== 'metallic';
+const isNeutralPiece = (i: EngineItem) => colourKnown(i) && i.attrs.isNeutral && i.attrs.colorFamily !== 'metallic';
 
-const distinct = <T>(values: T[]): T[] => [...new Set(values)];
+/** Distinct values in order; outfits have a handful of pieces, so a scan beats a Set. */
+const distinct = <T>(values: T[]): T[] => {
+  const out: T[] = [];
+  for (const v of values) if (!out.includes(v)) out.push(v);
+  return out;
+};
 
 const joinAnd = (words: string[]) =>
   words.length <= 1 ? words.join('') : `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}`;
@@ -91,20 +139,23 @@ export const isStatementPiece = (i: EngineItem) =>
 
 type Match = (piece: EngineItem, other: EngineItem) => string | null;
 
+/** Where a metal shows: bags, shoes, statement pieces and metallics (the metal rule's test). */
+const isProminentMetal = (i: EngineItem) =>
+  i.category === 'accessories' || i.category === 'footwear' || isStatementPiece(i) || i.attrs.colorFamily === 'metallic';
+
 const MATCHES: Match[] = [
   // A repeated accent colour is the strongest echo.
   (p, o) =>
     isAccent(p) && isAccent(o) && p.attrs.colorFamily === o.attrs.colorFamily
       ? `${label(p)} ${verb(p, 'repeats', 'repeat')} the ${p.attrs.colorFamily} of ${label(o)}`
       : null,
-  // Plain cotton is the default cloth, so repeating it is not an intentional echo.
+  // Plain cotton is the default cloth, and smooth leather the default for shoes
+  // and bags, so repeating either is not an intentional echo.
   (p, o) => {
     const t = knownTexture(p);
-    return t && t !== 'cotton' && t === knownTexture(o) ? `${label(p)} ${verb(p, 'echoes', 'echo')} the ${TEXTURE_WORDS[t]} of ${label(o)}` : null;
-  },
-  (p, o) => {
-    const m = realMetal(p);
-    return m && m === realMetal(o) ? `${label(p)} ${verb(p, 'repeats', 'repeat')} the ${m} of ${label(o)}` : null;
+    return t && t !== 'cotton' && t !== 'leather' && t === knownTexture(o)
+      ? `${label(p)} ${verb(p, 'echoes', 'echo')} the ${TEXTURE_WORDS[t]} of ${label(o)}`
+      : null;
   },
   (p, o) => {
     if (!isNeutralPiece(p) || !isNeutralPiece(o)) return null;
@@ -112,6 +163,13 @@ const MATCHES: Match[] = [
     if (!g || g !== neutralGroup(o)) return null;
     const shade = g === 'warm' ? 'warm tone' : g;
     return `${label(p)} ${verb(p, 'repeats', 'repeat')} the ${shade} of ${label(o)}`;
+  },
+  // Metal last, and only where it shows on both pieces.
+  (p, o) => {
+    const m = realMetal(p);
+    return m && m === realMetal(o) && isProminentMetal(p) && isProminentMetal(o)
+      ? `${label(p)} ${verb(p, 'repeats', 'repeat')} the ${m} of ${label(o)}`
+      : null;
   },
 ];
 
@@ -123,7 +181,7 @@ export const bridgeRule: StyleRule = outfit => {
   for (const match of MATCHES) {
     for (const piece of bridges) {
       // Garments first; the other bridge piece (bag with shoes) last.
-      const others = [...clothes, ...bridges.filter(b => b !== piece)];
+      const others = clothes.concat(bridges.filter(b => b !== piece));
       for (const other of others) {
         const note = match(piece, other);
         if (note) return { points: BRIDGE_POINTS, note };
@@ -191,7 +249,7 @@ export const proportionRule: StyleRule = outfit => {
   if (first) {
     const counterpart = clothes.find(i => i !== first && (first.attrs.silhouette === 'fitted' ? isLoose(i) : i.attrs.silhouette === 'fitted'));
     if (counterpart) {
-      const describe = (i: EngineItem) => `the ${i.attrs.silhouette} ${i.name.toLowerCase()}`;
+      const describe = (i: EngineItem) => `the ${i.attrs.silhouette} ${nounOf(i)}`;
       return { points: 8, note: `${describe(first)} ${verb(first, 'balances', 'balance')} ${describe(counterpart)}` };
     }
   }
@@ -216,7 +274,7 @@ export const textureRule: StyleRule = outfit => {
   const extras = bridgePiecesOf(outfit)
     .map(knownTexture)
     .filter(t => t !== 'leather');
-  const known = [...clothes, ...extras].filter((t): t is Texture => t !== null);
+  const known = clothes.concat(extras).filter((t): t is Texture => t !== null);
   if (known.length < 2) return NONE;
   const textures = distinct(known);
   if (textures.length > MAX_TEXTURES) return { points: -8 };
@@ -272,12 +330,20 @@ export const metalRule: StyleRule = outfit => {
     return { points: 4, note: `${families[0]} on ${label(shown[0])} and ${label(shown[1])}` };
   }
   if (families.length > 1) {
-    const prominent = metalled.filter(
-      i => i.category === 'accessories' || i.category === 'footwear' || isStatementPiece(i) || i.attrs.colorFamily === 'metallic',
-    );
+    const prominent = metalled.filter(isProminentMetal);
     if (distinct(prominent.map(realMetal)).length > 1) return { points: -6 };
   }
   return NONE;
+};
+
+// ── hero print ──────────────────────────────────────────────────────────────
+
+/** One hero print sits with solids: a single bold print and every other core piece solid. */
+export const heroPrintRule: StyleRule = outfit => {
+  const bold = piecesOf(outfit).filter(i => i.attrs.patternScale === 'bold');
+  if (bold.length !== 1) return NONE;
+  const othersSolid = outfit.core.every(i => i === bold[0] || i.attrs.patternScale === 'solid');
+  return othersSolid ? { points: 4, note: 'one print against solids' } : NONE;
 };
 
 // ── all rules ───────────────────────────────────────────────────────────────
@@ -288,6 +354,7 @@ export const STYLE_RULES: ReadonlyArray<StyleRule> = [
   proportionRule,
   shoeWeightRule,
   statementRule,
+  heroPrintRule,
   metalRule,
   textureRule,
   paletteRule,

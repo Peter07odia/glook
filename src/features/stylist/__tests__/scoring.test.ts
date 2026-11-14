@@ -111,7 +111,9 @@ describe('scoreOutfit', () => {
 
   it('one bold pattern is the focal point; two compete', () => {
     const one = outfit(item('top', 'tops', { patternScale: 'bold' }), item('b', 'bottoms'), item('s', 'footwear'));
-    expect(score(one).score).toBe(91);
+    // +4: one print against solids.
+    expect(score(one).score).toBe(95);
+    expect(score(one).notes).toContain('one print against solids');
     expect(score(one).notes).toContain('one focal point, the top');
     const two = outfit(
       item('top', 'tops', { patternScale: 'bold' }),
@@ -171,7 +173,7 @@ describe('scoreOutfit', () => {
   it('minimal look needs all solid and at most one non-neutral family', () => {
     expect(score(base(), { look: 'minimal' }).score).toBe(101);
     const bold = outfit(item('top', 'tops', { patternScale: 'bold' }), item('b', 'bottoms'), item('s', 'footwear'));
-    expect(score(bold, { look: 'minimal' }).score).toBe(91);
+    expect(score(bold, { look: 'minimal' }).score).toBe(95);
   });
 
   it('unrecognised or unset look gives no bonus', () => {

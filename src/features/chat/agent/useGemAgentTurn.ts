@@ -113,10 +113,9 @@ export async function executeGemAgentTurn(
       },
     });
 
-    const message = applyUiBlocks(
-      { id: messageId, text: result.text, isUser: false, timestamp: new Date() },
-      result.ui,
-    );
+    // A stopped turn never opens the week planner, so it is not described either.
+    const blocks = result.aborted ? result.ui.filter(b => b.kind !== 'week_plan_intake') : result.ui;
+    const message = applyUiBlocks({ id: messageId, text: result.text, isUser: false, timestamp: new Date() }, blocks);
     deps.onFinal(messageId, message);
     if (!result.aborted && result.ui.some(b => b.kind === 'week_plan_intake')) deps.onWeekPlanIntake();
   } catch (e) {

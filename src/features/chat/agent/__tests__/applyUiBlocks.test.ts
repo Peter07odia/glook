@@ -58,6 +58,14 @@ describe('applyUiBlocks', () => {
     expect(message.modelContext).toBe(`${describeUiBlock(outfitBlock)}\n${describeUiBlock(productsBlock)}`);
   });
 
+  it('keeps only the last block of each kind', () => {
+    const second: UiBlock = { kind: 'outfit', outfit: { ...OUTFIT, name: 'Second look' } };
+    const message = applyUiBlocks(base, [outfitBlock, productsBlock, second]);
+    expect(message.outfitData?.name).toBe('Second look');
+    expect(message.modelContext).toBe(`${describeUiBlock(productsBlock)}\n${describeUiBlock(second)}`);
+    expect(message.modelContext).not.toContain('"Polished"');
+  });
+
   it('no blocks leaves the message unchanged', () => {
     expect(applyUiBlocks(base, [])).toEqual(base);
   });

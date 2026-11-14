@@ -15,11 +15,13 @@ const PRODUCTS_DESCRIBED = 8;
 
 function describeOutfit(outfit: PlannedOutfit): string {
   const items = outfit.items ?? [];
+  // Only pieces known to be owned get an id; legacy items without a source are named only.
   const owned = items
     .filter(i => i.source !== 'suggestion')
     .map(i => {
-      const id = (i.wardrobeItemId ?? i.id).slice(0, 8);
-      return `#${id} ${i.name}${i.category ? ` (${i.category})` : ''}`;
+      const category = i.category ? ` (${i.category})` : '';
+      const isOwned = i.source === 'wardrobe' || !!i.wardrobeItemId;
+      return isOwned ? `#${(i.wardrobeItemId ?? i.id).slice(0, 8)} ${i.name}${category}` : `${i.name}${category}`;
     });
   const suggested = items.filter(i => i.source === 'suggestion').map(i => i.name);
   const segments = [owned.join('; '), suggested.length ? `suggested to buy: ${suggested.join('; ')}` : '']

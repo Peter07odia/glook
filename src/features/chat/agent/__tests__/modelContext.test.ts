@@ -47,6 +47,18 @@ describe('describeUiBlock', () => {
     );
   });
 
+  it('legacy items without wardrobe source or id are not marked owned', () => {
+    const outfit: PlannedOutfit = {
+      name: 'Old',
+      createdAt: 0,
+      items: [
+        { id: 'abc123456789', name: 'Navy Blazer', source: 'wardrobe', category: 'outerwear' },
+        { id: 'legacy-1', name: 'Grey Jeans' } as PlannedOutfit['items'][number],
+      ],
+    };
+    expect(describeUiBlock({ kind: 'outfit', outfit })).toBe('[Showed outfit "Old": #abc12345 Navy Blazer (outerwear); Grey Jeans]');
+  });
+
   it('products, first 8', () => {
     const results = Array.from({ length: 10 }, (_, i) => product(i + 1, `$${i + 50}`));
     results[1] = product(2);

@@ -9,8 +9,14 @@ import type { UiBlock } from './types';
 
 const MAX_FOLLOW_UPS = 3;
 
+/** Keeps the last block of each kind, in the order those last blocks appeared. */
+function lastOfEachKind(blocks: UiBlock[]): UiBlock[] {
+  return blocks.filter((block, index) => !blocks.slice(index + 1).some(later => later.kind === block.kind));
+}
+
 export function applyUiBlocks(message: ChatMessage, blocks: UiBlock[]): ChatMessage {
   if (!blocks.length) return message;
+  blocks = lastOfEachKind(blocks);
   const next: ChatMessage = { ...message };
   let choice: string[] | null = null;
   const followUps: string[] = [];

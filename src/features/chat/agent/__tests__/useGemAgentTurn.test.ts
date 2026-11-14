@@ -77,6 +77,23 @@ describe('executeGemAgentTurn', () => {
     expect(deps.onFinal).toHaveBeenCalledTimes(1);
   });
 
+  it('drops a week plan block from an aborted turn', async () => {
+    const controller = new AbortController();
+    const { deps } = makeDeps([], {
+      streamTurn: jest.fn(async (req: StreamTurnRequest) => {
+        if ((req.contents.length ?? 0) > 4) {
+          controller.abort();
+          return { ...turn('Stopped'), aborted: true };
+        }
+        return turn('Opening.', [{ name: 'start_week_plan', args: {} }, { name: 'ask_choice', args: { question: 'q', options: [] } }]);
+      }),
+    });
+    await executeGemAgentTurn(deps, 'plan my week', { messageId: 'gem-6', signal: controller.signal });
+    const message = (deps.onFinal as jest.Mock).mock.calls[0][1];
+    expect(message.modelContext ?? '').not.toContain('week planner');
+    expect(deps.onWeekPlanIntake).not.toHaveBeenCalled();
+  });
+
   it('reports errors through onError', async () => {
     const { deps } = makeDeps([], { streamTurn: jest.fn(async () => { throw new Error('limit'); }) });
     await executeGemAgentTurn(deps, 'hi', { messageId: 'gem-3', signal: new AbortController().signal });

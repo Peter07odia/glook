@@ -69,3 +69,38 @@ Sources:
 - `generationConfig` is allowlisted server-side (`sanitizeGenerationConfig`):
   `maxOutputTokens <= 8192`, `thinkingBudget` clamped to 0-2048, `candidateCount` forced to 1.
 - Deploy order (Task 12): apply the migration before deploying the function.
+
+## Turning the agent on (local testing)
+
+The agent is behind `EXPO_PUBLIC_GEM_AGENT_V2` and is off unless the value is exactly `true`.
+Do not commit it to a `.env` file until Task 12 passes; the owner decides when it ships.
+
+```bash
+EXPO_PUBLIC_GEM_AGENT_V2=true npx expo start --clear
+# or: EXPO_PUBLIC_GEM_AGENT_V2=true npm run ios
+```
+
+`--clear` matters: Expo inlines `EXPO_PUBLIC_*` values at bundle time, so a cached bundle keeps
+the old value. Unset the variable (and clear again) to go back to the existing chat path.
+The screen reads it as `GEM_AGENT_V2_ENABLED` in `GeminiChatScreen.tsx`.
+
+The agent's tool rounds call the live `gemini-chat` proxy. They only work once the Task 1
+function and the Task 12 migration are deployed; until then a turn fails and the screen
+answers through the existing path.
+
+## Screen wiring (Task 10)
+
+- Typed messages and quick-prompt taps (on messages without a product reference) go to
+  `useGemAgentTurn` when the flag is on, the user is signed in, there is no image attachment and
+  no weekly-intake question is open. Everything else uses the existing `sendChatMessage` path,
+  so the vague-opener funnel and typed shopping clarification never run for agent turns.
+- If an agent turn throws, its placeholder is removed and the same message is answered by
+  `sendChatMessage` (with the already-shown user message), so the old path is the fallback.
+- Loaders come from `agentServices.ts`: one `loadPlannerBase` call per turn gives the
+  gender-filtered wardrobe, planner days, forecast, gender and stylist prefs; memory comes from
+  `gemMemoryService`; product search uses the chat's `runSearch` (personalised Google/SerpAPI search).
+- Final messages are persisted with `modelContext` (`sessionMessageMapping.ts`) and restored on
+  session load. A final message with no text and no card (for example a turn stopped before
+  any text) is removed instead of saved.
+- While a turn runs, the send button becomes a stop button when the input is empty, and the
+  footer shows typing dots until text arrives and the running tool's label while a tool runs.

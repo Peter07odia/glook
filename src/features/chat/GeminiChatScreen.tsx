@@ -38,7 +38,8 @@ import {
   GlassWater,
   GraduationCap,
   Dumbbell,
-  Sun
+  Sun,
+  Square
 } from 'lucide-react-native';
 
 import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
@@ -82,6 +83,16 @@ import { stripItemTags, hasItemChips, extractAllChips } from './itemChipParser';
 import { buildTryOnParams } from './tryOnNavigation';
 import { sanitizeStreamingText } from './streamingText';
 import { fromSessionMessage, toSessionMessage } from './sessionMessageMapping';
+import { GeminiService } from '../../services/ai/base/GeminiService';
+import { useGemAgentTurn } from './agent/useGemAgentTurn';
+import { createGemAgentServices } from './agent/agentServices';
+import {
+  agentFooterState,
+  hasSuggestionItems,
+  isEmptyAgentMessage,
+  parseGemAgentFlag,
+  shouldUseGemAgent,
+} from './agent/screenBridge';
 import { buildOwnershipDirective } from './fashionContextDirective';
 import { buildStyleDnaContext } from './styleContext';
 import { isVagueStylingMessage, isAgreement, nextFunnelPrompt } from './vagueOpenerFunnel';
@@ -139,6 +150,9 @@ import {
   buildPersonalizationProfile,
 } from '../../lib/personalization';
 
+// Gem chat on tool calling (Phase 4). Off unless EXPO_PUBLIC_GEM_AGENT_V2 is exactly 'true'.
+// Read with a literal process.env access so Expo inlines it at build time.
+const GEM_AGENT_V2_ENABLED = parseGemAgentFlag(process.env.EXPO_PUBLIC_GEM_AGENT_V2);
 const INITIAL_VISIBLE_RESULTS = 6;
 const RESULTS_INCREMENT = 6;
 // SerpAPI returns its whole result set in one call (no server-side paging),
@@ -640,6 +654,8 @@ const GeminiChatScreen: React.FC = () => {
   const [showOccasionPicker, setShowOccasionPicker] = useState(false);
   const [occasionStep, setOccasionStep] = useState<typeof OCCASIONS[number] | null>(null);
   const streamingMessageIdRef = useRef<string | null>(null);
+  // Mirror of the Gem agent hook's running state for UI built before the hook is declared.
+  const [agentUi, setAgentUi] = useState<{ isRunning: boolean; statusLabel: string | null; activeId: string | null }>({ isRunning: false, statusLabel: null, activeId: null });
   const emptyStateScrollRef = useRef<ScrollView>(null);
 
   // Weekly plan editing state
@@ -885,11 +901,21 @@ const GeminiChatScreen: React.FC = () => {
         </View>
       );
     }
+    const agentFooter = GEM_AGENT_V2_ENABLED
+      ? agentFooterState({
+          isRunning: agentUi.isRunning,
+          statusLabel: agentUi.statusLabel,
+          placeholderText: messages.find(msg => msg.id === agentUi.activeId)?.text ?? '',
+        })
+      : null;
+    if (agentFooter) {
+      return () => <GemStatusIndicator kind="regular" label={agentFooter.label} />;
+    }
     if (isTyping) {
       return () => <TypingIndicator />;
     }
     return undefined;
-  }, [isTyping, loadingState]);
+  }, [agentUi, isTyping, loadingState, messages]);
 
   const handleAddPhoto = useCallback(async () => {
     let requestId: number | null = null;
@@ -2341,6 +2367,128 @@ const GeminiChatScreen: React.FC = () => {
     navigation.setParams?.({ productContext: undefined, tryOnContext: undefined });
   }, [route.params?.productContext, route.params?.tryOnContext, navigation, appendMessage]);
 
+  // ---- Gem agent (Phase 4, behind GEM_AGENT_V2_ENABLED) ----
+  // Per-turn bookkeeping keyed by the assistant message id: the user's text
+  // (for memory and the fallback), the user message and its persist promise.
+  type AgentTurnInfo = { text: string; userMessage: ChatMessage; sessionIdPromise: Promise<string | null> };
+  const agentNextTurnRef = useRef<AgentTurnInfo | null>(null);
+  const agentTurnsRef = useRef<Map<string, AgentTurnInfo>>(new Map());
+  const agentActiveIdRef = useRef<string | null>(null);
+  const agentGeminiRef = useRef<GeminiService | null>(null);
+  const sendChatMessageRef = useRef(sendChatMessage);
+  sendChatMessageRef.current = sendChatMessage;
+  const startWeeklyPlanChatRef = useRef<(() => Promise<void>) | null>(null);
+
+  const agentServices = useMemo(() => createGemAgentServices({
+    loadBase: async () => {
+      if (!user?.id) throw new Error('Not signed in');
+      const loaded = await loadPlannerBase(user.id, onboardingProfile);
+      wardrobeItemsRef.current = loaded.base.wardrobeItems;
+      return loaded;
+    },
+    loadMemory: async () => user?.id
+      ? gemMemoryService.formatForContext(await gemMemoryService.getMemory(user.id))
+      : null,
+    search: async (query, limit) => (await runSearch(query, { limit }))?.results ?? null,
+    profileSummary: () => personalizationProfile.summary ?? '',
+    profileGender: () => onboardingProfile?.gender === 'male' || onboardingProfile?.gender === 'female'
+      ? onboardingProfile.gender
+      : null,
+  }), [onboardingProfile, personalizationProfile.summary, runSearch, user?.id]);
+
+  const agent = useGemAgentTurn({
+    userId: user?.id ?? 'anonymous',
+    streamTurn: request => {
+      agentGeminiRef.current ??= new GeminiService('chat');
+      return agentGeminiRef.current.streamTurn(request);
+    },
+    getMessages: () => messagesRef.current,
+    ...agentServices,
+    onStart: messageId => {
+      const info = agentNextTurnRef.current;
+      agentNextTurnRef.current = null;
+      if (info) agentTurnsRef.current.set(messageId, info);
+      agentActiveIdRef.current = messageId;
+      appendMessage({ id: messageId, text: '', isUser: false, timestamp: new Date() });
+    },
+    onStreamText: (messageId, text) => {
+      const streamedText = sanitizeStreamingText(text);
+      setMessages(prev => prev.map(msg => msg.id === messageId ? { ...msg, text: streamedText } : msg));
+      requestAnimationFrame(() => scrollToBottom(false));
+    },
+    onFinal: (messageId, message) => {
+      const info = agentTurnsRef.current.get(messageId);
+      agentTurnsRef.current.delete(messageId);
+      if (agentActiveIdRef.current === messageId) agentActiveIdRef.current = null;
+      // The chat was cleared or replaced while the turn ran: nothing to update.
+      const stillShown = messagesRef.current.some(msg => msg.id === messageId);
+      if (isEmptyAgentMessage(message)) {
+        setMessages(prev => prev.filter(msg => msg.id !== messageId));
+        return;
+      }
+      setMessages(prev => prev.map(msg => msg.id === messageId ? { ...message, timestamp: msg.timestamp } : msg));
+      if (!stillShown) return;
+      void (async () => {
+        await info?.sessionIdPromise.catch(() => null);
+        await persistSessionMessage(message);
+      })();
+      if (user?.id && info?.text && message.text.trim()) {
+        void gemMemoryService.recordExchange(user.id, info.text, message.text);
+      }
+      if (message.outfitData && hasSuggestionItems(message)) {
+        enrichSuggestionItemsFromWeb(message.outfitData.items).then(enrichedItems => {
+          setMessages(prev => prev.map(msg => {
+            if (msg.id !== messageId || !msg.outfitData) return msg;
+            return { ...msg, outfitData: { ...msg.outfitData, items: enrichedItems } };
+          }));
+        }).catch(() => { /* non-critical */ });
+      }
+    },
+    onWeekPlanIntake: () => {
+      void startWeeklyPlanChatRef.current?.();
+    },
+    onError: error => {
+      // The agent turn failed: drop its placeholder and answer through the existing path.
+      console.warn('Gem agent turn failed, using the existing chat path:', error.message);
+      const messageId = agentActiveIdRef.current;
+      agentActiveIdRef.current = null;
+      const info = messageId ? agentTurnsRef.current.get(messageId) : undefined;
+      if (messageId) {
+        agentTurnsRef.current.delete(messageId);
+        setMessages(prev => prev.filter(msg => msg.id !== messageId));
+      }
+      if (!info) return;
+      void (async () => {
+        const sessionId = await info.sessionIdPromise.catch(() => null);
+        await sendChatMessageRef.current(info.text, {
+          preRenderedUserMessage: info.userMessage,
+          preRenderedSessionId: sessionId,
+        });
+      })();
+    },
+  });
+
+  useEffect(() => {
+    setAgentUi(prev => (prev.isRunning === agent.isRunning && prev.statusLabel === agent.statusLabel && prev.activeId === agentActiveIdRef.current)
+      ? prev
+      : { isRunning: agent.isRunning, statusLabel: agent.statusLabel, activeId: agentActiveIdRef.current });
+  }, [agent.isRunning, agent.statusLabel, messages]);
+
+  /** Appends and persists the user's message, then runs an agent turn for it. */
+  const sendAgentMessage = useCallback((text: string) => {
+    const trimmed = text.trim();
+    if (!trimmed || isTyping) return;
+    const userMessage: ChatMessage = {
+      id: Date.now().toString(),
+      text: trimmed,
+      isUser: true,
+      timestamp: new Date(),
+    };
+    appendMessage(userMessage);
+    agentNextTurnRef.current = { text: trimmed, userMessage, sessionIdPromise: persistSessionMessage(userMessage) };
+    void agent.send(trimmed);
+  }, [agent.send, appendMessage, isTyping, persistSessionMessage]);
+
   const handleSend = useCallback(() => {
     const text = inputText.trim();
     if (!text || isTyping || isAnalyzingImage) return;
@@ -2370,11 +2518,20 @@ const GeminiChatScreen: React.FC = () => {
       return;
     }
 
+    if (shouldUseGemAgent({
+      enabled: GEM_AGENT_V2_ENABLED && !!user?.id,
+      hasAttachment: Boolean(attachmentRef || visionRef),
+      hasActiveWeeklyIntake: Boolean(activeWeeklyContextMessage?.weeklyContextSession),
+    })) {
+      sendAgentMessage(text);
+      return;
+    }
+
     void sendChatMessage(text, {
       attachment: attachmentRef,
       visionAnalysis: visionRef
     });
-  }, [appendMessage, attachment, inputText, isAnalyzingImage, isTyping, persistSessionMessage, sendChatMessage, visionAnalysis]);
+  }, [appendMessage, attachment, inputText, isAnalyzingImage, isTyping, persistSessionMessage, sendAgentMessage, sendChatMessage, user?.id, visionAnalysis]);
 
   const formatProductPrice = useCallback((price?: number, currency?: string) => {
     if (price === undefined || price === null) return undefined;
@@ -2385,6 +2542,14 @@ const GeminiChatScreen: React.FC = () => {
   const handleQuickPromptPress = useCallback((message: ChatMessage, prompt: string) => {
     const product = message.productReference;
     if (!product) {
+      if (shouldUseGemAgent({
+        enabled: GEM_AGENT_V2_ENABLED && !!user?.id,
+        hasAttachment: Boolean(attachment || visionAnalysis),
+        hasActiveWeeklyIntake: false,
+      })) {
+        sendAgentMessage(prompt);
+        return;
+      }
       sendQuickMessage(prompt);
       return;
     }
@@ -2445,7 +2610,7 @@ const GeminiChatScreen: React.FC = () => {
     }
 
     sendQuickMessage(prompt);
-  }, [launchSearchFromPrompt, sendChatMessage, sendQuickMessage]);
+  }, [attachment, launchSearchFromPrompt, sendAgentMessage, sendChatMessage, sendQuickMessage, user?.id, visionAnalysis]);
 
   const handleAdviceOptionPress = useCallback((card: AdviceCard) => {
     const payload = buildAdviceSearchPayload(card);
@@ -2934,6 +3099,7 @@ const GeminiChatScreen: React.FC = () => {
     };
     appendMessage(assistantMessage);
   }, [appendMessage, isTyping, persistSessionMessage]);
+  startWeeklyPlanChatRef.current = startWeeklyPlanChat;
 
   const OCCASIONS = useMemo(() => CHAT_OCCASIONS.map(occasion => ({
     ...occasion,
@@ -3853,6 +4019,16 @@ const GeminiChatScreen: React.FC = () => {
               onFocus={() => {}}
             />
 
+            {GEM_AGENT_V2_ENABLED && agent.isRunning && !inputText.trim() ? (
+              <TouchableOpacity
+                style={styles.sendButton}
+                onPress={agent.stop}
+                accessibilityRole="button"
+                accessibilityLabel="Stop Gem"
+              >
+                <Square size={16} color="#fff" fill="#fff" />
+              </TouchableOpacity>
+            ) : (
             <TouchableOpacity
               style={[styles.sendButton, (!inputText.trim() || isTyping || isAnalyzingImage) && styles.sendButtonDisabled]}
               onPress={handleSend}
@@ -3860,6 +4036,7 @@ const GeminiChatScreen: React.FC = () => {
             >
               <Send size={18} color={(!inputText.trim() || isTyping || isAnalyzingImage) ? colors.text.secondary : '#fff'} />
             </TouchableOpacity>
+            )}
           </View>
 
         </View>

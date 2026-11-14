@@ -103,7 +103,7 @@ import { ItemChip } from './itemChipParser';
 import PlannerSheet from '../planner/PlannerSheet';
 import FeatureTip from '../../components/tutorial/FeatureTip';
 import { weatherService } from '../../services/weatherService';
-import { isGenderAllowed, wardrobeContextService } from '../../services/wardrobeContextService';
+import { wardrobeContextService } from '../../services/wardrobeContextService';
 import { gemMemoryService } from '../../services/gemMemoryService';
 import { savedItemsService } from '../../services/savedItemsService';
 import { useFeedbackStore } from '../../lib/store/feedbackStore';
@@ -111,16 +111,16 @@ import { plannedOutfitService } from '../../services/plannedOutfitService';
 import { widgetAutomationService } from '../../services/widgetAutomationService';
 import { selectWidgetTryOnItems } from '../../services/widgetTryOnSelection';
 import { structuredWeeklyPlannerService } from '../../services/structuredWeeklyPlannerService';
-import { buildStylistPrefs } from '../stylist/buildStylistPrefs';
 import { buildRegenerateInput } from '../stylist/buildRegenerateInput';
 import { buildDayRequirement } from '../stylist/dayRequirements';
+import { filterWardrobeForProfile, loadPlannerBase } from '../stylist/loadPlannerBase';
 import {
   countUnplannedDays,
   NO_OTHER_LOOK_RATIONALE,
   plannableOutfits,
   unsavedPlannableDates,
 } from '../stylist/engine/planWeek';
-import { recentlyWornItemIds, withoutWearAnswer } from '../planner/wearPrompt';
+import { withoutWearAnswer } from '../planner/wearPrompt';
 import { buildDailyWeatherSnapshot } from '../../services/widgetWeather';
 import { AppSpinner } from '../../components/ui/FashionLoader';
 import {
@@ -149,19 +149,6 @@ const SHOW_ALL_COMMANDS = new Set(['show it', 'show them', 'show everything']);
 const SHOW_MORE_COMMANDS = new Set<string>();
 const suggestedItemSearchLimit = (queries: string[]) => Math.max(1, queries.length || 1);
 const styleSuggestionCache = new Map<string, string>();
-const WEEKLY_PREFLIGHT_TIMEOUT_MS = 12_000;
-
-async function withWeeklyPlannerTimeout<T>(promise: Promise<T>, label: string): Promise<T> {
-  let timeoutId: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<never>((_, reject) => {
-    timeoutId = setTimeout(() => reject(new Error(`${label} took too long. Please try again.`)), WEEKLY_PREFLIGHT_TIMEOUT_MS);
-  });
-  try {
-    return await Promise.race([promise, timeout]);
-  } finally {
-    if (timeoutId) clearTimeout(timeoutId);
-  }
-}
 const OCCASION_ICON_BY_ID: Record<typeof CHAT_OCCASIONS[number]['id'], React.ComponentType<any>> = {
   work: Briefcase,
   party: PartyPopper,
@@ -661,15 +648,10 @@ const GeminiChatScreen: React.FC = () => {
   // Filters the matching pool to items matching the user's profile gender
   // (plus unisex/genuinely unknown). Legacy items with no gender field use
   // explicit title wording as a safe fallback.
-  const filterWardrobeByGender = useCallback((items: SavedWardrobeItem[]) => {
-    if (!allowedGenders) return items;
-    return items.filter(item => isGenderAllowed(
-      item.gender_target,
-      allowedGenders,
-      item.name,
-      item.ai_analysis?.description,
-    ));
-  }, [allowedGenders]);
+  const filterWardrobeByGender = useCallback(
+    (items: SavedWardrobeItem[]) => filterWardrobeForProfile(items, onboardingProfile),
+    [onboardingProfile],
+  );
   const [editingDay, setEditingDay] = useState<{ messageId: string; dateKey: string } | null>(null);
   // "Try another look": the one day being re-planned per message (messageId -> dateKey; one at a time
   // per message so each run builds from the latest outfits), and inline notes keyed `${messageId}:${dateKey}`.
@@ -2800,42 +2782,10 @@ const GeminiChatScreen: React.FC = () => {
 
   /** Wardrobe, forecast, gender, prefs and taste text shared by the structured planner calls. */
   const loadStructuredPlannerBase = useCallback(async (userId: string) => {
-    const [weeklyForecast, rawWardrobeItems] = await Promise.all([
-      withWeeklyPlannerTimeout(weatherService.getWeeklyForecast(), 'Weather lookup').catch(() => null),
-      withWeeklyPlannerTimeout(searchItemToWardrobeService.getWardrobeItems(userId), 'Wardrobe loading'),
-    ]);
-    const wardrobeItems = filterWardrobeByGender(rawWardrobeItems);
-    wardrobeItemsRef.current = wardrobeItems;
-    const plannerDays = usePlannerStore.getState().days;
-    const forecastByDate = Object.fromEntries((weeklyForecast?.days ?? []).map(day => [
-      day.date,
-      {
-        tempHighF: day.tempHighF,
-        tempLowF: day.tempLowF,
-        chanceOfRain: day.chanceOfRain,
-        condition: day.condition,
-      },
-    ]));
-    const userGender: 'male' | 'female' | null =
-      onboardingProfile?.gender === 'male' || onboardingProfile?.gender === 'female'
-        ? onboardingProfile.gender
-        : null;
-    return {
-      weeklyForecast,
-      plannerDays,
-      base: {
-        wardrobeItems,
-        userGender,
-        forecastByDate,
-        prefs: buildStylistPrefs({
-          styles: onboardingProfile?.styles,
-          favoriteColors: onboardingProfile?.favoriteColors,
-          recentlyWornIds: recentlyWornItemIds(plannerDays, plannerDateUtils.formatDateKey(new Date())),
-        }),
-        preferenceText: useFeedbackStore.getState().getTasteProfile(),
-      },
-    };
-  }, [filterWardrobeByGender, onboardingProfile]);
+    const loaded = await loadPlannerBase(userId, onboardingProfile);
+    wardrobeItemsRef.current = loaded.base.wardrobeItems;
+    return loaded;
+  }, [onboardingProfile]);
 
   const generateStructuredWeeklyPlan = useCallback(async (
     messageId: string,

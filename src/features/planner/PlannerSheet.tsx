@@ -11,6 +11,13 @@ import { MonthCalendar } from './components/MonthCalendar';
 import { OutfitCollage } from './components/OutfitCollage';
 import { CalendarDayEntry } from './calendarUtils';
 import { countPlannedInMonth } from './plannedCount';
+import { DayLookActions, EmptyDayPlanner } from './components/DayPlanActions';
+import { buildPlanThisDayInput } from './planThisDay';
+import { pinIdOf } from './pinId';
+import { loadPlannerBase } from '../stylist/loadPlannerBase';
+import { NO_OTHER_LOOK_RATIONALE } from '../stylist/engine/planWeek';
+import { structuredWeeklyPlannerService } from '../../services/structuredWeeklyPlannerService';
+import { buildDailyWeatherSnapshot } from '../../services/widgetWeather';
 import { enrichOutfitItems } from '../chat/enrichPlanItems';
 import { searchItemToWardrobeService, SavedWardrobeItem } from '../../services/searchItemToWardrobeService';
 import { plannedOutfitService, type WidgetTryOnJobState } from '../../services/plannedOutfitService';
@@ -81,6 +88,12 @@ const PlannerSheet = () => {
   });
   const [isEditingOutfit, setIsEditingOutfit] = useState(false);
   const enrichedDates = useRef<Set<string>>(new Set());
+  // "Plan this day" / "Try another look": unsaved drafts, the date being planned,
+  // the last gap rationale or error, and kept ("Keep this piece") ids, all per date.
+  const [draftByDate, setDraftByDate] = useState<Record<string, PlannedOutfit>>({});
+  const [planningDate, setPlanningDate] = useState<string | null>(null);
+  const [planNoteByDate, setPlanNoteByDate] = useState<Record<string, string>>({});
+  const [pinsByDate, setPinsByDate] = useState<Record<string, string[]>>({});
 
   // Fetch wardrobe items once when planner opens
   useEffect(() => {
@@ -95,6 +108,9 @@ const PlannerSheet = () => {
       setWardrobeItems([]);
       enrichedDates.current.clear();
       setIsEditingOutfit(false);
+      setDraftByDate({});
+      setPlanNoteByDate({});
+      setPinsByDate({});
     }
   }, [isOpen, user?.id, refreshFromCloud]);
 
@@ -333,6 +349,81 @@ const PlannerSheet = () => {
     });
   }, [saveEditedOutfit, selectedOutfit]);
 
+  const setPlanNote = useCallback((date: string, note: string | null) => {
+    setPlanNoteByDate(prev => {
+      if (note === null) {
+        if (!(date in prev)) return prev;
+        const { [date]: _cleared, ...rest } = prev;
+        return rest;
+      }
+      return { ...prev, [date]: note };
+    });
+  }, []);
+
+  const dropDraft = useCallback((date: string) => {
+    setDraftByDate(prev => {
+      if (!(date in prev)) return prev;
+      const { [date]: _dropped, ...rest } = prev;
+      return rest;
+    });
+  }, []);
+
+  /**
+   * Plans one calendar day from the wardrobe (deterministic, no model call)
+   * against the other stored days of its week, excluding the look on screen and
+   * keeping the kept pieces. The result is an unsaved draft until saved.
+   */
+  const planSelectedDay = useCallback(async (current: PlannedOutfit | null) => {
+    const date = selectedDate;
+    if (!user?.id || planningDate) return;
+    setPlanningDate(date);
+    setPlanNote(date, null);
+    try {
+      const { weeklyForecast, plannerDays, base } = await loadPlannerBase(user.id, onboardingProfile);
+      const day = await structuredWeeklyPlannerService.planDay(buildPlanThisDayInput({
+        base,
+        date,
+        days: plannerDays,
+        current,
+        keptItemIds: pinsByDate[date],
+      }));
+      if (day.outfit.items.length === 0) {
+        setPlanNote(date, day.outfit.rationale || NO_OTHER_LOOK_RATIONALE);
+        return;
+      }
+      const weather = buildDailyWeatherSnapshot(weeklyForecast, date);
+      setDraftByDate(prev => ({ ...prev, [date]: weather ? { ...day.outfit, weather } : day.outfit }));
+    } catch (error) {
+      console.warn('Plan this day failed:', error);
+      setPlanNote(date, error instanceof Error && error.message ? error.message : 'We could not plan this day. Please try again.');
+    } finally {
+      setPlanningDate(null);
+    }
+  }, [onboardingProfile, pinsByDate, planningDate, selectedDate, setPlanNote, user?.id]);
+
+  const saveDraft = useCallback(() => {
+    const draft = draftByDate[selectedDate];
+    if (!draft) return;
+    saveEditedOutfit(draft);
+    dropDraft(selectedDate);
+    setPlanNote(selectedDate, null);
+  }, [draftByDate, dropDraft, saveEditedOutfit, selectedDate, setPlanNote]);
+
+  const togglePin = useCallback((item: OutfitItem) => {
+    const id = pinIdOf(item);
+    setPinsByDate(prev => {
+      const current = prev[selectedDate] ?? [];
+      return {
+        ...prev,
+        [selectedDate]: current.includes(id) ? current.filter(pinned => pinned !== id) : [...current, id],
+      };
+    });
+  }, [selectedDate]);
+
+  const selectedDraft = draftByDate[selectedDate];
+  const isPlanningSelected = planningDate === selectedDate;
+  const selectedPlanNote = planNoteByDate[selectedDate];
+
   // Planned days in the month the calendar shows.
   const plannedCount = useMemo(
     () => countPlannedInMonth(summaries, visibleMonth),
@@ -373,13 +464,44 @@ const PlannerSheet = () => {
           <View style={styles.divider} />
 
           {hasSelectedDate ? (
-            selectedOutfit ? (
+            selectedDraft ? (
+              <View>
+                <OutfitCollage
+                  outfit={selectedDraft}
+                  dateLabel={dateLabel}
+                  pinnedItemIds={pinsByDate[selectedDate] ?? []}
+                  onTogglePin={togglePin}
+                />
+                <DayLookActions
+                  isDraft
+                  planning={isPlanningSelected}
+                  note={selectedPlanNote}
+                  onSave={saveDraft}
+                  onTryAnother={() => { void planSelectedDay(selectedDraft); }}
+                  onDiscard={() => {
+                    dropDraft(selectedDate);
+                    setPlanNote(selectedDate, null);
+                  }}
+                  discardLabel={selectedOutfit ? 'Keep saved look' : 'Discard'}
+                />
+              </View>
+            ) : selectedOutfit ? (
               <View>
                 <OutfitCollage
                   outfit={selectedOutfit}
                   dateLabel={dateLabel}
                   onCollagePress={() => setIsEditingOutfit(true)}
+                  pinnedItemIds={pinsByDate[selectedDate] ?? []}
+                  onTogglePin={togglePin}
                 />
+                {selectedOutfit.items.length > 0 ? (
+                  <DayLookActions
+                    isDraft={false}
+                    planning={isPlanningSelected}
+                    note={selectedPlanNote}
+                    onTryAnother={() => { void planSelectedDay(selectedOutfit); }}
+                  />
+                ) : null}
                 <View style={styles.widgetToggleRow}>
                   <View style={styles.widgetToggleCopy}>
                     <Text style={styles.widgetToggleTitle}>Widget try-on</Text>
@@ -441,12 +563,12 @@ const PlannerSheet = () => {
                 </TouchableOpacity>
               </View>
             ) : (
-              <View style={styles.emptyDateBox}>
-                <Text style={styles.emptyDateTitle}>{dateLabel}</Text>
-                <Text style={styles.emptyDateCopy}>
-                  No outfit planned yet. Use "Plan my weekly fits" in chat with Gem to curate outfits for the week.
-                </Text>
-              </View>
+              <EmptyDayPlanner
+                dateLabel={dateLabel}
+                planning={planningDate === selectedDate}
+                note={selectedPlanNote}
+                onPlan={() => { void planSelectedDay(null); }}
+              />
             )
           ) : (
             <View style={styles.placeholderBox}>
@@ -500,25 +622,6 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(0,0,0,0.05)',
     marginHorizontal: 16,
     marginBottom: 16
-  },
-  emptyDateBox: {
-    marginHorizontal: 16,
-    padding: 24,
-    borderRadius: 20,
-    backgroundColor: 'rgba(121, 40, 202, 0.04)',
-    alignItems: 'center'
-  },
-  emptyDateTitle: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: colors.text.primary,
-    marginBottom: 8
-  },
-  emptyDateCopy: {
-    fontSize: 14,
-    color: colors.text.secondary,
-    textAlign: 'center',
-    lineHeight: 20
   },
   placeholderBox: {
     marginHorizontal: 16,

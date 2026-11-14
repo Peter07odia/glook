@@ -7,34 +7,44 @@ interface EmptyDayPlannerProps {
   planning: boolean;
   /** Gap rationale or error from the last attempt. */
   note?: string;
+  /** Another day is being planned; only one runs at a time. */
+  busyElsewhere?: boolean;
   onPlan: () => void;
 }
 
+export const BUSY_ELSEWHERE_LABEL = 'Planning another day…';
+
 /** An empty calendar day: "Plan this day" plans it from the wardrobe. */
-export const EmptyDayPlanner: React.FC<EmptyDayPlannerProps> = ({ dateLabel, planning, note, onPlan }) => (
-  <View style={styles.emptyBox}>
-    <Text style={styles.emptyTitle}>{dateLabel}</Text>
-    <TouchableOpacity
-      style={[styles.primaryButton, planning && styles.buttonBusy]}
-      onPress={onPlan}
-      disabled={planning}
-      accessibilityRole="button"
-      accessibilityLabel="Plan this day"
-      accessibilityState={{ disabled: planning, busy: planning }}
-      activeOpacity={0.8}
-    >
-      {planning ? <ActivityIndicator size="small" color="#fff" /> : null}
-      <Text style={styles.primaryButtonText}>Plan this day</Text>
-    </TouchableOpacity>
-    {note ? <Text style={styles.note}>{note}</Text> : null}
-  </View>
-);
+export const EmptyDayPlanner: React.FC<EmptyDayPlannerProps> = ({ dateLabel, planning, note, busyElsewhere = false, onPlan }) => {
+  const disabled = planning || busyElsewhere;
+  const label = busyElsewhere && !planning ? BUSY_ELSEWHERE_LABEL : 'Plan this day';
+  return (
+    <View style={styles.emptyBox}>
+      <Text style={styles.emptyTitle}>{dateLabel}</Text>
+      <TouchableOpacity
+        style={[styles.primaryButton, disabled && styles.buttonBusy]}
+        onPress={onPlan}
+        disabled={disabled}
+        accessibilityRole="button"
+        accessibilityLabel={label}
+        accessibilityState={{ disabled, busy: planning }}
+        activeOpacity={0.8}
+      >
+        {planning ? <ActivityIndicator size="small" color="#fff" /> : null}
+        <Text style={styles.primaryButtonText}>{label}</Text>
+      </TouchableOpacity>
+      {note ? <Text style={styles.note}>{note}</Text> : null}
+    </View>
+  );
+};
 
 interface DayLookActionsProps {
   /** An unsaved look on screen: offers Save to planner and discard. */
   isDraft: boolean;
   planning: boolean;
   note?: string;
+  /** Another day is being planned; only one runs at a time. */
+  busyElsewhere?: boolean;
   onTryAnother: () => void;
   onSave?: () => void;
   onDiscard?: () => void;
@@ -50,7 +60,11 @@ export const DayLookActions: React.FC<DayLookActionsProps> = ({
   onSave,
   onDiscard,
   discardLabel = 'Discard',
-}) => (
+  busyElsewhere = false,
+}) => {
+  const tryDisabled = planning || busyElsewhere;
+  const tryLabel = busyElsewhere && !planning ? BUSY_ELSEWHERE_LABEL : 'Try another look';
+  return (
   <View style={styles.actions}>
     {isDraft ? <Text style={styles.draftLabel}>Not saved yet</Text> : null}
     <View style={styles.actionRow}>
@@ -68,16 +82,16 @@ export const DayLookActions: React.FC<DayLookActionsProps> = ({
         </TouchableOpacity>
       ) : null}
       <TouchableOpacity
-        style={[styles.secondaryButton, planning && styles.buttonBusy]}
+        style={[styles.secondaryButton, tryDisabled && styles.buttonBusy]}
         onPress={onTryAnother}
-        disabled={planning}
+        disabled={tryDisabled}
         accessibilityRole="button"
-        accessibilityLabel="Try another look"
-        accessibilityState={{ disabled: planning, busy: planning }}
+        accessibilityLabel={tryLabel}
+        accessibilityState={{ disabled: tryDisabled, busy: planning }}
         activeOpacity={0.7}
       >
         {planning ? <ActivityIndicator size="small" color={colors.primary} /> : null}
-        <Text style={styles.secondaryButtonText}>Try another look</Text>
+        <Text style={styles.secondaryButtonText}>{tryLabel}</Text>
       </TouchableOpacity>
     </View>
     {isDraft && onDiscard ? (
@@ -93,7 +107,8 @@ export const DayLookActions: React.FC<DayLookActionsProps> = ({
     ) : null}
     {note ? <Text style={[styles.note, styles.noteStart]}>{note}</Text> : null}
   </View>
-);
+  );
+};
 
 const styles = StyleSheet.create({
   emptyBox: {

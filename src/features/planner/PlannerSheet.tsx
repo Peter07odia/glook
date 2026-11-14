@@ -14,6 +14,7 @@ import { countPlannedInMonth } from './plannedCount';
 import { DayLookActions, EmptyDayPlanner } from './components/DayPlanActions';
 import { buildPlanThisDayInput } from './planThisDay';
 import { pinIdOf } from './pinId';
+import { createRunGuard } from './runGuard';
 import { loadPlannerBase } from '../stylist/loadPlannerBase';
 import { NO_OTHER_LOOK_RATIONALE } from '../stylist/engine/planWeek';
 import { structuredWeeklyPlannerService } from '../../services/structuredWeeklyPlannerService';
@@ -94,6 +95,9 @@ const PlannerSheet = () => {
   const [planningDate, setPlanningDate] = useState<string | null>(null);
   const [planNoteByDate, setPlanNoteByDate] = useState<Record<string, string>>({});
   const [pinsByDate, setPinsByDate] = useState<Record<string, string[]>>({});
+  // Plan results that land after the sheet closed (or unmounted) are dropped.
+  const planGuard = useRef(createRunGuard()).current;
+  useEffect(() => () => planGuard.invalidate(), [planGuard]);
 
   // Fetch wardrobe items once when planner opens
   useEffect(() => {
@@ -108,11 +112,13 @@ const PlannerSheet = () => {
       setWardrobeItems([]);
       enrichedDates.current.clear();
       setIsEditingOutfit(false);
+      planGuard.invalidate();
       setDraftByDate({});
       setPlanNoteByDate({});
       setPinsByDate({});
+      setPlanningDate(null);
     }
-  }, [isOpen, user?.id, refreshFromCloud]);
+  }, [isOpen, user?.id, refreshFromCloud, planGuard]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -376,6 +382,7 @@ const PlannerSheet = () => {
   const planSelectedDay = useCallback(async (current: PlannedOutfit | null) => {
     const date = selectedDate;
     if (!user?.id || planningDate) return;
+    const run = planGuard.start();
     setPlanningDate(date);
     setPlanNote(date, null);
     try {
@@ -387,6 +394,7 @@ const PlannerSheet = () => {
         current,
         keptItemIds: pinsByDate[date],
       }));
+      if (!planGuard.isCurrent(run)) return;
       if (day.outfit.items.length === 0) {
         setPlanNote(date, day.outfit.rationale || NO_OTHER_LOOK_RATIONALE);
         return;
@@ -395,11 +403,12 @@ const PlannerSheet = () => {
       setDraftByDate(prev => ({ ...prev, [date]: weather ? { ...day.outfit, weather } : day.outfit }));
     } catch (error) {
       console.warn('Plan this day failed:', error);
+      if (!planGuard.isCurrent(run)) return;
       setPlanNote(date, error instanceof Error && error.message ? error.message : 'We could not plan this day. Please try again.');
     } finally {
-      setPlanningDate(null);
+      if (planGuard.isCurrent(run)) setPlanningDate(null);
     }
-  }, [onboardingProfile, pinsByDate, planningDate, selectedDate, setPlanNote, user?.id]);
+  }, [onboardingProfile, pinsByDate, planGuard, planningDate, selectedDate, setPlanNote, user?.id]);
 
   const saveDraft = useCallback(() => {
     const draft = draftByDate[selectedDate];
@@ -422,6 +431,7 @@ const PlannerSheet = () => {
 
   const selectedDraft = draftByDate[selectedDate];
   const isPlanningSelected = planningDate === selectedDate;
+  const planningElsewhere = planningDate !== null && planningDate !== selectedDate;
   const selectedPlanNote = planNoteByDate[selectedDate];
 
   // Planned days in the month the calendar shows.
@@ -475,6 +485,7 @@ const PlannerSheet = () => {
                 <DayLookActions
                   isDraft
                   planning={isPlanningSelected}
+                  busyElsewhere={planningElsewhere}
                   note={selectedPlanNote}
                   onSave={saveDraft}
                   onTryAnother={() => { void planSelectedDay(selectedDraft); }}
@@ -498,6 +509,7 @@ const PlannerSheet = () => {
                   <DayLookActions
                     isDraft={false}
                     planning={isPlanningSelected}
+                    busyElsewhere={planningElsewhere}
                     note={selectedPlanNote}
                     onTryAnother={() => { void planSelectedDay(selectedOutfit); }}
                   />
@@ -565,7 +577,8 @@ const PlannerSheet = () => {
             ) : (
               <EmptyDayPlanner
                 dateLabel={dateLabel}
-                planning={planningDate === selectedDate}
+                planning={isPlanningSelected}
+                busyElsewhere={planningElsewhere}
                 note={selectedPlanNote}
                 onPlan={() => { void planSelectedDay(null); }}
               />

@@ -64,3 +64,24 @@ describe('DayLookActions', () => {
     expect(texts(tree)).toContain('No other look works with the pieces you kept.');
   });
 });
+
+describe('planning another day', () => {
+  let tree: ReactTestRenderer;
+  afterEach(() => act(() => tree.unmount()));
+
+  it('"Plan this day" is disabled and says so while another day plans', () => {
+    const onPlan = jest.fn();
+    act(() => { tree = create(<EmptyDayPlanner dateLabel="Wed" planning={false} busyElsewhere onPlan={onPlan} />); });
+    const [button] = byLabel(tree, 'Planning another day…');
+    expect(button.props.disabled).toBe(true);
+    expect(button.props.accessibilityState).toEqual({ disabled: true, busy: false });
+    expect(texts(tree)).toContain('Planning another day…');
+    expect(byLabel(tree, 'Plan this day')).toHaveLength(0);
+  });
+
+  it('"Try another look" is disabled and says so while another day plans', () => {
+    act(() => { tree = create(<DayLookActions isDraft={false} planning={false} busyElsewhere onTryAnother={jest.fn()} />); });
+    const [button] = byLabel(tree, 'Planning another day…');
+    expect(button.props.disabled).toBe(true);
+  });
+});

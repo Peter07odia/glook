@@ -63,6 +63,8 @@ const RECIPES: Array<[RecipeId, (o: Outfit) => boolean]> = [
     'tonal-monochrome',
     o => {
       const pieces = [...o.core, ...(o.outerwear ? [o.outerwear] : []), ...(o.footwear ? [o.footwear] : [])];
+      // A defaulted (unknown) colour cannot prove a tonal look.
+      if (pieces.some(i => i.attrs.colorKnown === false)) return false;
       const groups = new Set(pieces.map(colourGroup).filter((g): g is string => g !== null));
       return pieces.length >= 2 && groups.size === 1;
     },

@@ -411,3 +411,19 @@ describe('heroPrintRule', () => {
     expect(heroPrintRule(look([item('Black Skirt', 'bottoms'), item('Black Tee', 'tops')], item('Boots', 'footwear')), REQ).points).toBe(0);
   });
 });
+
+
+describe('garment nouns', () => {
+  const { nounOf } = require('../engine/styleRules');
+  const named = (name: string) => ({ id: name, name, category: 'bottoms', attrs: {}, styles: [], isBag: false, isHeel: false });
+  it.each([
+    ['Black Dress Pants', 'pants'],
+    ['White Dress Shirt', 'shirt'],
+    ['Light Blue Shirt Dress', 'shirt dress'],
+    ['Brown Suede Knee Boots', 'knee boots'],
+    ['Black Leather Jacket', 'leather jacket'],
+    ['Tan Suede Shoulder Bag', 'shoulder bag'],
+  ])('%s -> the %s', (name, noun) => {
+    expect(nounOf(named(name))).toBe(noun);
+  });
+});

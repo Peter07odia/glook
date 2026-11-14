@@ -46,6 +46,13 @@ describe('recipeOf', () => {
     expect(recipeOf(look([item('Black Knit', 'tops'), item('Black Trousers', 'bottoms')]))).toBe('tonal-monochrome');
   });
 
+  it('unknown-colour pieces never make a look tonal', () => {
+    const unknown = { colorFamily: 'grey' as const, colorKnown: false };
+    expect(
+      recipeOf(look([item('Grey Knit', 'tops', { colorFamily: 'grey' }), item('Mystery Trousers', 'bottoms', unknown)], undefined, item('Grey Loafers', 'footwear', { colorFamily: 'grey' }))),
+    ).not.toBe('tonal-monochrome');
+  });
+
   it('structured layer with denim or wide-leg', () => {
     const blazer = item('Grey Blazer', 'outerwear', { colorFamily: 'grey', role: 'layer', texture: 'wool_tailored' });
     const jeans = item('Blue Jeans', 'bottoms', { colorFamily: 'blue', texture: 'denim' });

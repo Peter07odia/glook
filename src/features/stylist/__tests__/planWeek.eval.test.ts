@@ -399,7 +399,7 @@ describe('style eval: multi-occasion wardrobe', () => {
     [['White Poplin Shirt', 'Black Leather Mini Skirt'], 'Black Pointed Pumps', null, 'Black Canvas Tote',
       'Day off, 58°F: the tote repeats the black of the mini skirt and the relaxed shirt balances the fitted mini skirt.'],
     [['Camel Knit Midi Dress'], 'Brown Suede Knee Boots', 'Camel Trench Coat', 'Tan Suede Shoulder Bag',
-      'Day off, 58°F: the shoulder bag echoes the suede of the knee boots and the fitted midi dress balances the relaxed trench.'],
+      'Day off, 58°F: the shoulder bag echoes the suede of the knee boots and the fitted midi dress balances the relaxed trench coat.'],
   ] as const)('rationale for %j is pinned', (core, shoe, outer, bag, expected) => {
     const req = buildDayRequirement({ events: [], travel: [], special: [], noWork: true }, dates[0], mild);
     const outfit = {

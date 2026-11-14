@@ -60,7 +60,7 @@ const NOUNS = [
   'knee boots', 'ankle boots', 'combat boots', 'boots', 'pumps', 'sneakers', 'sandals', 'loafers', 'heels', 'flats',
   'mules', 'trainers', 'runners', 'shoes',
   'shoulder bag', 'crossbody', 'tote', 'clutch', 'backpack', 'bag',
-  'trench', 'blazer', 'leather jacket', 'denim jacket', 'jacket', 'coat', 'cardigan', 'vest', 'parka', 'bomber',
+  'trench coat', 'trench', 'blazer', 'leather jacket', 'denim jacket', 'jacket', 'coat', 'cardigan', 'vest', 'parka', 'bomber',
   'midi dress', 'mini dress', 'maxi dress', 'slip dress', 'shirt dress', 'sundress', 'dress', 'gown', 'jumpsuit',
   'jeans', 'trousers', 'shorts', 'pants', 'leggings', 'mini skirt', 'midi skirt', 'skirt',
   'graphic tee', 'tee', 't-shirt', 'tank top', 'tank', 'corset top', 'polo', 'blouse', 'shirt', 'sweater', 'knit',
@@ -70,12 +70,23 @@ const NOUNS = [
 /** Nouns that take a plural verb ("the boots echo"). */
 const PLURAL_NOUNS = /\b(?:boots|pumps|sneakers|sandals|loafers|heels|flats|mules|trainers|runners|shoes|jeans|trousers|shorts|pants|leggings)$/;
 
-/** The garment noun of an item ("the tote", "the knee boots"); the full name when none is found. */
+/**
+ * The garment noun of an item ("the tote", "the knee boots"); the full name when none is found.
+ * English puts the head noun last, so the match ending latest wins ("Dress Pants" → pants),
+ * and among matches ending at the same place the longer one ("Knee Boots" → knee boots).
+ */
 const NOUN_CACHE = new Map<string, string>();
-const nounOf = (i: EngineItem): string => {
+export const nounOf = (i: Pick<EngineItem, 'name'>): string => {
   let noun = NOUN_CACHE.get(i.name);
   if (noun === undefined) {
-    noun = NOUNS.find(n => n.pattern.test(i.name))?.noun ?? i.name.toLowerCase();
+    let best: { noun: string; end: number } | null = null;
+    for (const n of NOUNS) {
+      const m = n.pattern.exec(i.name);
+      if (!m) continue;
+      const end = m.index + m[0].length;
+      if (!best || end > best.end || (end === best.end && n.noun.length > best.noun.length)) best = { noun: n.noun, end };
+    }
+    noun = best?.noun ?? i.name.toLowerCase();
     NOUN_CACHE.set(i.name, noun);
   }
   return noun;

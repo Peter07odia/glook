@@ -79,11 +79,11 @@ export const canonicalColor = (value: string): string | null => {
   if (/black/.test(value)) return 'black';
   if (/white|sail/.test(value)) return 'white';
   if (/grey|gray/.test(value)) return 'grey';
-  if (/beige|tan|wheat|camel|cream/.test(value)) return 'beige';
+  if (/beige|\btan\b|wheat|camel|cream/.test(value)) return 'beige';
   if (/brown/.test(value)) return 'brown';
   if (/blue|navy|denim/.test(value)) return 'blue';
   if (/green|olive/.test(value)) return 'green';
-  if (/red|burgundy|maroon/.test(value)) return 'red';
+  if (/\bred\b|burgundy|maroon/.test(value)) return 'red';
   if (/pink|rose/.test(value)) return 'pink';
   if (/yellow|mustard/.test(value)) return 'yellow';
   if (/orange|rust/.test(value)) return 'orange';

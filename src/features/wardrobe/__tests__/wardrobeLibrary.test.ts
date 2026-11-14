@@ -1,4 +1,5 @@
 import {
+  canonicalColor,
   createEmptyWardrobeFilters,
   deriveVisibleWardrobeItems,
   getWardrobeFilterOptions,
@@ -261,5 +262,18 @@ describe('wardrobeLibrary', () => {
   it('keeps the category when the edit did not include one', () => {
     const updated = applyWardrobeDetailsUpdate(items[0], { title: 'Tee', brand: null });
     expect(updated.category).toBe('tops');
+  });
+});
+
+describe('canonicalColor word boundaries', () => {
+  it.each([
+    ['Ribbed Tank Top', null],
+    ['tan', 'beige'],
+    ['Tan Suede Bag', 'beige'],
+    ['Embroidered Top', null],
+    ['red dress', 'red'],
+    ['burgundy', 'red'],
+  ])('%s -> %s', (value, expected) => {
+    expect(canonicalColor(value.toLowerCase())).toBe(expected);
   });
 });

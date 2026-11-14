@@ -3,6 +3,7 @@
 // runaway or abusive clients cannot inflate the bill.
 import { serve } from 'https://deno.land/std@0.177.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { buildGeminiPayload, isToolContinuation } from './payload.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -49,26 +50,40 @@ serve(async (req) => {
       return json({ success: false, error: 'contents is required' }, 400);
     }
 
-    const dailyLimit = Number(Deno.env.get('CHAT_DAILY_MESSAGE_LIMIT') || 300);
     const today = new Date().toISOString().slice(0, 10);
-    const { data: count, error: usageError } = await serviceClient
-      .rpc('increment_chat_usage', { p_user_id: userId, p_day: today });
-    if (usageError) {
-      // Metering must never take chat down; log and continue.
-      console.error('chat usage increment failed:', usageError.message);
-    } else if (Number(count) > dailyLimit) {
-      return json({
-        success: false,
-        code: 'CHAT_LIMIT_EXCEEDED',
-        error: 'Daily chat limit reached. Please try again tomorrow.',
-      }, 429);
+    if (isToolContinuation(body)) {
+      // Tool rounds answer a model function call; they get their own counter,
+      // capped at a multiple of today's typed messages.
+      const ratio = Number(Deno.env.get('CHAT_TOOL_ROUND_RATIO') || 3);
+      const { data: rounds, error: roundError } = await serviceClient
+        .rpc('increment_chat_tool_round', { p_user_id: userId, p_day: today, p_max_ratio: ratio });
+      if (roundError) {
+        console.error('chat tool round increment failed:', roundError.message);
+      } else if (Number(rounds) === -1) {
+        return json({
+          success: false,
+          code: 'CHAT_LIMIT_EXCEEDED',
+          error: 'tool_round_limit',
+        }, 429);
+      }
+    } else {
+      const dailyLimit = Number(Deno.env.get('CHAT_DAILY_MESSAGE_LIMIT') || 300);
+      const { data: count, error: usageError } = await serviceClient
+        .rpc('increment_chat_usage', { p_user_id: userId, p_day: today });
+      if (usageError) {
+        // Metering must never take chat down; log and continue.
+        console.error('chat usage increment failed:', usageError.message);
+      } else if (Number(count) > dailyLimit) {
+        return json({
+          success: false,
+          code: 'CHAT_LIMIT_EXCEEDED',
+          error: 'Daily chat limit reached. Please try again tomorrow.',
+        }, 429);
+      }
     }
 
     const geminiBase = `https://generativelanguage.googleapis.com/v1beta/models/${model}`;
-    const geminiPayload = JSON.stringify({
-      contents: body.contents,
-      ...(body.config ? { generationConfig: body.config } : {}),
-    });
+    const geminiPayload = JSON.stringify(buildGeminiPayload(body));
 
     if (body.stream === true) {
       const upstream = await fetch(`${geminiBase}:streamGenerateContent?alt=sse&key=${geminiApiKey}`, {

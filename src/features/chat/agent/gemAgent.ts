@@ -1,0 +1,138 @@
+/**
+ * The Gem agent loop: stream a model turn, run any tool calls, feed the
+ * results back, for at most `maxRounds` rounds. Tools that show a card end the
+ * turn. Model parts are appended verbatim so thought signatures survive.
+ */
+import type { Content, Part } from '@google/genai';
+import type { ModelTurn, StreamTurnRequest } from '../../../services/ai/base/GeminiService';
+import type { GemTool, ToolContext, ToolResult, UiBlock } from './types';
+
+export const DEFAULT_MAX_ROUNDS = 4;
+export const TURN_FALLBACK_TEXT = "I couldn't finish that. Try rephrasing?";
+
+export interface GemTurnInput {
+  systemInstruction: string;
+  history: Content[];
+  userText: string;
+  tools: GemTool[];
+  ctx: ToolContext;
+  streamTurn: (req: StreamTurnRequest) => Promise<ModelTurn>;
+  signal?: AbortSignal;
+  onText?: (accumulated: string) => void;
+  onToolStart?: (label: string) => void;
+  maxRounds?: number;
+}
+
+export interface GemTurnResult {
+  text: string;
+  ui: UiBlock[];
+  toolCalls: Array<{ name: string; args: Record<string, unknown>; ok: boolean }>;
+  aborted: boolean;
+  rounds: number;
+}
+
+const joinText = (a: string, b: string): string => (a && b ? `${a}\n\n${b}` : a || b);
+
+const errorMessage = (e: unknown): string => (e instanceof Error && e.message ? e.message : 'Tool failed');
+
+const hasError = (result: ToolResult): boolean =>
+  Object.prototype.hasOwnProperty.call(result.response, 'error');
+
+/** History plus the user's text, merged into a trailing user turn so roles alternate. */
+function startContents(history: Content[], userText: string): Content[] {
+  const contents = history.map(c => ({ ...c, parts: [...(c.parts ?? [])] }));
+  const last = contents[contents.length - 1];
+  const lastText = last?.parts?.length === 1 ? last.parts[0].text : undefined;
+  if (last?.role === 'user' && typeof lastText === 'string') {
+    contents[contents.length - 1] = { role: 'user', parts: [{ text: joinText(lastText, userText) }] };
+  } else {
+    contents.push({ role: 'user', parts: [{ text: userText }] });
+  }
+  return contents;
+}
+
+async function runTool(tool: GemTool | undefined, args: Record<string, unknown>, input: GemTurnInput): Promise<ToolResult> {
+  if (!tool) return { response: { error: 'Unknown tool' } };
+  input.onToolStart?.(tool.statusLabel(args));
+  try {
+    return await tool.execute(args, input.ctx);
+  } catch (e) {
+    return { response: { error: errorMessage(e) } };
+  }
+}
+
+export async function runGemTurn(input: GemTurnInput): Promise<GemTurnResult> {
+  const maxRounds = input.maxRounds ?? DEFAULT_MAX_ROUNDS;
+  const { signal } = input;
+  const toolsByName = new Map(input.tools.map(t => [t.name, t]));
+  const declarations = input.tools.length ? [{ functionDeclarations: input.tools.map(t => t.declaration) }] : undefined;
+  const contents = startContents(input.history, input.userText);
+  const result: GemTurnResult = { text: '', ui: [], toolCalls: [], aborted: false, rounds: 0 };
+  let finished = false;
+
+  while (result.rounds < maxRounds) {
+    if (signal?.aborted) {
+      result.aborted = true;
+      break;
+    }
+    result.rounds += 1;
+    const before = result.text;
+    let turn: ModelTurn;
+    try {
+      turn = await input.streamTurn({
+        systemInstruction: input.systemInstruction,
+        contents,
+        tools: declarations,
+        signal,
+        onText: (_delta, accumulated) => input.onText?.(joinText(before, accumulated)),
+      });
+    } catch (e) {
+      // A later round failing must not lose a card or text already produced.
+      if (result.rounds > 1 && (result.ui.length || result.text)) {
+        finished = true;
+        break;
+      }
+      throw e;
+    }
+
+    result.text = joinText(result.text, turn.text);
+    if (turn.parts.length) contents.push({ role: 'model', parts: turn.parts as Part[] });
+    if (turn.aborted) {
+      result.aborted = true;
+      break;
+    }
+    if (!turn.functionCalls.length) {
+      finished = true;
+      break;
+    }
+
+    const responses: Part[] = [];
+    let endsTurn = false;
+    let anyError = false;
+    for (const call of turn.functionCalls) {
+      if (signal?.aborted) {
+        result.aborted = true;
+        break;
+      }
+      const args = call.args && typeof call.args === 'object' ? call.args : {};
+      const outcome = await runTool(toolsByName.get(call.name), args, input);
+      const ok = !hasError(outcome);
+      result.toolCalls.push({ name: call.name, args, ok });
+      if (ok && outcome.ui) result.ui.push(outcome.ui);
+      if (ok && outcome.endsTurn) endsTurn = true;
+      if (!ok) anyError = true;
+      responses.push({
+        functionResponse: { name: call.name, ...(call.id ? { id: call.id } : {}), response: outcome.response },
+      });
+    }
+    if (result.aborted) break;
+    contents.push({ role: 'user', parts: responses });
+    if (endsTurn && !anyError) {
+      finished = true;
+      break;
+    }
+  }
+
+  if (!finished && !result.aborted && !result.text) result.text = TURN_FALLBACK_TEXT;
+  return result;
+}

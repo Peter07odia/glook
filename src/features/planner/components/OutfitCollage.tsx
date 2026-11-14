@@ -3,7 +3,7 @@ import { View, Text, Image, StyleSheet, TouchableOpacity } from 'react-native';
 import { Plus, Check, RefreshCw, Pin } from 'lucide-react-native';
 import { colors } from '../../../constants/colors';
 import { PlannedOutfit, OutfitItem } from '../types';
-import { pinIdOf } from '../pinId';
+import { isPinnable, pinIdOf } from '../pinId';
 
 interface OutfitCollageProps {
   outfit: PlannedOutfit;
@@ -90,16 +90,16 @@ export const OutfitCollage: React.FC<OutfitCollageProps> = ({
               <RefreshCw size={15} color={colors.text.primary} />
             </TouchableOpacity>
           ) : null}
-          {onTogglePin && item.source === 'wardrobe' ? (() => {
+          {onTogglePin && isPinnable(item) ? (() => {
             const kept = pinnedItemIds?.includes(pinIdOf(item)) ?? false;
             return (
               <TouchableOpacity
                 style={[styles.itemPinButton, kept && styles.itemPinButtonActive]}
                 onPress={() => onTogglePin(item, index)}
                 activeOpacity={0.75}
-                hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-                accessibilityRole="button"
-                accessibilityState={{ selected: kept }}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                accessibilityRole="togglebutton"
+                accessibilityState={{ checked: kept }}
                 accessibilityLabel={`Keep this piece: ${item.name}`}
               >
                 <Pin size={14} color={kept ? '#fff' : colors.text.primary} />
@@ -355,9 +355,9 @@ const styles = StyleSheet.create({
     position: 'absolute',
     left: 6,
     top: 6,
-    width: 30,
-    height: 30,
-    borderRadius: 15,
+    width: 32,
+    height: 32,
+    borderRadius: 16,
     backgroundColor: 'rgba(255,255,255,0.92)',
     alignItems: 'center',
     justifyContent: 'center',

@@ -49,10 +49,18 @@ describe('OutfitCollage "Keep this piece"', () => {
     const found = pins();
     expect(found).toHaveLength(3);
     expect(found.map(p => p.props.accessibilityState)).toEqual([
-      { selected: false },
-      { selected: true },
-      { selected: false },
+      { checked: false },
+      { checked: true },
+      { checked: false },
     ]);
+    for (const p of found) {
+      expect(p.props.accessibilityRole).toBe('togglebutton');
+      // 32pt visual target plus an 8pt hit slop on every side: 48pt to touch.
+      const style = [p.props.style].flat(Infinity as 1).reduce((a: any, x: any) => ({ ...a, ...(x || {}) }), {});
+      expect(style.width).toBe(32);
+      expect(style.height).toBe(32);
+      expect(p.props.hitSlop).toEqual({ top: 8, bottom: 8, left: 8, right: 8 });
+    }
     act(() => found[2].props.onPress());
     expect(onTogglePin).toHaveBeenCalledWith(outfit.items[2], 2);
   });
@@ -66,6 +74,36 @@ describe('OutfitCollage "Keep this piece"', () => {
       tree = create(<OutfitCollage outfit={withSuggestion} dateLabel="2026-11-16" onTogglePin={jest.fn()} />);
     });
     expect(pins()).toHaveLength(3);
+  });
+});
+
+describe('OutfitCollage pins only pieces the planner honours', () => {
+  let tree: ReactTestRenderer;
+  afterEach(() => act(() => tree.unmount()));
+
+  it('pins core, footwear, bags and outerwear; not other accessories', () => {
+    const mixed: PlannedOutfit = {
+      name: 'Look',
+      createdAt: 1,
+      items: [
+        piece('dress', 'dresses'),
+        piece('boots', 'footwear'),
+        piece('coat', 'outerwear'),
+        { ...piece('tote', 'accessories'), name: 'Black Leather Tote' },
+        { ...piece('earrings', 'accessories'), name: 'Gold Hoop Earrings' },
+        { ...piece('belt', 'accessories'), name: 'Brown Belt' },
+      ],
+    };
+    act(() => { tree = create(<OutfitCollage outfit={mixed} dateLabel="2026-11-16" onTogglePin={jest.fn()} />); });
+    const labels = tree.root.findAllByType(TouchableOpacity)
+      .map(n => n.props.accessibilityLabel)
+      .filter((l: unknown): l is string => typeof l === 'string' && l.startsWith('Keep this piece'));
+    expect(labels).toEqual([
+      'Keep this piece: dress name',
+      'Keep this piece: boots name',
+      'Keep this piece: coat name',
+      'Keep this piece: Black Leather Tote',
+    ]);
   });
 });
 

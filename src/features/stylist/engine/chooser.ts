@@ -64,15 +64,22 @@ const describeItem = (item: EngineItem): string => {
   return parts.join(', ');
 };
 
-const describeCandidate = (c: Candidate): string =>
-  [...c.core, c.footwear, ...(c.outerwear ? [c.outerwear] : []), ...(c.bag ? [c.bag] : [])]
+/** Style notes shown per option: the most specific two. */
+const NOTES_PER_OPTION = 2;
+
+const describeCandidate = (c: Candidate): string => {
+  const pieces = [...c.core, c.footwear, ...(c.outerwear ? [c.outerwear] : []), ...(c.bag ? [c.bag] : [])]
     .map((i) => `[${describeItem(i)}]`)
     .join(' + ');
+  const notes = c.notes.slice(0, NOTES_PER_OPTION);
+  return notes.length ? `${pieces} (why it works: ${notes.join('; ')})` : pieces;
+};
 
 export function buildChooserPrompt(input: ChooserInput): string {
   const lines: string[] = [
     'You are a personal stylist. For each day below, choose the best outfit option by its number, considering the whole week together (variety, no repeated feel).',
     'For each chosen outfit give a 2-4 word outfit name and a 1-2 sentence rationale written to the user that mentions the occasion and why the pieces work together.',
+    'Ground each rationale in the "why it works" notes of the chosen option; do not invent other reasons.',
     'Choose only by option number. Never name an item that is not listed for that option.',
     'Return one entry per listed date, with the date, the option number as "choice", the "name" and the "rationale".',
   ];

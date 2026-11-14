@@ -253,4 +253,18 @@ describe('chooser item description', () => {
     expect(prompt).toContain('[Camel Trench, outerwear, brown');
     expect(prompt).toContain('[Tan Tote, accessories, beige');
   });
+
+  test('each option line carries its top notes and the model is told to ground the rationale in them', () => {
+    const c: Candidate = {
+      ...cand(['a', 'b']),
+      notes: ['the tote repeats the black of the jacket', 'the fitted top balances the relaxed jeans', 'a quiet neutral look'],
+    };
+    const prompt = buildChooserPrompt({ assignments: [asg('2026-11-16', [c])], requirements: { '2026-11-16': req('2026-11-16') }, userGender: null });
+    const line = prompt.split('\n').find(l => /^\s+1\. \[/.test(l))!;
+    expect(line).toContain('the tote repeats the black of the jacket');
+    expect(line).toContain('the fitted top balances the relaxed jeans');
+    expect(line).not.toContain('a quiet neutral look');
+    expect(prompt).toMatch(/ground .*rationale in .*why it works/i);
+  });
 });
+

@@ -1,4 +1,7 @@
 import { buildPlanThisDayInput, PLAN_THIS_DAY_CONTEXT } from '../planThisDay';
+import { planDay } from '../../stylist/engine/planWeek';
+import { getFixtureWardrobe } from '../../stylist/__evals__/fixtures/wardrobes';
+import type { SavedWardrobeItem } from '../../../services/searchItemToWardrobeService';
 import type { OutfitItem, PlannedDay, PlannedOutfit, WardrobeCategory } from '../types';
 
 const item = (id: string, category: WardrobeCategory): OutfitItem => ({
@@ -30,10 +33,11 @@ const days: Record<string, PlannedDay> = {
 };
 
 describe('buildPlanThisDayInput', () => {
-  it('plans an empty day against the other stored days of its calendar week', () => {
+  it('plans an empty day against the stored days from 3 days before to 3 days after', () => {
     const input = buildPlanThisDayInput({ base, date: '2026-11-19', days });
     expect(input.date).toBe('2026-11-19');
-    expect(Object.keys(input.preservedOutfits ?? {}).sort()).toEqual(['2026-11-15', '2026-11-18', '2026-11-21']);
+    // 11-16 to 11-22; 11-17 has no items and 11-19 is the target.
+    expect(Object.keys(input.preservedOutfits ?? {}).sort()).toEqual(['2026-11-18', '2026-11-21', '2026-11-22']);
     expect(input.excludeSignatures).toEqual([]);
     expect(input.context).toBe(PLAN_THIS_DAY_CONTEXT);
     expect(input.mustIncludeItemIds).toBeUndefined();
@@ -51,5 +55,36 @@ describe('buildPlanThisDayInput', () => {
     expect(input.preservedOutfits).not.toHaveProperty('2026-11-18');
     expect(input.excludeSignatures).toEqual(['b-draft|t-draft']);
     expect(input.mustIncludeItemIds).toEqual(['b-draft']);
+  });
+});
+
+describe('buildPlanThisDayInput rotation window', () => {
+  const w = getFixtureWardrobe('female-full');
+  const wardrobe = w.items.map(i => ({
+    ...i,
+    style_attributes: {
+      ...i.style_attributes,
+      categorization: { ...i.style_attributes?.categorization, stylist: { ...w.truth.get(i.id)!.attrs, confidence: 1 } },
+    },
+  })) as SavedWardrobeItem[];
+  const realBase = { ...base, wardrobeItems: wardrobe, userGender: w.userGender };
+
+  it('a saved Thursday-to-Wednesday chat week: re-planning Saturday respects the caps against Monday and Tuesday', async () => {
+    // Plan Saturday once to learn which top it would pick, then wear that top on Monday and Tuesday.
+    const saturday = '2026-11-14';
+    const first = await planDay(buildPlanThisDayInput({ base: realBase, date: saturday, days: {} }));
+    const top = first.outfit.items.find(i => i.category === 'tops' || i.category === 'dresses');
+    expect(top).toBeDefined();
+    const worn = (date: string): PlannedDay => day(date, outfit({ ...top!, id: `${top!.id}-${date}` }));
+    const week: Record<string, PlannedDay> = {
+      '2026-11-12': day('2026-11-12'),
+      '2026-11-16': worn('2026-11-16'),
+      '2026-11-17': worn('2026-11-17'),
+      '2026-11-18': day('2026-11-18'),
+    };
+    const input = buildPlanThisDayInput({ base: realBase, date: saturday, days: week });
+    expect(Object.keys(input.preservedOutfits ?? {}).sort()).toEqual(['2026-11-16', '2026-11-17']);
+    const replanned = await planDay(input);
+    expect(replanned.outfit.items.map(i => i.wardrobeItemId)).not.toContain(top!.wardrobeItemId);
   });
 });

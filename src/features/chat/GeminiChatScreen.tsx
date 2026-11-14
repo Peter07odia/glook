@@ -118,8 +118,8 @@ import {
   countUnplannedDays,
   NO_OTHER_LOOK_RATIONALE,
   plannableOutfits,
-  unsavedPlannableDates,
 } from '../stylist/engine/planWeek';
+import { keepSavedLook, markDaySaved, replaceDayWithDraft, saveAllDates } from './weeklyPlanDrafts';
 import { withoutWearAnswer } from '../planner/wearPrompt';
 import { buildDailyWeatherSnapshot } from '../../services/widgetWeather';
 import { AppSpinner } from '../../components/ui/FashionLoader';
@@ -1783,15 +1783,17 @@ const GeminiChatScreen: React.FC = () => {
     });
     setMessages(prev => prev.map(msg => {
       if (msg.id !== messageId || !msg.weeklyPlanData) return msg;
-      return {
-        ...msg,
-        weeklyPlanData: {
-          ...msg.weeklyPlanData,
-          savedDays: { ...msg.weeklyPlanData.savedDays, [dateKey]: true }
-        }
-      };
+      return { ...msg, weeklyPlanData: markDaySaved(msg.weeklyPlanData, dateKey) };
     }));
   }, [syncApprovedPlannerOutfit]);
+
+  /** Drops a saved day's "Try another look" draft and shows the saved look again (the planner never changed). */
+  const handleKeepSavedLook = useCallback((messageId: string, dateKey: string) => {
+    setMessages(prev => prev.map(msg => {
+      if (msg.id !== messageId || !msg.weeklyPlanData) return msg;
+      return { ...msg, weeklyPlanData: keepSavedLook(msg.weeklyPlanData, dateKey) };
+    }));
+  }, []);
 
   // Open the day chooser for a single outfit card
   const handleSaveOutfitToPlanner = useCallback((messageId: string) => {
@@ -2902,14 +2904,7 @@ const GeminiChatScreen: React.FC = () => {
       // remove): the session store appends messages and has no update path.
       setMessages(prev => prev.map(message => {
         if (message.id !== messageId || !message.weeklyPlanData) return message;
-        return {
-          ...message,
-          weeklyPlanData: {
-            ...message.weeklyPlanData,
-            outfits: { ...message.weeklyPlanData.outfits, [dateKey]: outfit },
-            savedDays: { ...message.weeklyPlanData.savedDays, [dateKey]: false },
-          },
-        };
+        return { ...message, weeklyPlanData: replaceDayWithDraft(message.weeklyPlanData, dateKey, outfit) };
       }));
     } catch (error) {
       console.error('Try another look failed', error);
@@ -3125,7 +3120,8 @@ const GeminiChatScreen: React.FC = () => {
           onEditDay={(dateKey) => setEditingDay({ messageId: item.id, dateKey })}
           onSaveDay={(dateKey) => handleSaveDayToPlanner(item.id, dateKey)}
           onSaveAll={() => {
-            unsavedPlannableDates(item.weeklyPlanData!.outfits, item.weeklyPlanData!.savedDays).forEach(dateKey =>
+            // A draft over a saved day is left alone: only its own save replaces the saved look.
+            saveAllDates(item.weeklyPlanData!).forEach(dateKey =>
               handleSaveDayToPlanner(item.id, dateKey)
             );
           }}
@@ -3140,6 +3136,7 @@ const GeminiChatScreen: React.FC = () => {
             .filter(([key]) => key.startsWith(`${item.id}:`))
             .map(([key, ids]) => [key.slice(item.id.length + 1), ids]))}
           onTogglePin={(dateKey, itemId) => handleTogglePin(item.id, dateKey, itemId)}
+          onKeepSavedLook={(dateKey) => handleKeepSavedLook(item.id, dateKey)}
           dayNotes={Object.fromEntries(Object.entries(regenerateDayNotes)
             .filter(([key]) => key.startsWith(`${item.id}:`))
             .map(([key, note]) => [key.slice(item.id.length + 1), note]))}
@@ -3713,7 +3710,7 @@ const GeminiChatScreen: React.FC = () => {
         ) : null}
       </View>
     );
-  }, [applyStyleSuggestionReplacement, clearStyleSuggestionResults, formatProductPrice, handleAddToWardrobe, handleAdviceOptionPress, handleClarificationChipPress, handleComplementaryChoice, handleProductPreview, handleQuickPromptPress, handleSearchFeedback, handleSearchResultLike, handleShowMoreInline, handleStyleSuggestionSearch, handleSwapStyleItem, handleTryOn, handleWardrobeChipPress, handleSuggestionChipPress, handleRegenerateDay, handleSaveDayToPlanner, handleSaveOutfitToPlanner, handleWeeklyContextPillPress, handleWeeklyContextRemove, mapGroupedResultsToOutfit, openGroupedResultProduct, savedSearchItemIds, selectedStyleContext, selectStyleSuggestion, sendQuickMessage, loadingState, regenerateDayNotes, regeneratingDayByMessage, pinnedByDay, handleTogglePin]);
+  }, [applyStyleSuggestionReplacement, clearStyleSuggestionResults, formatProductPrice, handleAddToWardrobe, handleAdviceOptionPress, handleClarificationChipPress, handleComplementaryChoice, handleProductPreview, handleQuickPromptPress, handleSearchFeedback, handleSearchResultLike, handleShowMoreInline, handleStyleSuggestionSearch, handleSwapStyleItem, handleTryOn, handleWardrobeChipPress, handleSuggestionChipPress, handleRegenerateDay, handleSaveDayToPlanner, handleSaveOutfitToPlanner, handleWeeklyContextPillPress, handleWeeklyContextRemove, mapGroupedResultsToOutfit, openGroupedResultProduct, savedSearchItemIds, selectedStyleContext, selectStyleSuggestion, sendQuickMessage, loadingState, regenerateDayNotes, regeneratingDayByMessage, pinnedByDay, handleTogglePin, handleKeepSavedLook]);
 
   return (
     <SafeAreaView style={styles.container} edges={['left', 'right']}>

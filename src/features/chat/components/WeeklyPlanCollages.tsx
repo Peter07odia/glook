@@ -7,7 +7,7 @@ import { WeeklyPlanData } from '../types';
 import { OutfitItem } from '../../planner/types';
 import { colors } from '../../../constants/colors';
 import SkeletonOutfitCard from './SkeletonOutfitCard';
-import { unsavedPlannableDates } from '../../stylist/engine/planWeek';
+import { saveAllDates } from '../weeklyPlanDrafts';
 
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
@@ -39,6 +39,8 @@ interface WeeklyPlanCollagesProps {
   pinnedItemIds?: Record<string, string[]>;
   /** When given, item tiles show a "Keep this piece" toggle. */
   onTogglePin?: (dateKey: string, itemId: string) => void;
+  /** Restores the saved look of a saved day showing a "Try another look" draft. */
+  onKeepSavedLook?: (dateKey: string) => void;
 }
 
 const NO_PINS: string[] = [];
@@ -54,11 +56,14 @@ const WeeklyPlanCollages: React.FC<WeeklyPlanCollagesProps> = ({
   dayNotes,
   pinnedItemIds,
   onTogglePin,
+  onKeepSavedLook,
 }) => {
   const regenerateBusy = regeneratingDate != null;
   const sortedDateKeys = Object.keys(weeklyPlanData.outfits).sort();
-  // Empty days (uniform, gaps) are never saved, so they do not count here.
-  const allSaved = unsavedPlannableDates(weeklyPlanData.outfits, weeklyPlanData.savedDays).length === 0;
+  // Empty days (uniform, gaps) are never saved, so they do not count here; nor
+  // does a draft over a saved day, which only its own save replaces.
+  const allSaved = saveAllDates(weeklyPlanData).length === 0;
+  const draftsOverSaved = Object.keys(weeklyPlanData.savedOutfits ?? {}).length > 0;
 
   return (
     <View style={styles.container}>
@@ -71,7 +76,7 @@ const WeeklyPlanCollages: React.FC<WeeklyPlanCollagesProps> = ({
         >
           <CalendarCheck size={15} color={allSaved ? '#4CAF50' : '#fff'} />
           <Text style={[styles.saveAllText, allSaved && styles.saveAllTextDone]}>
-            {allSaved ? 'All days saved' : 'Save all days to planner'}
+            {allSaved ? (draftsOverSaved ? 'Other days saved' : 'All days saved') : 'Save all days to planner'}
           </Text>
         </TouchableOpacity>
       </View>
@@ -103,6 +108,17 @@ const WeeklyPlanCollages: React.FC<WeeklyPlanCollagesProps> = ({
                 : undefined}
             />
             {note ? <Text style={styles.noteText}>{note}</Text> : null}
+            {onKeepSavedLook && weeklyPlanData.savedOutfits?.[dateKey] ? (
+              <TouchableOpacity
+                style={styles.regenerateButton}
+                onPress={() => onKeepSavedLook(dateKey)}
+                accessibilityRole="button"
+                accessibilityLabel={`Keep saved look for ${weekdayOf(dateKey)}`}
+                activeOpacity={0.7}
+              >
+                <Text style={styles.regenerateText}>Keep saved look</Text>
+              </TouchableOpacity>
+            ) : null}
             {showRegenerate ? (
               <TouchableOpacity
                 style={[styles.regenerateButton, regenerateBusy && styles.regenerateButtonDisabled]}

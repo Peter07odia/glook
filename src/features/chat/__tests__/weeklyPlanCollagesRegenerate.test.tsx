@@ -236,3 +236,31 @@ describe('WeeklyPlanCollages kept pieces', () => {
     for (const c of tree.root.findAllByType('MockCollage' as any)) expect(c.props.onTogglePin).toBeUndefined();
   });
 });
+
+describe('WeeklyPlanCollages draft over a saved day', () => {
+  let tree: ReactTestRenderer;
+  afterEach(() => act(() => tree.unmount()));
+
+  const drafted: WeeklyPlanData = {
+    outfits: { '2026-11-16': outfit('Mon2'), '2026-11-17': outfit('Tue') },
+    savedDays: { '2026-11-16': false, '2026-11-17': true },
+    savedOutfits: { '2026-11-16': outfit('Mon') },
+  };
+
+  it('offers "Keep saved look" on that day only', () => {
+    const onKeepSavedLook = jest.fn();
+    act(() => {
+      tree = create(<WeeklyPlanCollages {...baseProps} weeklyPlanData={drafted} onKeepSavedLook={onKeepSavedLook} />);
+    });
+    const keep = tree.root.findAllByType(TouchableOpacity).filter(n => n.props.accessibilityLabel === 'Keep saved look for Monday');
+    expect(keep).toHaveLength(1);
+    act(() => keep[0].props.onPress());
+    expect(onKeepSavedLook).toHaveBeenCalledWith('2026-11-16');
+  });
+
+  it('Save all leaves the draft alone: nothing else to save, so it is disabled', () => {
+    act(() => { tree = create(<WeeklyPlanCollages {...baseProps} weeklyPlanData={drafted} />); });
+    expect(tree.root.findAllByType(TouchableOpacity)[0].props.disabled).toBe(true);
+    expect(tree.root.findAll(n => n.type === ('Text' as any) && n.props.children === 'Other days saved')).toHaveLength(1);
+  });
+});

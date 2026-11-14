@@ -33,6 +33,8 @@ export interface WeeklyPlanData {
   savedDays: Record<string, boolean>;       // dateKey -> saved flag
   /** Context the plan was made with; enables "Try another look". Absent on older messages. */
   planningContext?: WeeklyPlanningContext;
+  /** Saved looks of days now showing an unsaved "Try another look" draft, for "Keep saved look". */
+  savedOutfits?: Record<string, PlannedOutfit>;
 }
 
 export interface ChatMessage {

@@ -273,6 +273,29 @@ describe('planDay with kept pieces (mustIncludeItemIds)', () => {
     expect(day.outfit.rationale).toBe('No other look works with the pieces you kept.');
   });
 
+  test('a real wardrobe gap the kept pieces do not cover returns the gap rationale', async () => {
+    const noShoes = withTruthAsModel(w).filter(i => engineItems().find(e => e.id === i.id)?.category !== 'footwear');
+    const top = engineItems().find(i => i.category === 'tops')!;
+    const day = await planDay({ ...input(), wardrobeItems: noShoes, date, excludeSignatures: [], mustIncludeItemIds: [top.id] });
+    expect(day.outfit.items).toEqual([]);
+    expect(day.outfit.missingSlots).toEqual(['shoes']);
+    expect(day.outfit.rationale).toMatch(/^Your wardrobe has /);
+  });
+
+  test('when the gap is in the kept slot itself, the kept-pieces rationale stands', async () => {
+    // Keep shoes the day cannot use: the shoes slot is covered by the pin, so the pin is the cause.
+    const items = engineItems();
+    const req = buildDayRequirement(s.context, date, s.weather[date] ?? null);
+    const offBand = items.find(i => i.category === 'footwear' && (i.attrs.formalityMax ?? i.attrs.formality) < req.formality[0]);
+    if (!offBand) return;
+    const onlyThoseShoes = withTruthAsModel(w).filter(i => {
+      const e = items.find(x => x.id === i.id);
+      return e?.category !== 'footwear' || e.id === offBand.id;
+    });
+    const day = await planDay({ ...input(), wardrobeItems: onlyThoseShoes, date, excludeSignatures: [], mustIncludeItemIds: [offBand.id] });
+    expect(day.outfit.rationale).toBe('No other look works with the pieces you kept.');
+  });
+
   test('no kept pieces behaves exactly as before', async () => {
     const plain = await planDay({ ...input(), date, excludeSignatures: [] });
     const empty = await planDay({ ...input(), date, excludeSignatures: [], mustIncludeItemIds: [] });

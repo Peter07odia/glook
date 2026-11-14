@@ -245,6 +245,22 @@ function keptPieces(ids: string[], byId: ReadonlyMap<string, EngineItem>): KeptP
   return kept.required.length || kept.bag || kept.outerwear ? kept : null;
 }
 
+/** Gap slots a kept piece fills: a kept dress or set fills top and bottoms. */
+function keptSlots(kept: KeptPieces, byId: ReadonlyMap<string, EngineItem>): Set<GapReason['slot']> {
+  const slots = new Set<GapReason['slot']>();
+  for (const id of kept.required) {
+    const category = byId.get(id)?.category;
+    if (category === 'tops') slots.add('top');
+    else if (category === 'bottoms') slots.add('bottoms');
+    else if (category === 'footwear') slots.add('shoes');
+    else if (category === 'dresses' || category === 'outfit_set') {
+      slots.add('top');
+      slots.add('bottoms');
+    }
+  }
+  return slots;
+}
+
 /**
  * Narrows the item pool so the per-slot ranking cannot cut a kept piece: in a
  * category with a kept core or footwear piece, only the kept pieces remain.
@@ -364,7 +380,14 @@ async function planDates(
   for (const { date, pick, name, rationale } of ordered) {
     const req = requirements[date];
     if (!pick) {
-      if (kept) out[date] = exhaustedOutfit(req, NO_LOOK_WITH_KEPT_RATIONALE);
+      if (kept) {
+        // A real wardrobe gap (one the whole wardrobe has, in a slot no kept
+        // piece fills) is reported as such; otherwise the kept pieces are the cause.
+        const wardrobeGaps = generateCandidates(items, req, input.prefs, { keep: 1 }).gaps;
+        const filled = keptSlots(kept, byId);
+        const realGap = wardrobeGaps.some(g => !filled.has(g.slot));
+        out[date] = realGap ? gapOutfit(req, wardrobeGaps) : exhaustedOutfit(req, NO_LOOK_WITH_KEPT_RATIONALE);
+      }
       else if (!hadCandidates.has(date)) out[date] = gapOutfit(req, gapsByDate[date] ?? []);
       else out[date] = exhaustedOutfit(req, mode.kind === 'day' ? NO_OTHER_LOOK_RATIONALE : ROTATION_GAP_RATIONALE);
       continue;

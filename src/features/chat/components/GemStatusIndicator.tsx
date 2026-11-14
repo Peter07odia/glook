@@ -8,11 +8,14 @@ import { statusCopyFor, WeeklyStage } from '../loadingCopy';
 interface GemStatusIndicatorProps {
   kind: ExpectedResponseKind;
   stage?: WeeklyStage | null;
+  /** When set, shown instead of the computed copy (e.g. the agent's running tool). */
+  label?: string | null;
 }
 
-const GemStatusIndicator: React.FC<GemStatusIndicatorProps> = ({ kind, stage }) => {
+const GemStatusIndicator: React.FC<GemStatusIndicatorProps> = ({ kind, stage, label }) => {
   const startedAt = useRef(Date.now());
-  const [copy, setCopy] = useState(() => statusCopyFor(kind, 0, stage));
+  const [computedCopy, setCopy] = useState(() => statusCopyFor(kind, 0, stage));
+  const copy = label || computedCopy;
   const pulse = useRef(new Animated.Value(0.5)).current;
 
   useEffect(() => {

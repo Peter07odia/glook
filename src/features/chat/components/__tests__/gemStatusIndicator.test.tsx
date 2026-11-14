@@ -25,4 +25,24 @@ describe('GemStatusIndicator', () => {
     expect(texts).toContain('Styling your look...');
     act(() => tree!.unmount());
   });
+
+  it('shows the label prop instead of the computed copy', () => {
+    let tree: ReturnType<typeof create>;
+    act(() => {
+      tree = create(<GemStatusIndicator kind="regular" label="Searching for black loafers" />);
+    });
+    const texts = tree!.root.findAllByType(Text).map(t => t.props.children);
+    expect(texts).toContain('Searching for black loafers');
+    expect(tree!.root.findAllByProps({ testID: 'gem-typing-dot' })).toHaveLength(0);
+    act(() => tree!.unmount());
+  });
+
+  it('a null label keeps the computed copy', () => {
+    let tree: ReturnType<typeof create>;
+    act(() => {
+      tree = create(<GemStatusIndicator kind="outfit" label={null} />);
+    });
+    expect(tree!.root.findAllByType(Text).map(t => t.props.children)).toContain('Styling your look...');
+    act(() => tree!.unmount());
+  });
 });

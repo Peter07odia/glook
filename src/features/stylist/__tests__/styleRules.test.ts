@@ -96,13 +96,13 @@ describe('bridgeRule', () => {
         item('Grey Suede Boots', 'footwear', { colorFamily: 'grey', texture: 'suede' })),
       REQ,
     );
-    expect(tex).toEqual({ points: 15, note: 'the boots echo the suede of the skirt' });
+    expect(tex).toEqual({ points: 15, note: 'the boots echo the suede of the blue skirt' });
     const metal = bridgeRule(
       look([item('Green Top', 'tops', green), item('Yellow Skirt', 'bottoms', { ...yellow, metal: 'gold' })],
         item('Red Sandals', 'footwear', { ...red, metal: 'gold' })),
       REQ,
     );
-    expect(metal).toEqual({ points: 15, note: 'the sandals repeat the gold of the skirt' });
+    expect(metal).toEqual({ points: 15, note: 'the red sandals repeat the gold of the yellow skirt' });
   });
 
   it('plain cotton is not a texture echo; the colour echo is used instead', () => {
@@ -168,7 +168,7 @@ describe('paletteRule', () => {
 describe('statementRule', () => {
   it('+8 for exactly one statement piece', () => {
     const r = statementRule(look([item('Leopard Skirt', 'bottoms', { patternScale: 'bold' }), item('Black Tee', 'tops')], item('Black Boots', 'footwear')), REQ);
-    expect(r).toEqual({ points: 8, note: 'one focal point, the skirt' });
+    expect(r).toEqual({ points: 8, note: 'one focal point, the leopard skirt' });
   });
 
   it('a model statement role counts', () => {
@@ -382,7 +382,7 @@ describe('fix round: bridge wording and evidence', () => {
       }),
       REQ,
     );
-    expect(statementMetal.note).toBe('the bag repeats the gold of the skirt');
+    expect(statementMetal.note).toBe('the yellow bag repeats the gold of the green skirt');
     const neutralFirst = bridgeRule(
       look([item('Black Top', 'tops', { metal: 'gold', role: 'statement' }), item('Blue Skirt', 'bottoms', blue)], item('Red Flats', 'footwear', red), {
         bag: bag('Black Bag', { metal: 'gold' }),
@@ -425,5 +425,59 @@ describe('garment nouns', () => {
     ['Tan Suede Shoulder Bag', 'shoulder bag'],
   ])('%s -> the %s', (name, noun) => {
     expect(nounOf(named(name))).toBe(noun);
+  });
+});
+
+describe('noun detail: accent colour or bold print in the label', () => {
+  it('prefixes a known accent colour taken from the name', () => {
+    const r = statementRule(
+      look([item('Black Tee', 'tops'), item('Black Jeans', 'bottoms')], item('Red Pointed Pumps', 'footwear', red)),
+      REQ,
+    );
+    expect(r.note).toBe('one focal point, the red pumps');
+  });
+
+  it('uses the colour word as written in the name', () => {
+    const r = statementRule(
+      look([item('Emerald Satin Dress', 'dresses', green)], item('Black Pumps', 'footwear')),
+      REQ,
+    );
+    expect(r.note).toBe('one focal point, the emerald dress');
+  });
+
+  it('prefixes the print word for a bold print, even when the print is a neutral', () => {
+    const r = statementRule(
+      look([item('Leopard Skirt', 'bottoms', { colorFamily: 'brown', patternScale: 'bold' }), item('Black Tee', 'tops')], item('Black Boots', 'footwear')),
+      REQ,
+    );
+    expect(r.note).toBe('one focal point, the leopard skirt');
+  });
+
+  it('keeps the bare noun for neutrals and for colours that were defaulted', () => {
+    const r = bridgeRule(
+      look([item('Black Cotton Tee', 'tops'), item('Blue Skirt', 'bottoms', blue)], item('Grey Runners', 'footwear', { colorFamily: 'grey' }), {
+        bag: bag('Black Leather Tote'),
+      }),
+      REQ,
+    );
+    expect(r.note).toBe('the tote repeats the black of the tee');
+    const defaulted = statementRule(
+      look([item('Black Tee', 'tops'), item('Black Jeans', 'bottoms')], item('Red Pumps', 'footwear', { ...red, colorKnown: false })),
+      REQ,
+    );
+    expect(defaulted.note).toBe('one focal point, the pumps');
+  });
+
+  it('does not repeat the colour when the note already names it', () => {
+    const r = bridgeRule(
+      look([item('Red Silk Top', 'tops', red), item('Black Trousers', 'bottoms')], item('Red Pointed Pumps', 'footwear', red)),
+      REQ,
+    );
+    expect(r.note).toBe('the pumps repeat the red of the top');
+  });
+
+  it('never doubles a word already in a fallback noun', () => {
+    const r = statementRule(look([item('Black Tee', 'tops'), item('Black Jeans', 'bottoms')], item('Black Boots', 'footwear'), { bag: bag('Red Glass', red) }), REQ);
+    expect(r.note).toBe('one focal point, the red glass');
   });
 });

@@ -391,7 +391,7 @@ describe('style eval: multi-occasion wardrobe', () => {
   test.each([
     // An untagged tank's colour is a default: no colour note from it.
     [['Ribbed Tank Top', 'Notched Mini Skirt'], 'Red Pointed Pumps', null, 'Brown Leather Crossbody Bag',
-      'Day off, 58°F: the pumps keep the mini skirt light; one focal point, the pumps.'],
+      'Day off, 58°F: the red pumps keep the mini skirt light; one focal point, the red pumps.'],
     // Gold buttons on a polo are not a metal bridge; a fragment joins with "; ".
     [['Cream Cropped Knit Polo', 'Dark Wash Straight Jeans'], 'Nude Slingback Pumps', null, 'Tan Suede Shoulder Bag',
       'Day off, 58°F: the shoulder bag repeats the warm tone of the polo; a quiet neutral look.'],

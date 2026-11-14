@@ -7,6 +7,7 @@
  * Pure; no runtime services.
  */
 import type { DayRequirement, Texture } from '../types';
+import { colorFamilyOf } from '../attributes/color';
 import type { EngineItem, Outfit } from './engineItem';
 
 export interface RuleResult {
@@ -91,7 +92,36 @@ export const nounOf = (i: Pick<EngineItem, 'name'>): string => {
   }
   return noun;
 };
-const label = (i: EngineItem) => `the ${nounOf(i)}`;
+/** Print words, as written in item names; multi-word prints first. */
+const PRINT_WORD = /\b(animal print|polka dot|leopard|cheetah|zebra|tiger|snakeskin|snake|python|croc|floral|paisley|plaid|tartan|gingham|houndstooth|check(?:ed)?|stripe[ds]?|camo(?:uflage)?|tie[- ]dye|abstract)\b/i;
+
+/**
+ * The detail word for a label: the print word for a bold print, else the
+ * accent colour word as the name spells it ("emerald" for green). Null for
+ * neutrals, defaulted colours, or when the name holds no such word.
+ */
+const DETAIL_CACHE = new WeakMap<EngineItem, string | null>();
+function detailOf(i: EngineItem): string | null {
+  if (DETAIL_CACHE.has(i)) return DETAIL_CACHE.get(i) ?? null;
+  let detail: string | null = null;
+  if (i.attrs.patternScale === 'bold') detail = PRINT_WORD.exec(i.name)?.[1].toLowerCase() ?? null;
+  if (!detail && isAccent(i)) {
+    const words = i.name.toLowerCase().match(/[a-z]+/g) ?? [];
+    detail = words.find(w => colorFamilyOf(w) === i.attrs.colorFamily) ?? null;
+  }
+  // Never double a word the noun already holds (a fallback noun is the whole name).
+  if (detail && new RegExp(`\\b${detail}\\b`).test(nounOf(i))) detail = null;
+  DETAIL_CACHE.set(i, detail);
+  return detail;
+}
+
+/** "the red pumps", "the leopard skirt"; neutrals keep the bare noun ("the tote"). */
+const label = (i: EngineItem) => {
+  const detail = detailOf(i);
+  return detail ? `the ${detail} ${nounOf(i)}` : `the ${nounOf(i)}`;
+};
+/** The bare noun, for notes that already name the colour. */
+const bareLabel = (i: EngineItem) => `the ${nounOf(i)}`;
 const isPlural = (i: EngineItem) => PLURAL_NOUNS.test(nounOf(i));
 const verb = (i: EngineItem, singular: string, plural: string) => (isPlural(i) ? plural : singular);
 
@@ -158,7 +188,7 @@ const MATCHES: Match[] = [
   // A repeated accent colour is the strongest echo.
   (p, o) =>
     isAccent(p) && isAccent(o) && p.attrs.colorFamily === o.attrs.colorFamily
-      ? `${label(p)} ${verb(p, 'repeats', 'repeat')} the ${p.attrs.colorFamily} of ${label(o)}`
+      ? `${bareLabel(p)} ${verb(p, 'repeats', 'repeat')} the ${p.attrs.colorFamily} of ${bareLabel(o)}`
       : null,
   // Plain cotton is the default cloth, and smooth leather the default for shoes
   // and bags, so repeating either is not an intentional echo.

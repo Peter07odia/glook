@@ -122,6 +122,8 @@ export interface ChatMessage {
   outfitSaved?: boolean;
   /** Expected loading/rendering shape for the assistant response */
   expectedResponseKind?: ExpectedResponseKind;
+  /** Model-visible description of the cards this message showed (Gem agent). */
+  modelContext?: string;
 }
 
 export type SearchIntent = 'direct_search' | 'inspiration';

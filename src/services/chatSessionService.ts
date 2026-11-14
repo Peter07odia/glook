@@ -31,6 +31,8 @@ export interface ChatSessionMessage {
     clientTimestamp?: string;
     source?: 'user' | 'assistant';
     contextTag?: string;
+    /** Model-visible description of the cards the message showed (Gem agent). */
+    modelContext?: string;
   };
 }
 

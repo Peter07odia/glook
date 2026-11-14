@@ -10,6 +10,7 @@ import { PlannerHeader } from './components/PlannerHeader';
 import { MonthCalendar } from './components/MonthCalendar';
 import { OutfitCollage } from './components/OutfitCollage';
 import { CalendarDayEntry } from './calendarUtils';
+import { countPlannedInMonth } from './plannedCount';
 import { enrichOutfitItems } from '../chat/enrichPlanItems';
 import { searchItemToWardrobeService, SavedWardrobeItem } from '../../services/searchItemToWardrobeService';
 import { plannedOutfitService, type WidgetTryOnJobState } from '../../services/plannedOutfitService';
@@ -332,10 +333,11 @@ const PlannerSheet = () => {
     });
   }, [saveEditedOutfit, selectedOutfit]);
 
-  // Count how many days this week have planned outfits
-  const plannedCount = useMemo(() => {
-    return Object.values(summaries).filter(s => s.status === 'planned').length;
-  }, [summaries]);
+  // Planned days in the month the calendar shows.
+  const plannedCount = useMemo(
+    () => countPlannedInMonth(summaries, visibleMonth),
+    [summaries, visibleMonth],
+  );
 
   return (
     <Modal visible={isOpen} animationType="slide" presentationStyle="fullScreen" onRequestClose={closePlanner}>

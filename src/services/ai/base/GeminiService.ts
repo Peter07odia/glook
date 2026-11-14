@@ -19,7 +19,25 @@ export interface StreamCallbacks {
 import { AIServiceConfig } from './ServiceConfig';
 import { supabase } from '../../../lib/supabase';
 import { fetch as expoFetch } from 'expo/fetch';
-import { createSseAccumulator } from './sseParser';
+import { createSseAccumulator, createSseEventAccumulator } from './sseParser';
+
+/** One model response in an agent turn. `parts` are verbatim (thought signatures included). */
+export interface ModelTurn {
+  parts: Array<Record<string, unknown>>;
+  text: string;
+  functionCalls: Array<{ name: string; args: Record<string, unknown>; id?: string }>;
+  finishReason?: string;
+  aborted: boolean;
+}
+
+export interface StreamTurnRequest {
+  systemInstruction: string;
+  contents: Content[];
+  tools?: Array<{ functionDeclarations: unknown[] }>;
+  config?: GenerateContentConfig;
+  signal?: AbortSignal;
+  onText?: (delta: string, accumulated: string) => void;
+}
 
 export interface ChatMessage {
   role: 'system' | 'user' | 'assistant';
@@ -63,6 +81,12 @@ export interface SearchAnalysis {
   productRecommendations?: unknown[];
   followUpQuestions?: string[];
 }
+
+const dailyLimitError = () => new GeminiServiceError(
+  "You've reached today's chat limit. Come back tomorrow to keep styling.",
+  undefined,
+  429,
+);
 
 export class GeminiServiceError extends Error {
   constructor(
@@ -459,6 +483,7 @@ export class GeminiService {
     model: string,
     contents: Content[],
     config?: GenerateContentConfig,
+    extraBody: Record<string, unknown> = {},
   ): Promise<GeminiCallResult> {
     const { data: sessionData } = await supabase.auth.getSession();
     if (!sessionData?.session) {
@@ -466,7 +491,7 @@ export class GeminiService {
     }
 
     const { data, error } = await supabase.functions.invoke(`gemini-chat?purpose=${encodeURIComponent(this.purpose)}`, {
-      body: { model, contents, config },
+      body: { ...extraBody, model, contents, config },
     });
 
     if (error) {
@@ -505,32 +530,17 @@ export class GeminiService {
     contents: Content[],
     callbacks: StreamCallbacks,
   ): Promise<string | null> {
-    const { data: sessionData } = await supabase.auth.getSession();
-    const session = sessionData?.session;
-    if (!session) return null;
-
-    const baseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL;
-    const anonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
-    if (!baseUrl || !anonKey) return null;
+    const target = await this.streamTarget();
+    if (!target) return null;
 
     try {
-      const response = await expoFetch(`${baseUrl}/functions/v1/gemini-chat?purpose=${encodeURIComponent(this.purpose)}`, {
+      const response = await expoFetch(target.url, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${session.access_token}`,
-          apikey: anonKey,
-        },
+        headers: target.headers,
         body: JSON.stringify({ model: this.model, contents, stream: true, config: CHAT_REPLY_CONFIG }),
       });
 
-      if (response.status === 429) {
-        throw new GeminiServiceError(
-          "You've reached today's chat limit. Come back tomorrow to keep styling.",
-          undefined,
-          429,
-        );
-      }
+      if (response.status === 429) throw dailyLimitError();
       if (!response.ok || !response.body) return null;
 
       const reader = response.body.getReader();
@@ -552,6 +562,117 @@ export class GeminiService {
       if (error instanceof GeminiServiceError && error.statusCode === 429) throw error;
       return null;
     }
+  }
+
+  /** URL and headers for a streaming gemini-chat request, or null when streaming is unavailable. */
+  private async streamTarget(): Promise<{ url: string; headers: Record<string, string> } | null> {
+    const { data: sessionData } = await supabase.auth.getSession();
+    const session = sessionData?.session;
+    if (!session) return null;
+
+    const baseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL;
+    const anonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
+    if (!baseUrl || !anonKey) return null;
+
+    return {
+      url: `${baseUrl}/functions/v1/gemini-chat?purpose=${encodeURIComponent(this.purpose)}`,
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${session.access_token}`,
+        apikey: anonKey,
+      },
+    };
+  }
+
+  /**
+   * One model response for the agent loop: streams through the proxy with the
+   * system instruction and tool declarations, keeping every part verbatim.
+   * Non-OK (other than 429), a missing body, or a failed connection falls back to
+   * one non-streaming request with the same payload. Abort resolves with
+   * `aborted: true` and whatever arrived.
+   */
+  async streamTurn(request: StreamTurnRequest): Promise<ModelTurn> {
+    const { signal, onText } = request;
+    const turn: ModelTurn = { parts: [], text: '', functionCalls: [], aborted: false };
+    if (signal?.aborted) return { ...turn, aborted: true };
+
+    const config: GenerateContentConfig = { ...CHAT_REPLY_CONFIG, ...request.config };
+    const extraBody: Record<string, unknown> = {};
+    if (request.systemInstruction) extraBody.systemInstruction = { parts: [{ text: request.systemInstruction }] };
+    if (request.tools?.length) extraBody.tools = request.tools;
+
+    const addParts = (parts: Array<Record<string, unknown>>, emitText: boolean) => {
+      for (const part of parts) {
+        turn.parts.push(part);
+        if (typeof part.text === 'string' && part.text && part.thought !== true) {
+          turn.text += part.text;
+          if (emitText) onText?.(part.text, turn.text);
+        }
+        const call = part.functionCall as { name?: unknown; args?: unknown; id?: unknown } | undefined;
+        if (call && typeof call.name === 'string') {
+          const args = call.args && typeof call.args === 'object' ? call.args as Record<string, unknown> : {};
+          turn.functionCalls.push(typeof call.id === 'string' ? { name: call.name, args, id: call.id } : { name: call.name, args });
+        }
+      }
+    };
+
+    const target = await this.streamTarget();
+    let response: Awaited<ReturnType<typeof expoFetch>> | null = null;
+    if (target) {
+      try {
+        response = await expoFetch(target.url, {
+          method: 'POST',
+          headers: target.headers,
+          body: JSON.stringify({ ...extraBody, model: this.model, contents: request.contents, stream: true, config }),
+          signal,
+        });
+      } catch (error) {
+        if (signal?.aborted) return { ...turn, aborted: true };
+        response = null;
+      }
+    }
+
+    if (response?.status === 429) throw dailyLimitError();
+
+    if (response && response.ok && response.body) {
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      const events = createSseEventAccumulator();
+      let abortListener: (() => void) | undefined;
+      const aborted = new Promise<'aborted'>((resolve) => {
+        abortListener = () => resolve('aborted');
+        signal?.addEventListener('abort', abortListener);
+      });
+      try {
+        while (true) {
+          const result = await Promise.race([reader.read(), aborted]);
+          if (result === 'aborted' || signal?.aborted) {
+            reader.cancel().catch(() => {});
+            return { ...turn, aborted: true };
+          }
+          if (result.done) break;
+          for (const event of events.push(decoder.decode(result.value, { stream: true }))) {
+            addParts(event.parts, true);
+            if (event.finishReason) turn.finishReason = event.finishReason;
+          }
+        }
+      } catch (error) {
+        if (signal?.aborted) return { ...turn, aborted: true };
+        throw new GeminiServiceError(`Chat stream failed: ${(error as Error)?.message || 'unknown'}`, error, 502);
+      } finally {
+        if (abortListener) signal?.removeEventListener('abort', abortListener);
+      }
+      return turn;
+    }
+
+    // Non-streaming fallback: same payload, full text emitted once.
+    const { response: full } = await this.callProxy(this.model, request.contents, config, extraBody);
+    if (signal?.aborted) return { ...turn, aborted: true };
+    const candidate = full.candidates?.[0];
+    addParts((candidate?.content?.parts ?? []) as Array<Record<string, unknown>>, false);
+    if (turn.text) onText?.(turn.text, turn.text);
+    if (candidate?.finishReason) turn.finishReason = candidate.finishReason;
+    return turn;
   }
 
   private delay(ms: number): Promise<void> {

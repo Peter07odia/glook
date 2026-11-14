@@ -203,3 +203,156 @@ describe('GeminiService transient capacity handling', () => {
     );
   });
 });
+
+describe('GeminiService.streamTurn', () => {
+  const sse = (candidate: Record<string, unknown>) =>
+    `data: ${JSON.stringify({ candidates: [candidate] })}\n\n`;
+
+  /** A streaming Response whose reader hands out `chunks`, then waits (or ends when `end` is true). */
+  const streamingResponse = (chunks: string[], { end = true, onRead }: { end?: boolean; onRead?: (i: number) => void } = {}) => {
+    const encoder = new TextEncoder();
+    let index = 0;
+    return {
+      ok: true,
+      status: 200,
+      body: {
+        getReader: () => ({
+          read: () => {
+            onRead?.(index);
+            if (index < chunks.length) return Promise.resolve({ done: false, value: encoder.encode(chunks[index++]) });
+            return end ? Promise.resolve({ done: true, value: undefined }) : new Promise(() => {});
+          },
+          cancel: jest.fn(() => Promise.resolve()),
+        }),
+      },
+    };
+  };
+
+  const setup = () => {
+    jest.resetModules();
+    process.env.EXPO_PUBLIC_SUPABASE_URL = 'https://example.test';
+    process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY = 'anon';
+    process.env.EXPO_PUBLIC_GEMINI_RETRY_DELAY_MS = '0';
+    mockInvoke.mockReset();
+    const { GeminiService } = require('../GeminiService');
+    const { fetch: expoFetch } = require('expo/fetch');
+    return { service: new GeminiService(), expoFetch: expoFetch as jest.Mock };
+  };
+
+  const baseRequest = {
+    systemInstruction: 'You are Gem.',
+    contents: [{ role: 'user', parts: [{ text: 'outfit for dinner' }] }],
+    tools: [{ functionDeclarations: [{ name: 'build_outfit', description: 'd', parameters: { type: 'object' } }] }],
+  };
+
+  it('streams text deltas to onText and returns the concatenated text', async () => {
+    const { service, expoFetch } = setup();
+    expoFetch.mockResolvedValueOnce(streamingResponse([
+      sse({ content: { role: 'model', parts: [{ text: 'Here is ' }] } }),
+      sse({ content: { role: 'model', parts: [{ text: 'a look.' }] }, finishReason: 'STOP' }),
+    ]));
+    const onText = jest.fn();
+
+    const turn = await service.streamTurn({ ...baseRequest, onText });
+
+    expect(onText.mock.calls).toEqual([['Here is ', 'Here is '], ['a look.', 'Here is a look.']]);
+    expect(turn.text).toBe('Here is a look.');
+    expect(turn.finishReason).toBe('STOP');
+    expect(turn.aborted).toBe(false);
+    expect(turn.functionCalls).toEqual([]);
+  });
+
+  it('captures a function call in functionCalls and keeps parts verbatim and in order', async () => {
+    const { service, expoFetch } = setup();
+    const callPart = { functionCall: { name: 'build_outfit', args: { occasion: 'dinner' } }, thoughtSignature: 'c2ln' };
+    const frame = sse({ content: { role: 'model', parts: [{ text: 'One sec.' }, callPart] }, finishReason: 'STOP' });
+    expoFetch.mockResolvedValueOnce(streamingResponse([frame.slice(0, 40), frame.slice(40)]));
+
+    const turn = await service.streamTurn(baseRequest);
+
+    expect(turn.parts).toEqual([{ text: 'One sec.' }, callPart]);
+    expect(turn.functionCalls).toEqual([{ name: 'build_outfit', args: { occasion: 'dinner' } }]);
+    expect(turn.text).toBe('One sec.');
+  });
+
+  it('throws the daily-limit error on 429', async () => {
+    const { service, expoFetch } = setup();
+    expoFetch.mockResolvedValueOnce({ ok: false, status: 429, body: null });
+
+    await expect(service.streamTurn(baseRequest)).rejects.toMatchObject({ statusCode: 429 });
+    expect(mockInvoke).not.toHaveBeenCalled();
+  });
+
+  it('falls back to one non-streaming proxy request with the same payload on a 500', async () => {
+    const { service, expoFetch } = setup();
+    expoFetch.mockResolvedValueOnce({ ok: false, status: 500, body: null });
+    const callPart = { functionCall: { name: 'ask_choice', args: { question: 'q', options: ['a', 'b'] } } };
+    mockInvoke.mockResolvedValueOnce({
+      data: { candidates: [{ content: { role: 'model', parts: [{ text: 'Quick question.' }, callPart] }, finishReason: 'STOP' }] },
+      error: null,
+    });
+    const onText = jest.fn();
+
+    const turn = await service.streamTurn({ ...baseRequest, onText });
+
+    expect(mockInvoke).toHaveBeenCalledTimes(1);
+    const [path, { body }] = mockInvoke.mock.calls[0];
+    expect(path).toBe('gemini-chat?purpose=chat');
+    expect(body).toEqual(expect.objectContaining({
+      contents: baseRequest.contents,
+      tools: baseRequest.tools,
+      systemInstruction: { parts: [{ text: 'You are Gem.' }] },
+    }));
+    expect(body.stream).toBeUndefined();
+    expect(onText).toHaveBeenCalledTimes(1);
+    expect(onText).toHaveBeenCalledWith('Quick question.', 'Quick question.');
+    expect(turn.functionCalls).toEqual([{ name: 'ask_choice', args: { question: 'q', options: ['a', 'b'] } }]);
+    expect(turn.parts).toEqual([{ text: 'Quick question.' }, callPart]);
+  });
+
+  it('resolves aborted with the partial text when the signal aborts mid-stream', async () => {
+    const { service, expoFetch } = setup();
+    const controller = new AbortController();
+    expoFetch.mockResolvedValueOnce(streamingResponse(
+      [sse({ content: { role: 'model', parts: [{ text: 'Partial' }] } })],
+      { end: false, onRead: (i) => { if (i === 1) controller.abort(); } },
+    ));
+
+    const turn = await service.streamTurn({ ...baseRequest, signal: controller.signal });
+
+    expect(turn.aborted).toBe(true);
+    expect(turn.text).toBe('Partial');
+    expect(mockInvoke).not.toHaveBeenCalled();
+  });
+
+  it('resolves aborted without any request when the signal is already aborted', async () => {
+    const { service, expoFetch } = setup();
+    const controller = new AbortController();
+    controller.abort();
+
+    const turn = await service.streamTurn({ ...baseRequest, signal: controller.signal });
+
+    expect(turn).toEqual(expect.objectContaining({ aborted: true, text: '', parts: [] }));
+    expect(expoFetch).not.toHaveBeenCalled();
+  });
+
+  it('sends systemInstruction, tools and a no-thinking config with the purpose label', async () => {
+    const { service, expoFetch } = setup();
+    expoFetch.mockResolvedValueOnce(streamingResponse([sse({ content: { parts: [{ text: 'ok' }] } })]));
+
+    await service.streamTurn({ ...baseRequest, config: { temperature: 0.4 } });
+
+    const [url, init] = expoFetch.mock.calls[0];
+    expect(url).toBe('https://example.test/functions/v1/gemini-chat?purpose=chat');
+    const body = JSON.parse(init.body);
+    expect(body).toEqual(expect.objectContaining({
+      model: 'gemini-2.5-flash',
+      stream: true,
+      contents: baseRequest.contents,
+      tools: baseRequest.tools,
+      systemInstruction: { parts: [{ text: 'You are Gem.' }] },
+    }));
+    expect(body.config).toEqual({ thinkingConfig: { thinkingBudget: 0 }, temperature: 0.4 });
+    expect(init.headers).toEqual(expect.objectContaining({ Authorization: 'Bearer t', apikey: 'anon' }));
+  });
+});

@@ -2,11 +2,12 @@ import React from 'react';
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { CalendarCheck } from 'lucide-react-native';
 import { OutfitCollage } from '../../planner/components/OutfitCollage';
+import { pinIdOf } from '../../planner/pinId';
 import { WeeklyPlanData } from '../types';
 import { OutfitItem } from '../../planner/types';
 import { colors } from '../../../constants/colors';
 import SkeletonOutfitCard from './SkeletonOutfitCard';
-import { unsavedPlannableDates } from '../../stylist/engine/planWeek';
+import { saveAllDates } from '../weeklyPlanDrafts';
 
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
@@ -22,7 +23,10 @@ interface WeeklyPlanCollagesProps {
   onSaveDay: (dateKey: string) => void;
   onSaveAll: () => void;
   onSuggestionPress: (item: OutfitItem) => void;
-  /** When given, unsaved days with items show "Try another look". */
+  /**
+   * When given, days with items show "Try another look". A saved day's new look
+   * replaces the saved one only when the user saves it again.
+   */
   onRegenerateDay?: (dateKey: string) => void;
   /**
    * The day being re-planned, if any: it shows the skeleton in place of its card,
@@ -31,7 +35,15 @@ interface WeeklyPlanCollagesProps {
   regeneratingDate?: string | null;
   /** Per-day inline note, e.g. when no other look fits. */
   dayNotes?: Record<string, string>;
+  /** Kept ("Keep this piece") wardrobe ids per day. */
+  pinnedItemIds?: Record<string, string[]>;
+  /** When given, item tiles show a "Keep this piece" toggle. */
+  onTogglePin?: (dateKey: string, itemId: string) => void;
+  /** Restores the saved look of a saved day showing a "Try another look" draft. */
+  onKeepSavedLook?: (dateKey: string) => void;
 }
+
+const NO_PINS: string[] = [];
 
 const WeeklyPlanCollages: React.FC<WeeklyPlanCollagesProps> = ({
   weeklyPlanData,
@@ -42,11 +54,16 @@ const WeeklyPlanCollages: React.FC<WeeklyPlanCollagesProps> = ({
   onRegenerateDay,
   regeneratingDate,
   dayNotes,
+  pinnedItemIds,
+  onTogglePin,
+  onKeepSavedLook,
 }) => {
   const regenerateBusy = regeneratingDate != null;
   const sortedDateKeys = Object.keys(weeklyPlanData.outfits).sort();
-  // Empty days (uniform, gaps) are never saved, so they do not count here.
-  const allSaved = unsavedPlannableDates(weeklyPlanData.outfits, weeklyPlanData.savedDays).length === 0;
+  // Empty days (uniform, gaps) are never saved, so they do not count here; nor
+  // does a draft over a saved day, which only its own save replaces.
+  const allSaved = saveAllDates(weeklyPlanData).length === 0;
+  const draftsOverSaved = Object.keys(weeklyPlanData.savedOutfits ?? {}).length > 0;
 
   return (
     <View style={styles.container}>
@@ -59,7 +76,7 @@ const WeeklyPlanCollages: React.FC<WeeklyPlanCollagesProps> = ({
         >
           <CalendarCheck size={15} color={allSaved ? '#4CAF50' : '#fff'} />
           <Text style={[styles.saveAllText, allSaved && styles.saveAllTextDone]}>
-            {allSaved ? 'All days saved' : 'Save all days to planner'}
+            {allSaved ? (draftsOverSaved ? 'Other days saved' : 'All days saved') : 'Save all days to planner'}
           </Text>
         </TouchableOpacity>
       </View>
@@ -72,7 +89,7 @@ const WeeklyPlanCollages: React.FC<WeeklyPlanCollagesProps> = ({
         }
         const note = dayNotes?.[dateKey];
         // Uniform and gap days have no items: there is no look to swap.
-        const showRegenerate = Boolean(onRegenerateDay) && !isSaved && outfit.items.length > 0;
+        const showRegenerate = Boolean(onRegenerateDay) && outfit.items.length > 0;
 
         return (
           <View key={dateKey}>
@@ -85,8 +102,23 @@ const WeeklyPlanCollages: React.FC<WeeklyPlanCollagesProps> = ({
               onSave={outfit.items.length > 0 ? () => onSaveDay(dateKey) : undefined}
               onSuggestionPress={onSuggestionPress}
               isSaved={isSaved}
+              pinnedItemIds={pinnedItemIds?.[dateKey] ?? NO_PINS}
+              onTogglePin={onTogglePin
+                ? (item) => onTogglePin(dateKey, pinIdOf(item))
+                : undefined}
             />
             {note ? <Text style={styles.noteText}>{note}</Text> : null}
+            {onKeepSavedLook && weeklyPlanData.savedOutfits?.[dateKey] ? (
+              <TouchableOpacity
+                style={styles.regenerateButton}
+                onPress={() => onKeepSavedLook(dateKey)}
+                accessibilityRole="button"
+                accessibilityLabel={`Keep saved look for ${weekdayOf(dateKey)}`}
+                activeOpacity={0.7}
+              >
+                <Text style={styles.regenerateText}>Keep saved look</Text>
+              </TouchableOpacity>
+            ) : null}
             {showRegenerate ? (
               <TouchableOpacity
                 style={[styles.regenerateButton, regenerateBusy && styles.regenerateButtonDisabled]}

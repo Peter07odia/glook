@@ -103,7 +103,7 @@ import { ItemChip } from './itemChipParser';
 import PlannerSheet from '../planner/PlannerSheet';
 import FeatureTip from '../../components/tutorial/FeatureTip';
 import { weatherService } from '../../services/weatherService';
-import { isGenderAllowed, wardrobeContextService } from '../../services/wardrobeContextService';
+import { wardrobeContextService } from '../../services/wardrobeContextService';
 import { gemMemoryService } from '../../services/gemMemoryService';
 import { savedItemsService } from '../../services/savedItemsService';
 import { useFeedbackStore } from '../../lib/store/feedbackStore';
@@ -111,15 +111,16 @@ import { plannedOutfitService } from '../../services/plannedOutfitService';
 import { widgetAutomationService } from '../../services/widgetAutomationService';
 import { selectWidgetTryOnItems } from '../../services/widgetTryOnSelection';
 import { structuredWeeklyPlannerService } from '../../services/structuredWeeklyPlannerService';
-import { buildStylistPrefs } from '../stylist/buildStylistPrefs';
 import { buildRegenerateInput } from '../stylist/buildRegenerateInput';
+import { buildDayRequirement } from '../stylist/dayRequirements';
+import { filterWardrobeForProfile, loadPlannerBase } from '../stylist/loadPlannerBase';
 import {
   countUnplannedDays,
   NO_OTHER_LOOK_RATIONALE,
   plannableOutfits,
-  unsavedPlannableDates,
 } from '../stylist/engine/planWeek';
-import { recentlyWornItemIds, withoutWearAnswer } from '../planner/wearPrompt';
+import { keepSavedLook, markDaySaved, replaceDayWithDraft, saveAllDates } from './weeklyPlanDrafts';
+import { withoutWearAnswer } from '../planner/wearPrompt';
 import { buildDailyWeatherSnapshot } from '../../services/widgetWeather';
 import { AppSpinner } from '../../components/ui/FashionLoader';
 import {
@@ -148,19 +149,6 @@ const SHOW_ALL_COMMANDS = new Set(['show it', 'show them', 'show everything']);
 const SHOW_MORE_COMMANDS = new Set<string>();
 const suggestedItemSearchLimit = (queries: string[]) => Math.max(1, queries.length || 1);
 const styleSuggestionCache = new Map<string, string>();
-const WEEKLY_PREFLIGHT_TIMEOUT_MS = 12_000;
-
-async function withWeeklyPlannerTimeout<T>(promise: Promise<T>, label: string): Promise<T> {
-  let timeoutId: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<never>((_, reject) => {
-    timeoutId = setTimeout(() => reject(new Error(`${label} took too long. Please try again.`)), WEEKLY_PREFLIGHT_TIMEOUT_MS);
-  });
-  try {
-    return await Promise.race([promise, timeout]);
-  } finally {
-    if (timeoutId) clearTimeout(timeoutId);
-  }
-}
 const OCCASION_ICON_BY_ID: Record<typeof CHAT_OCCASIONS[number]['id'], React.ComponentType<any>> = {
   work: Briefcase,
   party: PartyPopper,
@@ -660,21 +648,20 @@ const GeminiChatScreen: React.FC = () => {
   // Filters the matching pool to items matching the user's profile gender
   // (plus unisex/genuinely unknown). Legacy items with no gender field use
   // explicit title wording as a safe fallback.
-  const filterWardrobeByGender = useCallback((items: SavedWardrobeItem[]) => {
-    if (!allowedGenders) return items;
-    return items.filter(item => isGenderAllowed(
-      item.gender_target,
-      allowedGenders,
-      item.name,
-      item.ai_analysis?.description,
-    ));
-  }, [allowedGenders]);
+  const filterWardrobeByGender = useCallback(
+    (items: SavedWardrobeItem[]) => filterWardrobeForProfile(items, onboardingProfile),
+    [onboardingProfile],
+  );
   const [editingDay, setEditingDay] = useState<{ messageId: string; dateKey: string } | null>(null);
   // "Try another look": the one day being re-planned per message (messageId -> dateKey; one at a time
   // per message so each run builds from the latest outfits), and inline notes keyed `${messageId}:${dateKey}`.
   const [regeneratingDayByMessage, setRegeneratingDayByMessage] = useState<Record<string, string>>({});
   const [regenerateDayNotes, setRegenerateDayNotes] = useState<Record<string, string>>({});
   const regeneratingDayByMessageRef = useRef<Record<string, string>>({});
+  /** Kept ("Keep this piece") wardrobe ids, keyed `${messageId}:${dateKey}`. */
+  const [pinnedByDay, setPinnedByDay] = useState<Record<string, string[]>>({});
+  const pinnedByDayRef = useRef(pinnedByDay);
+  pinnedByDayRef.current = pinnedByDay;
   const [editingSingleOutfit, setEditingSingleOutfit] = useState<{ messageId: string } | null>(null);
   const [savingOutfitMessageId, setSavingOutfitMessageId] = useState<string | null>(null);
   const [selectedStyleContext, setSelectedStyleContext] = useState<SelectedStyleContext | null>(null);
@@ -1796,15 +1783,17 @@ const GeminiChatScreen: React.FC = () => {
     });
     setMessages(prev => prev.map(msg => {
       if (msg.id !== messageId || !msg.weeklyPlanData) return msg;
-      return {
-        ...msg,
-        weeklyPlanData: {
-          ...msg.weeklyPlanData,
-          savedDays: { ...msg.weeklyPlanData.savedDays, [dateKey]: true }
-        }
-      };
+      return { ...msg, weeklyPlanData: markDaySaved(msg.weeklyPlanData, dateKey) };
     }));
   }, [syncApprovedPlannerOutfit]);
+
+  /** Drops a saved day's "Try another look" draft and shows the saved look again (the planner never changed). */
+  const handleKeepSavedLook = useCallback((messageId: string, dateKey: string) => {
+    setMessages(prev => prev.map(msg => {
+      if (msg.id !== messageId || !msg.weeklyPlanData) return msg;
+      return { ...msg, weeklyPlanData: keepSavedLook(msg.weeklyPlanData, dateKey) };
+    }));
+  }, []);
 
   // Open the day chooser for a single outfit card
   const handleSaveOutfitToPlanner = useCallback((messageId: string) => {
@@ -2795,42 +2784,10 @@ const GeminiChatScreen: React.FC = () => {
 
   /** Wardrobe, forecast, gender, prefs and taste text shared by the structured planner calls. */
   const loadStructuredPlannerBase = useCallback(async (userId: string) => {
-    const [weeklyForecast, rawWardrobeItems] = await Promise.all([
-      withWeeklyPlannerTimeout(weatherService.getWeeklyForecast(), 'Weather lookup').catch(() => null),
-      withWeeklyPlannerTimeout(searchItemToWardrobeService.getWardrobeItems(userId), 'Wardrobe loading'),
-    ]);
-    const wardrobeItems = filterWardrobeByGender(rawWardrobeItems);
-    wardrobeItemsRef.current = wardrobeItems;
-    const plannerDays = usePlannerStore.getState().days;
-    const forecastByDate = Object.fromEntries((weeklyForecast?.days ?? []).map(day => [
-      day.date,
-      {
-        tempHighF: day.tempHighF,
-        tempLowF: day.tempLowF,
-        chanceOfRain: day.chanceOfRain,
-        condition: day.condition,
-      },
-    ]));
-    const userGender: 'male' | 'female' | null =
-      onboardingProfile?.gender === 'male' || onboardingProfile?.gender === 'female'
-        ? onboardingProfile.gender
-        : null;
-    return {
-      weeklyForecast,
-      plannerDays,
-      base: {
-        wardrobeItems,
-        userGender,
-        forecastByDate,
-        prefs: buildStylistPrefs({
-          styles: onboardingProfile?.styles,
-          favoriteColors: onboardingProfile?.favoriteColors,
-          recentlyWornIds: recentlyWornItemIds(plannerDays, plannerDateUtils.formatDateKey(new Date())),
-        }),
-        preferenceText: useFeedbackStore.getState().getTasteProfile(),
-      },
-    };
-  }, [filterWardrobeByGender, onboardingProfile]);
+    const loaded = await loadPlannerBase(userId, onboardingProfile);
+    wardrobeItemsRef.current = loaded.base.wardrobeItems;
+    return loaded;
+  }, [onboardingProfile]);
 
   const generateStructuredWeeklyPlan = useCallback(async (
     messageId: string,
@@ -2900,14 +2857,25 @@ const GeminiChatScreen: React.FC = () => {
     }
   }, [isTyping, loadStructuredPlannerBase, persistSessionMessage, user?.id]);
 
+  const handleTogglePin = useCallback((messageId: string, dateKey: string, itemId: string) => {
+    const key = `${messageId}:${dateKey}`;
+    setPinnedByDay(prev => {
+      const current = prev[key] ?? [];
+      const next = current.includes(itemId) ? current.filter(id => id !== itemId) : [...current, itemId];
+      return { ...prev, [key]: next };
+    });
+  }, []);
+
   /**
-   * "Try another look" for one unsaved day of a structured plan: re-plans that
-   * date against the message's other days and swaps in a different outfit.
+   * "Try another look" for one day of a structured plan: re-plans that date
+   * against the message's other days, keeping the pieces the user kept, and
+   * swaps in a different outfit. A saved day becomes unsaved: the planner keeps
+   * the saved outfit until the user saves the new one.
    */
   const handleRegenerateDay = useCallback(async (messageId: string, dateKey: string) => {
     const key = `${messageId}:${dateKey}`;
     const planData = messagesRef.current.find(message => message.id === messageId)?.weeklyPlanData;
-    if (!user?.id || !planData?.planningContext || planData.savedDays[dateKey]) return;
+    if (!user?.id || !planData?.planningContext) return;
     // Serialized per message: a second card waits until the first run has replaced its outfit.
     if (regeneratingDayByMessageRef.current[messageId]) return;
     regeneratingDayByMessageRef.current[messageId] = dateKey;
@@ -2924,9 +2892,10 @@ const GeminiChatScreen: React.FC = () => {
         date: dateKey,
         outfits: planData.outfits,
         base: { ...base, context: planData.planningContext },
+        keptItemIds: pinnedByDayRef.current[key],
       }));
       if (day.outfit.items.length === 0) {
-        setRegenerateDayNotes(prev => ({ ...prev, [key]: NO_OTHER_LOOK_RATIONALE }));
+        setRegenerateDayNotes(prev => ({ ...prev, [key]: day.outfit.rationale || NO_OTHER_LOOK_RATIONALE }));
         return;
       }
       const weather = buildDailyWeatherSnapshot(weeklyForecast, dateKey);
@@ -2935,14 +2904,7 @@ const GeminiChatScreen: React.FC = () => {
       // remove): the session store appends messages and has no update path.
       setMessages(prev => prev.map(message => {
         if (message.id !== messageId || !message.weeklyPlanData) return message;
-        if (message.weeklyPlanData.savedDays[dateKey]) return message;
-        return {
-          ...message,
-          weeklyPlanData: {
-            ...message.weeklyPlanData,
-            outfits: { ...message.weeklyPlanData.outfits, [dateKey]: outfit },
-          },
-        };
+        return { ...message, weeklyPlanData: replaceDayWithDraft(message.weeklyPlanData, dateKey, outfit) };
       }));
     } catch (error) {
       console.error('Try another look failed', error);
@@ -3158,7 +3120,8 @@ const GeminiChatScreen: React.FC = () => {
           onEditDay={(dateKey) => setEditingDay({ messageId: item.id, dateKey })}
           onSaveDay={(dateKey) => handleSaveDayToPlanner(item.id, dateKey)}
           onSaveAll={() => {
-            unsavedPlannableDates(item.weeklyPlanData!.outfits, item.weeklyPlanData!.savedDays).forEach(dateKey =>
+            // A draft over a saved day is left alone: only its own save replaces the saved look.
+            saveAllDates(item.weeklyPlanData!).forEach(dateKey =>
               handleSaveDayToPlanner(item.id, dateKey)
             );
           }}
@@ -3169,6 +3132,11 @@ const GeminiChatScreen: React.FC = () => {
             ? (dateKey) => { void handleRegenerateDay(item.id, dateKey); }
             : undefined}
           regeneratingDate={regeneratingDayByMessage[item.id] ?? null}
+          pinnedItemIds={Object.fromEntries(Object.entries(pinnedByDay)
+            .filter(([key]) => key.startsWith(`${item.id}:`))
+            .map(([key, ids]) => [key.slice(item.id.length + 1), ids]))}
+          onTogglePin={(dateKey, itemId) => handleTogglePin(item.id, dateKey, itemId)}
+          onKeepSavedLook={(dateKey) => handleKeepSavedLook(item.id, dateKey)}
           dayNotes={Object.fromEntries(Object.entries(regenerateDayNotes)
             .filter(([key]) => key.startsWith(`${item.id}:`))
             .map(([key, note]) => [key.slice(item.id.length + 1), note]))}
@@ -3742,7 +3710,7 @@ const GeminiChatScreen: React.FC = () => {
         ) : null}
       </View>
     );
-  }, [applyStyleSuggestionReplacement, clearStyleSuggestionResults, formatProductPrice, handleAddToWardrobe, handleAdviceOptionPress, handleClarificationChipPress, handleComplementaryChoice, handleProductPreview, handleQuickPromptPress, handleSearchFeedback, handleSearchResultLike, handleShowMoreInline, handleStyleSuggestionSearch, handleSwapStyleItem, handleTryOn, handleWardrobeChipPress, handleSuggestionChipPress, handleRegenerateDay, handleSaveDayToPlanner, handleSaveOutfitToPlanner, handleWeeklyContextPillPress, handleWeeklyContextRemove, mapGroupedResultsToOutfit, openGroupedResultProduct, savedSearchItemIds, selectedStyleContext, selectStyleSuggestion, sendQuickMessage, loadingState, regenerateDayNotes, regeneratingDayByMessage]);
+  }, [applyStyleSuggestionReplacement, clearStyleSuggestionResults, formatProductPrice, handleAddToWardrobe, handleAdviceOptionPress, handleClarificationChipPress, handleComplementaryChoice, handleProductPreview, handleQuickPromptPress, handleSearchFeedback, handleSearchResultLike, handleShowMoreInline, handleStyleSuggestionSearch, handleSwapStyleItem, handleTryOn, handleWardrobeChipPress, handleSuggestionChipPress, handleRegenerateDay, handleSaveDayToPlanner, handleSaveOutfitToPlanner, handleWeeklyContextPillPress, handleWeeklyContextRemove, mapGroupedResultsToOutfit, openGroupedResultProduct, savedSearchItemIds, selectedStyleContext, selectStyleSuggestion, sendQuickMessage, loadingState, regenerateDayNotes, regeneratingDayByMessage, pinnedByDay, handleTogglePin, handleKeepSavedLook]);
 
   return (
     <SafeAreaView style={styles.container} edges={['left', 'right']}>
@@ -3950,10 +3918,14 @@ const GeminiChatScreen: React.FC = () => {
         const msg = messages.find(m => m.id === editingDay.messageId);
         const outfit = msg?.weeklyPlanData?.outfits[editingDay.dateKey];
         if (!outfit) return null;
+        const planningContext = msg?.weeklyPlanData?.planningContext;
         return (
           <OutfitEditModal
             visible
             dateKey={editingDay.dateKey}
+            dayRequirement={planningContext
+              ? buildDayRequirement(planningContext, editingDay.dateKey, outfit.weather ?? null)
+              : null}
             outfit={outfit}
             wardrobeItems={wardrobeItemsRef.current}
             onClose={() => setEditingDay(null)}

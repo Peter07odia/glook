@@ -55,13 +55,14 @@ describe('WeeklyPlanCollages "Try another look"', () => {
     expect(buttons()).toHaveLength(0);
   });
 
-  it('shows the button only on unsaved days, with weekday label and 44pt touch size', () => {
+  it('shows the button on saved and unsaved days, with weekday label and 44pt touch size', () => {
     const onRegenerateDay = jest.fn();
     act(() => { tree = create(<WeeklyPlanCollages {...baseProps} onRegenerateDay={onRegenerateDay} />); });
 
     const found = buttons();
     expect(found.map(b => b.props.accessibilityLabel)).toEqual([
       'Try another look for Monday',
+      'Try another look for Tuesday',
       'Try another look for Wednesday',
     ]);
     const texts = tree.root.findAll(n => n.type === ('Text' as any) && n.props.children === 'Try another look');
@@ -71,8 +72,11 @@ describe('WeeklyPlanCollages "Try another look"', () => {
       expect(style.minHeight).toBeGreaterThanOrEqual(44);
     }
 
-    act(() => found[1].props.onPress());
+    act(() => found[2].props.onPress());
     expect(onRegenerateDay).toHaveBeenCalledWith('2026-11-18');
+    // A saved day re-plans too; it is only replaced in the planner when saved again.
+    act(() => found[1].props.onPress());
+    expect(onRegenerateDay).toHaveBeenCalledWith('2026-11-17');
   });
 
   it('shows the skeleton for the running day only and the inline note for a day with no other look', () => {
@@ -92,7 +96,10 @@ describe('WeeklyPlanCollages "Try another look"', () => {
       '2026-11-17',
       '2026-11-18',
     ]);
-    expect(buttons().map(b => b.props.accessibilityLabel)).toEqual(['Try another look for Wednesday']);
+    expect(buttons().map(b => b.props.accessibilityLabel)).toEqual([
+      'Try another look for Tuesday',
+      'Try another look for Wednesday',
+    ]);
     const note = tree.root.findAll(
       n => n.type === ('Text' as any) && n.props.children === 'No other look fits this day from your wardrobe.',
     );
@@ -118,6 +125,7 @@ describe('WeeklyPlanCollages "Try another look"', () => {
 
     const found = buttons();
     expect(found.map(b => b.props.accessibilityLabel)).toEqual([
+      'Try another look for Tuesday',
       'Try another look for Wednesday',
       'Try another look for Thursday',
     ]);
@@ -196,5 +204,63 @@ describe('WeeklyPlanCollages saving with empty days', () => {
     const byDate = Object.fromEntries(collages.map(c => [c.props.dateLabel, c.props]));
     expect(typeof byDate['2026-11-16'].onSave).toBe('function');
     expect(byDate['2026-11-19'].onSave).toBeUndefined();
+  });
+});
+
+describe('WeeklyPlanCollages kept pieces', () => {
+  let tree: ReactTestRenderer;
+  afterEach(() => act(() => tree.unmount()));
+
+  it('passes each day its kept ids and a toggle bound to that day', () => {
+    const onTogglePin = jest.fn();
+    act(() => {
+      tree = create(
+        <WeeklyPlanCollages
+          {...baseProps}
+          pinnedItemIds={{ '2026-11-16': ['top-Mon'] }}
+          onTogglePin={onTogglePin}
+        />,
+      );
+    });
+    const byDate = Object.fromEntries(
+      tree.root.findAllByType('MockCollage' as any).map(c => [c.props.dateLabel, c.props]),
+    );
+    expect(byDate['2026-11-16'].pinnedItemIds).toEqual(['top-Mon']);
+    expect(byDate['2026-11-18'].pinnedItemIds).toEqual([]);
+    act(() => byDate['2026-11-18'].onTogglePin({ id: 'top-Wed', name: 'Wed top' }, 0));
+    expect(onTogglePin).toHaveBeenCalledWith('2026-11-18', 'top-Wed');
+  });
+
+  it('gives no toggle without onTogglePin', () => {
+    act(() => { tree = create(<WeeklyPlanCollages {...baseProps} />); });
+    for (const c of tree.root.findAllByType('MockCollage' as any)) expect(c.props.onTogglePin).toBeUndefined();
+  });
+});
+
+describe('WeeklyPlanCollages draft over a saved day', () => {
+  let tree: ReactTestRenderer;
+  afterEach(() => act(() => tree.unmount()));
+
+  const drafted: WeeklyPlanData = {
+    outfits: { '2026-11-16': outfit('Mon2'), '2026-11-17': outfit('Tue') },
+    savedDays: { '2026-11-16': false, '2026-11-17': true },
+    savedOutfits: { '2026-11-16': outfit('Mon') },
+  };
+
+  it('offers "Keep saved look" on that day only', () => {
+    const onKeepSavedLook = jest.fn();
+    act(() => {
+      tree = create(<WeeklyPlanCollages {...baseProps} weeklyPlanData={drafted} onKeepSavedLook={onKeepSavedLook} />);
+    });
+    const keep = tree.root.findAllByType(TouchableOpacity).filter(n => n.props.accessibilityLabel === 'Keep saved look for Monday');
+    expect(keep).toHaveLength(1);
+    act(() => keep[0].props.onPress());
+    expect(onKeepSavedLook).toHaveBeenCalledWith('2026-11-16');
+  });
+
+  it('Save all leaves the draft alone: nothing else to save, so it is disabled', () => {
+    act(() => { tree = create(<WeeklyPlanCollages {...baseProps} weeklyPlanData={drafted} />); });
+    expect(tree.root.findAllByType(TouchableOpacity)[0].props.disabled).toBe(true);
+    expect(tree.root.findAll(n => n.type === ('Text' as any) && n.props.children === 'Other days saved')).toHaveLength(1);
   });
 });

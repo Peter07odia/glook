@@ -25,7 +25,7 @@ export interface Outfit {
   accessories: EngineItem[];
 }
 
-const BAG_PATTERN = /bag|tote|clutch|purse|backpack|crossbody/i;
+export const BAG_PATTERN = /bag|tote|clutch|purse|backpack|crossbody/i;
 const HEEL_PATTERN = /heel|pump|stiletto|wedge/i;
 
 export const CORE_CATEGORIES: ReadonlySet<StylistItem['category']> = new Set([

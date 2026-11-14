@@ -15,13 +15,14 @@ import type {
 } from '../../planner/types';
 import { buildDayRequirement } from '../dayRequirements';
 import type { DayRequirement } from '../types';
-import { generateCandidates, type Candidate, type GapReason } from './candidates';
+import { compareCandidates, generateCandidates, type Candidate, type GapReason } from './candidates';
 import { applyChoices, chooseAndExplain, type ChooserGenerate } from './chooser';
 import { CORE_CATEGORIES, toEngineItems, type EngineItem, type Outfit } from './engineItem';
+import { violatedRules } from './hardRules';
 import { finishOutfit } from './finish';
 import { gapRationale, templatedRationale } from './rationale';
 import { recipeOf } from './recipes';
-import type { StylistPrefs } from './scoring';
+import { scoreOutfit, type StylistPrefs } from './scoring';
 import { assignWeek } from './weekAssign';
 
 export const ENGINE_GUIDE_VERSION = 'stylist-engine-v1';
@@ -104,6 +105,7 @@ const gapOutfit = (req: DayRequirement, gaps: GapReason[]): PlannedOutfit => ({
 export const ROTATION_GAP_RATIONALE =
   'The pieces that suit this day are already planned as often as a week allows. Add more pieces or tap Find to complete it.';
 export const NO_OTHER_LOOK_RATIONALE = 'No other look fits this day from your wardrobe.';
+export const NO_LOOK_WITH_KEPT_RATIONALE = 'No other look works with the pieces you kept.';
 
 /** A day whose valid outfits were all ruled out by rotation or exclusion: the wardrobe is not missing a slot. */
 const exhaustedOutfit = (req: DayRequirement, rationale: string): PlannedOutfit => ({
@@ -222,6 +224,87 @@ function preservedBags(outfits: PlannedOutfit[], byId: ReadonlyMap<string, Engin
   return uses;
 }
 
+interface KeptPieces {
+  /** Core and footwear ids every candidate must contain. */
+  required: string[];
+  /** Kept bag and outer layer, forced into every candidate. */
+  bag?: EngineItem;
+  outerwear?: EngineItem;
+}
+
+/** Splits kept ids by how the engine honours them; ids that are not wardrobe items are ignored. */
+function keptPieces(ids: string[], byId: ReadonlyMap<string, EngineItem>): KeptPieces | null {
+  const kept: KeptPieces = { required: [] };
+  for (const id of ids) {
+    const item = byId.get(id);
+    if (!item) continue;
+    if (CORE_CATEGORIES.has(item.category) || item.category === 'footwear') kept.required.push(id);
+    else if (item.isBag) kept.bag = item;
+    else if (item.category === 'outerwear') kept.outerwear = item;
+  }
+  return kept.required.length || kept.bag || kept.outerwear ? kept : null;
+}
+
+/** Gap slots a kept piece fills: a kept dress or set fills top and bottoms. */
+function keptSlots(kept: KeptPieces, byId: ReadonlyMap<string, EngineItem>): Set<GapReason['slot']> {
+  const slots = new Set<GapReason['slot']>();
+  for (const id of kept.required) {
+    const category = byId.get(id)?.category;
+    if (category === 'tops') slots.add('top');
+    else if (category === 'bottoms') slots.add('bottoms');
+    else if (category === 'footwear') slots.add('shoes');
+    else if (category === 'dresses' || category === 'outfit_set') {
+      slots.add('top');
+      slots.add('bottoms');
+    }
+  }
+  return slots;
+}
+
+/**
+ * Narrows the item pool so the per-slot ranking cannot cut a kept piece: in a
+ * category with a kept core or footwear piece, only the kept pieces remain.
+ */
+function poolFor(items: EngineItem[], kept: KeptPieces | null): EngineItem[] {
+  if (!kept?.required.length) return items;
+  const keptIds = new Set(kept.required);
+  const keptCategories = new Set(items.filter(i => keptIds.has(i.id)).map(i => i.category));
+  return items.filter(i => !keptCategories.has(i.category) || keptIds.has(i.id));
+}
+
+/** Candidates that contain every kept piece, with the kept bag and layer forced in and rescored. */
+function withKept(candidates: Candidate[], kept: KeptPieces, req: DayRequirement, prefs: StylistPrefs): Candidate[] {
+  const out: Candidate[] = [];
+  for (const c of candidates) {
+    const ids = new Set([...c.core.map(i => i.id), c.footwear.id]);
+    if (!kept.required.every(id => ids.has(id))) continue;
+    if (!kept.bag && !kept.outerwear) {
+      out.push(c);
+      continue;
+    }
+    const outerwear = kept.outerwear ?? c.outerwear;
+    const bag = kept.bag ?? c.bag;
+    const outfit: Outfit = {
+      core: c.core,
+      footwear: c.footwear,
+      ...(outerwear ? { outerwear } : {}),
+      accessories: bag ? [bag] : [],
+    };
+    if (violatedRules(outfit, req, { eligibleOuterwearExists: false }).length > 0) continue;
+    const { score, notes } = scoreOutfit(outfit, req, prefs);
+    const recipe = recipeOf(outfit);
+    out.push({
+      ...c,
+      ...(outerwear ? { outerwear } : {}),
+      ...(bag ? { bag } : {}),
+      score,
+      notes,
+      recipe,
+    });
+  }
+  return out.sort(compareCandidates);
+}
+
 /**
  * Plans `targets` (dates not preserved) given the saved outfits of other days.
  * Returns a PlannedOutfit per target date.
@@ -230,10 +313,12 @@ async function planDates(
   input: PlanWeekInput,
   targets: string[],
   preserved: PlannedOutfit[],
-  mode: { kind: 'week' } | { kind: 'day'; excludeSignatures: ReadonlySet<string> },
+  mode: { kind: 'week' } | { kind: 'day'; excludeSignatures: ReadonlySet<string>; mustIncludeItemIds?: string[] },
 ): Promise<Record<string, PlannedOutfit>> {
   const items = toEngineItems(input.wardrobeItems, input.userGender);
   const byId = new Map(items.map(i => [i.id, i]));
+  const kept = mode.kind === 'day' ? keptPieces(mode.mustIncludeItemIds ?? [], byId) : null;
+  const pool = poolFor(items, kept);
   const requirements: Record<string, DayRequirement> = {};
   const candidatesByDate: Record<string, Candidate[]> = {};
   const gapsByDate: Record<string, GapReason[]> = {};
@@ -249,7 +334,9 @@ async function planDates(
       out[date] = uniformOutfit();
       continue;
     }
-    const { candidates, gaps } = generateCandidates(items, req, input.prefs, { keep: WEEK_POOL });
+    const generated = generateCandidates(pool, req, input.prefs, { keep: WEEK_POOL });
+    const gaps = generated.gaps;
+    const candidates = kept ? withKept(generated.candidates, kept, req, input.prefs) : generated.candidates;
     if (candidates.length > 0) hadCandidates.add(date);
     candidatesByDate[date] =
       mode.kind === 'day' ? candidates.filter(c => !mode.excludeSignatures.has(c.signature)) : candidates;
@@ -293,7 +380,15 @@ async function planDates(
   for (const { date, pick, name, rationale } of ordered) {
     const req = requirements[date];
     if (!pick) {
-      if (!hadCandidates.has(date)) out[date] = gapOutfit(req, gapsByDate[date] ?? []);
+      if (kept) {
+        // A real wardrobe gap (one the whole wardrobe has, in a slot no kept
+        // piece fills) is reported as such; otherwise the kept pieces are the cause.
+        const wardrobeGaps = generateCandidates(items, req, input.prefs, { keep: 1 }).gaps;
+        const filled = keptSlots(kept, byId);
+        const realGap = wardrobeGaps.some(g => !filled.has(g.slot));
+        out[date] = realGap ? gapOutfit(req, wardrobeGaps) : exhaustedOutfit(req, NO_LOOK_WITH_KEPT_RATIONALE);
+      }
+      else if (!hadCandidates.has(date)) out[date] = gapOutfit(req, gapsByDate[date] ?? []);
       else out[date] = exhaustedOutfit(req, mode.kind === 'day' ? NO_OTHER_LOOK_RATIONALE : ROTATION_GAP_RATIONALE);
       continue;
     }
@@ -318,7 +413,15 @@ export async function planWeek(input: PlanWeekInput): Promise<WeeklyPlanDraft> {
 }
 
 export async function planDay(
-  input: PlanWeekInput & { date: string; excludeSignatures: string[] },
+  input: PlanWeekInput & {
+    date: string;
+    excludeSignatures: string[];
+    /**
+     * Pieces the user kept. Core and footwear pieces must be in the look; a kept
+     * bag or outer layer is forced in. Ids that are not wardrobe items are ignored.
+     */
+    mustIncludeItemIds?: string[];
+  },
 ): Promise<WeeklyPlanDraftDay> {
   const others = Object.entries(input.preservedOutfits ?? {})
     .filter(([date]) => date !== input.date)
@@ -326,6 +429,7 @@ export async function planDay(
   const planned = await planDates(input, [input.date], others, {
     kind: 'day',
     excludeSignatures: new Set(input.excludeSignatures),
+    mustIncludeItemIds: input.mustIncludeItemIds,
   });
   return { date: input.date, outfit: planned[input.date] };
 }

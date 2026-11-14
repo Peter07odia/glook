@@ -217,6 +217,69 @@ describe('planDay', () => {
   });
 });
 
+describe('planDay with kept pieces (mustIncludeItemIds)', () => {
+  const s = scenario('m-office-pro');
+  const w = getFixtureWardrobe('male-full');
+  const input = () => toInput(s, withTruthAsModel(w), w.userGender);
+  const date = weekDates(s.startDate)[0];
+  const ids = (outfit: PlannedOutfit) => outfit.items.map(i => i.wardrobeItemId ?? i.id);
+  const engineItems = () => toEngineItems(withTruthAsModel(w), w.userGender);
+
+  test('kept core and footwear pieces appear in a different look', async () => {
+    const first = await planDay({ ...input(), date, excludeSignatures: [] });
+    const bottom = first.outfit.items.find(i => i.category === 'bottoms')!;
+    const shoes = first.outfit.items.find(i => i.category === 'footwear')!;
+    const keep = [bottom.wardrobeItemId!, shoes.wardrobeItemId!];
+    const day = await planDay({
+      ...input(),
+      date,
+      excludeSignatures: [coreSignature(first.outfit)],
+      mustIncludeItemIds: keep,
+    });
+    expect(ids(day.outfit)).toEqual(expect.arrayContaining(keep));
+    expect(coreSignature(day.outfit)).not.toBe(coreSignature(first.outfit));
+    const req = buildDayRequirement(s.context, date, s.weather[date] ?? null);
+    const violations = auditWeek({
+      days: [{ date, itemIds: ids(day.outfit), requirement: req }],
+      catalog: w.truth,
+      userGender: w.userGender,
+    });
+    expect(violations).toEqual([]);
+  });
+
+  test('a kept bag or outer layer is forced into the look', async () => {
+    const items = engineItems();
+    const bag = items.find(i => i.isBag && activityAllowed(i, buildDayRequirement(s.context, date, s.weather[date] ?? null)));
+    const coat = items.find(i => i.category === 'outerwear');
+    const keep = [bag?.id, coat?.id].filter((id): id is string => !!id);
+    expect(keep.length).toBeGreaterThan(0);
+    const day = await planDay({ ...input(), date, excludeSignatures: [], mustIncludeItemIds: keep });
+    expect(ids(day.outfit)).toEqual(expect.arrayContaining(keep));
+    expect(day.outfit.items.filter(i => i.category === 'outerwear')).toHaveLength(coat ? 1 : 0);
+  });
+
+  test('an impossible set of kept pieces returns the kept-pieces rationale', async () => {
+    const first = await planDay({ ...input(), date, excludeSignatures: [] });
+    const core = first.outfit.items.filter(i => i.category && CORE.has(i.category)).map(i => i.wardrobeItemId!);
+    // Keeping every core piece while excluding that same core leaves nothing.
+    const day = await planDay({
+      ...input(),
+      date,
+      excludeSignatures: [coreSignature(first.outfit)],
+      mustIncludeItemIds: core,
+    });
+    expect(day.outfit.items).toEqual([]);
+    expect(day.outfit.missingSlots).toBeUndefined();
+    expect(day.outfit.rationale).toBe('No other look works with the pieces you kept.');
+  });
+
+  test('no kept pieces behaves exactly as before', async () => {
+    const plain = await planDay({ ...input(), date, excludeSignatures: [] });
+    const empty = await planDay({ ...input(), date, excludeSignatures: [], mustIncludeItemIds: [] });
+    expect(ids(empty.outfit)).toEqual(ids(plain.outfit));
+  });
+});
+
 describe('rotation gaps', () => {
   const s = scenario('m-office-pro');
   const w = getFixtureWardrobe('male-full');

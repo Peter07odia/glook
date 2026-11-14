@@ -10,9 +10,10 @@ import {
   NativeSyntheticEvent,
   NativeScrollEvent,
 } from 'react-native';
-import { Plus, Check, RefreshCw } from 'lucide-react-native';
+import { Plus, Check, RefreshCw, Pin } from 'lucide-react-native';
 import { colors } from '../../../constants/colors';
 import { PlannedOutfit, OutfitItem } from '../types';
+import { pinIdOf } from '../pinId';
 
 interface OutfitCollageProps {
   outfit: PlannedOutfit;
@@ -26,6 +27,10 @@ interface OutfitCollageProps {
   onSave?: () => void;
   isSaved?: boolean;
   editMode?: boolean;
+  /** Kept ("Keep this piece") ids: wardrobeItemId, else item id. */
+  pinnedItemIds?: string[];
+  /** When given, wardrobe tiles show a "Keep this piece" toggle. */
+  onTogglePin?: (item: OutfitItem, index: number) => void;
 }
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
@@ -42,6 +47,8 @@ export const OutfitCollage: React.FC<OutfitCollageProps> = ({
   onSave,
   isSaved = false,
   editMode = false,
+  pinnedItemIds,
+  onTogglePin,
 }) => {
   const [activeIndex, setActiveIndex] = useState(0);
 
@@ -93,6 +100,22 @@ export const OutfitCollage: React.FC<OutfitCollageProps> = ({
               <RefreshCw size={15} color={colors.text.primary} />
             </TouchableOpacity>
           ) : null}
+          {onTogglePin && item.source === 'wardrobe' ? (() => {
+            const kept = pinnedItemIds?.includes(pinIdOf(item)) ?? false;
+            return (
+              <TouchableOpacity
+                style={[styles.itemPinButton, kept && styles.itemPinButtonActive]}
+                onPress={() => onTogglePin(item, index)}
+                activeOpacity={0.75}
+                hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                accessibilityRole="button"
+                accessibilityState={{ selected: kept }}
+                accessibilityLabel={`Keep this piece: ${item.name}`}
+              >
+                <Pin size={14} color={kept ? '#fff' : colors.text.primary} />
+              </TouchableOpacity>
+            );
+          })() : null}
         </View>
         <Text style={styles.itemName} numberOfLines={1}>{item.name}</Text>
       </View>
@@ -135,6 +158,9 @@ export const OutfitCollage: React.FC<OutfitCollageProps> = ({
             onPress={onSave}
             activeOpacity={0.7}
             disabled={isSaved}
+            accessibilityRole="button"
+            accessibilityLabel={isSaved ? 'Saved to planner' : 'Save to planner'}
+            accessibilityState={{ disabled: isSaved }}
           >
             <Check size={18} color={isSaved ? '#fff' : colors.text.secondary} />
           </TouchableOpacity>
@@ -333,6 +359,25 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.12,
     shadowRadius: 4,
     elevation: 2,
+  },
+  itemPinButton: {
+    position: 'absolute',
+    left: 6,
+    top: 6,
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: 'rgba(255,255,255,0.92)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.12,
+    shadowRadius: 4,
+    elevation: 2,
+  },
+  itemPinButtonActive: {
+    backgroundColor: colors.primary,
   },
   itemName: {
     fontSize: 12,

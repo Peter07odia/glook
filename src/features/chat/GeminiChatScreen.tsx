@@ -676,6 +676,10 @@ const GeminiChatScreen: React.FC = () => {
   const [regeneratingDayByMessage, setRegeneratingDayByMessage] = useState<Record<string, string>>({});
   const [regenerateDayNotes, setRegenerateDayNotes] = useState<Record<string, string>>({});
   const regeneratingDayByMessageRef = useRef<Record<string, string>>({});
+  /** Kept ("Keep this piece") wardrobe ids, keyed `${messageId}:${dateKey}`. */
+  const [pinnedByDay, setPinnedByDay] = useState<Record<string, string[]>>({});
+  const pinnedByDayRef = useRef(pinnedByDay);
+  pinnedByDayRef.current = pinnedByDay;
   const [editingSingleOutfit, setEditingSingleOutfit] = useState<{ messageId: string } | null>(null);
   const [savingOutfitMessageId, setSavingOutfitMessageId] = useState<string | null>(null);
   const [selectedStyleContext, setSelectedStyleContext] = useState<SelectedStyleContext | null>(null);
@@ -2901,14 +2905,25 @@ const GeminiChatScreen: React.FC = () => {
     }
   }, [isTyping, loadStructuredPlannerBase, persistSessionMessage, user?.id]);
 
+  const handleTogglePin = useCallback((messageId: string, dateKey: string, itemId: string) => {
+    const key = `${messageId}:${dateKey}`;
+    setPinnedByDay(prev => {
+      const current = prev[key] ?? [];
+      const next = current.includes(itemId) ? current.filter(id => id !== itemId) : [...current, itemId];
+      return { ...prev, [key]: next };
+    });
+  }, []);
+
   /**
-   * "Try another look" for one unsaved day of a structured plan: re-plans that
-   * date against the message's other days and swaps in a different outfit.
+   * "Try another look" for one day of a structured plan: re-plans that date
+   * against the message's other days, keeping the pieces the user kept, and
+   * swaps in a different outfit. A saved day becomes unsaved: the planner keeps
+   * the saved outfit until the user saves the new one.
    */
   const handleRegenerateDay = useCallback(async (messageId: string, dateKey: string) => {
     const key = `${messageId}:${dateKey}`;
     const planData = messagesRef.current.find(message => message.id === messageId)?.weeklyPlanData;
-    if (!user?.id || !planData?.planningContext || planData.savedDays[dateKey]) return;
+    if (!user?.id || !planData?.planningContext) return;
     // Serialized per message: a second card waits until the first run has replaced its outfit.
     if (regeneratingDayByMessageRef.current[messageId]) return;
     regeneratingDayByMessageRef.current[messageId] = dateKey;
@@ -2925,9 +2940,10 @@ const GeminiChatScreen: React.FC = () => {
         date: dateKey,
         outfits: planData.outfits,
         base: { ...base, context: planData.planningContext },
+        keptItemIds: pinnedByDayRef.current[key],
       }));
       if (day.outfit.items.length === 0) {
-        setRegenerateDayNotes(prev => ({ ...prev, [key]: NO_OTHER_LOOK_RATIONALE }));
+        setRegenerateDayNotes(prev => ({ ...prev, [key]: day.outfit.rationale || NO_OTHER_LOOK_RATIONALE }));
         return;
       }
       const weather = buildDailyWeatherSnapshot(weeklyForecast, dateKey);
@@ -2936,12 +2952,12 @@ const GeminiChatScreen: React.FC = () => {
       // remove): the session store appends messages and has no update path.
       setMessages(prev => prev.map(message => {
         if (message.id !== messageId || !message.weeklyPlanData) return message;
-        if (message.weeklyPlanData.savedDays[dateKey]) return message;
         return {
           ...message,
           weeklyPlanData: {
             ...message.weeklyPlanData,
             outfits: { ...message.weeklyPlanData.outfits, [dateKey]: outfit },
+            savedDays: { ...message.weeklyPlanData.savedDays, [dateKey]: false },
           },
         };
       }));
@@ -3170,6 +3186,10 @@ const GeminiChatScreen: React.FC = () => {
             ? (dateKey) => { void handleRegenerateDay(item.id, dateKey); }
             : undefined}
           regeneratingDate={regeneratingDayByMessage[item.id] ?? null}
+          pinnedItemIds={Object.fromEntries(Object.entries(pinnedByDay)
+            .filter(([key]) => key.startsWith(`${item.id}:`))
+            .map(([key, ids]) => [key.slice(item.id.length + 1), ids]))}
+          onTogglePin={(dateKey, itemId) => handleTogglePin(item.id, dateKey, itemId)}
           dayNotes={Object.fromEntries(Object.entries(regenerateDayNotes)
             .filter(([key]) => key.startsWith(`${item.id}:`))
             .map(([key, note]) => [key.slice(item.id.length + 1), note]))}
@@ -3743,7 +3763,7 @@ const GeminiChatScreen: React.FC = () => {
         ) : null}
       </View>
     );
-  }, [applyStyleSuggestionReplacement, clearStyleSuggestionResults, formatProductPrice, handleAddToWardrobe, handleAdviceOptionPress, handleClarificationChipPress, handleComplementaryChoice, handleProductPreview, handleQuickPromptPress, handleSearchFeedback, handleSearchResultLike, handleShowMoreInline, handleStyleSuggestionSearch, handleSwapStyleItem, handleTryOn, handleWardrobeChipPress, handleSuggestionChipPress, handleRegenerateDay, handleSaveDayToPlanner, handleSaveOutfitToPlanner, handleWeeklyContextPillPress, handleWeeklyContextRemove, mapGroupedResultsToOutfit, openGroupedResultProduct, savedSearchItemIds, selectedStyleContext, selectStyleSuggestion, sendQuickMessage, loadingState, regenerateDayNotes, regeneratingDayByMessage]);
+  }, [applyStyleSuggestionReplacement, clearStyleSuggestionResults, formatProductPrice, handleAddToWardrobe, handleAdviceOptionPress, handleClarificationChipPress, handleComplementaryChoice, handleProductPreview, handleQuickPromptPress, handleSearchFeedback, handleSearchResultLike, handleShowMoreInline, handleStyleSuggestionSearch, handleSwapStyleItem, handleTryOn, handleWardrobeChipPress, handleSuggestionChipPress, handleRegenerateDay, handleSaveDayToPlanner, handleSaveOutfitToPlanner, handleWeeklyContextPillPress, handleWeeklyContextRemove, mapGroupedResultsToOutfit, openGroupedResultProduct, savedSearchItemIds, selectedStyleContext, selectStyleSuggestion, sendQuickMessage, loadingState, regenerateDayNotes, regeneratingDayByMessage, pinnedByDay, handleTogglePin]);
 
   return (
     <SafeAreaView style={styles.container} edges={['left', 'right']}>

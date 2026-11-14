@@ -2,6 +2,7 @@ import React from 'react';
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { CalendarCheck } from 'lucide-react-native';
 import { OutfitCollage } from '../../planner/components/OutfitCollage';
+import { pinIdOf } from '../../planner/pinId';
 import { WeeklyPlanData } from '../types';
 import { OutfitItem } from '../../planner/types';
 import { colors } from '../../../constants/colors';
@@ -22,7 +23,10 @@ interface WeeklyPlanCollagesProps {
   onSaveDay: (dateKey: string) => void;
   onSaveAll: () => void;
   onSuggestionPress: (item: OutfitItem) => void;
-  /** When given, unsaved days with items show "Try another look". */
+  /**
+   * When given, days with items show "Try another look". A saved day's new look
+   * replaces the saved one only when the user saves it again.
+   */
   onRegenerateDay?: (dateKey: string) => void;
   /**
    * The day being re-planned, if any: it shows the skeleton in place of its card,
@@ -31,7 +35,13 @@ interface WeeklyPlanCollagesProps {
   regeneratingDate?: string | null;
   /** Per-day inline note, e.g. when no other look fits. */
   dayNotes?: Record<string, string>;
+  /** Kept ("Keep this piece") wardrobe ids per day. */
+  pinnedItemIds?: Record<string, string[]>;
+  /** When given, item tiles show a "Keep this piece" toggle. */
+  onTogglePin?: (dateKey: string, itemId: string) => void;
 }
+
+const NO_PINS: string[] = [];
 
 const WeeklyPlanCollages: React.FC<WeeklyPlanCollagesProps> = ({
   weeklyPlanData,
@@ -42,6 +52,8 @@ const WeeklyPlanCollages: React.FC<WeeklyPlanCollagesProps> = ({
   onRegenerateDay,
   regeneratingDate,
   dayNotes,
+  pinnedItemIds,
+  onTogglePin,
 }) => {
   const regenerateBusy = regeneratingDate != null;
   const sortedDateKeys = Object.keys(weeklyPlanData.outfits).sort();
@@ -72,7 +84,7 @@ const WeeklyPlanCollages: React.FC<WeeklyPlanCollagesProps> = ({
         }
         const note = dayNotes?.[dateKey];
         // Uniform and gap days have no items: there is no look to swap.
-        const showRegenerate = Boolean(onRegenerateDay) && !isSaved && outfit.items.length > 0;
+        const showRegenerate = Boolean(onRegenerateDay) && outfit.items.length > 0;
 
         return (
           <View key={dateKey}>
@@ -85,6 +97,10 @@ const WeeklyPlanCollages: React.FC<WeeklyPlanCollagesProps> = ({
               onSave={outfit.items.length > 0 ? () => onSaveDay(dateKey) : undefined}
               onSuggestionPress={onSuggestionPress}
               isSaved={isSaved}
+              pinnedItemIds={pinnedItemIds?.[dateKey] ?? NO_PINS}
+              onTogglePin={onTogglePin
+                ? (item) => onTogglePin(dateKey, pinIdOf(item))
+                : undefined}
             />
             {note ? <Text style={styles.noteText}>{note}</Text> : null}
             {showRegenerate ? (

@@ -68,3 +68,20 @@ describe('buildRegenerateInput', () => {
     expect(input.userGender).toBe('female');
   });
 });
+
+describe('buildRegenerateInput with kept pieces', () => {
+  it('passes kept ids that are still in the current outfit, by wardrobe id', () => {
+    const input = buildRegenerateInput({
+      date: '2026-11-18',
+      outfits,
+      base,
+      keptItemIds: ['aa-bottoms', 'loafers', 'gone-after-a-swap'],
+    });
+    expect(input.mustIncludeItemIds).toEqual(['aa-bottoms', 'loafers']);
+  });
+
+  it('omits the field when nothing is kept', () => {
+    expect(buildRegenerateInput({ date: '2026-11-18', outfits, base }).mustIncludeItemIds).toBeUndefined();
+    expect(buildRegenerateInput({ date: '2026-11-18', outfits, base, keptItemIds: [] }).mustIncludeItemIds).toBeUndefined();
+  });
+});

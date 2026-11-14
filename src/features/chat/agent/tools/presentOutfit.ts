@@ -3,7 +3,7 @@ import { CORE_CATEGORIES, toEngineItems, type EngineItem } from '../../../stylis
 import { violatedRules } from '../../../stylist/engine/hardRules';
 import type { DayRequirement, HardRuleCode, StylistAttributes } from '../../../stylist/types';
 import type { GemTool } from '../types';
-import { WARDROBE_CATEGORIES, errorResult, isWardrobeCategory, str, strList } from './shared';
+import { WARDROBE_CATEGORIES, errorResult, isWardrobeCategory, resolveItemIds, str, strList } from './shared';
 
 const MAX_FOLLOW_UPS = 3;
 const MAX_SUGGESTIONS = 4;
@@ -126,12 +126,11 @@ export const presentOutfitTool: GemTool = {
   },
   statusLabel: () => 'Styling your outfit',
   async execute(args, ctx) {
-    const itemIds = [...new Set(strList(args, 'itemIds'))];
     const suggestions = readSuggestions(args.suggestions);
     if (typeof suggestions === 'string') return errorResult(suggestions);
 
     const savedById = new Map(ctx.wardrobe.map(i => [i.id, i]));
-    const unknown = itemIds.filter(id => !savedById.has(id));
+    const { resolved: itemIds, unknown } = resolveItemIds(strList(args, 'itemIds'), savedById.keys());
     if (unknown.length) return errorResult(`Unknown item ids: ${unknown.join(', ')}`);
 
     // Resolve without the gender filter so a wrong-gender piece is reported, not silently dropped.

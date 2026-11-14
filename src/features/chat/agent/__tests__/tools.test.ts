@@ -355,3 +355,22 @@ describe('start_week_plan', () => {
     expect(result).toEqual({ response: { started: true }, ui: { kind: 'week_plan_intake' }, endsTurn: true });
   });
 });
+
+describe('id prefixes from history', () => {
+  const uuidItem = { ...FEMALE.items[3], id: '1234567890abcdef-uuid' };
+  const ctx = () => makeCtx({ wardrobe: [...FEMALE.items.filter(i => i.id !== 'ff-004'), uuidItem] });
+
+  it('present_outfit resolves a unique "#id8" prefix to the full id', async () => {
+    const { response, ui } = await run('present_outfit', { title: 'x', itemIds: ['#12345678', 'ff-014', 'ff-031'], rationale: '' }, ctx());
+    expect(response).toEqual({ shown: true });
+    if (ui?.kind !== 'outfit') throw new Error('expected outfit');
+    expect(ui.outfit.items[0].wardrobeItemId).toBe('1234567890abcdef-uuid');
+  });
+
+  it('build_outfit resolves must-include prefixes and rejects short ones', async () => {
+    const ok = await run('build_outfit', { occasion: 'interview', mustIncludeItemIds: ['#12345678'] }, ctx());
+    for (const option of ok.response.options as Option[]) expect(option.items.map(i => i.id)).toContain('1234567890abcdef-uuid');
+    const bad = await run('build_outfit', { occasion: 'interview', mustIncludeItemIds: ['123'] }, ctx());
+    expect(bad.response.error).toBe('Unknown item ids: 123');
+  });
+});

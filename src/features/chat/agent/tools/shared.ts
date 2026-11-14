@@ -91,3 +91,25 @@ export function bandLabel([lo, hi]: readonly [number, number]): string {
   const a = levelLabel('formality', lo);
   return lo === hi ? a : `${a} to ${levelLabel('formality', hi)}`;
 }
+
+/**
+ * Maps model-supplied ids to wardrobe ids. History shows ids as "#" plus the
+ * first 8 characters, so a unique prefix (6+ characters, "#" optional) resolves too.
+ */
+export function resolveItemIds(ids: string[], known: Iterable<string>): { resolved: string[]; unknown: string[] } {
+  const all = [...known];
+  const exact = new Set(all);
+  const resolved: string[] = [];
+  const unknown: string[] = [];
+  for (const raw of ids) {
+    const id = raw.replace(/^#/, '');
+    if (exact.has(id)) {
+      resolved.push(id);
+      continue;
+    }
+    const matches = id.length >= 6 ? all.filter(k => k.startsWith(id)) : [];
+    if (matches.length === 1) resolved.push(matches[0]);
+    else unknown.push(raw);
+  }
+  return { resolved: [...new Set(resolved)], unknown };
+}

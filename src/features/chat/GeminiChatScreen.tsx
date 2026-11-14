@@ -81,6 +81,7 @@ import { buildIntentSummary } from './intentSummary';
 import { stripItemTags, hasItemChips, extractAllChips } from './itemChipParser';
 import { buildTryOnParams } from './tryOnNavigation';
 import { sanitizeStreamingText } from './streamingText';
+import { fromSessionMessage, toSessionMessage } from './sessionMessageMapping';
 import { buildOwnershipDirective } from './fashionContextDirective';
 import { buildStyleDnaContext } from './styleContext';
 import { isVagueStylingMessage, isAgreement, nextFunnelPrompt } from './vagueOpenerFunnel';
@@ -687,25 +688,7 @@ const GeminiChatScreen: React.FC = () => {
   );
 
   const mapSessionMessagesToChatMessages = useCallback((sessionMessages: ChatSessionMessage[] = []): ChatMessage[] => {
-    return sessionMessages.map((sessionMessage, index) => {
-      const timestamp = sessionMessage.timestamp
-        ? new Date(sessionMessage.timestamp)
-        : new Date();
-      return {
-        id: sessionMessage.id || `${timestamp.getTime()}-${index}`,
-        text: sessionMessage.content,
-        isUser: sessionMessage.role === 'user',
-        timestamp,
-        isWeeklyPlan: sessionMessage.metadata?.isWeeklyPlan,
-        weeklyPlanData: sessionMessage.metadata?.weeklyPlanData,
-        outfitData: sessionMessage.metadata?.outfitData,
-        adviceAnswer: sessionMessage.metadata?.adviceAnswer ?? (
-          sessionMessage.role === 'assistant'
-            ? parseAdviceAnswer(sessionMessage.content) ?? undefined
-            : undefined
-        ),
-      };
-    });
+    return sessionMessages.map(fromSessionMessage);
   }, []);
 
   const hydrateSessionById = useCallback(async (sessionId: string) => {
@@ -749,21 +732,7 @@ const GeminiChatScreen: React.FC = () => {
       return null;
     }
 
-    const sessionMessage: ChatSessionMessage = {
-      id: chatMessage.id,
-      role: chatMessage.isUser ? 'user' : 'assistant',
-      content: chatMessage.text,
-      timestamp: chatMessage.timestamp ? chatMessage.timestamp.toISOString() : new Date().toISOString(),
-      metadata: {
-        searchTerms: chatMessage.currentSearchTerm ? [chatMessage.currentSearchTerm] : undefined,
-        hasSearchOffer: Boolean(chatMessage.showSearchFeedback),
-        searchTriggered: Boolean(chatMessage.currentSearchTerm),
-        isWeeklyPlan: chatMessage.isWeeklyPlan || undefined,
-        weeklyPlanData: chatMessage.weeklyPlanData || undefined,
-        outfitData: chatMessage.outfitData || undefined,
-        adviceAnswer: chatMessage.adviceAnswer || undefined,
-      }
-    };
+    const sessionMessage = toSessionMessage(chatMessage);
 
     const sessionUserContext = buildSessionUserContext({
       lastSearchQuery: chatMessage.currentSearchTerm || undefined,

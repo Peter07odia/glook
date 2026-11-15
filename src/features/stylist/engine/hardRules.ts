@@ -4,7 +4,7 @@
  * Gender is not checked here; items are filtered up front by toEngineItems.
  */
 import type { DayRequirement, HardRuleCode, Level, StylistAttributes } from '../types';
-import { CORE_CATEGORIES, inBand, type EngineItem, type Outfit } from './engineItem';
+import { CORE_CATEGORIES, coreHasOwnOuterwear, inBand, setTakesNoTop, type EngineItem, type Outfit } from './engineItem';
 
 const NON_EVERYDAY = new Set(['athletic', 'swim', 'lounge', 'sleep']);
 
@@ -18,7 +18,9 @@ function compositionValid(core: EngineItem[], footwear: EngineItem | null): bool
   const sets = countOf(core, 'outfit_set');
   const topAndBottom = tops === 1 && bottoms === 1 && dresses === 0 && sets === 0;
   const dress = dresses === 1 && tops === 0 && bottoms === 0 && sets === 0;
-  const set = sets === 1 && tops <= 1 && bottoms === 0 && dresses === 0;
+  // A set whose photo shows it includes a top takes no added top.
+  const maxTops = core.some(setTakesNoTop) ? 0 : 1;
+  const set = sets === 1 && tops <= maxTops && bottoms === 0 && dresses === 0;
   const coreOk = core.every(i => CORE_CATEGORIES.has(i.category)) && (topAndBottom || dress || set);
   return coreOk && footwear !== null && footwear.category === 'footwear';
 }
@@ -71,7 +73,8 @@ export function violatedRules(
   const all = [...dressed, ...(outerwear ? [outerwear] : []), ...accessories];
   const violated: HardRuleCode[] = [];
 
-  if (!compositionValid(core, footwear)) violated.push('composition');
+  // A set that brings its own jacket (a suit) is never worn under another one.
+  if (!compositionValid(core, footwear) || (outerwear && coreHasOwnOuterwear(core))) violated.push('composition');
 
   if (dressed.some(i => !formalityOverlaps(i.attrs, req.formality))) violated.push('formality_band');
 
@@ -80,7 +83,7 @@ export function violatedRules(
 
   if (core.some(i => !inBand(i.attrs.warmth, req.warmth))) violated.push('warmth_band');
 
-  if (req.outerwearRequired && !outerwear && ctx.eligibleOuterwearExists) violated.push('outerwear_required');
+  if (req.outerwearRequired && !outerwear && !coreHasOwnOuterwear(core) && ctx.eligibleOuterwearExists) violated.push('outerwear_required');
 
   if (req.activity === 'everyday' && all.some(i => NON_EVERYDAY.has(i.attrs.activity))) violated.push('activity');
 

@@ -35,6 +35,16 @@ export const CORE_CATEGORIES: ReadonlySet<StylistItem['category']> = new Set([
   'outfit_set',
 ]);
 
+/** True when an outfit set already includes the given garment (from its photo tags). */
+export const setIncludes = (item: StylistItem, part: 'top' | 'bottom' | 'outerwear' | 'dress'): boolean =>
+  item.category === 'outfit_set' && !!item.attrs.setContents?.includes(part);
+
+/** True when any core piece is a set that brings its own outer layer (a suit with its blazer). */
+export const coreHasOwnOuterwear = (core: readonly StylistItem[]): boolean => core.some(i => setIncludes(i, 'outerwear'));
+
+/** A set that includes a top (or is a dress set) takes no added top. */
+export const setTakesNoTop = (item: StylistItem): boolean => setIncludes(item, 'top') || setIncludes(item, 'dress');
+
 export const inBand = (value: number, [lo, hi]: readonly [number, number]): boolean => value >= lo && value <= hi;
 
 function stylesOf(item: SavedWardrobeItem): string[] {

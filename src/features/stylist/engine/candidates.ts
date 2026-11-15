@@ -9,7 +9,7 @@
  */
 import { STYLIST_LEVEL_LABELS } from '../../wardrobe/wardrobeItemDetails';
 import type { DayRequirement } from '../types';
-import { inBand, type EngineItem, type Outfit } from './engineItem';
+import { inBand, setTakesNoTop, type EngineItem, type Outfit } from './engineItem';
 import { closestBags, outerwearOptions } from './finish';
 import { formalityOverlaps, violatedRules } from './hardRules';
 import { recipeOf, type RecipeId } from './recipes';
@@ -41,6 +41,8 @@ const DEFAULT_KEEP = 8;
 const FOOTWEAR_PER_CORE = 3;
 /** Bag options kept per core and shoe pair. */
 const BAGS_PER_OUTFIT = 2;
+/** Tops tried under a set that takes one, so a coherent top can beat the top-ranked one. */
+const TOPS_PER_SET = 3;
 const NON_EVERYDAY = new Set(['athletic', 'swim', 'lounge', 'sleep']);
 
 const activityOk = (item: EngineItem, req: DayRequirement) =>
@@ -199,7 +201,10 @@ export function generateCandidates(
   const cores: EngineItem[][] = [];
   for (const top of tops) for (const bottom of bottoms) cores.push([top, bottom]);
   for (const dress of dresses) cores.push([dress]);
-  for (const set of sets) cores.push(tops.length > 0 ? [set, tops[0]] : [set]);
+  for (const set of sets) {
+    if (setTakesNoTop(set) || tops.length === 0) cores.push([set]);
+    else for (const top of tops.slice(0, TOPS_PER_SET)) cores.push([set, top]);
+  }
 
   const candidates: Candidate[] = [];
   for (const core of cores) {

@@ -56,6 +56,10 @@ function countBy(items: StylistItem[], category: WardrobeCategory): number {
   return items.filter(i => i.category === category).length;
 }
 
+/** A set whose photo tags list the given garment (a suit lists outerwear and bottom). */
+const setHas = (items: StylistItem[], part: string) =>
+  items.some(i => i.category === 'outfit_set' && Array.isArray(i.attrs.setContents) && i.attrs.setContents.includes(part as never));
+
 function checkComposition(items: StylistItem[], date: string): Violation[] {
   const tops = countBy(items, 'tops');
   const bottoms = countBy(items, 'bottoms');
@@ -65,13 +69,16 @@ function checkComposition(items: StylistItem[], date: string): Violation[] {
 
   const topAndBottom = tops === 1 && bottoms === 1 && dresses === 0 && sets === 0;
   const dress = dresses === 1 && tops === 0 && bottoms === 0 && sets === 0;
-  // A set (e.g. a suit) may be worn over one top, such as a shirt.
-  const set = sets === 1 && tops <= 1 && bottoms === 0 && dresses === 0;
+  // A set (e.g. a suit) may be worn over one top, such as a shirt, unless it already includes a top.
+  const setTopLimit = setHas(items, 'top') || setHas(items, 'dress') ? 0 : 1;
+  const set = sets === 1 && tops <= setTopLimit && bottoms === 0 && dresses === 0;
 
   const problems: string[] = [];
   if (!topAndBottom && !dress && !set) {
     problems.push(`core is ${tops} top(s), ${bottoms} bottom(s), ${dresses} dress(es), ${sets} set(s)`);
   }
+  const outerwear = countBy(items, 'outerwear');
+  if (outerwear > 0 && setHas(items, 'outerwear')) problems.push('extra outerwear over a set that includes its own');
   if (footwear !== 1) problems.push(`${footwear} footwear`);
   return problems.length ? [violation('composition', date, problems.join('; '))] : [];
 }
@@ -120,7 +127,7 @@ function checkOuterwear(
   catalog: Map<string, StylistItem>,
   userGender: Gender,
 ): Violation[] {
-  if (!req.outerwearRequired || items.some(i => i.category === 'outerwear')) return [];
+  if (!req.outerwearRequired || items.some(i => i.category === 'outerwear') || setHas(items, 'outerwear')) return [];
   const opposite = oppositeGender(userGender);
   // Eligible = warm enough, allowed for the user, suited to the day's activity
   // (no athletic/swim/lounge/sleep outerwear on an everyday day), and within one

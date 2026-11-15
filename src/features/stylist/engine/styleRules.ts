@@ -6,7 +6,7 @@
  * when the fact is missing, so untagged items behave as before.
  * Pure; no runtime services.
  */
-import type { DayRequirement, Texture } from '../types';
+import type { Aesthetic, DayRequirement, Texture } from '../types';
 import { colorFamilyOf } from '../attributes/color';
 import type { EngineItem, Outfit } from './engineItem';
 
@@ -387,6 +387,62 @@ export const heroPrintRule: StyleRule = outfit => {
   return othersSolid ? { points: 4, note: 'one print against solids' } : NONE;
 };
 
+// ── aesthetic coherence ─────────────────────────────────────────────────────
+
+export const AESTHETIC_CLASH_POINTS = -30;
+export const AESTHETIC_MATCH_POINTS = 4;
+
+/** Moods that clash: sporty with glam, romantic or classic tailoring; street with romantic or glam. */
+const CLASHES: ReadonlyArray<[Aesthetic, Aesthetic]> = [
+  ['sporty', 'glam'],
+  ['sporty', 'romantic'],
+  ['sporty', 'classic'],
+  ['street', 'romantic'],
+  ['street', 'glam'],
+];
+
+/** Moods that sit well together. Pairs in neither list are neutral. */
+const COMPATIBLE: ReadonlyArray<[Aesthetic, Aesthetic]> = [
+  ['classic', 'minimal'],
+  ['classic', 'preppy'],
+  ['classic', 'glam'],
+  ['minimal', 'preppy'],
+  ['minimal', 'edgy'],
+  ['minimal', 'street'],
+  ['edgy', 'street'],
+  ['edgy', 'glam'],
+  ['sporty', 'street'],
+  ['romantic', 'boho'],
+  ['romantic', 'glam'],
+];
+
+const pairIn = (pairs: ReadonlyArray<[Aesthetic, Aesthetic]>, a: Aesthetic, b: Aesthetic) =>
+  pairs.some(([x, y]) => (x === a && y === b) || (x === b && y === a));
+
+/**
+ * One mood per look. A clash between any two tagged pieces is a strong
+ * penalty; a look whose tagged pieces share or suit one mood gets a small
+ * bonus. Pieces without an aesthetic tag are ignored, so untagged looks score 0.
+ */
+export const aestheticRule: StyleRule = outfit => {
+  const moods = distinct(
+    piecesOf(outfit)
+      .map(i => i.attrs.aesthetic)
+      .filter((a): a is Aesthetic => !!a),
+  );
+  if (moods.length === 0) return NONE;
+  for (let i = 0; i < moods.length; i += 1) {
+    for (let j = i + 1; j < moods.length; j += 1) {
+      if (pairIn(CLASHES, moods[i], moods[j])) return { points: AESTHETIC_CLASH_POINTS };
+    }
+  }
+  const tagged = piecesOf(outfit).filter(i => !!i.attrs.aesthetic).length;
+  if (tagged < 2) return NONE;
+  if (moods.length === 1) return { points: AESTHETIC_MATCH_POINTS, note: `one ${moods[0]} mood throughout` };
+  const allCompatible = moods.every((a, i) => moods.every((b, j) => i === j || pairIn(COMPATIBLE, a, b)));
+  return allCompatible ? { points: AESTHETIC_MATCH_POINTS } : NONE;
+};
+
 // ── all rules ───────────────────────────────────────────────────────────────
 
 /** Rules in note order: the most specific note first. */
@@ -399,6 +455,7 @@ export const STYLE_RULES: ReadonlyArray<StyleRule> = [
   metalRule,
   textureRule,
   paletteRule,
+  aestheticRule,
 ];
 
 export function styleTerms(outfit: Outfit, req: DayRequirement): { points: number; notes: string[] } {

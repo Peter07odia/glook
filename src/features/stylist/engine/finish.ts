@@ -6,7 +6,7 @@
  */
 import type { DayRequirement } from '../types';
 import type { Candidate } from './candidates';
-import { inBand, type EngineItem, type Outfit } from './engineItem';
+import { coreHasOwnOuterwear, inBand, type EngineItem, type Outfit } from './engineItem';
 import { activityAllowed, effectiveFormality, eligibleOuterwear, formalityOverlaps } from './hardRules';
 import type { StylistPrefs } from './scoring';
 
@@ -38,6 +38,8 @@ export function closestBags(core: EngineItem[], items: EngineItem[], req: DayReq
  * outerwear, only layers whose warmth suits the day's band.
  */
 export function outerwearOptions(core: EngineItem[], items: EngineItem[], req: DayRequirement): EngineItem[] {
+  // A set that brings its own jacket takes no other layer.
+  if (coreHasOwnOuterwear(core)) return [];
   const distance = distanceFrom(core, req);
   const eligible = req.outerwearRequired
     ? eligibleOuterwear(items, req)
@@ -78,7 +80,7 @@ export function finishOutfit(
   const distance = distanceFrom(candidate.core, req);
 
   let outerwear: EngineItem | undefined = candidate.outerwear;
-  if (!outerwear && req.outerwearRequired) {
+  if (!outerwear && req.outerwearRequired && !coreHasOwnOuterwear(candidate.core)) {
     const eligible = eligibleOuterwear(items, req);
     // Rotate only among pieces within one dressiness level; otherwise the closest wins.
     const near = eligible.filter(i => distance(i) <= 1);

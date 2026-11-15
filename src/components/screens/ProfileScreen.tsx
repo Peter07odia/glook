@@ -10,9 +10,9 @@ import {
   Alert,
   InteractionManager,
   RefreshControl,
-  Linking,
 } from 'react-native';
 import { Image } from 'expo-image';
+import * as WebBrowser from 'expo-web-browser';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   User,
@@ -900,12 +900,15 @@ export default function ProfileScreen() {
   const openExternalLink = useCallback(
     async (url: string, title: string, fallbackMessage: string) => {
       try {
-        const supported = await Linking.canOpenURL(url);
-        if (supported) {
-          await Linking.openURL(url);
-        } else {
-          Alert.alert(title, fallbackMessage);
-        }
+        // Open inside the app as a sheet (SFSafariViewController on iOS,
+        // Custom Tab on Android) so users never get bounced out to Safari.
+        await WebBrowser.openBrowserAsync(url, {
+          presentationStyle: WebBrowser.WebBrowserPresentationStyle.PAGE_SHEET,
+          dismissButtonStyle: 'close',
+          controlsColor: colors.text.primary,
+          toolbarColor: colors.background.main,
+          enableBarCollapsing: true,
+        });
       } catch (error) {
         console.error(`Error opening ${title} link:`, error);
         Alert.alert(title, fallbackMessage);

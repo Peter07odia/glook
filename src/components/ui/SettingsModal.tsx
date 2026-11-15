@@ -283,6 +283,35 @@ const parseBrandsText = (value: string): string[] =>
     .map((entry) => entry.trim())
     .filter(Boolean);
 
+const styleLabelById = new Map(styleOptions.map(({ id, label }) => [id, label]));
+
+// One-line, read-only recap of what the user has saved for a preference step.
+const formatPreferenceSummary = (step: PreferenceStepId, saved: PreferenceDraft): string => {
+  switch (step) {
+    case 'gender':
+      return genderOptions.find((option) => option.value === saved.gender)?.label ?? '';
+    case 'sizes': {
+      const fitLabel = fitOptions.find((option) => option.value === saved.fitPreference)?.label;
+      return [
+        saved.sizes.tops && `Top ${saved.sizes.tops}`,
+        saved.sizes.bottoms && `Bottom ${saved.sizes.bottoms}`,
+        saved.sizes.shoes && `Shoe ${saved.sizes.shoes}`,
+        fitLabel && `${fitLabel} fit`,
+      ]
+        .filter(Boolean)
+        .join(' · ');
+    }
+    case 'styles':
+      return saved.styles.map((id) => styleLabelById.get(id) ?? id).join(', ');
+    case 'brands':
+      return parseBrandsText(saved.brandsText).join(', ');
+    case 'budget':
+      return saved.budgetRange;
+    default:
+      return '';
+  }
+};
+
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   visible,
   onClose,
@@ -333,6 +362,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [activePreferenceStep, setActivePreferenceStep] = useState<PreferenceStepId | null>(null);
   const [savingPreferenceStep, setSavingPreferenceStep] = useState<PreferenceStepId | null>(null);
   const [preferenceDraft, setPreferenceDraft] = useState<PreferenceDraft>(emptyPreferenceDraft);
+  const [savedPreferences, setSavedPreferences] = useState<PreferenceDraft>(emptyPreferenceDraft);
   const [preferenceStatus, setPreferenceStatus] = useState<Record<PreferenceStepId, boolean>>({
     gender: false,
     sizes: false,
@@ -391,6 +421,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
       if (!profile) {
         resetOnboardingProgress();
+        setSavedPreferences(emptyPreferenceDraft);
         setPreferenceStatus({
           gender: false,
           sizes: false,
@@ -417,7 +448,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       const brands = extractPreferredBrands(profile);
       const normalizedGender = normalizeProfileGender(profile.gender);
 
-      setPreferenceDraft({
+      const loadedPreferences: PreferenceDraft = {
         gender:
           normalizedGender === 'male' ||
           normalizedGender === 'female' ||
@@ -458,7 +489,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         styles: Array.isArray(stylePrefs.styles) ? stylePrefs.styles : [],
         budgetRange: stylePrefs.budgetRange ?? '',
         brandsText: brands.join(', '),
-      });
+      };
+      setPreferenceDraft(loadedPreferences);
+      setSavedPreferences(loadedPreferences);
 
       const status: Record<PreferenceStepId, boolean> = {
         gender: Boolean(profile.gender && profile.gender !== 'prefer-not-to-say'),
@@ -1586,6 +1619,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           <View style={styles.preferenceList}>
                             {section.items.map((item) => {
                               const isComplete = preferenceStatus[item.id];
+                              const savedSummary = isComplete
+                                ? formatPreferenceSummary(item.id, savedPreferences)
+                                : '';
                               return (
                                 <TouchableOpacity
                                   key={item.id}
@@ -1607,7 +1643,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                         style={styles.preferenceRowSubtitle}
                                         numberOfLines={2}
                                       >
-                                        {isComplete ? 'Tap to edit' : item.description}
+                                        {isComplete ? savedSummary || 'Tap to edit' : item.description}
                                       </AppText>
                                     </View>
                                   </View>

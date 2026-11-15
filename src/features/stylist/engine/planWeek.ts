@@ -20,6 +20,7 @@ import { applyChoices, chooseAndExplain, type ChooserGenerate } from './chooser'
 import { CORE_CATEGORIES, toEngineItems, type EngineItem, type Outfit } from './engineItem';
 import { violatedRules } from './hardRules';
 import { finishOutfit } from './finish';
+import { JUDGE_ALTERNATIVES, judgeWeek, type PhotoJudge } from './photoJudge';
 import { gapRationale, templatedRationale } from './rationale';
 import { recipeOf } from './recipes';
 import { scoreOutfit, type StylistPrefs } from './scoring';
@@ -50,8 +51,10 @@ export interface PlanWeekInput {
   prefs: StylistPrefs;
   preferenceText?: string | null;
   preservedOutfits?: Record<string, PlannedOutfit>;
-  /** Omitted = deterministic only. */
+  /** Text chooser; used only when no photo judge is given. Omitted = deterministic only. */
   generate?: ChooserGenerate;
+  /** Photo judge: looks at the item photos of each day's top candidates and chooses among them. */
+  judge?: PhotoJudge;
 }
 
 const fallbackName = (req: DayRequirement) => `${req.label.split(',')[0]} look`;
@@ -354,14 +357,17 @@ async function planDates(
     preservedRecipeUse: preservedRecipes(preserved, byId),
     preservedBagUse: preservedBags(preserved, byId),
     preservedOuterwearUse: preservedOuterwear(preserved, byId),
+    ...(input.judge ? { maxAlternatives: JUDGE_ALTERNATIVES } : {}),
   });
 
-  const choices = input.generate
-    ? await chooseAndExplain(
-        { assignments, requirements, userGender: input.userGender, preferenceText: input.preferenceText },
-        input.generate,
-      )
-    : {};
+  // The photo judge (or, without one, the text chooser) only picks among
+  // validated alternatives; applyChoices re-checks rotation.
+  const chooserInput = { assignments, requirements, userGender: input.userGender, preferenceText: input.preferenceText };
+  const choices = input.judge
+    ? await judgeWeek(assignments, requirements, chooserInput, input.judge)
+    : input.generate
+      ? await chooseAndExplain(chooserInput, input.generate)
+      : {};
   const picks = applyChoices(assignments, choices, rotation);
 
   // Bags and outerwear rotate across the week, in date order.

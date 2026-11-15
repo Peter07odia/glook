@@ -1,0 +1,264 @@
+/**
+ * Photo judge: the model looks at the item photos of a day's top candidates
+ * and chooses among them as a stylist would. It only chooses among outfits the
+ * engine already validated (hard rules, gender, ownership); rotation is
+ * re-checked by applyChoices. Any failure returns null so the engine pick and
+ * its templated rationale stand. The model call and image loading are
+ * injected. Pure apart from them; no runtime services.
+ */
+import { STYLIST_LEVEL_LABELS } from '../../wardrobe/wardrobeItemDetails';
+import type { DayRequirement } from '../types';
+import type { Candidate } from './candidates';
+import type { ChooserChoice } from './chooser';
+import type { EngineItem } from './engineItem';
+import { nounOf } from './styleRules';
+import type { WeekAssignment } from './weekAssign';
+
+export interface InlineImage {
+  data: string;
+  mimeType: string;
+}
+
+export type JudgePart = { text: string } | { inlineData: InlineImage };
+
+/** One structured model call over text and image parts. */
+export type JudgeGenerate = (parts: JudgePart[], schema: Record<string, unknown>) => Promise<unknown>;
+
+export interface PhotoJudge {
+  generate: JudgeGenerate;
+  /** A small inline image for a URL; null when it cannot be loaded. */
+  loadImage: (url: string) => Promise<InlineImage | null>;
+  /** Per call; default 15s. */
+  timeoutMs?: number;
+  /** Calls in flight at once; default 3. */
+  concurrency?: number;
+}
+
+export interface JudgeContext {
+  userGender: 'male' | 'female' | null;
+  preferenceText?: string | null;
+}
+
+/** Options shown per call (A-E). */
+export const JUDGE_OPTIONS = 5;
+/** Candidates a day offers the judge: one call, and one retry when every option is rejected. */
+export const JUDGE_ALTERNATIVES = JUDGE_OPTIONS * 2;
+export const JUDGE_MAX_IMAGES = 24;
+export const JUDGE_TIMEOUT_MS = 15_000;
+export const JUDGE_CONCURRENCY = 3;
+const MAX_NOTE = 220;
+const LETTERS = ['A', 'B', 'C', 'D', 'E'] as const;
+
+export const PHOTO_JUDGE_SCHEMA: Record<string, unknown> = {
+  type: 'object',
+  properties: {
+    choice: { type: 'string', enum: [...LETTERS], nullable: true },
+    rejected: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: { option: { type: 'string' }, reason: { type: 'string' } },
+        required: ['option', 'reason'],
+      },
+    },
+    note: { type: 'string' },
+  },
+  required: ['choice', 'rejected', 'note'],
+};
+
+const ROLE: Record<string, string> = {
+  tops: 'top',
+  bottoms: 'bottoms',
+  dresses: 'dress',
+  outfit_set: 'set',
+  footwear: 'shoes',
+  outerwear: 'outer layer',
+  accessories: 'bag',
+};
+
+const piecesOf = (c: Candidate): EngineItem[] => [
+  ...c.core,
+  c.footwear,
+  ...(c.outerwear ? [c.outerwear] : []),
+  ...(c.bag ? [c.bag] : []),
+];
+
+/** Photo order when the cap bites: every core piece first, then shoes, layers and bags. */
+const PRIORITY: Record<string, number> = { tops: 0, bottoms: 0, dresses: 0, outfit_set: 0, footwear: 1, outerwear: 2, accessories: 3 };
+
+const bandLabel = ([lo, hi]: readonly [number, number]): string => {
+  const labels = STYLIST_LEVEL_LABELS.formality;
+  return lo === hi ? labels[lo - 1] : `${labels[lo - 1]} to ${labels[hi - 1]}`;
+};
+
+/** The judge prompt sections, in order. Exported for tests and the report. */
+export function judgePromptText(
+  options: Candidate[],
+  req: DayRequirement,
+  ctx: JudgeContext,
+  photoIds: ReadonlyMap<string, string>,
+): string {
+  const day = [`Day: ${req.label}`, `Dress code: ${bandLabel(req.formality)}`];
+  if (req.look) day.push(`Desired look: ${req.look}`);
+  if (req.modest) day.push('Modest coverage');
+  if (req.comfortFirst) day.push('Comfort first');
+  const lines = [
+    'You are Gem, a personal stylist. Look at the photos and choose the one outfit you would actually send the user out in today.',
+    '',
+    day.join(' | '),
+  ];
+  if (ctx.userGender) lines.push(`The user's gender: ${ctx.userGender}.`);
+  if (ctx.preferenceText && ctx.preferenceText.trim()) lines.push(`User preferences: ${ctx.preferenceText.trim()}`);
+  lines.push('', 'Options (each piece is tagged with its photo id; trust the photo over the text when they disagree):');
+  options.forEach((c, n) => {
+    const pieces = piecesOf(c).map(i => {
+      const photo = photoIds.get(i.id);
+      return `${ROLE[i.category] ?? i.category}: ${i.name}${photo ? ` [${photo}]` : ' [no photo]'}`;
+    });
+    lines.push(`Option ${LETTERS[n]}: ${pieces.join('; ')}`);
+  });
+  lines.push(
+    '',
+    'Reject an option when any of these is true:',
+    '- Mood clash: sporty or street pieces with tailored, glam or romantic pieces (a graphic tee or sporty crop top with a suit or heeled boots).',
+    '- Print clash: logos and monograms count as prints; two prints clash unless they are deliberately matched.',
+    '- Colour clash: colours that fight each other, or a colour named in the text that the photo contradicts.',
+    '- Proportion clash: shapes that fight, or a jacket worn over a set that already has its own jacket.',
+    '- Wrong for the day: it does not suit the occasion or dress code above.',
+    '',
+    'Return JSON:',
+    '- choice: the letter of the best option that survives, or null when every option should be rejected.',
+    '- rejected: each rejected option letter with a short reason.',
+    '- note: one plain sentence to the user about why the chosen outfit works, using short item nouns (the tee, the loafers), never full product names or brands. Empty when choice is null.',
+  );
+  return lines.join('\n');
+}
+
+/**
+ * The parts for one judge call: the prompt, then each photo labelled with its
+ * item. Each item's photo is loaded once; at most 24 photos.
+ */
+export async function buildJudgeParts(
+  options: Candidate[],
+  req: DayRequirement,
+  ctx: JudgeContext,
+  loadImage: PhotoJudge['loadImage'],
+): Promise<JudgePart[]> {
+  const unique = new Map<string, EngineItem>();
+  for (const c of options) for (const i of piecesOf(c)) if (!unique.has(i.id)) unique.set(i.id, i);
+  const withPhoto = [...unique.values()]
+    .filter(i => !!i.image)
+    .sort((a, b) => (PRIORITY[a.category] ?? 4) - (PRIORITY[b.category] ?? 4))
+    .slice(0, JUDGE_MAX_IMAGES);
+  const loaded = await Promise.all(
+    withPhoto.map(async i => {
+      try {
+        return { item: i, image: await loadImage(i.image!) };
+      } catch {
+        return { item: i, image: null };
+      }
+    }),
+  );
+  const photos = loaded.filter((p): p is { item: EngineItem; image: InlineImage } => !!p.image);
+  const photoIds = new Map(photos.map((p, n) => [p.item.id, `P${n + 1}`]));
+  const parts: JudgePart[] = [{ text: judgePromptText(options, req, ctx, photoIds) }];
+  for (const { item, image } of photos) {
+    parts.push({ text: `Photo ${photoIds.get(item.id)}: the ${nounOf(item)} (${item.name})` });
+    parts.push({ inlineData: image });
+  }
+  return parts;
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  let id: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    id = setTimeout(() => reject(new Error('Photo judge took too long.')), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => {
+    if (id) clearTimeout(id);
+  });
+}
+
+/** The first sentence, trimmed; empty when there is none that fits. */
+function cleanNote(raw: string): string {
+  const text = raw.trim().replace(/\s+/g, ' ');
+  const end = text.search(/[.!?](\s|$)/);
+  const sentence = (end >= 0 ? text.slice(0, end + 1) : text).trim();
+  return sentence.length <= MAX_NOTE ? sentence : '';
+}
+
+type Verdict = { kind: 'chose'; index: number; note: string } | { kind: 'rejected' } | { kind: 'failed' };
+
+async function judgeOnce(options: Candidate[], req: DayRequirement, ctx: JudgeContext, judge: PhotoJudge): Promise<Verdict> {
+  try {
+    const run = async () => judge.generate(await buildJudgeParts(options, req, ctx, judge.loadImage), PHOTO_JUDGE_SCHEMA);
+    const response = await withTimeout(run(), judge.timeoutMs ?? JUDGE_TIMEOUT_MS);
+    if (!response || typeof response !== 'object' || Array.isArray(response)) return { kind: 'failed' };
+    const { choice, note } = response as { choice?: unknown; note?: unknown };
+    if (choice === null) return { kind: 'rejected' };
+    const index = typeof choice === 'string' ? LETTERS.indexOf(choice as (typeof LETTERS)[number]) : -1;
+    if (index < 0 || index >= options.length) return { kind: 'failed' };
+    return { kind: 'chose', index, note: typeof note === 'string' ? cleanNote(note) : '' };
+  } catch {
+    return { kind: 'failed' };
+  }
+}
+
+/**
+ * Judges one day's candidates (best first). Returns the 0-based index of the
+ * chosen candidate and its note, or null when the engine pick should stand:
+ * fewer than two options, a failed call, or every option rejected twice.
+ */
+export async function judgeDay(
+  candidates: Candidate[],
+  req: DayRequirement,
+  ctx: JudgeContext,
+  judge: PhotoJudge,
+): Promise<{ index: number; note: string } | null> {
+  if (candidates.length < 2) return null;
+  for (let offset = 0; offset < JUDGE_ALTERNATIVES && offset < candidates.length; offset += JUDGE_OPTIONS) {
+    const options = candidates.slice(offset, offset + JUDGE_OPTIONS);
+    const verdict = await judgeOnce(options, req, ctx, judge);
+    if (verdict.kind === 'chose') return { index: offset + verdict.index, note: verdict.note };
+    if (verdict.kind === 'failed') return null;
+  }
+  return null;
+}
+
+/** Runs tasks with at most `limit` in flight, keeping input order in the results. */
+async function mapLimited<T, R>(inputs: T[], limit: number, task: (input: T) => Promise<R>): Promise<R[]> {
+  const results: R[] = new Array(inputs.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < inputs.length) {
+      const i = next;
+      next += 1;
+      results[i] = await task(inputs[i]);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(limit, inputs.length)) }, worker));
+  return results;
+}
+
+/**
+ * Judges every day that has a pick, at most three calls at once. Returns
+ * chooser choices (1-based into each day's alternatives) for applyChoices,
+ * which re-checks rotation. Days the judge leaves alone are absent.
+ */
+export async function judgeWeek(
+  assignments: WeekAssignment[],
+  requirements: Record<string, DayRequirement>,
+  ctx: JudgeContext,
+  judge: PhotoJudge,
+): Promise<Record<string, ChooserChoice>> {
+  const days = assignments.filter(a => a.pick && a.alternatives.length > 1);
+  const verdicts = await mapLimited(days, judge.concurrency ?? JUDGE_CONCURRENCY, a =>
+    judgeDay(a.alternatives, requirements[a.date], ctx, judge),
+  );
+  const out: Record<string, ChooserChoice> = {};
+  days.forEach((a, n) => {
+    const v = verdicts[n];
+    if (v) out[a.date] = { date: a.date, choice: v.index + 1, name: '', rationale: v.note };
+  });
+  return out;
+}

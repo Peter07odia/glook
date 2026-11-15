@@ -7,10 +7,14 @@ import type {
 } from '../features/planner/types';
 import { planDay, planWeek, type PlanWeekInput } from '../features/stylist/engine/planWeek';
 import type { ChooserChoice, ChooserGenerate } from '../features/stylist/engine/chooser';
+import type { JudgeGenerate, PhotoJudge } from '../features/stylist/engine/photoJudge';
 import type { StylistPrefs } from '../features/stylist/engine/scoring';
 
 export interface StructuredWeeklyPlannerDependencies {
+  /** Text-only chooser (legacy, used by the live eval). Injecting it alone turns the photo judge off. */
   generate?: ChooserGenerate;
+  /** Photo judge; null turns it off. Default: gemini-2.5-flash through gemini-chat, purpose 'planner-vision'. */
+  judge?: PhotoJudge | null;
 }
 
 export interface StructuredWeeklyPlannerInput {
@@ -63,6 +67,30 @@ const defaultGenerate: ChooserGenerate = async (prompt, schema) => {
   );
 };
 
+const JUDGE_MAX_OUTPUT_TOKENS = 600;
+const JUDGE_SYSTEM_INSTRUCTION =
+  'You are Gem, the stylist inside Glook. Choose only among the lettered outfits given, judging them from their photos.';
+
+/** The photo judge call: cheap model, no thinking, small thumbnails. */
+const defaultJudgeGenerate: JudgeGenerate = async (parts, schema) => {
+  const { GeminiService } = require('./ai/base/GeminiService') as typeof import('./ai/base/GeminiService');
+  return new GeminiService('planner-vision').generateStructuredWithParts<unknown>(
+    parts,
+    schema,
+    JUDGE_SYSTEM_INSTRUCTION,
+    JUDGE_MAX_OUTPUT_TOKENS,
+    { thinkingConfig: { thinkingBudget: 0 } },
+  );
+};
+
+const defaultJudge = (): PhotoJudge => ({
+  generate: defaultJudgeGenerate,
+  loadImage: url => {
+    const { thumbnailInlineData } = require('./ai/imageInlineData') as typeof import('./ai/imageInlineData');
+    return thumbnailInlineData(url);
+  },
+});
+
 function withTimeout(generate: ChooserGenerate, timeoutMs: number): ChooserGenerate {
   return async (prompt, schema) => {
     let timeoutId: ReturnType<typeof setTimeout> | undefined;
@@ -79,9 +107,12 @@ function withTimeout(generate: ChooserGenerate, timeoutMs: number): ChooserGener
 
 export class StructuredWeeklyPlannerService {
   private readonly generate: ChooserGenerate;
+  private readonly judge: PhotoJudge | null;
 
   constructor(dependencies: StructuredWeeklyPlannerDependencies = {}) {
     this.generate = withTimeout(dependencies.generate || defaultGenerate, CHOOSER_TIMEOUT_MS);
+    this.judge =
+      dependencies.judge !== undefined ? dependencies.judge : dependencies.generate ? null : defaultJudge();
   }
 
   async plan(input: StructuredWeeklyPlannerInput): Promise<WeeklyPlanDraft> {
@@ -95,14 +126,15 @@ export class StructuredWeeklyPlannerService {
       preferenceText: input.preferenceText,
       preservedOutfits: input.preservedOutfits,
       generate: this.generate,
+      ...(this.judge ? { judge: this.judge } : {}),
     });
   }
 
   /**
    * Re-plans one day against the other (preserved) days, skipping excluded
-   * signatures and keeping `mustIncludeItemIds` in the look. Deterministic: no
-   * model call, so "Try another look" is free and instant; the rationale comes
-   * from the engine's templated rationale.
+   * signatures and keeping `mustIncludeItemIds` in the look ("Plan this day"
+   * and "Try another look"). The photo judge, when on, chooses among the
+   * day's validated candidates; the text chooser is never called here.
    */
   async planDay(
     input: Omit<PlanWeekInput, 'generate'> & {
@@ -111,7 +143,7 @@ export class StructuredWeeklyPlannerService {
       mustIncludeItemIds?: string[];
     },
   ): Promise<WeeklyPlanDraftDay> {
-    return planDay({ ...input, generate: undefined });
+    return planDay({ ...input, generate: undefined, ...(this.judge ? { judge: this.judge } : {}) });
   }
 }
 

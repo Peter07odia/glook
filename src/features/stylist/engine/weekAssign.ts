@@ -44,6 +44,8 @@ export function assignWeek(input: {
   preservedBagUse?: Record<string, number>;
   /** Outerwear uses on saved days, by item id. */
   preservedOuterwearUse?: Record<string, number>;
+  /** Alternatives listed per day; default 3 (the text chooser's options). */
+  maxAlternatives?: number;
 }): WeekAssignment[] {
   const uses = new Map<string, number>(Object.entries(input.preservedUse ?? {}));
   const footwearUses = new Map<string, number>(Object.entries(input.preservedFootwearUse ?? {}));
@@ -83,7 +85,7 @@ export function assignWeek(input: {
     const seen = new Set<string>();
     const distinct = ranked.filter((c) => !seen.has(c.signature) && seen.add(c.signature));
     const variants = ranked.filter((c) => !distinct.includes(c));
-    const alternatives = [...distinct, ...variants].slice(0, MAX_ALTERNATIVES);
+    const alternatives = [...distinct, ...variants].slice(0, input.maxAlternatives ?? MAX_ALTERNATIVES);
     const pick = alternatives[0] ?? null;
     if (pick) {
       signatures.add(pick.signature);

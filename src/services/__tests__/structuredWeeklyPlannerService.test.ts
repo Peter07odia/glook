@@ -145,9 +145,9 @@ describe('StructuredWeeklyPlannerService', () => {
     wardrobeItems.forEach(item => expect(prompt).not.toContain(item.id));
   });
 
-  it('calls Gemini with the chooser schema, 3000 tokens and a 1024 thinking budget by default', async () => {
+  it('with the photo judge off, calls Gemini with the chooser schema, 3000 tokens and a 1024 thinking budget', async () => {
     mockStructuredGenerate.mockResolvedValue({ days: [] });
-    const service = new StructuredWeeklyPlannerService();
+    const service = new StructuredWeeklyPlannerService({ judge: null });
 
     await service.plan(baseInput());
 
@@ -160,10 +160,10 @@ describe('StructuredWeeklyPlannerService', () => {
     );
   });
 
-  it('falls back to the deterministic plan when the model takes longer than 18 seconds', async () => {
+  it('falls back to the deterministic plan when the text chooser takes longer than 18 seconds', async () => {
     jest.useFakeTimers();
     mockStructuredGenerate.mockImplementation(() => new Promise(() => {}));
-    const service = new StructuredWeeklyPlannerService();
+    const service = new StructuredWeeklyPlannerService({ judge: null });
 
     let settled = false;
     const pending = service.plan(baseInput()).then(result => {
@@ -206,5 +206,51 @@ describe('StructuredWeeklyPlannerService', () => {
     const core = outfitCoreSignature(day.outfit);
     expect(core).not.toBeNull();
     expect(input.excludeSignatures).not.toContain(core);
+  });
+});
+
+describe('StructuredWeeklyPlannerService photo judge', () => {
+  const judgeOf = (choice: string | null) => ({
+    generate: jest.fn(async () => ({ choice, rejected: [], note: choice ? 'The knit keeps it calm.' : '' })),
+    loadImage: jest.fn(async (url: string) => ({ data: `b64:${url}`, mimeType: 'image/jpeg' })),
+    timeoutMs: 200,
+  });
+
+  it('the weekly plan goes through an injected judge, not the text chooser', async () => {
+    const judge = judgeOf('B');
+    const generate = jest.fn();
+    const service = new StructuredWeeklyPlannerService({ generate, judge });
+    const result = await service.plan(baseInput());
+    expect(judge.generate).toHaveBeenCalled();
+    expect(generate).not.toHaveBeenCalled();
+    expect(result.days.some(day => day.outfit.rationale === 'The knit keeps it calm.')).toBe(true);
+  });
+
+  it('planDay goes through the judge', async () => {
+    const judge = judgeOf('A');
+    const service = new StructuredWeeklyPlannerService({ judge });
+    const day = await service.planDay({ ...baseInput(), dates: EXPECTED_DATES, date: EXPECTED_DATES[1], excludeSignatures: [] });
+    expect(judge.generate).toHaveBeenCalledTimes(1);
+    expect(day.outfit.rationale).toBe('The knit keeps it calm.');
+  });
+
+  it('the default judge calls gemini-2.5-flash as planner-vision with no thinking, and falls back silently', async () => {
+    jest.resetModules();
+    const mockParts = jest.fn().mockRejectedValue(new Error('network'));
+    const mockCtor = jest.fn(() => ({ generateStructuredWithParts: mockParts }));
+    jest.doMock('../ai/base/GeminiService', () => ({ GeminiService: mockCtor }));
+    jest.doMock('../ai/imageInlineData', () => ({ thumbnailInlineData: jest.fn(async () => ({ data: 'x', mimeType: 'image/jpeg' })) }));
+    const { StructuredWeeklyPlannerService: Fresh } = require('../structuredWeeklyPlannerService');
+    const { StructuredWeeklyPlannerService: Plain } = require('../structuredWeeklyPlannerService');
+    const judged = await new Fresh().plan(baseInput());
+    const plain = await new Plain({ judge: null }).plan(baseInput());
+    expect(mockCtor).toHaveBeenCalledWith('planner-vision');
+    const [, , , , config] = mockParts.mock.calls[0];
+    expect(config).toEqual({ thinkingConfig: { thinkingBudget: 0 } });
+    expect(judged.days.map((d: any) => d.outfit.items.map((i: any) => i.id))).toEqual(
+      plain.days.map((d: any) => d.outfit.items.map((i: any) => i.id)),
+    );
+    jest.dontMock('../ai/base/GeminiService');
+    jest.dontMock('../ai/imageInlineData');
   });
 });

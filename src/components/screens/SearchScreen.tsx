@@ -22,6 +22,7 @@ import { Search as SearchIcon, Camera, X, ArrowLeft, TrendingUp, Heart } from 'l
 import { Heading, AppText } from '../ui/Typography';
 import VisualResultCard from '../ui/VisualResultCard';
 import HotspotImageView from '../ui/HotspotImageView';
+import { withProductPhotos } from '../../lib/productImages';
 import ProductPreviewModal from '../ui/ProductPreviewModal';
 import { shouldEnableHotspotInspection } from '../ui/inspectorState';
 import {
@@ -367,6 +368,10 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
       title: item.title,
       brand: item.brand,
       price: item.price,
+      currency: item.catalog?.currency || item.currency,
+      catalog: item.catalog,
+      enriched: item.enriched,
+      enrichedData: item.enrichedData,
       image: item.image,
       hotspotImage: item.hotspotImage,
       hotspotSource: item.hotspotSource,
@@ -375,7 +380,7 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
       url: item.url,
       source: item.source || 'web',
     };
-    setSelectedProduct(mappedProduct);
+    setSelectedProduct(withProductPhotos(mappedProduct));
     setShowProductModal(true);
   };
 
@@ -390,6 +395,12 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
         title: item.title,
         brand: item.brand,
         price: item.price,
+        currency: item.catalog?.currency || item.currency,
+        catalog: item.catalog,
+        productSource: item.source,
+        description: item.description,
+        enriched: item.enriched,
+        enrichedData: item.enrichedData,
         image: item.image,
         source: 'web' as 'web' | 'database',
         url: item.url,
@@ -461,6 +472,11 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
         title: mappedProduct.title,
         brand: mappedProduct.brand,
         price: mappedProduct.price,
+        currency: mappedProduct.currency,
+        productSource: mappedProduct.source,
+        description: mappedProduct.description,
+        enriched: mappedProduct.enriched,
+        enrichedData: mappedProduct.enrichedData,
         image: mappedProduct.image,
         source: 'web' as 'web' | 'database',
         url: mappedProduct.url,
@@ -824,6 +840,7 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
       {/* Modals */}
       {selectedProduct && (
         <ProductPreviewModal
+          onSelectSimilar={handleItemPress}
           visible={showProductModal}
           onClose={() => setShowProductModal(false)}
           product={selectedProduct}

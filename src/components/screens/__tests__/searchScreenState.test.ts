@@ -10,6 +10,16 @@ import {
 } from '../searchScreenState';
 
 describe('search screen state helpers', () => {
+  it('keeps gallery, price currency and product URL when a saved item opens in Profile', () => {
+    const item = { id: 'catalog-dress', title: 'Satin dress', price: '$129.00', currency: 'CAD',
+      productSource: 'apify_catalog', image: 'https://images.example/front.jpg',
+      url: 'https://shop.example/dress?color=black', description: 'Lined satin.',
+      enriched: true, enrichedData: { images: ['https://images.example/front.jpg', 'https://images.example/back.jpg'] },
+      savedAt: '2026-11-15T00:00:00Z' };
+    const [result] = mergeLikedProfileItems([item], []);
+    expect(result).toMatchObject({ price: 129, priceLabel: 'CA$129.00', currency: 'CAD',
+      productSource: item.productSource, url: item.url, description: item.description, enrichedData: item.enrichedData });
+  });
   it('shows search history only while the focused field is empty', () => {
     expect(shouldShowRecentSearches(true, '', 2)).toBe(true);
     expect(shouldShowRecentSearches(true, '   ', 2)).toBe(true);

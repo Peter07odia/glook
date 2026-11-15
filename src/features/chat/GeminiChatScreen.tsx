@@ -51,6 +51,7 @@ import { aiStylistService } from '../../services/aiStylistService';
 import { searchItemToWardrobeService, type SavedWardrobeItem } from '../../services/searchItemToWardrobeService';
 import { trendingItemsService } from '../../services/trendingItemsService';
 import { googleCustomSearchService, SearchResult, SearchResponse } from '../../services/search';
+import { withProductPhotos } from '../../lib/productImages';
 import ProductPreviewModal from '../../components/ui/ProductPreviewModal';
 import VisualResultCard from '../../components/ui/VisualResultCard';
 import { visionAnalysisService } from '../../services/visionAnalysisService';
@@ -1017,7 +1018,7 @@ const GeminiChatScreen: React.FC = () => {
   }, [scrollToBottom]);
 
   const handleProductPreview = useCallback((product: any) => {
-    setSelectedProduct(product);
+    setSelectedProduct(withProductPhotos(product));
   }, []);
 
   const closeProductPreview = useCallback(() => {
@@ -4090,6 +4091,7 @@ const GeminiChatScreen: React.FC = () => {
 
       {selectedProduct ? (
         <ProductPreviewModal
+          onSelectSimilar={item => setSelectedProduct(item)}
           visible
           product={selectedProduct}
           onClose={closeProductPreview}

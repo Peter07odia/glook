@@ -1,4 +1,6 @@
 import type { SavedItem } from '../../services/savedItemsService';
+import type { ProductEnrichment } from '../../services/search/GoogleSearchService';
+import { formatProductPrice } from '../ui/productPresentation';
 
 export interface LikedProfileItem {
   id: string;
@@ -6,6 +8,12 @@ export interface LikedProfileItem {
   brand?: string;
   price?: number;
   currency?: string;
+  catalog?: SavedItem['catalog'];
+  priceLabel?: string;
+  productSource?: string;
+  description?: string;
+  enriched?: boolean;
+  enrichedData?: ProductEnrichment;
   originalPrice?: number;
   image?: string;
   url?: string;
@@ -84,6 +92,13 @@ export function normalizeSavedItemForProfile(item: SavedItem): LikedProfileItem 
     title: item.title,
     brand: item.brand,
     price: coercePrice(item.price),
+    priceLabel: formatProductPrice(item.price, item.currency),
+    currency: item.currency,
+    catalog: item.catalog,
+    productSource: item.productSource,
+    description: item.description,
+    enriched: item.enriched,
+    enrichedData: item.enrichedData,
     originalPrice: coercePrice(item.originalPrice),
     image: item.image,
     url: item.url,
@@ -100,6 +115,9 @@ export function normalizeFavoriteForProfile(favorite: any): LikedProfileItem | n
     brand: fashionItem.brands?.name || fashionItem.brand,
     price: coercePrice(fashionItem.price),
     currency: fashionItem.currency,
+    priceLabel: formatProductPrice(fashionItem.price, fashionItem.currency),
+    description: fashionItem.description,
+    enrichedData: Array.isArray(fashionItem.images) ? { images: fashionItem.images } : undefined,
     originalPrice: coercePrice(fashionItem.original_price),
     image: fashionItem.images?.[0] || fashionItem.image_url || fashionItem.image,
     url: fashionItem.url,

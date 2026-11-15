@@ -1,11 +1,19 @@
+import { withProductPhotos } from '../lib/productImages';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { logger } from '../lib/logger';
+import type { ProductEnrichment, SearchResult } from './search/GoogleSearchService';
 
 interface SavedItem {
   id: string;
   title: string;
   brand?: string;
   price?: string;
+  currency?: string;
+  catalog?: SearchResult['catalog'];
+  productSource?: string;
+  description?: string;
+  enriched?: boolean;
+  enrichedData?: ProductEnrichment;
   originalPrice?: string;
   image?: string;
   source?: 'web' | 'database';
@@ -121,7 +129,7 @@ class SavedItemsService {
       if (!stored) return [];
 
       const items = JSON.parse(stored);
-      return Array.isArray(items) ? items : [];
+      return Array.isArray(items) ? items.map(withProductPhotos) : [];
     } catch (error) {
       logger.error('Failed to get saved items', error, 'saved-items');
       return [];

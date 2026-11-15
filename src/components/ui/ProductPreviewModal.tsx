@@ -1,7 +1,8 @@
-import React, { useState, useEffect, useReducer } from 'react';
+import React, { useState, useEffect, useReducer, useRef } from 'react';
 import { useNavigation } from '@react-navigation/native';
 import HotspotImageView from './HotspotImageView';
 import VisualResultCard from './VisualResultCard';
+import ShoppingProductPreview from './ShoppingProductPreview';
 import { hotspotService, type Hotspot, type HotspotDetectionSource } from '../../services/hotspotService';
 import { getHotspotCapabilities } from '../../services/hotspotCapabilities';
 import {
@@ -33,10 +34,11 @@ import {
   Alert,
   ActivityIndicator,
   KeyboardAvoidingView,
+  Keyboard,
   Platform,
   TextInput,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as WebBrowser from 'expo-web-browser';
 import {
   X,
@@ -55,6 +57,7 @@ import {
   Maximize2,
   ChevronLeft,
   Pencil,
+  Check,
 } from 'lucide-react-native';
 
 import { Heading, AppText } from './Typography';
@@ -63,6 +66,7 @@ import { smartUrlService } from '../../services/smartUrlService';
 import ZoomableImage from './ZoomableImage';
 import EdgeSwipeBack from '../navigation/EdgeSwipeBack';
 import { wardrobePalette } from '../../constants/wardrobePalette';
+import { WardrobeDetailDrawer } from '../wardrobe/WardrobeDetailDrawer';
 import {
   areWardrobeAttributesEqual,
   changedStylistOverrides,
@@ -86,6 +90,22 @@ import type { CategoryType } from '../../services/itemCategorizationService';
 
 const { width, height } = Dimensions.get('window');
 
+const COLOR_CHIP_SWATCHES: Record<string, { fill: string; ink: string; border?: string }> = {
+  black: { fill: '#111111', ink: '#FFFFFF' },
+  white: { fill: '#FFFFFF', ink: '#111111', border: '#A9ADB4' },
+  grey: { fill: '#6B7078', ink: '#FFFFFF' },
+  beige: { fill: '#D9C5A6', ink: '#111111' },
+  brown: { fill: '#79553D', ink: '#FFFFFF' },
+  blue: { fill: '#2563EB', ink: '#FFFFFF' },
+  green: { fill: '#287447', ink: '#FFFFFF' },
+  red: { fill: '#B83232', ink: '#FFFFFF' },
+  pink: { fill: '#F1B7CA', ink: '#111111' },
+  yellow: { fill: '#F6D873', ink: '#111111' },
+  orange: { fill: '#F0A260', ink: '#111111' },
+  purple: { fill: '#75509B', ink: '#FFFFFF' },
+  metallic: { fill: '#C5C7CC', ink: '#111111' },
+};
+
 const ATTRIBUTE_SECTIONS: Array<{ key: WardrobeAttributeKey; label: string; accessibilityName: string }> = [
   { key: 'colors', label: 'COLOR', accessibilityName: 'Color' },
   { key: 'seasons', label: 'SEASON', accessibilityName: 'Season' },
@@ -105,6 +125,8 @@ interface ProductPreviewModalProps {
     title: string;
     brand?: string;
     price?: string;
+    currency?: string;
+    catalog?: Partial<NonNullable<SearchResult['catalog']>>;
     originalPrice?: string;
     image?: string;
     hotspotImage?: string;
@@ -112,7 +134,7 @@ interface ProductPreviewModalProps {
     originalImageUrl?: string;
     description?: string;
     url?: string;
-    source?: 'web' | 'database' | 'wardrobe' | 'google_images';
+    source?: string;
     rating?: number;
     reviewCount?: number;
     discount?: number;
@@ -148,6 +170,7 @@ interface ProductPreviewModalProps {
   onTryOn?: () => void;
   onAddToWardrobe?: () => void;
   onShare?: () => void;
+  onSelectSimilar?: (product: SearchResult) => void;
   onViewMoreLikeThis?: (searchTerm: string) => void; // NEW: Trigger similar item search
   hideBuyNowButton?: boolean;
   hideAddToWardrobeButton?: boolean;
@@ -168,6 +191,7 @@ export default function ProductPreviewModal({
   onAddToWardrobe,
   onShare,
   onViewMoreLikeThis,
+  onSelectSimilar,
   hideBuyNowButton = false,
   hideAddToWardrobeButton = false,
   hidePrice = false,
@@ -176,6 +200,7 @@ export default function ProductPreviewModal({
   brandSuggestions = [],
 }: ProductPreviewModalProps) {
   const navigation = useNavigation();
+  const safeAreaInsets = useSafeAreaInsets();
   const [imageError, setImageError] = useState(false);
   const [loadingUrl, setLoadingUrl] = useState(false);
   const [selectedImageIndex, setSelectedImageIndex] = useState(0);
@@ -185,6 +210,8 @@ export default function ProductPreviewModal({
   const [inspector, dispatchInspector] = useReducer(inspectorReducer, initialInspectorState);
   const [itemAction, setItemAction] = useState<'tryon' | 'wardrobe' | null>(null);
   const [isEditingDetails, setIsEditingDetails] = useState(false);
+  const [expandedDetail, setExpandedDetail] = useState<string | null>(null);
+  const contentRef = useRef<ScrollView>(null);
   const [detailsDraft, setDetailsDraft] = useState<WardrobeDetailsUpdate>({
     title: product.title,
     brand: product.brand && product.brand !== 'Unknown Brand' ? product.brand : null,
@@ -204,6 +231,7 @@ export default function ProductPreviewModal({
   const selectedHotspot = inspector.hotspot;
   const images = product.enrichedData?.images || (product.image ? [product.image] : []);
   const currentImage = images[selectedImageIndex] || product.image;
+  useEffect(() => { setImageError(false); }, [currentImage]);
   const hotspotDetectionSource = selectedImageIndex === 0
     ? selectHotspotDetectionSource(currentImage, product.hotspotSource)
     : selectHotspotDetectionSource(currentImage);
@@ -212,7 +240,7 @@ export default function ProductPreviewModal({
   // price/brand chips and the "Open product page" CTA in that case so the
   // modal doesn't render misleading empty rows. Hotspot inspection (which
   // is the whole point of opening this modal from Discover) is unaffected.
-  const isLifestyleItem = !product.price && !product.brand;
+  const isLifestyleItem = product.source === 'google_images' || (!product.price && !product.brand);
   const canEditDetails = product.source === 'wardrobe' && Boolean(onUpdateDetails);
   const originalDetails: WardrobeDetailsUpdate = {
     title: product.title,
@@ -256,6 +284,16 @@ export default function ProductPreviewModal({
     if (!visible || isEditingDetails) return;
     setDetailsDraft(originalDetails);
   }, [visible, isEditingDetails, product.id, product.title, product.brand, product.categoryType, product.attributes, product.stylist]);
+
+  useEffect(() => {
+    setExpandedDetail(null);
+    if (isEditingDetails) contentRef.current?.scrollTo({ y: 0, animated: false });
+  }, [isEditingDetails, product.id]);
+
+  const toggleDetail = (key: string) => {
+    Keyboard.dismiss();
+    setExpandedDetail(current => current === key ? null : key);
+  };
 
   // Load hotspots for the currently-displayed image. Re-runs when the
   // user navigates between product images via the modal's arrows.
@@ -626,6 +664,8 @@ export default function ProductPreviewModal({
           <>
             <TouchableOpacity
               style={styles.navArrowLeft}
+              accessibilityRole="button"
+              accessibilityLabel="Previous product photo"
               onPress={() => setSelectedImageIndex(selectedImageIndex > 0 ? selectedImageIndex - 1 : images.length - 1)}
               activeOpacity={0.7}
             >
@@ -636,6 +676,8 @@ export default function ProductPreviewModal({
             
             <TouchableOpacity
               style={styles.navArrowRight}
+              accessibilityRole="button"
+              accessibilityLabel="Next product photo"
               onPress={() => setSelectedImageIndex(selectedImageIndex < images.length - 1 ? selectedImageIndex + 1 : 0)}
               activeOpacity={0.7}
             >
@@ -653,6 +695,8 @@ export default function ProductPreviewModal({
               {images.map((_, index) => (
                 <TouchableOpacity
                   key={index}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Show product photo ${index + 1} of ${images.length}`}
                   style={[
                     styles.imageDot,
                     selectedImageIndex === index && styles.imageDotActive
@@ -663,7 +707,6 @@ export default function ProductPreviewModal({
             </View>
           </View>
         )}
-
       </View>
     );
   };
@@ -884,7 +927,7 @@ export default function ProductPreviewModal({
     }
 
     return (
-      <View style={[styles.productInfo, canEditDetails && styles.wardrobeProductInfo]}>
+      <View style={[styles.productInfo, canEditDetails && styles.wardrobeProductInfo, isEditingDetails && styles.wardrobeEditInfo]}>
         <View style={styles.identityRow}>
           <View style={styles.identityContent}>
             {isEditingDetails ? (
@@ -950,120 +993,154 @@ export default function ProductPreviewModal({
                     {`${(detailsDraft.brand || '').length}/${WARDROBE_ITEM_BRAND_MAX_LENGTH}`}
                   </AppText>
                 </View>
-                <View>
-                  <AppText style={styles.fieldLabel}>CATEGORY</AppText>
-                  <View style={styles.categoryChips}>
-                    {WARDROBE_CATEGORY_OPTIONS.map(option => {
-                      const selected = detailsDraft.category === option.type;
-                      return (
-                        <TouchableOpacity
-                          key={option.type}
-                          style={[styles.categoryChip, selected && styles.categoryChipSelected]}
-                          onPress={() => {
-                            setDetailsDraft(current => ({ ...current, category: option.type }));
-                            setDetailsError(null);
-                          }}
-                          accessibilityRole="radio"
-                          accessibilityState={{ selected }}
-                          accessibilityLabel={`Category ${option.label}`}
-                        >
-                          <AppText style={[styles.categoryChipText, selected && styles.categoryChipTextSelected]}>
-                            {option.label}
-                          </AppText>
-                        </TouchableOpacity>
-                      );
-                    })}
-                  </View>
-                </View>
-                {ATTRIBUTE_SECTIONS.map(section => (
-                  <View key={section.key}>
-                    <AppText style={styles.fieldLabel}>{section.label}</AppText>
+                <View style={styles.detailDrawers}>
+                  <WardrobeDetailDrawer
+                    title="Category"
+                    summary={WARDROBE_CATEGORY_OPTIONS.find(option => option.type === detailsDraft.category)?.label || ''}
+                    expanded={expandedDetail === 'category'}
+                    onToggle={() => toggleDetail('category')}
+                    disabled={isSavingDetails}
+                  >
                     <View style={styles.categoryChips}>
-                      {WARDROBE_ATTRIBUTE_OPTIONS[section.key].map(value => {
-                        const selected = detailsDraft.attributes?.[section.key]?.includes(value) === true;
-                        const label = value.charAt(0).toUpperCase() + value.slice(1);
+                      {WARDROBE_CATEGORY_OPTIONS.map(option => {
+                        const selected = detailsDraft.category === option.type;
                         return (
                           <TouchableOpacity
-                            key={value}
+                            key={option.type}
                             style={[styles.categoryChip, selected && styles.categoryChipSelected]}
                             onPress={() => {
-                              setDetailsDraft(current => ({
-                                ...current,
-                                attributes: toggleWardrobeAttribute(current.attributes, section.key, value),
-                              }));
+                              setDetailsDraft(current => ({ ...current, category: option.type }));
                               setDetailsError(null);
-                            }}
-                            accessibilityRole="checkbox"
-                            accessibilityState={{ checked: selected }}
-                            accessibilityLabel={`${section.accessibilityName} ${label}`}
-                          >
-                            <AppText style={[styles.categoryChipText, selected && styles.categoryChipTextSelected]}>
-                              {label}
-                            </AppText>
-                          </TouchableOpacity>
-                        );
-                      })}
-                    </View>
-                  </View>
-                ))}
-                {STYLIST_LEVEL_SECTIONS.map(section => (
-                  <View key={section.key}>
-                    <AppText style={styles.fieldLabel}>{section.label}</AppText>
-                    <View style={styles.categoryChips}>
-                      {STYLIST_LEVEL_LABELS[section.key].map((label, index) => {
-                        const level = (index + 1) as StylistLevel;
-                        const selected = detailsDraft.stylist?.[section.key] === level;
-                        return (
-                          <TouchableOpacity
-                            key={label}
-                            style={[styles.categoryChip, selected && styles.categoryChipSelected]}
-                            onPress={() => {
-                              setDetailsDraft(current => ({
-                                ...current,
-                                stylist: { ...current.stylist, [section.key]: level },
-                              }));
-                              setDetailsError(null);
+                              setExpandedDetail(null);
                             }}
                             accessibilityRole="radio"
                             accessibilityState={{ selected }}
-                            accessibilityLabel={`${section.accessibilityName} ${label}`}
+                            accessibilityLabel={`Category ${option.label}`}
                           >
                             <AppText style={[styles.categoryChipText, selected && styles.categoryChipTextSelected]}>
-                              {label}
+                              {option.label}
                             </AppText>
                           </TouchableOpacity>
                         );
                       })}
                     </View>
-                  </View>
-                ))}
-                <View>
-                  <AppText style={styles.fieldLabel}>MADE FOR</AppText>
-                  <View style={styles.categoryChips}>
-                    {STYLIST_GENDER_LABELS.map(option => {
-                      const selected = detailsDraft.stylist?.gender === option.value;
-                      return (
-                        <TouchableOpacity
-                          key={option.value}
-                          style={[styles.categoryChip, selected && styles.categoryChipSelected]}
-                          onPress={() => {
-                            setDetailsDraft(current => ({
-                              ...current,
-                              stylist: { ...current.stylist, gender: option.value },
-                            }));
-                            setDetailsError(null);
-                          }}
-                          accessibilityRole="radio"
-                          accessibilityState={{ selected }}
-                          accessibilityLabel={`Made for ${option.label}`}
-                        >
-                          <AppText style={[styles.categoryChipText, selected && styles.categoryChipTextSelected]}>
-                            {option.label}
-                          </AppText>
-                        </TouchableOpacity>
-                      );
-                    })}
-                  </View>
+                  </WardrobeDetailDrawer>
+                  {ATTRIBUTE_SECTIONS.map(section => (
+                    <WardrobeDetailDrawer
+                      key={section.key}
+                      title={section.accessibilityName}
+                      summary={(detailsDraft.attributes?.[section.key] || []).map(value => value.charAt(0).toUpperCase() + value.slice(1)).join(', ')}
+                      expanded={expandedDetail === section.key}
+                      onToggle={() => toggleDetail(section.key)}
+                      disabled={isSavingDetails}
+                    >
+                      <View style={styles.categoryChips}>
+                        {WARDROBE_ATTRIBUTE_OPTIONS[section.key].map(value => {
+                          const selected = detailsDraft.attributes?.[section.key]?.includes(value) === true;
+                          const label = value.charAt(0).toUpperCase() + value.slice(1);
+                          const swatch = section.key === 'colors' ? COLOR_CHIP_SWATCHES[value] : undefined;
+                          return (
+                            <TouchableOpacity
+                              key={value}
+                              style={[
+                                styles.categoryChip,
+                                swatch && styles.colorChip,
+                                selected && styles.categoryChipSelected,
+                                selected && swatch && { backgroundColor: swatch.fill, borderColor: swatch.border || swatch.fill },
+                              ]}
+                              onPress={() => {
+                                setDetailsDraft(current => ({
+                                  ...current,
+                                  attributes: toggleWardrobeAttribute(current.attributes, section.key, value),
+                                }));
+                                setDetailsError(null);
+                              }}
+                              accessibilityRole="checkbox"
+                              accessibilityState={{ checked: selected }}
+                              accessibilityLabel={`${section.accessibilityName} ${label}`}
+                            >
+                              {swatch ? <Check size={13} strokeWidth={2.5} color={selected ? swatch.ink : 'transparent'} accessible={false} /> : null}
+                              <AppText style={[styles.categoryChipText, selected && styles.categoryChipTextSelected, selected && swatch && { color: swatch.ink }]}>
+                                {label}
+                              </AppText>
+                            </TouchableOpacity>
+                          );
+                        })}
+                      </View>
+                    </WardrobeDetailDrawer>
+                  ))}
+                  {STYLIST_LEVEL_SECTIONS.map(section => (
+                    <WardrobeDetailDrawer
+                      key={section.key}
+                      title={section.accessibilityName}
+                      summary={STYLIST_LEVEL_LABELS[section.key][(detailsDraft.stylist?.[section.key] || 0) - 1] || ''}
+                      expanded={expandedDetail === section.key}
+                      onToggle={() => toggleDetail(section.key)}
+                      disabled={isSavingDetails}
+                    >
+                      <View style={styles.categoryChips}>
+                        {STYLIST_LEVEL_LABELS[section.key].map((label, index) => {
+                          const level = (index + 1) as StylistLevel;
+                          const selected = detailsDraft.stylist?.[section.key] === level;
+                          return (
+                            <TouchableOpacity
+                              key={label}
+                              style={[styles.categoryChip, selected && styles.categoryChipSelected]}
+                              onPress={() => {
+                                setDetailsDraft(current => ({
+                                  ...current,
+                                  stylist: { ...current.stylist, [section.key]: level },
+                                }));
+                                setDetailsError(null);
+                                setExpandedDetail(null);
+                              }}
+                              accessibilityRole="radio"
+                              accessibilityState={{ selected }}
+                              accessibilityLabel={`${section.accessibilityName} ${label}`}
+                            >
+                              <AppText style={[styles.categoryChipText, selected && styles.categoryChipTextSelected]}>
+                                {label}
+                              </AppText>
+                            </TouchableOpacity>
+                          );
+                        })}
+                      </View>
+                    </WardrobeDetailDrawer>
+                  ))}
+                  <WardrobeDetailDrawer
+                    title="Made for"
+                    summary={STYLIST_GENDER_LABELS.find(option => option.value === detailsDraft.stylist?.gender)?.label || ''}
+                    expanded={expandedDetail === 'gender'}
+                    onToggle={() => toggleDetail('gender')}
+                    disabled={isSavingDetails}
+                  >
+                    <View style={styles.categoryChips}>
+                      {STYLIST_GENDER_LABELS.map(option => {
+                        const selected = detailsDraft.stylist?.gender === option.value;
+                        return (
+                          <TouchableOpacity
+                            key={option.value}
+                            style={[styles.categoryChip, selected && styles.categoryChipSelected]}
+                            onPress={() => {
+                              setDetailsDraft(current => ({
+                                ...current,
+                                stylist: { ...current.stylist, gender: option.value },
+                              }));
+                              setDetailsError(null);
+                              setExpandedDetail(null);
+                            }}
+                            accessibilityRole="radio"
+                            accessibilityState={{ selected }}
+                            accessibilityLabel={`Made for ${option.label}`}
+                          >
+                            <AppText style={[styles.categoryChipText, selected && styles.categoryChipTextSelected]}>
+                              {option.label}
+                            </AppText>
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </View>
+                  </WardrobeDetailDrawer>
                 </View>
                 {(detailsError || detailsValidationError) ? (
                   <View accessibilityRole="alert">
@@ -1103,157 +1180,170 @@ export default function ProductPreviewModal({
           ) : null}
         </View>
 
-        {!isLifestyleItem && !hidePrice && (
-          <View style={styles.priceSection}>
-            {displayData.price && (
-              <AppText style={styles.priceText}>
-                {displayData.price}
-              </AppText>
-            )}
-            {displayData.originalPrice && displayData.originalPrice !== displayData.price && (
-              <AppText style={styles.originalPriceText}>
-                {displayData.originalPrice}
-              </AppText>
-            )}
-          </View>
-        )}
-
-        {/* Details Section */}
-        <View style={[styles.detailsSection, canEditDetails && styles.wardrobeDetailsSection]}>
-          <AppText style={styles.sectionHeader}>Details</AppText>
-          {displayData.description ? (
-            <AppText style={styles.detailsText}>{displayData.description}</AppText>
-          ) : (
-            <AppText style={styles.detailsText}>No additional product details available.</AppText>
-          )}
-        </View>
-
-        {displayData.features.length > 0 && (
-          <View style={[styles.detailsSection, canEditDetails && styles.wardrobeDetailsSection]}>
-            <AppText style={styles.sectionHeader}>Features</AppText>
-            {displayData.features.map((feature: string, idx: number) => (
-              <View key={idx} style={styles.featureRow}>
-                <AppText style={styles.detailsText}>{'\u2022  '}{feature}</AppText>
+        {!isEditingDetails && (
+          <>
+            {!isLifestyleItem && !hidePrice && (
+              <View style={styles.priceSection}>
+                {displayData.price && (
+                  <AppText style={styles.priceText}>
+                    {displayData.price}
+                  </AppText>
+                )}
+                {displayData.originalPrice && displayData.originalPrice !== displayData.price && (
+                  <AppText style={styles.originalPriceText}>
+                    {displayData.originalPrice}
+                  </AppText>
+                )}
               </View>
-            ))}
-          </View>
-        )}
+            )}
 
-        {/* Variants Section - Show color/style variants, filter out size-only variants */}
-        {(() => {
-          const colorVariants = displayData.variants.filter(v => 
-            v.attributes && 
-            (v.attributes.color || v.attributes.style || v.attributes.pattern) &&
-            !v.attributes.size // Exclude size-only variants
-          );
-          
-          return colorVariants.length > 0 && (
-            <View style={styles.variantsSection}>
-              <AppText style={styles.sectionHeader}>Variants</AppText>
-              <View style={styles.variantGrid}>
-                {colorVariants.slice(0, 5).map((variant, index) => (
-                  <TouchableOpacity
-                    key={variant.id || index}
-                    style={[
-                      styles.variantItem,
-                      selectedVariant === (variant.id || index.toString()) && styles.variantItemSelected,
-                      variant.availability === 'out_of_stock' && styles.variantItemDisabled
-                    ]}
-                    onPress={() => {
-                      if (variant.availability === 'out_of_stock') return;
-                      
-                      const variantId = variant.id || index.toString();
-                      
-                      // If clicking the same variant, cycle through sizes
-                      if (selectedVariant === variantId) {
-                        const currentSizeIndex = variantSizes[variantId] || 0;
-                        const availableSizes = ['XS', 'S', 'M', 'L', 'XL'];
-                        const nextSizeIndex = (currentSizeIndex + 1) % availableSizes.length;
-                        
-                        setVariantSizes(prev => ({
-                          ...prev,
-                          [variantId]: nextSizeIndex
-                        }));
-                      } else {
-                        // If clicking a different variant, select it
-                        setSelectedVariant(variantId);
-                        if (!variantSizes[variantId]) {
-                          setVariantSizes(prev => ({
-                            ...prev,
-                            [variantId]: 0 // Start with first size (XS)
-                          }));
-                        }
-                      }
-                    }}
-                    activeOpacity={variant.availability === 'out_of_stock' ? 1 : 0.7}
-                    disabled={variant.availability === 'out_of_stock'}
-                  >
-                    {variant.image ? (
-                      <Image
-                        source={{ uri: variant.image }}
-                        style={styles.variantImage}
-                        resizeMode="cover"
-                      />
-                    ) : (
-                      <View style={[
-                        styles.variantPlaceholder,
-                        variant.attributes?.color && { backgroundColor: variant.attributes.color.toLowerCase() }
-                      ]}>
-                        <AppText style={styles.variantText}>
-                          {variant.attributes?.color || variant.attributes?.style || variant.attributes?.pattern || variant.name}
-                        </AppText>
-                      </View>
-                    )}
-                    
-                    {/* Size indicator for selected variant */}
-                    {selectedVariant === (variant.id || index.toString()) && (
-                      <View style={styles.sizeIndicator}>
-                        <AppText style={styles.sizeIndicatorText}>
-                          {['XS', 'S', 'M', 'L', 'XL'][variantSizes[variant.id || index.toString()] || 0]}
-                        </AppText>
-                      </View>
-                    )}
-                    
-                    {/* Availability indicator */}
-                    {variant.availability === 'out_of_stock' && (
-                      <View style={styles.outOfStockOverlay}>
-                        <AppText style={styles.outOfStockText}>Out</AppText>
-                      </View>
-                    )}
-                  </TouchableOpacity>
+            {/* Details Section */}
+            {product.enriched && product.enrichedData?.colors?.length ? (
+              <View style={styles.detailsSection}>
+                <AppText style={styles.sectionHeader}>Colors</AppText>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                  {product.enrichedData.colors.map((color, index) => <View key={`${color}-${index}`} style={{ paddingHorizontal: 12, paddingVertical: 7, borderWidth: 1, borderColor: '#dedede', borderRadius: 16 }}><AppText variant="small">{color}</AppText></View>)}
+                </View>
+                {product.enrichedData.specifications?.Color ? <AppText variant="small" color="secondary" style={{ marginTop: 8 }}>Pictured: {product.enrichedData.specifications.Color}. Photos and sizes are for this color.</AppText> : null}
+              </View>
+            ) : null}
+            <View style={[styles.detailsSection, canEditDetails && styles.wardrobeDetailsSection]}>
+              <AppText style={styles.sectionHeader}>Details</AppText>
+              {displayData.description ? (
+                <AppText style={styles.detailsText}>{displayData.description}</AppText>
+              ) : (
+                <AppText style={styles.detailsText}>No additional product details available.</AppText>
+              )}
+            </View>
+
+            {displayData.features.length > 0 && (
+              <View style={[styles.detailsSection, canEditDetails && styles.wardrobeDetailsSection]}>
+                <AppText style={styles.sectionHeader}>Features</AppText>
+                {displayData.features.map((feature: string, idx: number) => (
+                  <View key={idx} style={styles.featureRow}>
+                    <AppText style={styles.detailsText}>{'\u2022  '}{feature}</AppText>
+                  </View>
                 ))}
               </View>
-            </View>
-          );
-        })()}
+            )}
 
-        {/* Sizes Section */}
-        {displayData.sizes && displayData.sizes.length > 0 && (
-          <View style={styles.sizesSection}>
-            <AppText style={styles.sectionHeader}>Sizes</AppText>
-            <View style={styles.sizesGrid}>
-              {displayData.sizes.map((size, index) => (
-                <TouchableOpacity
-                  key={index}
-                  style={[
-                    styles.sizeItem,
-                    selectedVariant === `size_${index}` && styles.sizeItemSelected
-                  ]}
-                  onPress={() => setSelectedVariant(`size_${index}`)}
-                  activeOpacity={0.7}
-                >
-                  <AppText style={[
-                    styles.sizeText,
-                    selectedVariant === `size_${index}` && styles.sizeTextSelected
-                  ]}>
-                    {size}
-                  </AppText>
-                </TouchableOpacity>
-              ))}
-            </View>
-          </View>
+            {/* Variants Section - Show color/style variants, filter out size-only variants */}
+            {(() => {
+              const colorVariants = displayData.variants.filter(v =>
+                v.attributes &&
+                (v.attributes.color || v.attributes.style || v.attributes.pattern) &&
+                !v.attributes.size // Exclude size-only variants
+              );
+
+              return colorVariants.length > 0 && (
+                <View style={styles.variantsSection}>
+                  <AppText style={styles.sectionHeader}>Variants</AppText>
+                  <View style={styles.variantGrid}>
+                    {colorVariants.slice(0, 5).map((variant, index) => (
+                      <TouchableOpacity
+                        key={variant.id || index}
+                        style={[
+                          styles.variantItem,
+                          selectedVariant === (variant.id || index.toString()) && styles.variantItemSelected,
+                          variant.availability === 'out_of_stock' && styles.variantItemDisabled
+                        ]}
+                        onPress={() => {
+                          if (variant.availability === 'out_of_stock') return;
+
+                          const variantId = variant.id || index.toString();
+
+                          // If clicking the same variant, cycle through sizes
+                          if (selectedVariant === variantId) {
+                            const currentSizeIndex = variantSizes[variantId] || 0;
+                            const availableSizes = ['XS', 'S', 'M', 'L', 'XL'];
+                            const nextSizeIndex = (currentSizeIndex + 1) % availableSizes.length;
+
+                            setVariantSizes(prev => ({
+                              ...prev,
+                              [variantId]: nextSizeIndex
+                            }));
+                          } else {
+                            // If clicking a different variant, select it
+                            setSelectedVariant(variantId);
+                            if (!variantSizes[variantId]) {
+                              setVariantSizes(prev => ({
+                                ...prev,
+                                [variantId]: 0 // Start with first size (XS)
+                              }));
+                            }
+                          }
+                        }}
+                        activeOpacity={variant.availability === 'out_of_stock' ? 1 : 0.7}
+                        disabled={variant.availability === 'out_of_stock'}
+                      >
+                        {variant.image ? (
+                          <Image
+                            source={{ uri: variant.image }}
+                            style={styles.variantImage}
+                            resizeMode="cover"
+                          />
+                        ) : (
+                          <View style={[
+                            styles.variantPlaceholder,
+                            variant.attributes?.color && { backgroundColor: variant.attributes.color.toLowerCase() }
+                          ]}>
+                            <AppText style={styles.variantText}>
+                              {variant.attributes?.color || variant.attributes?.style || variant.attributes?.pattern || variant.name}
+                            </AppText>
+                          </View>
+                        )}
+
+                        {/* Size indicator for selected variant */}
+                        {selectedVariant === (variant.id || index.toString()) && (
+                          <View style={styles.sizeIndicator}>
+                            <AppText style={styles.sizeIndicatorText}>
+                              {['XS', 'S', 'M', 'L', 'XL'][variantSizes[variant.id || index.toString()] || 0]}
+                            </AppText>
+                          </View>
+                        )}
+
+                        {/* Availability indicator */}
+                        {variant.availability === 'out_of_stock' && (
+                          <View style={styles.outOfStockOverlay}>
+                            <AppText style={styles.outOfStockText}>Out</AppText>
+                          </View>
+                        )}
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                </View>
+              );
+            })()}
+
+            {/* Sizes Section */}
+            {displayData.sizes && displayData.sizes.length > 0 && (
+              <View style={styles.sizesSection}>
+                <AppText style={styles.sectionHeader}>Sizes</AppText>
+                <View style={styles.sizesGrid}>
+                  {displayData.sizes.map((size, index) => (
+                    <TouchableOpacity
+                      key={index}
+                      style={[
+                        styles.sizeItem,
+                        selectedVariant === `size_${index}` && styles.sizeItemSelected
+                      ]}
+                      onPress={() => setSelectedVariant(`size_${index}`)}
+                      activeOpacity={0.7}
+                    >
+                      <AppText style={[
+                        styles.sizeText,
+                        selectedVariant === `size_${index}` && styles.sizeTextSelected
+                      ]}>
+                        {size}
+                      </AppText>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              </View>
+            )}
+
+          </>
         )}
-
       </View>
     );
   };
@@ -1322,7 +1412,7 @@ export default function ProductPreviewModal({
   );
 
   const renderEditActionButtons = () => (
-    <View style={styles.actionButtonsNew}>
+    <View style={styles.editFooter}>
       <View style={styles.editActionRow}>
         <TouchableOpacity
           style={styles.cancelEditButton}
@@ -1376,6 +1466,14 @@ export default function ProductPreviewModal({
     );
   };
 
+  if (product.source !== 'wardrobe' && !enableHotspotInspection) {
+    return <ShoppingProductPreview onSelectSimilar={onSelectSimilar} visible={visible} product={product} onClose={onClose}
+      onTryOn={onTryOn} onAddToWardrobe={onAddToWardrobe} onSave={onSave} isSaved={isSaved}
+      hidePrice={hidePrice} hideBuyNowButton={hideBuyNowButton || isLifestyleItem}
+      hideAddToWardrobeButton={hideAddToWardrobeButton}
+      onViewMoreLikeThis={onViewMoreLikeThis ? handleViewMoreLikeThis : undefined} />;
+  }
+
   return (
     <Modal
       visible={visible}
@@ -1390,15 +1488,45 @@ export default function ProductPreviewModal({
         animateOut={!selectedHotspot}
         guard={!selectedHotspot && isEditingDetails && detailsDirty ? confirmDiscard : undefined}
       >
-      <SafeAreaView style={styles.containerNew}>
+      <SafeAreaView
+        edges={isEditingDetails ? ['left', 'right'] : undefined}
+        style={[
+          styles.containerNew,
+          isEditingDetails && {
+            paddingTop: Math.max(safeAreaInsets.top, Platform.OS === 'ios' ? 44 : 0),
+            paddingBottom: safeAreaInsets.bottom,
+          },
+        ]}
+      >
         <KeyboardAvoidingView
           style={styles.keyboardAvoidingView}
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         >
+          {isEditingDetails ? (
+            <View style={styles.editHeader}>
+              <View style={styles.editHeaderIdentity}>
+                {currentImage ? <Image source={{ uri: currentImage }} style={styles.editThumbnail} resizeMode="contain" /> : null}
+                <View>
+                  <AppText style={styles.editEyebrow}>WARDROBE</AppText>
+                  <Heading level={3} style={styles.editHeading}>Item details</Heading>
+                </View>
+              </View>
+              <TouchableOpacity
+                style={styles.editClose}
+                onPress={handleCancelDetails}
+                disabled={isSavingDetails}
+                accessibilityRole="button"
+                accessibilityLabel="Close item details"
+              >
+                <X size={21} strokeWidth={1.7} color={wardrobePalette.ink} />
+              </TouchableOpacity>
+            </View>
+          ) : null}
           {/* Content */}
           <ScrollView
+            ref={contentRef}
             style={styles.contentNew}
-            contentContainerStyle={styles.scrollContent}
+            contentContainerStyle={isEditingDetails ? styles.editScrollContent : styles.scrollContent}
             showsVerticalScrollIndicator={false}
             scrollEnabled={!isZoomed}
             bounces={true}
@@ -1406,7 +1534,7 @@ export default function ProductPreviewModal({
             keyboardShouldPersistTaps="handled"
             contentInsetAdjustmentBehavior="automatic"
           >
-            {renderImageSection()}
+            {!isEditingDetails && renderImageSection()}
             {renderProductInfo()}
           </ScrollView>
 
@@ -1559,7 +1687,42 @@ const styles = StyleSheet.create({
   },
   editFields: {
     gap: 18,
-    paddingBottom: 24,
+    paddingBottom: 12,
+  },
+  editHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 24,
+    paddingVertical: 14,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: wardrobePalette.border,
+  },
+  editHeaderIdentity: { flexDirection: 'row', alignItems: 'center', gap: 13 },
+  editThumbnail: { width: 46, height: 56, borderRadius: 10, backgroundColor: wardrobePalette.surface },
+  editEyebrow: { color: wardrobePalette.muted, fontSize: 10, lineHeight: 16, fontWeight: '600', letterSpacing: 1.6 },
+  editHeading: { color: wardrobePalette.ink, fontSize: 23, lineHeight: 30, fontWeight: '600', letterSpacing: -0.5, marginBottom: 0 },
+  editClose: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 22, backgroundColor: wardrobePalette.surface },
+  editScrollContent: { paddingBottom: 24 },
+  wardrobeEditInfo: {
+    marginHorizontal: 0,
+    marginTop: 0,
+    paddingTop: 24,
+    paddingHorizontal: 24,
+    paddingBottom: 0,
+    borderWidth: 0,
+    borderRadius: 0,
+    shadowOpacity: 0,
+    elevation: 0,
+  },
+  detailDrawers: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: wardrobePalette.border, marginTop: 6 },
+  editFooter: {
+    paddingHorizontal: 24,
+    paddingTop: 14,
+    paddingBottom: 12,
+    backgroundColor: wardrobePalette.canvas,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: wardrobePalette.border,
   },
   fieldLabel: {
     color: wardrobePalette.muted,
@@ -1570,7 +1733,7 @@ const styles = StyleSheet.create({
   },
   detailsInput: {
     backgroundColor: wardrobePalette.surface,
-    borderColor: wardrobePalette.borderStrong,
+    borderColor: wardrobePalette.border,
     borderRadius: 12,
     borderWidth: 1,
     color: wardrobePalette.ink,
@@ -1615,23 +1778,24 @@ const styles = StyleSheet.create({
   categoryChip: {
     backgroundColor: wardrobePalette.surface,
     borderColor: wardrobePalette.border,
-    borderRadius: 18,
+    borderRadius: 12,
     borderWidth: 1,
-    minHeight: 36,
+    minHeight: 44,
     justifyContent: 'center',
     paddingHorizontal: 14,
   },
   categoryChipSelected: {
-    backgroundColor: wardrobePalette.ink,
+    backgroundColor: wardrobePalette.surfaceMuted,
     borderColor: wardrobePalette.ink,
   },
+  colorChip: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   categoryChipText: {
     color: wardrobePalette.ink,
     fontSize: 13,
     fontWeight: '600',
   },
   categoryChipTextSelected: {
-    color: wardrobePalette.white,
+    color: wardrobePalette.ink,
   },
   detailsError: {
     color: wardrobePalette.danger,

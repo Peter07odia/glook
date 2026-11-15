@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { StatusBar } from 'expo-status-bar';
+import * as NativeSplashScreen from 'expo-splash-screen';
 import { AppState as NativeAppState, Image, Linking, StyleSheet as RNStyleSheet, View } from 'react-native';
 import { LinkingOptions, NavigationContainer } from '@react-navigation/native';
 import * as Notifications from 'expo-notifications';
@@ -264,7 +265,11 @@ export default function App() {
   };
 
   return (
-    <GestureHandlerRootView style={styles.gestureRoot}>
+    <GestureHandlerRootView style={styles.gestureRoot} onLayout={() => {
+      // The React surface is ready; do not leave the native launch image
+      // covering the intro or signed-in app after a development reload.
+      void NativeSplashScreen.hideAsync().catch(() => {});
+    }}>
       <EntryThemeProvider>
         <SafeAreaProvider>
           <ErrorBoundary

@@ -7,6 +7,7 @@ import {
 import {
   getVideoGenerationRecovery,
   type VideoGenerationRecovery,
+  type VideoStartRecovery,
 } from '../../services/videoGenerationRequest';
 
 export interface BringToLifeInput {
@@ -65,6 +66,7 @@ export async function runBringToLife(
 
   try {
     let recovery: VideoGenerationRecovery | undefined;
+    let startRecovery: VideoStartRecovery | undefined;
     if (!input.resumeOnly) {
       const result = await virtualTryOnService.generateVideoForResult(input.resultId, {
         variationId: input.variationId ?? null,
@@ -72,6 +74,7 @@ export async function runBringToLife(
         variationValue: input.variationValue ?? null,
         variationLabel: input.variationLabel ?? null,
         imageUrl: input.imageUrl,
+        ...(input.signal ? { signal: input.signal } : {}),
       });
       if (input.signal?.aborted) return 'cancelled';
 
@@ -83,12 +86,14 @@ export async function runBringToLife(
         throw new Error(result.message);
       }
       recovery = getVideoGenerationRecovery(result);
+      startRecovery = result.startRecovery;
     }
 
     setProgress?.('Bringing your try-on to life...', 50);
 
     const completed = await virtualTryOnService.pollVideoGeneration(input.resultId, {
       ...(recovery ? { recovery } : {}),
+      ...(startRecovery ? { startRecovery } : {}),
       ...(input.signal ? { signal: input.signal } : {}),
     });
     if (input.signal?.aborted) return 'cancelled';
@@ -108,7 +113,10 @@ export async function runBringToLife(
         onAfterSuccess?.();
       }
       return 'completed';
-    } else if (completed?.processing_status === 'processing') {
+    } else if (completed?.processing_metadata?.video_generation_status === 'failed'
+      || (completed?.processing_status === 'failed' && completed?.processing_metadata?.video_generation_status !== 'processing')) {
+      throw new Error('Video generation failed');
+    } else if (completed?.processing_status === 'processing' || completed?.processing_metadata?.video_generation_status === 'processing') {
       Alert.alert(
         'Video Still Processing',
         'Your video is still being created. You can leave this screen and check back later.',
@@ -116,7 +124,12 @@ export async function runBringToLife(
       );
       return 'processing';
     } else {
-      throw new Error('Video generation timed out or failed');
+      Alert.alert(
+        'Video Status Unavailable',
+        'The connection was interrupted. Your video request may still be running. Check this look again before starting another video.',
+        [{ text: 'OK' }],
+      );
+      return 'processing';
     }
   } catch (error) {
     if (input.signal?.aborted) return 'cancelled';

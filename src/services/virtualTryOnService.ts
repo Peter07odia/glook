@@ -1,6 +1,7 @@
 import { supabase } from '../lib/supabase';
 import { getCurrentUser } from '../lib/supabase';
 import { getPoseLabel, POSE_PROMPT_DESCRIPTIONS } from '../constants/poses';
+import { waitForVideoForeground } from './videoGenerationLifecycle';
 import {
   SUBSCRIPTION_TIERS,
   getTierIntroTryOnCredits,
@@ -15,6 +16,7 @@ import {
   parseVideoGenerationStartMetadata,
   type VideoGenerationRecovery,
   type VideoGenerationStartMetadata,
+  type VideoStartRecovery,
   VIDEO_POLL_MAX_ATTEMPTS,
 } from './videoGenerationRequest';
 
@@ -189,6 +191,7 @@ export interface TryOnResult {
 }
 
 interface VideoGenerationOptions {
+  signal?: AbortSignal;
   variationId?: string | null;
   variationType?: TryOnVariation['variation_type'];
   variationValue?: string | null;
@@ -200,12 +203,14 @@ export interface VideoGenerationStartResult extends VideoGenerationStartMetadata
   success: boolean;
   message: string;
   error?: string;
+  startRecovery?: VideoStartRecovery;
 }
 
 export interface VideoGenerationPollingOptions {
   maxAttempts?: number;
   recovery?: VideoGenerationRecovery;
   signal?: AbortSignal;
+  startRecovery?: VideoStartRecovery;
 }
 
 export interface UserAvatar {
@@ -2296,6 +2301,9 @@ class VirtualTryOnService {
     options: VideoGenerationOptions = {}
   ): Promise<VideoGenerationStartResult> {
     try {
+      if (!await waitForVideoForeground(options.signal)) {
+        return { success: false, message: 'Video observation cancelled', error: 'VIDEO_OBSERVER_CANCELLED' };
+      }
       const user = await getCurrentUser();
       if (!user) {
         throw new Error('User not authenticated');
@@ -2411,6 +2419,9 @@ class VirtualTryOnService {
     options: VideoGenerationOptions
   ): Promise<VideoGenerationStartResult> {
     try {
+      if (!await waitForVideoForeground(options.signal)) {
+        return { success: false, message: 'Video observation cancelled', error: 'VIDEO_OBSERVER_CANCELLED' };
+      }
       const tryOnResult = await this.getTryOnResult(tryOnResultId);
       if (!tryOnResult) {
         throw new Error('Try-on result not found');
@@ -2443,9 +2454,20 @@ class VirtualTryOnService {
           variationValue: options.variationValue,
           variationLabel: options.variationLabel,
         }),
-      });
+      }).catch(error => ({ data: null, error }));
 
       if (error) {
+        if (isConnectionDropError(error)) {
+          // The start may have reached the provider. Observe the saved job;
+          // never submit another paid generation to recover a lost response.
+          return {
+            success: true,
+            message: 'Video request interrupted; checking its saved status',
+            startRecovery: {
+              previousRequestedAt: tryOnResult.processing_metadata?.video_requested_at ?? null,
+            },
+          };
+        }
         let parsedErrorMessage = error.message;
         const errorContext = error.context as { text?: () => Promise<string> } | undefined;
         if (errorContext && typeof errorContext.text === 'function') {
@@ -2504,16 +2526,33 @@ class VirtualTryOnService {
       maxAttempts = VIDEO_POLL_MAX_ATTEMPTS,
       recovery,
       signal,
+      startRecovery,
     } = options;
     let attempts = 0;
     let lastResult: TryOnResult | null = null;
+    let startConfirmed = !startRecovery;
     
     console.log(`🔄 Starting video generation polling for ${tryOnResultId} (max ${maxAttempts} attempts)`);
     
     while (attempts < maxAttempts) {
+      if (!await waitForVideoForeground(signal)) return null;
+      let result: TryOnResult | null;
+      try {
+        result = await this.getTryOnResult(tryOnResultId);
+      } catch (error) {
+        if (!isConnectionDropError(error)) throw error;
+        result = null;
+      }
       if (signal?.aborted) return null;
-      const result = await this.getTryOnResult(tryOnResultId);
-      if (signal?.aborted) return null;
+
+      if (!startConfirmed && result) {
+        const requestedAt = result.processing_metadata?.video_requested_at;
+        startConfirmed = Boolean(result.result_video_url) || (
+          typeof requestedAt === 'string' && requestedAt.length > 0
+          && requestedAt !== startRecovery?.previousRequestedAt
+        );
+        if (!startConfirmed) result = null;
+      }
       
       if (result) {
         lastResult = result;
@@ -2537,7 +2576,8 @@ class VirtualTryOnService {
           isVeoJob,
         });
 
-        if (result.result_video_url || result.processing_status === 'failed') {
+        if (result.result_video_url || metadata.video_generation_status === 'failed'
+          || (result.processing_status === 'failed' && metadata.video_generation_status !== 'processing')) {
           console.log('✅ Video generation completed or failed:', {
             status: result.processing_status,
             hasVideo: !!result.result_video_url,

@@ -168,6 +168,45 @@ describe('runBringToLife', () => {
     );
   });
 
+  it('passes a dropped-start baseline to polling so an older failure is not mistaken for this job', async () => {
+    mockGenerate.mockResolvedValue({
+      success: true, startRecovery: { previousRequestedAt: 'previous-attempt' },
+    });
+    mockPoll.mockResolvedValue({ id: 'r1', result_video_url: 'https://v/clip.mp4' });
+    await expect(runBringToLife({ resultId: 'r1', imageUrl: 'https://i/img.png' })).resolves.toBe('completed');
+    expect(mockGenerate).toHaveBeenCalledTimes(1);
+    expect(mockPoll).toHaveBeenCalledWith('r1', { startRecovery: { previousRequestedAt: 'previous-attempt' } });
+  });
+
+  it('does not report a failed generation when the saved status cannot be read', async () => {
+    mockGenerate.mockResolvedValue({ success: true });
+    mockPoll.mockResolvedValue(null);
+    await expect(runBringToLife({ resultId: 'r1', imageUrl: 'https://i/img.png' })).resolves.toBe('processing');
+    expect(Alert.alert).toHaveBeenCalledWith('Video Status Unavailable', expect.stringMatching(/before starting another/i), expect.any(Array));
+    expect(Alert.alert).not.toHaveBeenCalledWith('Video Generation Failed', expect.anything(), expect.anything());
+  });
+
+  it('uses the video job status when its parent try-on is already completed', async () => {
+    mockGenerate.mockResolvedValue({ success: true });
+    mockPoll.mockResolvedValue({
+      id: 'r1', processing_status: 'completed', result_video_url: null,
+      processing_metadata: { video_generation_status: 'processing', veo_operation_name: 'operations/pending' },
+    });
+    await expect(runBringToLife({ resultId: 'r1', imageUrl: 'https://i/img.png' })).resolves.toBe('processing');
+    expect(Alert.alert).toHaveBeenCalledWith('Video Still Processing', expect.any(String), expect.any(Array));
+    expect(Alert.alert).not.toHaveBeenCalledWith('Video Generation Failed', expect.anything(), expect.anything());
+  });
+
+  it('still reports a confirmed video failure when the parent image is completed', async () => {
+    mockGenerate.mockResolvedValue({ success: true });
+    mockPoll.mockResolvedValue({
+      id: 'r1', processing_status: 'completed', result_video_url: null,
+      processing_metadata: { video_generation_status: 'failed' },
+    });
+    await expect(runBringToLife({ resultId: 'r1', imageUrl: 'https://i/img.png' })).resolves.toBe('failed');
+    expect(Alert.alert).toHaveBeenCalledWith('Video Generation Failed', expect.any(String), expect.any(Array));
+  });
+
   it('resumes without submitting another generation', async () => {
     mockPoll.mockResolvedValue({ id: 'r1', result_video_url: 'https://v/clip.mp4' });
 

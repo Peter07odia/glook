@@ -3896,11 +3896,6 @@ const GeminiChatScreen: React.FC = () => {
           <View style={styles.headerButtonPlaceholder} />
           <View style={styles.headerTitleRow}>
             <Text style={styles.headerTitle}>{chatHeading}</Text>
-            {GEM_AGENT_V2_ENABLED && !!user?.id ? (
-              <View style={styles.newGemBadge} accessibilityLabel="New Gem chat is on">
-                <Text style={styles.newGemBadgeText}>New Gem</Text>
-              </View>
-            ) : null}
           </View>
           <View style={styles.headerActions}>
             <TouchableOpacity
@@ -4264,17 +4259,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-  },
-  newGemBadge: {
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 8,
-    backgroundColor: colors.text.primary,
-  },
-  newGemBadgeText: {
-    fontSize: 10,
-    fontWeight: '700',
-    color: '#FFFFFF',
   },
   emptyStateContent: {
     paddingHorizontal: 20,

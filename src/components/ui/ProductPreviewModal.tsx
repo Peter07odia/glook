@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useReducer, useRef } from 'react';
+import { wardrobeSaveItemFrom } from '../../services/wardrobeSavePayload';
 import { haptics } from '../../lib/haptics';
 import { useNavigation } from '@react-navigation/native';
 import HotspotImageView from './HotspotImageView';
@@ -470,15 +471,7 @@ export default function ProductPreviewModal({
   const handleSimilarWardrobe = async (match: SearchResult) => {
     setItemAction('wardrobe');
     try {
-      const result = await searchItemToWardrobeService.saveToWardrobe({
-        id: match.id,
-        title: match.title,
-        brand: match.brand,
-        price: match.price,
-        image: match.image,
-        source: 'web',
-        url: match.url,
-      });
+      const result = await searchItemToWardrobeService.saveToWardrobe(wardrobeSaveItemFrom(match));
       if (result.success) {
         // Mark as saved in the "similar items" list but stay in place — no
         // tab switch to Wardrobe, so the user keeps their current context.

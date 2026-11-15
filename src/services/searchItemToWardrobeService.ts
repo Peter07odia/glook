@@ -4,6 +4,7 @@ import { logger } from '../lib/logger';
 import { pipelineLogsEnabled } from '../lib/debugLogging';
 import { itemCategorizationService } from './itemCategorizationService';
 import { VisionAnalysisResult } from '../types/vision';
+import type { WardrobeCatalogFacts } from './wardrobeSavePayload';
 import { normalizeItemTarget } from '../lib/personalization';
 import { normalizeItemSafetyStatus, type ItemSafetyStatus } from '../lib/itemSafety';
 import { garmentPreparationService } from './garmentPreparationService';
@@ -43,6 +44,11 @@ interface SearchResultItem {
   source?: 'web' | 'database';
   url?: string;
   savedAt?: string;
+  description?: string;
+  /** Every product photo, the main one first (shopping catalog products). */
+  images?: string[];
+  /** Catalog facts; when they name the category, the item is not re-categorised by AI. */
+  catalog?: WardrobeCatalogFacts;
 }
 
 interface SavedWardrobeItem {
@@ -51,6 +57,8 @@ interface SavedWardrobeItem {
   is_favorite: boolean;
   name: string;
   image_url: string;
+  /** Every stored photo, the main one first (shopping products keep several angles). */
+  image_urls?: string[];
   flat_lay_url?: string;
   flat_lay_processing_status?: 'pending' | 'processing' | 'completed' | 'failed';
   safety_status?: ItemSafetyStatus;
@@ -111,6 +119,15 @@ interface FlatLayConversionResult {
 }
 
 class SearchItemToWardrobeService {
+  /** The wardrobe category a catalog product names, or undefined when it does not say. */
+  private catalogCategoryType(item: SearchResultItem): SavedWardrobeItem['category_type'] | undefined {
+    const catalog = item.catalog;
+    if (!catalog) return undefined;
+    if (catalog.kind === 'footwear') return 'footwear';
+    if (catalog.kind === 'accessories') return 'accessories';
+    return this.normalizeWardrobeCategoryType(catalog.category);
+  }
+
   private normalizeWardrobeCategoryType(rawCategory: string | null | undefined): SavedWardrobeItem['category_type'] | undefined {
     if (!rawCategory) {
       return undefined;
@@ -607,14 +624,39 @@ class SearchItemToWardrobeService {
         || normalizeBrandCandidate(item.brand)
         || undefined;
 
+      // A catalog product already says what it is: keep its photos and facts.
+      // A set keeps the set categorisation detected from its title.
+      const catalogCategory = outfitSetDetection.isSet ? undefined : this.catalogCategoryType(item);
+      const catalogGender = item.catalog?.department === 'men' ? 'male' as const
+        : item.catalog?.department === 'women' ? 'female' as const
+        : undefined;
+      const extraPhotos = (item.images ?? []).filter(url => url !== item.image && url !== imageUrl);
+      if (item.catalog) {
+        searchStyleAttributes = {
+          ...searchStyleAttributes,
+          catalog: item.catalog,
+          ...(catalogCategory
+            ? {
+                categorization: {
+                  ...(searchStyleAttributes.categorization ?? {}),
+                  categoryType: catalogCategory,
+                  ...(item.catalog.currentColor ? { colors: { primary: item.catalog.currentColor.toLowerCase() } } : {}),
+                  source: 'catalog',
+                },
+              }
+            : {}),
+        };
+      }
+
       const fashionItemData = {
         name: cleanedTitle,
-        description: `${item.title} from ${item.brand || 'search'}`,
+        description: item.description?.trim() || `${item.title} from ${item.brand || 'search'}`,
         price: this.parsePrice(item.price),
         original_price: this.parsePrice(item.originalPrice),
         currency: 'USD',
-        images: [imageUrl], // Store as JSONB array with single image
-        gender_target: 'unknown' as const,
+        // The stored main photo first, then the product's other angles.
+        images: [imageUrl, ...extraPhotos],
+        gender_target: catalogGender ?? ('unknown' as const),
         tags: ['search', item.source, resolvedBrand].filter(Boolean),
         flat_lay_processing_status: 'pending' as const,
         style_attributes: searchStyleAttributes,
@@ -665,7 +707,9 @@ class SearchItemToWardrobeService {
       // Search saves previously hardcoded gender_target 'unknown' and never
       // ran categorization — this is why the stylist mixed genders. Fire and
       // forget so the save itself stays fast.
-      if (createdItemId && imageUrl) {
+      // A catalog product that names its category and department needs no AI guess.
+      const catalogKnowsItem = Boolean(catalogCategory && catalogGender);
+      if (createdItemId && imageUrl && !catalogKnowsItem) {
         itemCategorizationService.categorizeAndUpdateFashionItem(
           createdItemId,
           imageUrl,
@@ -1117,6 +1161,7 @@ class SearchItemToWardrobeService {
             is_favorite: item.is_favorite === true,
             name: nameOverride || fashionItem.name,
             image_url: fashionItem.images?.[0] || '',
+            image_urls: Array.isArray(fashionItem.images) ? fashionItem.images.filter((u: unknown): u is string => typeof u === 'string' && !!u) : [],
             flat_lay_url: fashionItem.flat_lay_url,
             flat_lay_processing_status: fashionItem.flat_lay_processing_status,
             safety_status: normalizeItemSafetyStatus(

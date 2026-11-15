@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { wardrobeSaveItemFrom } from '../../services/wardrobeSavePayload';
 import { haptics } from '../../lib/haptics';
 import {
   Dimensions,
@@ -197,15 +198,9 @@ export default function DiscoverScreen() {
 
   const handleAddToWardrobePress = useCallback(async (item: FeedItem) => {
     try {
-      const result = await searchItemToWardrobeService.saveToWardrobe({
-        id: item.id,
-        title: item.title,
-        brand: item.brand,
-        price: item.price,
-        image: item.image,
-        source: 'web',
-        url: item.url,
-      });
+      // The full product carries every photo; the feed card may hold only the first.
+      const full = await catalogBrowseService.getFullProduct(item).catch(() => item);
+      const result = await searchItemToWardrobeService.saveToWardrobe(wardrobeSaveItemFrom(full));
 
       if (result.success) {
         // Close only the preview. Discover itself stays mounted, preserving

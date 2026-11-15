@@ -369,6 +369,9 @@ export default function WardrobeScreen() {
 
   const handleItemPress = useCallback((item: WardrobeItemViewModel) => {
     const analysis = item.raw.ai_analysis;
+    // Only multi-photo products get a gallery; a single-photo item keeps its one card photo.
+    const stored = item.raw.image_urls ?? [];
+    const extraPhotos = stored.length > 1 ? stored.filter(url => url !== item.imageUri) : [];
     setSelectedDetailsItem(item);
     setSelectedProduct({
       id: item.id,
@@ -383,14 +386,15 @@ export default function WardrobeScreen() {
       categoryType: item.raw.category_type ?? null,
       attributes: { colors: item.colors, seasons: item.seasons, occasions: item.occasions },
       stylist: stylistEditorDefaults(item.raw),
-      enriched: Boolean(analysis),
-      enrichedData: analysis ? {
-        images: [item.imageUri].filter(Boolean),
+      enriched: Boolean(analysis) || extraPhotos.length > 0,
+      enrichedData: analysis || extraPhotos.length > 0 ? {
+        // The card's photo first, then the product's other angles.
+        images: [item.imageUri, ...extraPhotos].filter(Boolean),
         features: [
-          analysis.materials?.join(', '),
-          analysis.patterns?.join(', '),
-          analysis.fitType,
-          analysis.seasons?.join(', '),
+          analysis?.materials?.join(', '),
+          analysis?.patterns?.join(', '),
+          analysis?.fitType,
+          analysis?.seasons?.join(', '),
         ].filter(Boolean) as string[],
         colors: item.colors,
         sizes: [],

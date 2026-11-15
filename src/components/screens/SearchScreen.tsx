@@ -1,5 +1,6 @@
 // src/components/screens/SearchScreen.tsx
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import { wardrobeSaveItemFrom } from '../../services/wardrobeSavePayload';
 import { haptics } from '../../lib/haptics';
 import {
   View,
@@ -430,15 +431,7 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
       console.log('👗 Adding item to wardrobe:', item.title);
       
       // Convert SearchResult to SearchResultItem format expected by the service
-      const searchResultItem = {
-        id: item.id,
-        title: item.title,
-        brand: item.brand,
-        price: item.price,
-        image: item.image,
-        source: 'web' as 'web' | 'database',
-        url: item.url,
-      };
+      const searchResultItem = wardrobeSaveItemFrom(item);
 
       const result = await searchItemToWardrobeService.saveToWardrobe(searchResultItem);
       
@@ -507,13 +500,8 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
       
       // Convert mapped product to SearchResultItem format expected by the service
       const searchResultItem = {
-        id: mappedProduct.id,
-        title: mappedProduct.title,
-        brand: mappedProduct.brand,
-        price: mappedProduct.price,
-        image: mappedProduct.image,
+        ...wardrobeSaveItemFrom(mappedProduct as SearchResult),
         source: mappedProduct.source || 'web' as 'web' | 'database',
-        url: mappedProduct.url,
       };
 
       const result = await searchItemToWardrobeService.saveToWardrobe(searchResultItem);

@@ -6,8 +6,6 @@ describe('WardrobeItemCard', () => {
 
   it('supports metadata, selection, favorite, and preparation states', () => {
     expect(source).toContain('item.colors[0]');
-    expect(source).toContain('item.seasons.slice(0, 1)');
-    expect(source).toContain('item.occasions.slice(0, 1)');
     expect(source).toContain('accessibilityState={{ selected }}');
     expect(source).toContain("flatLayStatus === 'failed'");
     expect(source).toContain('onRetryPreparation');

@@ -829,9 +829,9 @@ export default function WardrobeScreen() {
 const styles = StyleSheet.create({
   container: { backgroundColor: wardrobePalette.canvas, flex: 1 },
   gridContent: { paddingHorizontal: 14, paddingTop: 12 },
-  gridRow: { gap: 10, marginBottom: 10 },
+  gridRow: { gap: 10, marginBottom: 14 },
   pendingGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginBottom: 10 },
-  pendingCard: { aspectRatio: 0.88, backgroundColor: wardrobePalette.surface, borderRadius: 14, borderWidth: 2, maxWidth: '49%', overflow: 'hidden', width: '48.5%' },
+  pendingCard: { aspectRatio: 0.75, backgroundColor: wardrobePalette.surface, borderRadius: 14, borderWidth: 2, maxWidth: '49%', overflow: 'hidden', width: '48.5%' },
   pendingImage: { height: '100%', width: '100%' },
   pendingOverlay: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center' },
   pendingContent: { alignItems: 'center', gap: 8, padding: 10 },

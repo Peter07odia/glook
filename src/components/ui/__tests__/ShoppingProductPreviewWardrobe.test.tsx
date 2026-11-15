@@ -31,7 +31,7 @@ describe('wardrobe item view', () => {
     expect(all).toContain('Edit product details');
     expect(all).toContain('Try On');
     // One shop link, shown as an icon: its label is spoken but never printed.
-    const shopLabels = [...new Set(all.filter(label => / at MESHKI$/.test(label)))];
+    const shopLabels = [...new Set(all.filter(label => / at MESHKI$/.test(label)))] as string[];
     expect(shopLabels).toHaveLength(1);
     const printed = tree.root.findAll(n => typeof n.props.children === 'string').map(n => n.props.children as string);
     expect(printed.some(text => shopLabels[0].startsWith(text) && text.length > 2)).toBe(false);

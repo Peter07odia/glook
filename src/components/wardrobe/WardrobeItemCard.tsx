@@ -50,10 +50,6 @@ export function WardrobeItemCard({
   const metadata = [displayValue(item.category), item.colors[0] && displayValue(item.colors[0])]
     .filter(Boolean)
     .join(' · ');
-  const tags = [
-    ...item.seasons.slice(0, 1),
-    ...item.occasions.slice(0, 1),
-  ];
 
   return (
     <TouchableOpacity
@@ -67,7 +63,7 @@ export function WardrobeItemCard({
       accessibilityLabel={`${item.name}. ${metadata}${item.isFavorite ? '. Favorite' : ''}`}
       accessibilityHint={selecting ? 'Toggles selection' : 'Opens item details'}
     >
-      <View style={styles.visualRegion}>
+      <View style={[styles.visualRegion, selected && styles.visualRegionSelected]}>
         {item.imageUri ? (
           <Image source={{ uri: item.imageUri }} style={styles.image} resizeMode="contain" />
         ) : (
@@ -122,42 +118,33 @@ export function WardrobeItemCard({
         ) : null}
       </View>
 
+      {/* Name and details sit under the photo, outside it. */}
       <View style={styles.copyRegion}>
         <Text style={styles.name} numberOfLines={1}>{item.name}</Text>
-        <Text style={styles.metadata} numberOfLines={1}>{metadata}</Text>
-        {tags.length > 0 ? (
-          <View style={styles.tagRow}>
-            {tags.map(tag => (
-              <View key={tag} style={styles.tag}>
-                <Text style={styles.tagText}>{displayValue(tag)}</Text>
-              </View>
-            ))}
-          </View>
-        ) : null}
+        {metadata ? <Text style={styles.metadata} numberOfLines={1}>{metadata}</Text> : null}
       </View>
     </TouchableOpacity>
   );
 }
 
 const styles = StyleSheet.create({
+  // No card border: just the photo tile with the name underneath.
   card: {
-    backgroundColor: wardrobePalette.white,
-    borderColor: wardrobePalette.border,
-    borderRadius: 14,
-    borderWidth: 1,
     flex: 1,
     maxWidth: '49%',
-    overflow: 'hidden',
   },
-  cardSelected: {
-    borderColor: wardrobePalette.ink,
-    borderWidth: 2,
-  },
+  cardSelected: {},
+  // 3:4 matches most product photos, so the whole photo shows (contain) without heavy side bars.
   visualRegion: {
-    aspectRatio: 0.88,
+    aspectRatio: 0.75,
     backgroundColor: wardrobePalette.surface,
+    borderRadius: 14,
     overflow: 'hidden',
     position: 'relative',
+  },
+  visualRegionSelected: {
+    borderColor: wardrobePalette.ink,
+    borderWidth: 2,
   },
   image: { height: '100%', width: '100%' },
   imageFallback: { alignItems: 'center', flex: 1, justifyContent: 'center' },
@@ -221,10 +208,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
   },
   retryButtonText: { color: wardrobePalette.white, fontSize: 10, fontWeight: '800' },
-  copyRegion: { minHeight: 92, paddingHorizontal: 11, paddingVertical: 10, position: 'relative' },
-  name: { color: wardrobePalette.ink, fontSize: 13, fontWeight: '700', letterSpacing: -0.2, paddingRight: 27 },
-  metadata: { color: wardrobePalette.muted, fontSize: 10, marginTop: 4 },
-  tagRow: { flexDirection: 'row', gap: 5, marginTop: 8 },
-  tag: { backgroundColor: wardrobePalette.surfaceMuted, borderRadius: 9, paddingHorizontal: 7, paddingVertical: 3 },
-  tagText: { color: wardrobePalette.muted, fontSize: 8, fontWeight: '700' },
+  copyRegion: { paddingHorizontal: 2, paddingTop: 7, paddingBottom: 4 },
+  name: { color: wardrobePalette.ink, fontSize: 13, fontWeight: '600', letterSpacing: -0.2 },
+  metadata: { color: wardrobePalette.muted, fontSize: 11, marginTop: 2 },
 });

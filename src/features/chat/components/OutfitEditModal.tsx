@@ -26,6 +26,7 @@ import { hydrateOutfitItemCategories } from '../enrichPlanItems';
 import { validateOutfit } from '../outfitValidator';
 import { AppSpinner } from '../../../components/ui/FashionLoader';
 import { useRankedSwapCandidates } from './useRankedSwapCandidates';
+import EdgeSwipeBack from '../../../components/navigation/EdgeSwipeBack';
 import type { DayRequirement } from '../../stylist/types';
 
 // Maps validateOutfit's missingSlots words ('top' | 'bottoms' | 'shoes') to
@@ -398,6 +399,8 @@ const OutfitEditModal: React.FC<OutfitEditModalProps> = ({
   return (
     <Modal visible={visible} animationType="slide" presentationStyle="pageSheet">
       <GestureHandlerRootView style={styles.container}>
+        {/* Swaps and removals apply to the outfit as they happen, so leaving loses nothing: no guard. */}
+        <EdgeSwipeBack onBack={onClose}>
         <SafeAreaView style={styles.container}>
         <View style={styles.header}>
           <Text style={styles.headerTitle}>{headerTitle}</Text>
@@ -790,6 +793,7 @@ const OutfitEditModal: React.FC<OutfitEditModalProps> = ({
           </TouchableOpacity>
         </View>
         </SafeAreaView>
+        </EdgeSwipeBack>
       </GestureHandlerRootView>
     </Modal>
   );

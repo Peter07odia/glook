@@ -25,6 +25,8 @@ import { searchItemToWardrobeService, SavedWardrobeItem } from '../../services/s
 import { plannedOutfitService, type WidgetTryOnJobState } from '../../services/plannedOutfitService';
 import { widgetAutomationService } from '../../services/widgetAutomationService';
 import OutfitEditModal from '../chat/components/OutfitEditModal';
+import EdgeSwipeBack from '../../components/navigation/EdgeSwipeBack';
+import { confirmDiscardChanges } from '../../components/navigation/confirmDiscardChanges';
 import { validateOutfit } from '../chat/outfitValidator';
 import type { OutfitItem, PlannedOutfit, WornStatus } from './types';
 import { shouldAskWear, withoutWearAnswer } from './wearPrompt';
@@ -440,6 +442,7 @@ const PlannerSheet = () => {
   }, [selectedDate]);
 
   const selectedDraft = draftByDate[selectedDate];
+  const hasUnsavedDrafts = Object.keys(draftByDate).length > 0;
   const isPlanningSelected = planningDate === selectedDate;
   const planningElsewhere = planningDate !== null && planningDate !== selectedDate;
   const selectedPlanNote = planNoteByDate[selectedDate];
@@ -452,6 +455,8 @@ const PlannerSheet = () => {
 
   return (
     <Modal visible={isOpen} animationType="slide" presentationStyle="fullScreen" onRequestClose={closePlanner}>
+      {/* Closing drops unsaved "Plan this day" / "Try another look" drafts, so ask first. */}
+      <EdgeSwipeBack onBack={closePlanner} guard={hasUnsavedDrafts ? confirmDiscardChanges : undefined}>
       <SafeAreaView
         style={[styles.container, { paddingTop: Math.max(insets.top, 12) }]}
         edges={['left', 'right']}
@@ -618,6 +623,7 @@ const PlannerSheet = () => {
           />
         ) : null}
       </SafeAreaView>
+      </EdgeSwipeBack>
     </Modal>
   );
 };

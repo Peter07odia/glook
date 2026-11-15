@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { haptics } from '../../lib/haptics';
 import {
   Dimensions,
   NativeScrollEvent,
@@ -128,6 +129,7 @@ export default function DiscoverScreen() {
   }, [showToast]);
 
   const handleTryOnPress = useCallback((item: FeedItem) => {
+    haptics.tap();
     (navigation as any).navigate('Main', {
       screen: 'TryOn',
       params: {
@@ -146,6 +148,7 @@ export default function DiscoverScreen() {
   }, [navigation]);
 
   const handleLikePress = useCallback(async (item: FeedItem) => {
+    haptics.tap();
     // Optimistically flip the heart, then persist. Toggling in place keeps the
     // user on the feed — no navigation, matching add-to-wardrobe behavior.
     setLikedItemIds((prev) => {
@@ -260,7 +263,7 @@ export default function DiscoverScreen() {
               accessibilityLabel={getDiscoverTabLabel(cat)}
               accessibilityState={{ selected: isActive }}
               activeOpacity={0.85}
-              onPress={() => { setActiveCategory(cat); if(cat !== 'shoes')setFilters(current => current.shoeTypes?.length ? {...current,shoeTypes:[]} : current); }}
+              onPress={() => { if (cat !== activeCategory) haptics.tick(); setActiveCategory(cat); if(cat !== 'shoes')setFilters(current => current.shoeTypes?.length ? {...current,shoeTypes:[]} : current); }}
               style={[styles.chip, isActive && styles.chipActive]}
             >
               {/* Plain Text avoids AppText's fixed lineHeight (20) which

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { haptics } from '../../lib/haptics';
 import { ActivityIndicator, Alert, Modal, ScrollView, StyleSheet, Text, TouchableOpacity, useWindowDimensions, View } from 'react-native';
 import { initialWindowMetrics, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -75,7 +76,7 @@ export default function ShoppingProductPreview({ visible, product, onClose, onTr
         <TouchableOpacity style={styles.headerButton} onPress={onClose}
           accessibilityRole="button" accessibilityLabel="Back to products"><ArrowLeft size={22} color={colors.text.primary} /></TouchableOpacity>
         <View style={styles.headerBrand}><ProductBrand name={brand} header /></View>
-        {onSave ? <TouchableOpacity style={styles.headerButton} onPress={onSave}
+        {onSave ? <TouchableOpacity style={styles.headerButton} onPress={() => { haptics.tap(); onSave(); }}
           accessibilityRole="button" accessibilityLabel={`${isSaved ? 'Unlike' : 'Like'} ${product.title}`}
           accessibilityState={{ selected: isSaved }}>
           <Heart size={22} strokeWidth={1.7} color={isSaved ? colors.error : colors.text.primary} fill={isSaved ? colors.error : 'transparent'} />
@@ -129,7 +130,7 @@ export default function ShoppingProductPreview({ visible, product, onClose, onTr
       </ScrollView>
       <View style={styles.footer}>
       {onTryOn || shop ? <View style={styles.actionRow}>
-        {onTryOn ? <TouchableOpacity style={[styles.action, styles.primary]} onPress={onTryOn}
+        {onTryOn ? <TouchableOpacity style={[styles.action, styles.primary]} onPress={() => { haptics.tap(); onTryOn(); }}
           accessibilityRole="button" accessibilityLabel="Try On" activeOpacity={0.85}>
           <Sparkles size={18} strokeWidth={1.7} color="#FFFFFF" /><Text style={[styles.actionText, styles.primaryText]}>Try On</Text>
         </TouchableOpacity> : null}

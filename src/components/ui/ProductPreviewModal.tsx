@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useReducer, useRef } from 'react';
+import { haptics } from '../../lib/haptics';
 import { useNavigation } from '@react-navigation/native';
 import HotspotImageView from './HotspotImageView';
 import VisualResultCard from './VisualResultCard';
@@ -418,6 +419,7 @@ export default function ProductPreviewModal({
     if (!currentImage || itemAction) return;
     const preparation = getPreparationRequest(h);
     if (!preparation) return;
+    haptics.tap();
     clearSelection();
     onClose();
     (navigation as any).navigate('Main', {
@@ -492,6 +494,7 @@ export default function ProductPreviewModal({
 
   const handleSimilarTryOn = (match: SearchResult) => {
     if (!match.image) return;
+    haptics.tap();
     onClose();
     (navigation as any).navigate('Main', {
       screen: 'TryOn',
@@ -895,7 +898,10 @@ export default function ProductPreviewModal({
                     onPress={() => dispatchInspector({ type: 'selectMatch', match: candidate })}
                     onTryOn={capabilities.tryOnSupported ? () => handleSimilarTryOn(candidate) : undefined}
                     onWardrobe={() => void handleSimilarWardrobe(candidate)}
-                    onLike={() => void handleSimilarWardrobe(candidate)}
+                    onLike={() => {
+                      haptics.tap();
+                      void handleSimilarWardrobe(candidate);
+                    }}
                   />
                 ))}
               </View>
@@ -1354,7 +1360,10 @@ export default function ProductPreviewModal({
         {onTryOn && (
           <TouchableOpacity
             style={styles.tryOnPrimaryButton}
-            onPress={onTryOn}
+            onPress={() => {
+              haptics.tap();
+              onTryOn?.();
+            }}
             activeOpacity={0.85}
           >
             <Sparkles size={17} color="#FFFFFF" style={styles.tryOnPrimaryIcon} />

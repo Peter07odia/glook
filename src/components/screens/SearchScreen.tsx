@@ -1,5 +1,6 @@
 // src/components/screens/SearchScreen.tsx
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import { haptics } from '../../lib/haptics';
 import {
   View,
   ScrollView,
@@ -540,6 +541,7 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
 
   const navigateToTryOnWithProduct = (item: SearchResult) => {
     if (!item.image) return;
+    haptics.tap();
     (navigation as any).navigate('Main', {
       screen: 'TryOn',
       params: {
@@ -918,7 +920,10 @@ function PhotoMatchCard({
         accessibilityLabel={`${isLiked ? 'Unlike' : 'Like'} ${item.title}`}
         accessibilityState={{ selected: isLiked }}
         activeOpacity={0.82}
-        onPress={() => onLike(item)}
+        onPress={() => {
+          haptics.tap();
+          onLike(item);
+        }}
         style={styles.matchLikeBadge}
       >
         <Heart

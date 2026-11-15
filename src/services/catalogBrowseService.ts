@@ -4,6 +4,7 @@ import { getCatalogJson, getCatalogManifest, isValidCatalogProduct } from './new
 import type { SearchResult } from './search/GoogleSearchService';
 let memory: { file: string; items: SearchResult[] } | null = null;
 let flight: Promise<SearchResult[]> | null = null;
+let flightForced = false;
 function sourceBrand(p: SearchResult): SearchResult {
  // A retailer can carry another brand. Preserve explicitly named Steve Madden
  // footwear sold by Fashion Nova as that brand, including older snapshots.
@@ -12,7 +13,13 @@ function sourceBrand(p: SearchResult): SearchResult {
 const detailPages = new Map<string,Promise<SearchResult[]>>();
 export const catalogBrowseService = {
  async loadIndex(force = false): Promise<SearchResult[]> {
-  if(flight)return flight;
+  if(flight){
+   // A pull-to-refresh must still check the manifest after an ordinary cached
+   // load completes. Concurrent forced refreshes share that subsequent request.
+   if(force && !flightForced)return flight.catch(()=>undefined).then(()=>catalogBrowseService.loadIndex(true));
+   return flight;
+  }
+  flightForced=force;
   flight=(async()=>{
    const m=await getCatalogManifest(force), file=m.browseIndex?.file;
    if(!file || !file.startsWith(`new-arrivals/${m.snapshot}/`) || file.includes('..'))throw new Error('The latest collection is being prepared. Please try again shortly.');

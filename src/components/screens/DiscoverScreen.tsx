@@ -282,7 +282,7 @@ export default function DiscoverScreen() {
         onScroll={handleFeedScroll}
         scrollEventThrottle={16}
         refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} tintColor="#FFFFFF" />
+          <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} tintColor={colors.primary} colors={[colors.primary]} />
         }
       >
         {arrivals.loading && activeItems.length === 0 ? (

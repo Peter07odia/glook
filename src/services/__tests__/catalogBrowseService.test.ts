@@ -40,4 +40,26 @@ describe('catalog index and full gallery hydration',()=>{
   const {catalogBrowseService:s}=require('../catalogBrowseService');
   await expect(s.loadIndex()).resolves.toEqual([item]);expect(mockJson).not.toHaveBeenCalled();
  });
+ it('forces one fresh manifest check after an ordinary in-flight load and coalesces overlapping pulls',async()=>{
+  let release!: (value:unknown)=>void;
+  const pending=new Promise(resolve=>{release=resolve;});
+  const nextSnapshot='20261115170004487',nextFile=`new-arrivals/${nextSnapshot}/browse.json`,added={...item,id:'apify_new'};
+  mockManifest.mockReturnValueOnce(pending).mockResolvedValue({snapshot:nextSnapshot,browseIndex:{file:nextFile}});
+  mockJson.mockImplementation(async path=>({version:1,items:path===file?[item]:[item,added]}));
+  const {catalogBrowseService:s}=require('../catalogBrowseService');
+  const initial=s.loadIndex(),first=s.loadIndex(true),second=s.loadIndex(true);
+  expect(mockManifest).toHaveBeenCalledTimes(1);
+  release({snapshot,browseIndex:{file}});
+  await expect(initial).resolves.toEqual([item]);
+  await expect(first).resolves.toEqual([item,added]);
+  await expect(second).resolves.toEqual([item,added]);
+  expect(mockManifest.mock.calls).toEqual([[false],[true]]);
+ });
+ it('still checks the manifest on a forced refresh while reusing an unchanged immutable index',async()=>{
+  mockJson.mockResolvedValue({version:1,items:[item]});
+  const {catalogBrowseService:s}=require('../catalogBrowseService');
+  await s.loadIndex();await s.loadIndex(true);
+  expect(mockManifest.mock.calls).toEqual([[false],[true]]);
+  expect(mockJson).toHaveBeenCalledTimes(1);
+ });
 });

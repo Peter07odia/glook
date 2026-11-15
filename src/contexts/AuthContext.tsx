@@ -153,9 +153,10 @@ export function AuthProvider({ children }: AuthProviderProps) {
             // Don't throw - continue with no session
           } else {
             console.log('✅ AuthContext: Got initial session:', !!initialSession);
-            await usePlannerStore.getState().setActiveUser(initialSession?.user?.id ?? null);
+            // Record the user before the planner load, which can be slow or stall.
             setSession(initialSession);
             setUser(initialSession?.user ?? null);
+            await usePlannerStore.getState().setActiveUser(initialSession?.user?.id ?? null);
           }
           setLoading(false);
         }
@@ -173,9 +174,9 @@ export function AuthProvider({ children }: AuthProviderProps) {
           .then(async ({ data: { session: lateSession } }) => {
             if (!mounted || !lateSession) return;
             console.log('✅ AuthContext: Adopted late initial session');
-            await usePlannerStore.getState().setActiveUser(lateSession.user?.id ?? null);
             setSession(lateSession);
             setUser(lateSession.user ?? null);
+            await usePlannerStore.getState().setActiveUser(lateSession.user?.id ?? null);
           })
           .catch(() => {});
       }
@@ -205,10 +206,14 @@ export function AuthProvider({ children }: AuthProviderProps) {
         console.log('Auth state changed:', event, session?.user?.email);
         
         if (mounted) {
-          await usePlannerStore.getState().setActiveUser(session?.user?.id ?? null);
           setSession(session);
           setUser(session?.user ?? null);
           setLoading(false);
+          // Deferred: awaiting work inside onAuthStateChange can deadlock supabase-js's auth lock.
+          const plannerUserId = session?.user?.id ?? null;
+          setTimeout(() => {
+            void usePlannerStore.getState().setActiveUser(plannerUserId).catch(() => {});
+          }, 0);
 
           // Store auth state for offline access
           if (session) {

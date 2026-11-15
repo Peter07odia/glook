@@ -17,6 +17,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { wardrobePalette } from '../../constants/wardrobePalette';
 import EdgeSwipeBack from '../navigation/EdgeSwipeBack';
+import { haptics } from '../../lib/haptics';
 import type { WardrobeImportSource } from '../../features/wardrobe/wardrobeImportQueue';
 
 type AddFlowView = 'source' | 'cameraPreview' | 'bulkReview';
@@ -110,6 +111,7 @@ export function WardrobeAddFlow({ visible, onClose, onEnqueue }: WardrobeAddFlow
         return;
       }
 
+      haptics.tap();
       onEnqueue([result.assets[0]], 'library');
       closeFlow();
     } catch {
@@ -119,12 +121,14 @@ export function WardrobeAddFlow({ visible, onClose, onEnqueue }: WardrobeAddFlow
 
   const confirmCameraPhoto = () => {
     if (!selectedAssets[0]) return;
+    haptics.tap();
     onEnqueue([selectedAssets[0]], 'camera');
     closeFlow();
   };
 
   const confirmBulkPhotos = () => {
     if (selectedAssets.length === 0) return;
+    haptics.tap();
     onEnqueue(selectedAssets, 'bulk');
     closeFlow();
   };

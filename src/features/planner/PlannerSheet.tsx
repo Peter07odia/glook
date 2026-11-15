@@ -32,6 +32,7 @@ import type { OutfitItem, PlannedOutfit, WornStatus } from './types';
 import { shouldAskWear, withoutWearAnswer } from './wearPrompt';
 import { selectWidgetTryOnItems } from '../../services/widgetTryOnSelection';
 import { useUserStore } from '../../lib/store/userStore';
+import { haptics } from '../../lib/haptics';
 import { buildPersonalizationProfile } from '../../lib/personalization';
 import {
   describeWidgetTryOnSelectionIssue,
@@ -335,6 +336,7 @@ const PlannerSheet = () => {
     const items = [...selectedOutfit.items];
     if (itemIndex >= items.length) items.push(newItem);
     else items[itemIndex] = newItem;
+    haptics.tap();
     const validation = validateOutfit(items);
     saveEditedOutfit({
       ...selectedOutfit,
@@ -417,6 +419,7 @@ const PlannerSheet = () => {
     const draft = draftByDate[selectedDate];
     if (!draft) return;
     saveEditedOutfit(draft);
+    haptics.success();
     dropDraft(selectedDate);
     setPlanNote(selectedDate, null);
   }, [draftByDate, dropDraft, saveEditedOutfit, selectedDate, setPlanNote]);
@@ -578,7 +581,10 @@ const PlannerSheet = () => {
                           style={styles.wearButton}
                           accessibilityRole="button"
                           accessibilityLabel={option.label}
-                          onPress={() => setWornStatus(selectedDate, option.status)}
+                          onPress={() => {
+                            haptics.tap();
+                            setWornStatus(selectedDate, option.status);
+                          }}
                         >
                           <Text style={styles.wearButtonText}>{option.label}</Text>
                         </TouchableOpacity>

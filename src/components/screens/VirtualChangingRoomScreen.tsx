@@ -77,6 +77,7 @@ import { supabaseEdgeFunctionService } from '../../lib/services/supabaseEdgeFunc
 import { supabase } from '../../lib/supabase';
 import { TryOnResult, TryOnServiceError, TryOnVariation, virtualTryOnService } from '../../services/virtualTryOnService';
 import { getTryOnErrorUX, type TryOnErrorAction, type TryOnErrorUX } from '../../lib/tryOnErrors';
+import { haptics } from '../../lib/haptics';
 import { getVariationAccess, type VariationAccess } from '../../lib/tryOnEntitlements';
 import { getBlockedTryOnSafetyItem, getUnsupportedTryOnGarment } from '../../lib/itemSafety';
 import { useUsageBalance } from '../../hooks/useUsageBalance';
@@ -2002,7 +2003,11 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
     } else {
       setLoadingPhase(attemptId, 'saving');
       void preloadTryOnImage(() => Image.prefetch(tryOnResult.result_image_url)).then(() => {
-        if (tryOnViewMounted.current && applyAttemptRef.current === attemptId) setLoadingPhase(attemptId, 'done');
+        if (tryOnViewMounted.current && applyAttemptRef.current === attemptId) {
+          // The new look is on screen.
+          haptics.success();
+          setLoadingPhase(attemptId, 'done');
+        }
       }).catch(error => {
         if (!tryOnViewMounted.current || applyAttemptRef.current !== attemptId) return;
         console.warn('Try-on saved, but result image could not be downloaded:', error);
@@ -2085,6 +2090,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
   // Defined as a function declaration so handleVirtualTryOn (which calls it inside
   // its catch blocks) can reference it regardless of source order.
   function presentTryOnError(ux: TryOnErrorUX) {
+    haptics.warning();
     const deferToProfile = () => {
       // Existing TryOnContext signals — Profile tab gets a red badge and
       // ProfileScreen.loadTryOnResults() will pick up the saved row on focus.

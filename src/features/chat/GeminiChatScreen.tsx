@@ -120,6 +120,7 @@ import { wardrobeContextService } from '../../services/wardrobeContextService';
 import { gemMemoryService } from '../../services/gemMemoryService';
 import { savedItemsService } from '../../services/savedItemsService';
 import { useFeedbackStore } from '../../lib/store/feedbackStore';
+import { haptics } from '../../lib/haptics';
 import { plannedOutfitService } from '../../services/plannedOutfitService';
 import { widgetAutomationService } from '../../services/widgetAutomationService';
 import { selectWidgetTryOnItems } from '../../services/widgetTryOnSelection';
@@ -1069,6 +1070,7 @@ const GeminiChatScreen: React.FC = () => {
         return;
       }
 
+      haptics.success();
       Alert.alert('Saved', 'Added to your wardrobe!');
     } catch (error) {
       console.error('Add to wardrobe error', error);
@@ -1630,6 +1632,7 @@ const GeminiChatScreen: React.FC = () => {
 
   // Swap an item in a day's outfit (used from OutfitEditModal)
   const handleSwapOutfitItem = useCallback((messageId: string, dateKey: string, itemIndex: number, newItem: import('../planner/types').OutfitItem) => {
+    haptics.tap();
     // Record swap for taste profile (side effect runs in event scope, not in setState updater)
     const sourceOutfit = messagesRef.current.find(m => m.id === messageId)?.weeklyPlanData?.outfits[dateKey];
     const originalItem = sourceOutfit?.items[itemIndex];
@@ -1729,6 +1732,7 @@ const GeminiChatScreen: React.FC = () => {
   }, [syncApprovedPlannerOutfit]);
 
   const handleSwapSingleOutfitItem = useCallback((messageId: string, itemIndex: number, newItem: OutfitItem) => {
+    haptics.tap();
     // Record swap for taste profile (side effect runs in event scope, not in setState updater)
     const sourceItems = messagesRef.current.find(m => m.id === messageId)?.outfitData?.items;
     const originalItem = sourceItems?.[itemIndex];
@@ -1777,7 +1781,7 @@ const GeminiChatScreen: React.FC = () => {
   }, []);
 
   // Save a single day to planner
-  const handleSaveDayToPlanner = useCallback((messageId: string, dateKey: string) => {
+  const handleSaveDayToPlanner = useCallback((messageId: string, dateKey: string, quiet = false) => {
     // Side effects run in event scope, not in setState updater (keeps updater pure)
     const planData = messagesRef.current.find(m => m.id === messageId)?.weeklyPlanData;
     const outfit = planData?.outfits[dateKey];
@@ -1785,6 +1789,7 @@ const GeminiChatScreen: React.FC = () => {
     // and a saved day is not re-saved: that would reset its wear answer and repeat feedback.
     if (!outfit || outfit.items.length === 0 || planData?.savedDays[dateKey]) return;
     syncApprovedPlannerOutfit(dateKey, outfit);
+    if (!quiet) haptics.success();
     // Record save feedback for taste profile
     useFeedbackStore.getState().recordSave({
       itemNames: outfit.items.map(i => i.name),
@@ -1832,6 +1837,7 @@ const GeminiChatScreen: React.FC = () => {
     const outfitData = messagesRef.current.find(m => m.id === messageId)?.outfitData;
     if (outfitData) {
       syncApprovedPlannerOutfit(dateKey, outfitData);
+      haptics.success();
     }
     setMessages(prev => prev.map(msg => {
       if (msg.id !== messageId || !msg.outfitData) return msg;
@@ -3022,6 +3028,7 @@ const GeminiChatScreen: React.FC = () => {
 
   const handleTogglePin = useCallback((messageId: string, dateKey: string, itemId: string) => {
     const key = `${messageId}:${dateKey}`;
+    haptics.tick();
     setPinnedByDay(prev => {
       const current = prev[key] ?? [];
       const next = current.includes(itemId) ? current.filter(id => id !== itemId) : [...current, itemId];
@@ -3285,9 +3292,10 @@ const GeminiChatScreen: React.FC = () => {
           onSaveDay={(dateKey) => handleSaveDayToPlanner(item.id, dateKey)}
           onSaveAll={() => {
             // A draft over a saved day is left alone: only its own save replaces the saved look.
-            saveAllDates(item.weeklyPlanData!).forEach(dateKey =>
-              handleSaveDayToPlanner(item.id, dateKey)
-            );
+            // One buzz for the whole week, not one per day.
+            const dates = saveAllDates(item.weeklyPlanData!);
+            dates.forEach(dateKey => handleSaveDayToPlanner(item.id, dateKey, true));
+            if (dates.length > 0) haptics.success();
           }}
           onSuggestionPress={(outfitItem) => {
             sendQuickMessage(`Find me a ${outfitItem.name}`);

@@ -17,6 +17,7 @@ import {
   shouldTriggerBack,
   type BackGuard,
 } from './edgeSwipeBackLogic';
+import { haptics } from '../../lib/haptics';
 
 interface EdgeSwipeBackProps {
   /** Closes the sheet or goes back one step. */
@@ -83,9 +84,8 @@ export default function EdgeSwipeBack({
   }, [translateX]);
 
   const thresholdCrossed = useCallback(() => {
-    // Haptic feedback plugs in here: the parent passes onThresholdCross
-    // (e.g. a light expo-haptics impact) and it fires as the drag crosses the
-    // go-back distance.
+    // A tick as the drag crosses the go-back distance, so the user feels the point of no return.
+    haptics.tick();
     latest.current.onThresholdCross?.();
   }, []);
 

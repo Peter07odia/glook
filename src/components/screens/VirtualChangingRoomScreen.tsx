@@ -65,6 +65,7 @@ import { defaultModelService } from '../../services/defaultModelService';
 import { useAuth } from '../../contexts/AuthContext';
 
 import { Button } from '../ui/Button';
+import { LiquidGlassButton } from '../ui/LiquidGlass';
 import { Heading, AppText } from '../ui/Typography';
 import { AddItemCard } from '../ui/AddItemCard';
 import { AppSpinner } from '../ui/FashionLoader';
@@ -3315,41 +3316,45 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
 
             {/* Floating Control Icons - Top Left and Right - Only show when respective drawers are closed */}
             {isLeftSidebarCollapsed && isRightSidebarCollapsed && (
-              <TouchableOpacity 
+              <LiquidGlassButton
                 style={[styles.floatingIcon, styles.floatingIconLeft]}
+                accessibilityLabel="Open wardrobe"
                 onPress={() => {
                   setIsLeftSidebarCollapsed(false);
                   setIsRightSidebarCollapsed(true); // Close right drawer when opening left
                 }}
               >
                 <Shirt size={24} color={colors.text.primary} />
-              </TouchableOpacity>
+              </LiquidGlassButton>
             )}
 
             {isRightSidebarCollapsed && isLeftSidebarCollapsed && (
-              <TouchableOpacity
+              <LiquidGlassButton
                 style={[styles.floatingIcon, styles.floatingIconRight]}
+                accessibilityLabel="Open avatar settings"
                 onPress={() => {
                   setIsRightSidebarCollapsed(false);
                   setIsLeftSidebarCollapsed(true); // Close left drawer when opening right
                 }}
               >
-                                  <User size={24} color={colors.text.primary} />
-              </TouchableOpacity>
+                <User size={24} color={colors.text.primary} />
+              </LiquidGlassButton>
             )}
 
             {/* Reset Button - Show only when try-on completes */}
             {canvasTryOnResult?.result_image_url && isLeftSidebarCollapsed && isRightSidebarCollapsed && (
               <>
-                <TouchableOpacity
+                <LiquidGlassButton
                   style={[styles.floatingIcon, styles.resetFloatingButton]}
+                  accessibilityLabel="Reset try-on"
                   onPress={handleResetTryOn}
-                  activeOpacity={0.7}
                 >
                   <RotateCcw size={20} color={colors.text.primary} />
-                </TouchableOpacity>
+                </LiquidGlassButton>
                 {preparedResultInput ? (
-                  <TouchableOpacity
+                  <LiquidGlassButton
+                    accessibilityLabel="Add prepared item to wardrobe"
+                    tone="action"
                     style={[
                       styles.savePreparedInputButton,
                       // Lift the pill clear of the bottom tab bar (~49pt) plus
@@ -3358,7 +3363,6 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
                     ]}
                     onPress={() => void handleSavePreparedResultInput()}
                     disabled={isSavingPreparedInput}
-                    activeOpacity={0.82}
                   >
                     {isSavingPreparedInput ? (
                       <AppSpinner size={16} color="#FFFFFF" />
@@ -3366,7 +3370,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
                       <Plus size={15} color="#FFFFFF" />
                     )}
                     <Text style={styles.savePreparedInputText}>Add to Wardrobe</Text>
-                  </TouchableOpacity>
+                  </LiquidGlassButton>
                 ) : null}
               </>
             )}
@@ -3485,37 +3489,38 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
 
           {/* NEW: Floating Try-On Action Button - Show based on showTryOnButton state */}
           {showTryOnButton && !isCanvasBusy && (
-            <TouchableOpacity
+            <LiquidGlassButton
               style={styles.floatingTryOnButton}
+              accessibilityLabel={countSelectedItems(draftOutfit) > 1 ? 'Try on outfit' : 'Try on'}
+              tone="action"
               onPress={handleVirtualTryOn}
-              activeOpacity={0.8}
             >
-              <View style={styles.tryOnButtonGlow} />
               <PlayCircle size={24} color="#fff" />
               <View style={styles.tryOnButtonContent}>
                 <Text style={styles.floatingTryOnButtonText}>
                   {countSelectedItems(draftOutfit) > 1 ? 'Try On Outfit' : 'Try On'}
                 </Text>
               </View>
-            </TouchableOpacity>
+            </LiquidGlassButton>
           )}
 
           {/* Small Floating "View Progress" Button - Show when processing is minimized */}
           {((isLoadingModalMinimized && contextIsProcessing) || (canvasActionLoading.session && canvasActionLoading.minimized)) && (
-            <TouchableOpacity
+            <LiquidGlassButton
               style={styles.viewProgressButton}
+              accessibilityLabel="View generation progress"
+              tone="action"
               onPress={() => {
                 debugLog('👁️ User wants to view progress again');
                 if (canvasActionLoading.session) { canvasActionLoading.restore(); return; }
                 setShowTryOnLoadingModal(true);
                 setIsLoadingModalMinimized(false);
               }}
-              activeOpacity={0.8}
             >
               <View style={styles.viewProgressButtonContent}>
                 <Text style={styles.viewProgressButtonText}>View Progress</Text>
               </View>
-            </TouchableOpacity>
+            </LiquidGlassButton>
           )}
         </View>
 
@@ -4238,9 +4243,6 @@ const styles = StyleSheet.create({
 
   resetFloatingButton: {
     right: 75, // Position to the left of the right icon
-    backgroundColor: '#f5f5f5',
-    borderWidth: 1,
-    borderColor: '#e0e0e0',
   },
 
   avatarInfoOverlay: {
@@ -4455,18 +4457,6 @@ const styles = StyleSheet.create({
     elevation: 8,
   },
 
-  tryOnButtonGlow: {
-    position: 'absolute',
-    top: -4,
-    left: -4,
-    right: -4,
-    bottom: -4,
-    backgroundColor: colors.primary,
-    borderRadius: 16,
-    opacity: 0.3,
-    zIndex: -1,
-  },
-  
   tryOnButtonText: {
     color: '#fff',
     fontSize: 14,
@@ -4822,8 +4812,8 @@ const styles = StyleSheet.create({
   floatingTryOnButton: {
     position: 'absolute',
     top: '50%',
-    left: '50%',
-    transform: [{ translateX: -75 }, { translateY: -25 }], // Approximate centering adjustment
+    alignSelf: 'center',
+    transform: [{ translateY: -25 }],
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: colors.primary,

@@ -14,6 +14,7 @@ import SimilarCatalogProducts from './SimilarCatalogProducts';
 import type { SearchResult } from '../../services/search/GoogleSearchService';
 import ProductPhotoGallery from './ProductPhotoGallery';
 import EdgeSwipeBack from '../navigation/EdgeSwipeBack';
+import { structureProductDetails } from './productDetailsStructure';
 import { formatProductPrice, getProductDisplayTitle, getProductBrand, getProductImages, getProductShopAction, hasProductDetails, type PresentedProduct } from './productPresentation';
 
 interface Props {
@@ -60,6 +61,9 @@ export default function ShoppingProductPreview({ visible, product, onClose, onTr
   const price = formatProductPrice(product.price, product.catalog?.currency || product.currency);
   const shop = !hideBuyNowButton ? getProductShopAction(product.url) : null;
   const details = hasProductDetails(product);
+  const structuredDetails = useMemo(() => structureProductDetails(product.description, {
+    title: product.title, brand: brand || undefined, features: product.enrichedData?.features,
+  }), [product.description, product.title, brand, product.enrichedData?.features]);
   const mediaWidth = width - insets.left - insets.right;
   const galleryWidth = mediaWidth - 32;
   const heroHeight = Math.min(galleryWidth * 1.5, Math.max(260, (height - insets.top - insets.bottom) * 0.52));
@@ -136,10 +140,21 @@ export default function ShoppingProductPreview({ visible, product, onClose, onTr
               {detailsOpen ? <ChevronUp size={18} color={colors.text.secondary} /> : <ChevronDown size={18} color={colors.text.secondary} />}
             </TouchableOpacity>
             {detailsOpen ? <View style={styles.detailBody}>
-              {product.description?.trim() && product.description.trim() !== product.title.trim()
-                ? <Text style={styles.description}>{product.description.trim()}</Text> : null}
-              {product.enrichedData?.features?.filter(feature => feature.trim()).map((feature, featureIndex) =>
-                <Text key={`${featureIndex}-${feature}`} style={styles.description}>{feature}</Text>)}
+              {structuredDetails.overview ? <Text style={styles.description}>{structuredDetails.overview}</Text> : null}
+              {structuredDetails.bullets.length ? <View style={styles.bulletList}>
+                {structuredDetails.bullets.map((bullet, bulletIndex) => <View key={`${bulletIndex}-${bullet}`} style={styles.bulletRow}>
+                  <View style={styles.bulletDot} />
+                  <Text style={[styles.description, styles.bulletText]}>{bullet}</Text>
+                </View>)}
+              </View> : null}
+              {structuredDetails.facts.length ? <View style={styles.factTable}>
+                {structuredDetails.facts.map(fact => <View key={fact.label} style={styles.factRow}>
+                  <Text style={styles.factLabel}>{fact.label}</Text>
+                  <View style={styles.factValues}>
+                    {fact.values.map(value => <Text key={value} style={styles.factValue}>{value}</Text>)}
+                  </View>
+                </View>)}
+              </View> : null}
             </View> : null}
           </View> : null}
           {onViewMoreLikeThis ? <TouchableOpacity style={styles.quietAction} onPress={onViewMoreLikeThis} accessibilityRole="button">
@@ -226,6 +241,16 @@ const styles = StyleSheet.create({
   disclosureText: { fontFamily: 'System', fontSize: 14, lineHeight: 20, fontWeight: '500', color: colors.text.primary, flexShrink: 1 },
   detailBody: { paddingBottom: 16, gap: 10 },
   description: { fontFamily: 'System', fontSize: 14, lineHeight: 21, color: colors.text.secondary },
+  bulletList: { gap: 6 },
+  bulletRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
+  bulletDot: { width: 4, height: 4, borderRadius: 2, marginTop: 9, backgroundColor: colors.text.tertiary },
+  bulletText: { flex: 1 },
+  factTable: { marginTop: 4, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border.light },
+  factRow: { flexDirection: 'row', gap: 12, paddingVertical: 10,
+    borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border.light },
+  factLabel: { width: 96, fontFamily: 'System', fontSize: 13, lineHeight: 20, fontWeight: '500', color: colors.text.primary },
+  factValues: { flex: 1, gap: 2 },
+  factValue: { fontFamily: 'System', fontSize: 13, lineHeight: 20, color: colors.text.secondary },
   quietAction: { minHeight: 48, paddingVertical: 12, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 7 },
   quietText: { fontFamily: 'System', fontSize: 13, lineHeight: 20, color: colors.text.secondary },
   footer: { paddingHorizontal: 16, paddingTop: 12,

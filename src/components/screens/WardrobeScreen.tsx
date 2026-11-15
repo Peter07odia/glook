@@ -5,6 +5,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
+import { haptics } from '../../lib/haptics';
 import {
   ActivityIndicator,
   Animated,
@@ -415,6 +416,7 @@ export default function WardrobeScreen() {
     if (selectedDetailsItem.flatLayStatus === 'completed' && selectedDetailsItem.flatLayImageUri) {
       preparation.preparedFlatLayUrl = selectedDetailsItem.flatLayImageUri;
     }
+    haptics.tap();
     (navigation as any).navigate('TryOn', { preparation });
     setSelectedProduct(null);
     setSelectedDetailsItem(null);
@@ -705,7 +707,10 @@ export default function WardrobeScreen() {
         selecting={selecting}
         allVisibleSelected={allVisibleSelected}
         onQueryChange={setQuery}
-        onCategoryChange={setSelectedCategory}
+        onCategoryChange={(next: string) => {
+          if (next !== selectedCategory) haptics.tick();
+          setSelectedCategory(next);
+        }}
         onSortChange={setSort}
         onOpenFilters={() => setFilterSheetVisible(true)}
         onAddItem={() => setAddFlowVisible(true)}

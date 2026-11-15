@@ -1116,6 +1116,7 @@ const GeminiChatScreen: React.FC = () => {
   const handleTryOn = useCallback((product: any) => {
     const params = buildTryOnParams(product);
     if (!params) return;
+    haptics.tap();
     navigation.navigate('TryOn', params);
   }, [navigation]);
 
@@ -4178,6 +4179,7 @@ const GeminiChatScreen: React.FC = () => {
               const params = buildOutfitTryOnParams(outfit.items, Date.now());
               return params
                 ? () => {
+                    haptics.tap();
                     closeSheet();
                     navigation.navigate('TryOn', params);
                   }

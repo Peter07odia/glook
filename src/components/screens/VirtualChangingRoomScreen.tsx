@@ -2280,6 +2280,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
 
   // One-shot outfit apply: stage all categories first, then run a single generation
   const handleVirtualTryOn = async () => {
+    haptics.tap();
     if (isCanvasBusy) return;
     const applyStartedAt = Date.now();
     const logTryOnTiming = (stage: string, data: Record<string, unknown> = {}) => {
@@ -3125,7 +3126,10 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
                           styles.categoryPillCompact,
                           selectedCategory === category.id && styles.selectedCategoryPill,
                         ]}
-                        onPress={() => setSelectedCategory(category.id)}
+                        onPress={() => {
+                          if (selectedCategory !== category.id) haptics.tick();
+                          setSelectedCategory(category.id);
+                        }}
                       >
                         <IconComponent 
                           size={16} 

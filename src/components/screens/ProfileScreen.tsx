@@ -33,6 +33,7 @@ import {
 import { AppText } from '../ui/Typography';
 import { LoadingStateBlock, ProfileThumbnailGridSkeleton } from '../ui/FashionLoader';
 import { colors } from '../../constants/colors';
+import { haptics } from '../../lib/haptics';
 import { ImagePlaceholder } from '../ui/ImagePlaceholder';
 import { useAuth } from '../../contexts/AuthContext';
 import { useTryOnContext } from '../../contexts/TryOnContext';
@@ -1405,6 +1406,7 @@ export default function ProfileScreen() {
     if (!selectedLikedItem?.image) return;
 
     const productTitle = selectedLikedItem.title || 'Liked item';
+    haptics.tap();
     setShowLikedItemModal(false);
     (navigation as any).navigate('Main', {
       screen: 'TryOn',
@@ -1615,7 +1617,10 @@ export default function ProfileScreen() {
         styles.tabButton,
         activeTab === tab && styles.activeTabButton
       ]}
-      onPress={() => setActiveTab(tab)}
+      onPress={() => {
+        if (activeTab !== tab) haptics.tick();
+        setActiveTab(tab);
+      }}
     >
       <View style={styles.tabContent}>
         {icon}

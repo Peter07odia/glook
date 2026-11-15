@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { haptics } from '../../lib/haptics';
 import {
   ActivityIndicator,
   Modal,
@@ -53,6 +54,7 @@ export function WardrobeBulkActions({
   const favoriteLabel = favoriteMode === 'unfavorite' ? 'Unfavorite' : 'Favorite';
 
   const handleFavoritePress = () => {
+    haptics.tap();
     if (favoriteMode === 'mixed') {
       setFavoriteChoiceOpen(true);
       return;

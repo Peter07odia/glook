@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { haptics } from '../../lib/haptics';
 import {
   View,
   TouchableOpacity,
@@ -91,6 +92,7 @@ export default function VisualResultCard({
   };
 
   const handleLike = () => {
+    haptics.tap();
     onLike?.();
   };
 

@@ -12,6 +12,7 @@ import {
 
 import { RootTabParamList } from '../types/navigation';
 import { colors } from '../constants/colors';
+import { haptics } from '../lib/haptics';
 import { useTryOnContext } from '../contexts/TryOnContext';
 
 // Import screens
@@ -115,6 +116,12 @@ export function TabNavigator() {
   
   return (
     <Tab.Navigator
+      // A tick when the tab actually changes (not when tapping the open tab).
+      screenListeners={({ navigation }) => ({
+        tabPress: () => {
+          if (!navigation.isFocused()) haptics.tick();
+        },
+      })}
       screenOptions={{
         tabBarActiveTintColor: colors.primary,
         tabBarInactiveTintColor: colors.text.secondary,

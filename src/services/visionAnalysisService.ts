@@ -4,6 +4,7 @@
 import { manipulateAsync, SaveFormat } from 'expo-image-manipulator';
 
 import { logger } from '../lib/logger';
+import { fetchImageAsInlineData } from './ai/imageInlineData';
 import { supabase } from '../lib/supabase';
 import {
   VisionAnalysisResult,
@@ -533,38 +534,7 @@ class VisionAnalysisService {
     }
 
     try {
-      // For React Native, we use FileReader approach
-      const response = await fetch(imageUri);
-      if (!response.ok) {
-        throw new Error(`Failed to fetch image: ${response.status}`);
-      }
-
-      // Get the blob
-      const blob = await response.blob();
-
-      // Convert blob to base64 using FileReader (React Native compatible)
-      const base64 = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onloadend = () => {
-          if (typeof reader.result === 'string') {
-            // Remove the data URL prefix (e.g., "data:image/jpeg;base64,")
-            const base64Data = reader.result.split(',')[1];
-            resolve(base64Data);
-          } else {
-            reject(new Error('Failed to convert image to base64'));
-          }
-        };
-        reader.onerror = reject;
-        reader.readAsDataURL(blob);
-      });
-
-      // Determine MIME type
-      const contentType = response.headers.get('content-type') || 'image/jpeg';
-
-      return {
-        data: base64,
-        mimeType: contentType,
-      };
+      return await fetchImageAsInlineData(imageUri);
     } catch (error) {
       logger.error('Error converting image to base64', error, 'vision');
       throw error;

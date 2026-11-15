@@ -440,3 +440,38 @@ describe('GeminiService.streamTurn', () => {
   });
 });
 
+
+describe('GeminiService structured output with images', () => {
+  beforeEach(() => {
+    jest.resetModules();
+    process.env.EXPO_PUBLIC_GEMINI_RETRY_DELAY_MS = '0';
+    mockInvoke.mockReset();
+  });
+
+  it('sends text and inline image parts in order, with the purpose and config', async () => {
+    mockInvoke.mockResolvedValueOnce({
+      data: { candidates: [{ content: { parts: [{ text: '{"choice":"A"}' }] }, finishReason: 'STOP' }] },
+      error: null,
+    });
+    const { GeminiService } = require('../GeminiService');
+    const out = await new GeminiService('planner-vision').generateStructuredWithParts(
+      [{ text: 'Pick one.' }, { text: 'Image 1: the tee' }, { inlineData: { data: 'AAA', mimeType: 'image/jpeg' } }],
+      { type: 'object' },
+      'You are a stylist.',
+      500,
+      { thinkingConfig: { thinkingBudget: 0 } },
+    );
+    expect(out).toEqual({ choice: 'A' });
+    const [path, { body }] = mockInvoke.mock.calls[0];
+    expect(path).toBe('gemini-chat?purpose=planner-vision');
+    expect(body.model).toBe('gemini-2.5-flash');
+    expect(body.contents[body.contents.length - 1].parts).toEqual([
+      { text: 'Pick one.' },
+      { text: 'Image 1: the tee' },
+      { inlineData: { data: 'AAA', mimeType: 'image/jpeg' } },
+    ]);
+    expect(body.config).toEqual(
+      expect.objectContaining({ thinkingConfig: { thinkingBudget: 0 }, maxOutputTokens: 500, responseMimeType: 'application/json' }),
+    );
+  });
+});

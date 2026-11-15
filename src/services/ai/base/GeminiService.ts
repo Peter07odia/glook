@@ -340,12 +340,26 @@ export class GeminiService {
     maxOutputTokens?: number,
     extraConfig?: GenerateContentConfig,
   ): Promise<T> {
+    return this.generateStructuredWithParts<T>([{ text: prompt }], responseSchema, systemInstruction, maxOutputTokens, extraConfig);
+  }
+
+  /**
+   * Structured JSON output for a user turn made of several parts, such as
+   * text labels interleaved with inline images.
+   */
+  async generateStructuredWithParts<T>(
+    parts: Part[],
+    responseSchema: Record<string, unknown>,
+    systemInstruction?: string,
+    maxOutputTokens?: number,
+    extraConfig?: GenerateContentConfig,
+  ): Promise<T> {
     const contents: Content[] = [];
     if (systemInstruction) {
       contents.push({ role: 'user', parts: [{ text: systemInstruction }] });
       contents.push({ role: 'model', parts: [{ text: 'Understood.' }] });
     }
-    contents.push({ role: 'user', parts: [{ text: prompt }] });
+    contents.push({ role: 'user', parts });
 
     let outputTokenBudget = maxOutputTokens;
 

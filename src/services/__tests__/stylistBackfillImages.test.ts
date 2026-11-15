@@ -94,7 +94,7 @@ test('saved image tags carry stylistVersion 3 and the photo fields, validated', 
   });
   await service.run([item(1, { category_type: 'outfit_set' })]);
   expect(saved.get('item-1')).toEqual({
-    stylist: { colorFamily: 'green', isNeutral: false, setContents: ['outerwear'], stylistVersion: 3 },
+    stylist: { colorFamily: 'green', isNeutral: false, setContents: ['outerwear'], stylistVersion: 4 },
     source: 'image',
   });
 });
@@ -113,13 +113,31 @@ test('an item whose photo will not load is not text-tagged and stays eligible fo
   expect(imageCalls.map(idsIn)).toEqual([['item-1'], ['item-2']]);
 });
 
-test('a visit keeps the 100-item cap across image and text batches', async () => {
-  const { service, imageCalls, textCalls } = harness();
-  const result = await service.run(Array.from({ length: 130 }, (_, i) => item(i + 1)));
-  const sent = imageCalls.map(idsIn).flat().length + textCalls.flat().length;
-  expect(sent).toBe(100);
+test('103 pending photo items are all processed in one visit', async () => {
+  const { service, imageCalls } = harness();
+  const result = await service.run(Array.from({ length: 103 }, (_, i) => item(i + 1)));
+  expect(imageCalls.map(idsIn).flat()).toHaveLength(103);
   expect(Math.max(...imageCalls.map(c => idsIn(c).length))).toBe(6);
-  expect(result).toEqual({ processed: 100, remaining: 30 });
+  expect(result).toEqual({ processed: 103, remaining: 0 });
+});
+
+test('a visit has a hard ceiling of 300 items', async () => {
+  const { service, imageCalls, textCalls } = harness();
+  const result = await service.run(Array.from({ length: 330 }, (_, i) => item(i + 1)));
+  expect(imageCalls.map(idsIn).flat().length + textCalls.flat().length).toBe(300);
+  expect(result).toEqual({ processed: 300, remaining: 30 });
+});
+
+test('the photo category is asked for and stored', async () => {
+  const { service, imageCalls, saved } = harness({
+    generateWithImages: async parts => {
+      imageCalls.push(parts);
+      return { items: idsIn(parts).map(id => ({ id, category: 'outfit_set', setContents: ['top', 'bottom'] })) };
+    },
+  });
+  await service.run([item(1, { category_type: 'bottoms', name: 'Plaid Button Up Shirt' })]);
+  expect((imageCalls[0][0] as { text: string }).text).toContain('- category tops|bottoms|dresses|outfit_set|outerwear|footwear|accessories');
+  expect(saved.get('item-1')).toEqual({ stylist: { photoCategory: 'outfit_set', setContents: ['top', 'bottom'], stylistVersion: 4 }, source: 'image' });
 });
 
 test('each item is sent at most once per version, under the v3 key', async () => {
@@ -127,12 +145,12 @@ test('each item is sent at most once per version, under the v3 key', async () =>
   await service.run([item(1)]);
   await service.run([item(1)]);
   expect(imageCalls).toHaveLength(1);
-  expect(JSON.parse(store.get('gem_stylist_backfill_attempted_v3')!)).toEqual(['item-1']);
+  expect(JSON.parse(store.get('gem_stylist_backfill_attempted_v4')!)).toEqual(['item-1']);
 });
 
-test('a version-2 item is re-tagged; a version-3 item is not', async () => {
+test('a version-3 item is re-tagged; a version-4 item is not', async () => {
   const { service, imageCalls } = harness();
-  await service.run([item(1, {}, { formality: 3, stylistVersion: 2 }), item(2, {}, { formality: 3, stylistVersion: 3 })]);
+  await service.run([item(1, {}, { formality: 3, stylistVersion: 3 }), item(2, {}, { formality: 3, stylistVersion: 4 })]);
   expect(imageCalls.map(idsIn)).toEqual([['item-1']]);
 });
 
@@ -226,7 +244,7 @@ describe('mergeBackfillStylist', () => {
     confidence: 0.9,
     stylistVersion: 2,
   };
-  const tags = { formality: 5, texture: 'leather', aesthetic: 'edgy', hasLogoPrint: true, colorFamily: 'blue', isNeutral: true, stylistVersion: 3 };
+  const tags = { formality: 5, texture: 'leather', aesthetic: 'edgy', hasLogoPrint: true, colorFamily: 'blue', isNeutral: true, stylistVersion: 4 };
 
   test('a v2 block gains only the photo fields and the version', () => {
     const current = { extraction: { kind: 'piece' }, categorization: { colors: { primary: 'white' }, stylist: v2, stylistSource: 'vision' } };
@@ -234,16 +252,31 @@ describe('mergeBackfillStylist', () => {
       extraction: { kind: 'piece' },
       categorization: {
         colors: { primary: 'white' },
-        stylist: { ...v2, aesthetic: 'edgy', hasLogoPrint: true, colorFamily: 'blue', isNeutral: true, stylistVersion: 3 },
+        stylist: { ...v2, aesthetic: 'edgy', hasLogoPrint: true, colorFamily: 'blue', isNeutral: true, stylistVersion: 4 },
         stylistSource: 'vision',
       },
+    });
+  });
+
+  test('a v3 block gains the refreshed photo fields and the photo category, nothing else', () => {
+    const v3 = { ...v2, aesthetic: 'classic', colorFamily: 'white', stylistVersion: 3 };
+    const merged = mergeBackfillStylist({ categorization: { stylist: v3 } }, { ...tags, photoCategory: 'outfit_set', setContents: ['top', 'bottom'] } as never, 'image');
+    expect(merged.categorization.stylist).toEqual({
+      ...v3,
+      aesthetic: 'edgy',
+      hasLogoPrint: true,
+      colorFamily: 'blue',
+      isNeutral: true,
+      photoCategory: 'outfit_set',
+      setContents: ['top', 'bottom'],
+      stylistVersion: 4,
     });
   });
 
   test('a v1 block gains the style fields and the photo fields', () => {
     const v1 = { formality: 3, warmth: 2 };
     const merged = mergeBackfillStylist({ categorization: { stylist: v1 } }, tags as never);
-    expect(merged.categorization.stylist).toEqual({ ...v1, texture: 'leather', aesthetic: 'edgy', hasLogoPrint: true, colorFamily: 'blue', isNeutral: true, stylistVersion: 3 });
+    expect(merged.categorization.stylist).toEqual({ ...v1, texture: 'leather', aesthetic: 'edgy', hasLogoPrint: true, colorFamily: 'blue', isNeutral: true, stylistVersion: 4 });
   });
 
   test('an item with no block is tagged from the image source', () => {

@@ -6,13 +6,14 @@
  * with no photo use the stored text analysis. An item whose photo does not
  * load waits for a later visit. Two failed photo calls stop the photo path for
  * six hours. Each item is sent at most once
- * per install per tag version, and a visit sends at most 100 items.
+ * per install per tag version, and a visit sends at most 300 items.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { mapLimited } from '../lib/mapLimited';
 import type { SavedWardrobeItem } from './searchItemToWardrobeService';
 import {
   normalizeModelStylist,
+  PHOTO_CATEGORIES,
   STYLIST_VERSION,
   type ModelStylistAttributes,
 } from '../features/stylist/attributes/resolve';
@@ -48,7 +49,8 @@ export interface BackfillDeps {
 /** Versioned with STYLIST_VERSION so a new tag version sends every item once more. */
 const ATTEMPTED_KEY = `gem_stylist_backfill_attempted_v${STYLIST_VERSION}`;
 const DEFAULT_BATCH_SIZE = 20;
-const DEFAULT_MAX_BATCHES = 5;
+/** Hard ceiling of items per visit; a larger wardrobe is spread over visits. */
+const MAX_ITEMS_PER_VISIT = 300;
 /** Photos per image call: keeps each call small while sharing the prompt. */
 const IMAGE_BATCH_SIZE = 6;
 /** Base64 characters of photos per call. */
@@ -78,7 +80,12 @@ const responseSchema = (properties: Record<string, unknown>): Record<string, unk
 });
 
 const RESPONSE_SCHEMA = responseSchema(TEXT_PROPERTIES);
-const IMAGE_RESPONSE_SCHEMA = responseSchema(ALL_PROPERTIES);
+const IMAGE_RESPONSE_SCHEMA = responseSchema({
+  ...ALL_PROPERTIES,
+  category: { type: 'string', enum: [...PHOTO_CATEGORIES] },
+});
+/** Fields a version 4 re-tag refreshes: the photo fields and the photo category. */
+const PHOTO_RETAG_FIELDS = [...PHOTO_FIELDS, 'photoCategory'];
 
 const SYSTEM_INSTRUCTION =
   'You label wardrobe items for a fashion stylist. Use only the item details given. Return one entry per item id.';
@@ -130,7 +137,8 @@ export function buildImageParts(batch: Array<{ item: SavedWardrobeItem; image: I
     'Each photo below is one wardrobe item, labelled with its item id. Judge each item from the photo and return its stylist attributes:',
     ...FIELD_LINES,
     ...PHOTO_FIELD_LINES.map(([field, values, meaning]) => `- ${field} ${values}: ${meaning}`),
-    'Read colour, print and mood from the photo, not from the name.',
+    `- category ${PHOTO_CATEGORIES.join('|')}: what the photo shows, whatever the name says; outfit_set when it shows more than one garment sold or worn as one piece (then also give setContents)`,
+    'Read category, colour, print and mood from the photo, not from the name.',
   ].join('\n');
   const parts: BackfillPart[] = [{ text: prompt }];
   for (const { item, image } of batch) {
@@ -190,7 +198,7 @@ export function mergeBackfillStylist(
     return { ...current, categorization: { ...categorization, stylist, stylistSource: `${source}_backfill` } };
   }
   const version = typeof existing.stylistVersion === 'number' ? existing.stylistVersion : 1;
-  const newFields = [...(version < 2 ? STYLE_FIELDS : []), ...(version < 3 ? PHOTO_FIELDS : [])];
+  const newFields = [...(version < 2 ? STYLE_FIELDS : []), ...(version < 4 ? PHOTO_RETAG_FIELDS : [])];
   const styleOnly = Object.fromEntries(
     newFields.filter(f => (stylist as Record<string, unknown>)[f] !== undefined).map(f => [
       f,
@@ -291,7 +299,11 @@ export class StylistBackfillService {
     const byId = new Map((Array.isArray(response?.items) ? response.items : []).map(r => [r?.id, r]));
     for (const item of batch) {
       attempted.add(item.id);
-      const { confidence, ...fields } = normalizeModelStylist(byId.get(item.id));
+      const raw = byId.get(item.id) as unknown as (Record<string, unknown> & { category?: unknown }) | undefined;
+      // The photo call answers `category`; it is stored as photoCategory.
+      const { confidence, ...fields } = normalizeModelStylist(
+        raw && source === 'image' && raw.category !== undefined ? { ...raw, photoCategory: raw.category } : raw,
+      );
       if (!Object.keys(fields).length) continue;
       try {
         const tagged = { ...fields, ...(confidence === undefined ? {} : { confidence }), stylistVersion: STYLIST_VERSION };
@@ -307,9 +319,8 @@ export class StylistBackfillService {
 
   private async runOnce(items: SavedWardrobeItem[], opts: { batchSize?: number; maxBatches?: number }) {
     const batchSize = opts.batchSize ?? DEFAULT_BATCH_SIZE;
-    const maxBatches = opts.maxBatches ?? DEFAULT_MAX_BATCHES;
     /** Per-visit cap, in items, across photo and text calls. */
-    const cap = batchSize * maxBatches;
+    const cap = opts.maxBatches !== undefined ? Math.min(MAX_ITEMS_PER_VISIT, batchSize * opts.maxBatches) : MAX_ITEMS_PER_VISIT;
     const attempted = await this.loadAttempted();
     const pending = items.filter(i => this.needsBackfill(i) && !attempted.has(i.id));
     const visit = pending.slice(0, cap);

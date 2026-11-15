@@ -61,6 +61,7 @@ import { Heading, AppText } from './Typography';
 import { colors } from '../../constants/colors';
 import { smartUrlService } from '../../services/smartUrlService';
 import ZoomableImage from './ZoomableImage';
+import EdgeSwipeBack from '../navigation/EdgeSwipeBack';
 import { wardrobePalette } from '../../constants/wardrobePalette';
 import {
   areWardrobeAttributesEqual,
@@ -1353,6 +1354,7 @@ export default function ProductPreviewModal({
 
     return (
       <Modal visible animationType="fade" presentationStyle="fullScreen" onRequestClose={handleModalControl}>
+        <EdgeSwipeBack onBack={() => dispatchInspector({ type: 'closeExpanded' })}>
         <SafeAreaView style={styles.expandedContainer}>
           <Image
             source={{ uri: currentImage }}
@@ -1369,6 +1371,7 @@ export default function ProductPreviewModal({
             <X size={24} color="#111827" />
           </TouchableOpacity>
         </SafeAreaView>
+        </EdgeSwipeBack>
       </Modal>
     );
   };
@@ -1380,6 +1383,13 @@ export default function ProductPreviewModal({
       presentationStyle="fullScreen"
       onRequestClose={handleModalControl}
     >
+      {/* Same steps as the back button: a selected piece clears first; unsaved detail edits ask first. */}
+      <EdgeSwipeBack
+        enabled={!isZoomed}
+        onBack={selectedHotspot ? clearSelection : onClose}
+        animateOut={!selectedHotspot}
+        guard={!selectedHotspot && isEditingDetails && detailsDirty ? confirmDiscard : undefined}
+      >
       <SafeAreaView style={styles.containerNew}>
         <KeyboardAvoidingView
           style={styles.keyboardAvoidingView}
@@ -1405,6 +1415,7 @@ export default function ProductPreviewModal({
         </KeyboardAvoidingView>
         {renderExpandedPhoto()}
       </SafeAreaView>
+      </EdgeSwipeBack>
     </Modal>
   );
 }

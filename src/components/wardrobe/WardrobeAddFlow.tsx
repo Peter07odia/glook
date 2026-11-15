@@ -16,6 +16,7 @@ import { Camera, Image as ImageIcon, Images, RotateCcw, X } from 'lucide-react-n
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { wardrobePalette } from '../../constants/wardrobePalette';
+import EdgeSwipeBack from '../navigation/EdgeSwipeBack';
 import type { WardrobeImportSource } from '../../features/wardrobe/wardrobeImportQueue';
 
 type AddFlowView = 'source' | 'cameraPreview' | 'bulkReview';
@@ -242,11 +243,14 @@ export function WardrobeAddFlow({ visible, onClose, onEnqueue }: WardrobeAddFlow
       animationType={view === 'source' ? 'slide' : 'fade'}
       onRequestClose={closeFlow}
     >
-      {view === 'source'
-        ? renderSourceSheet()
-        : view === 'cameraPreview'
-          ? renderCameraPreview()
-          : renderBulkReview()}
+      {/* The source picker is a small bottom sheet; only the full-screen review steps swipe back. */}
+      <EdgeSwipeBack onBack={closeFlow} enabled={view !== 'source'}>
+        {view === 'source'
+          ? renderSourceSheet()
+          : view === 'cameraPreview'
+            ? renderCameraPreview()
+            : renderBulkReview()}
+      </EdgeSwipeBack>
     </Modal>
   );
 }

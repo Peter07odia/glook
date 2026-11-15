@@ -16,6 +16,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Heading, AppText } from './Typography';
 import { colors } from '../../constants/colors';
 import { canTryOnProduct, formatBuyNowPriceLabel } from './productDetailsState';
+import EdgeSwipeBack from '../navigation/EdgeSwipeBack';
 
 const { width, height } = Dimensions.get('window');
 
@@ -137,6 +138,7 @@ export default function ProductDetailsModal({
       onRequestClose={onClose}
       transparent={false}
     >
+      <EdgeSwipeBack onBack={onClose}>
       <SafeAreaView style={styles.container}>
         {/* Header */}
         <View style={styles.header}>
@@ -270,6 +272,7 @@ export default function ProductDetailsModal({
           </TouchableOpacity>
         </View>
       </SafeAreaView>
+      </EdgeSwipeBack>
     </Modal>
   );
 }

@@ -52,6 +52,7 @@ import type { RootTabParamList } from '../../types/navigation';
 import FeatureTip from '../tutorial/FeatureTip';
 import { fashionItemService } from '../../services/fashionItemService';
 import SearchScreen from './SearchScreen';
+import EdgeSwipeBack from '../navigation/EdgeSwipeBack';
 import { wardrobeService } from '../../services/wardrobeService';
 import { searchItemToWardrobeService } from '../../services/searchItemToWardrobeService';
 import { garmentPreparationService } from '../../services/garmentPreparationService';
@@ -3067,6 +3068,12 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
     }
   };
 
+  const closeSearchModal = () => {
+    setShowSearchModal(false);
+    // Refresh wardrobe items to show newly added items
+    loadWardrobeItems();
+  };
+
   return (
     <SafeAreaView style={[styles.container, { paddingTop: insets.top }]}>
       <AvatarWelcomePrompt
@@ -3687,6 +3694,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
         animationType="fade"
         onRequestClose={() => setShowAllAvatarsModal(false)}
       >
+        <EdgeSwipeBack onBack={() => setShowAllAvatarsModal(false)}>
         <View style={styles.modalOverlayFullScreen}>
           <BlurView intensity={95} style={styles.modalBlurView}>
             <View style={styles.allAvatarsModalContainer}>
@@ -3779,6 +3787,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
             </View>
           </BlurView>
         </View>
+        </EdgeSwipeBack>
       </Modal>
 
       {/* Avatar Detail Modal — large image + Change/Delete/Favorite actions */}
@@ -3875,13 +3884,9 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
         presentationStyle="pageSheet"
         onRequestClose={() => setShowSearchModal(false)}
       >
-        <SearchScreen
-          onClose={() => {
-            setShowSearchModal(false);
-            // Refresh wardrobe items to show newly added items
-            loadWardrobeItems();
-          }}
-        />
+        <EdgeSwipeBack onBack={closeSearchModal}>
+          <SearchScreen onClose={closeSearchModal} />
+        </EdgeSwipeBack>
       </Modal>
 
       <FeatureTip id="tip_tryon_add_items" />

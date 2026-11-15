@@ -57,6 +57,7 @@ import SizeSelection from '../onboarding/SizeSelection';
 import VisualJourney from '../onboarding/VisualJourney';
 import { onboardingStyles } from '../onboarding/styleCatalog';
 import BrandSelection from '../onboarding/BrandSelection';
+import EdgeSwipeBack from '../navigation/EdgeSwipeBack';
 
 type SettingsScreen = 'main' | 'editProfile' | 'preferences' | 'subscription' | 'notifications';
 
@@ -1243,6 +1244,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
   };
 
+  // Swipe back mirrors each page's back button: sub-pages step back, the main page closes.
+  const swipeBackActions: Record<SettingsScreen, () => void> = {
+    main: handleClose,
+    editProfile: handleBackToSettings,
+    preferences: handleBackToEditProfile,
+    subscription: handleBackToMainFromSubscription,
+    notifications: handleBackToMainFromNotifications,
+  };
+
   return (
     <Modal
       visible={visible}
@@ -1251,6 +1261,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       statusBarTranslucent={false}
       onRequestClose={handleClose}
     >
+      {/* Off on the onboarding preference steps (brand swipe deck etc.), like onboarding itself. */}
+      <EdgeSwipeBack
+        enabled={!(currentScreen === 'preferences' && activePreferenceStep)}
+        onBack={swipeBackActions[currentScreen]}
+        animateOut={currentScreen === 'main'}
+      >
       <View style={styles.container}>
         <StatusBar barStyle="dark-content" backgroundColor={colors.background.main} translucent={false} />
         
@@ -1710,6 +1726,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </Animated.View>
         </View>
       </View>
+      </EdgeSwipeBack>
     </Modal>
   );
 };

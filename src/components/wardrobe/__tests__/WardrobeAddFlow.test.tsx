@@ -17,6 +17,12 @@ jest.mock('expo-image-picker', () => ({
   launchImageLibraryAsync: (...args: unknown[]) => mockLaunchImageLibraryAsync(...args),
 }));
 
+// The edge swipe has its own suite; here it only needs to render its children.
+jest.mock('../../navigation/EdgeSwipeBack', () => ({
+  __esModule: true,
+  default: ({ children }: { children: React.ReactNode }) => children,
+}));
+
 const photo = (name: string) => ({
   uri: `file://${name}.jpg`,
   fileName: `${name}.jpg`,

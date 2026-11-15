@@ -4,6 +4,7 @@
  * gallery and does not re-guess what the catalog already knows.
  */
 import { productPhotoGallery } from '../lib/productImages';
+import { productColors } from '../lib/catalogDiscovery';
 import type { SearchResult } from './search/GoogleSearchService';
 
 /** Most photos kept per item: the front shot plus a few angles. */
@@ -53,7 +54,8 @@ export function wardrobeSaveItemFrom(product: SearchResult): WardrobeSaveItem {
             department: c.department,
             category: c.category,
             kind: c.kind,
-            currentColor: c.currentColor,
+            // The shop's listed colour, else the colour word in the title (Discover's own rule).
+            currentColor: c.currentColor || productColors(product)[0],
             retailer: c.retailer,
             styleTags: c.styleTags,
           },

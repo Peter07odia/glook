@@ -1,4 +1,5 @@
 import type { SavedWardrobeItem } from '../../services/searchItemToWardrobeService';
+import { wardrobeShade } from '../../constants/wardrobeColorPalette';
 import {
   mergeAttributeOverrides,
   normalizeWardrobeAttributes,
@@ -84,10 +85,10 @@ export const canonicalColor = (value: string): string | null => {
   if (/blue|navy|denim/.test(value)) return 'blue';
   if (/green|olive/.test(value)) return 'green';
   if (/\bred\b|burgundy|maroon/.test(value)) return 'red';
-  if (/pink|rose/.test(value)) return 'pink';
+  if (/pink|rose|blush/.test(value)) return 'pink';
   if (/yellow|mustard/.test(value)) return 'yellow';
-  if (/orange|rust/.test(value)) return 'orange';
-  if (/purple|violet|lavender/.test(value)) return 'purple';
+  if (/orange|rust|coral/.test(value)) return 'orange';
+  if (/purple|violet|lavender|lilac|plum/.test(value)) return 'purple';
   if (/metallic|gold|silver/.test(value)) return 'metallic';
   return null;
 };
@@ -130,11 +131,19 @@ export function normalizeWardrobeItem(item: SavedWardrobeItem): WardrobeItemView
   // Personal tags replace the AI-identified ones key by key.
   const overrides = item.attribute_overrides || {};
   const personal = normalizeWardrobeAttributes(overrides);
-  const colors = Array.isArray(overrides.colors) ? personal.colors : canonicalizeValues([
+  // Colour: the user's pick; else what the AI analysis, the shop listing or the
+  // photo read saw (first that names one).
+  const categorization = item.style_attributes?.categorization;
+  const analysedColors = canonicalizeValues([
     analysis?.colors?.primary,
     analysis?.colors?.secondary,
     analysis?.colors?.accents || [],
   ], canonicalColor);
+  const listedColor = typeof categorization?.colors?.primary === 'string' ? canonicalColor(categorization.colors.primary.toLowerCase()) : null;
+  const photoColor = typeof categorization?.stylist?.colorFamily === 'string' ? canonicalColor(categorization.stylist.colorFamily) : null;
+  const colors = Array.isArray(overrides.colors)
+    ? personal.colors
+    : analysedColors.length ? analysedColors : [listedColor ?? photoColor].filter((c): c is string => !!c);
 
   return {
     id: item.id,
@@ -234,7 +243,7 @@ export function deriveVisibleWardrobeItems(
       ...item.occasions,
     ].some(value => value.toLowerCase().includes(query)))
     .filter(item => matchesAny([item.category], state.filters.categories))
-    .filter(item => matchesAny(item.colors, state.filters.colors))
+    .filter(item => matchesAny(item.colors.map(colorFilterFamily), state.filters.colors))
     .filter(item => matchesAny([item.brand], state.filters.brands))
     .filter(item => matchesAny(item.seasons, state.filters.seasons))
     .filter(item => matchesAny(item.occasions, state.filters.occasions))
@@ -247,6 +256,9 @@ export function deriveVisibleWardrobeItems(
     });
 }
 
+/** The filter family of a stored colour: navy filters as blue, burgundy as red. */
+const colorFilterFamily = (value: string): string => wardrobeShade(value)?.family ?? canonicalColor(value) ?? value;
+
 const sortedUnique = (values: string[]): string[] => [
   ...new Set(values.filter(Boolean)),
 ].sort((left, right) => left.localeCompare(right));
@@ -254,7 +266,7 @@ const sortedUnique = (values: string[]): string[] => [
 export function getWardrobeFilterOptions(items: WardrobeItemViewModel[]): WardrobeFilterOptions {
   return {
     categories: sortedUnique(items.map(item => item.category).filter(category => category !== 'uncategorized')),
-    colors: sortedUnique(items.flatMap(item => item.colors)),
+    colors: sortedUnique(items.flatMap(item => item.colors.map(colorFilterFamily))),
     brands: sortedUnique(items.map(item => item.brand).filter(brand => brand !== 'Unknown Brand')),
     seasons: sortedUnique(items.flatMap(item => item.seasons)),
     occasions: sortedUnique(items.flatMap(item => item.occasions)),

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useReducer, useRef } from 'react';
+import { WARDROBE_SHADES, wardrobeShade, isLightShade } from '../../constants/wardrobeColorPalette';
 import { wardrobeSaveItemFrom } from '../../services/wardrobeSavePayload';
 import { haptics } from '../../lib/haptics';
 import { useNavigation } from '@react-navigation/native';
@@ -1028,11 +1029,51 @@ export default function ProductPreviewModal({
                     <WardrobeDetailDrawer
                       key={section.key}
                       title={section.accessibilityName}
-                      summary={(detailsDraft.attributes?.[section.key] || []).map(value => value.charAt(0).toUpperCase() + value.slice(1)).join(', ')}
+                      summary={(detailsDraft.attributes?.[section.key] || []).map(value => wardrobeShade(value)?.label ?? value.charAt(0).toUpperCase() + value.slice(1)).join(', ')}
                       expanded={expandedDetail === section.key}
                       onToggle={() => toggleDetail(section.key)}
                       disabled={isSavingDetails}
                     >
+                      {section.key === 'colors' ? (
+                        // One row of colour circles that scrolls sideways; the picked names show in the summary above.
+                        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.shadeRow}>
+                          {WARDROBE_SHADES.map(shade => {
+                            const selected = detailsDraft.attributes?.colors?.includes(shade.value) === true;
+                            const light = isLightShade(shade.hex);
+                            return (
+                              <TouchableOpacity
+                                key={shade.value}
+                                style={[styles.shadeRing, selected && styles.shadeRingSelected]}
+                                onPress={() => {
+                                  haptics.tick();
+                                  setDetailsDraft(current => ({
+                                    ...current,
+                                    attributes: toggleWardrobeAttribute(current.attributes, 'colors', shade.value),
+                                  }));
+                                  setDetailsError(null);
+                                }}
+                                accessibilityRole="checkbox"
+                                accessibilityState={{ checked: selected }}
+                                accessibilityLabel={`Color ${shade.label}`}
+                              >
+                                <View style={[
+                                  styles.shadeDot,
+                                  { backgroundColor: shade.hex },
+                                  light && styles.shadeDotLight,
+                                  shade.value === 'multicolor' && styles.shadeDotMulti,
+                                ]}>
+                                  {shade.value === 'multicolor' ? (
+                                    <View style={styles.multiQuads} pointerEvents="none">
+                                      {['#E2544B', '#F4C443', '#3E8ED0', '#3FA36B'].map(fill => <View key={fill} style={[styles.multiQuad, { backgroundColor: fill }]} />)}
+                                    </View>
+                                  ) : null}
+                                  {selected ? <Check size={14} strokeWidth={3} color={light ? '#111111' : '#FFFFFF'} accessible={false} /> : null}
+                                </View>
+                              </TouchableOpacity>
+                            );
+                          })}
+                        </ScrollView>
+                      ) : (
                       <View style={styles.categoryChips}>
                         {WARDROBE_ATTRIBUTE_OPTIONS[section.key].map(value => {
                           const selected = detailsDraft.attributes?.[section.key]?.includes(value) === true;
@@ -1066,6 +1107,7 @@ export default function ProductPreviewModal({
                           );
                         })}
                       </View>
+                      )}
                     </WardrobeDetailDrawer>
                   ))}
                   {STYLIST_LEVEL_SECTIONS.map(section => (
@@ -1560,6 +1602,14 @@ export default function ProductPreviewModal({
 }
 
 const styles = StyleSheet.create({
+  shadeRow: { gap: 10, paddingVertical: 6, paddingRight: 8 },
+  shadeRing: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: 'transparent' },
+  shadeRingSelected: { borderColor: '#111111' },
+  shadeDot: { width: 30, height: 30, borderRadius: 15, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
+  shadeDotLight: { borderWidth: 1, borderColor: '#C9CCD1' },
+  shadeDotMulti: { borderWidth: 0 },
+  multiQuads: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, flexDirection: 'row', flexWrap: 'wrap' },
+  multiQuad: { width: '50%', height: '50%' },
   // New Zara-style design
   containerNew: {
     flex: 1,

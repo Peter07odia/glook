@@ -1,15 +1,13 @@
 import type { CategoryType } from '../../services/itemCategorizationService';
 import { WARDROBE_CATEGORY_OPTIONS } from '../../constants/wardrobeCategories';
+import { WARDROBE_SHADES } from '../../constants/wardrobeColorPalette';
 
 export const WARDROBE_ITEM_NAME_MAX_LENGTH = 80;
 export const WARDROBE_ITEM_BRAND_MAX_LENGTH = 60;
 export const WARDROBE_BRAND_SUGGESTION_LIMIT = 6;
 
-// Same canonical values the wardrobe filters use (see wardrobeLibrary).
-export const WARDROBE_COLOR_OPTIONS = [
-  'black', 'white', 'grey', 'beige', 'brown', 'blue', 'green',
-  'red', 'pink', 'yellow', 'orange', 'purple', 'metallic',
-] as const;
+// Every shade the picker offers; each maps to a filter family (see wardrobeColorPalette).
+export const WARDROBE_COLOR_OPTIONS: readonly string[] = WARDROBE_SHADES.map(shade => shade.value);
 export const WARDROBE_SEASON_OPTIONS = ['spring', 'summer', 'fall', 'winter'] as const;
 export const WARDROBE_OCCASION_OPTIONS = [
   'casual', 'work', 'formal', 'party', 'travel', 'outdoor', 'workout',

@@ -13,7 +13,7 @@ export function RootNavigator() {
       <Stack.Navigator
         screenOptions={{
           headerShown: false,
-          gestureEnabled: false, // Disable built-in gestures to prevent conflicts
+          gestureEnabled: false, // Main (the tabs) never swipes back; screens opt in
         }}
       >
         <Stack.Screen
@@ -25,7 +25,11 @@ export function RootNavigator() {
           component={SearchScreen}
           options={{
             headerShown: false,
-            gestureEnabled: false, // Disable built-in gestures
+            // Swipe right from the left edge goes back; only the edge, so the
+            // results' horizontal rows keep working.
+            gestureEnabled: true,
+            gestureDirection: 'horizontal',
+            gestureResponseDistance: 24,
           }}
         />
       </Stack.Navigator>

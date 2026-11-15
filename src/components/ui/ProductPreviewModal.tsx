@@ -1464,7 +1464,7 @@ export default function ProductPreviewModal({
   };
 
   if (product.source !== 'wardrobe' && !enableHotspotInspection) {
-    return <ShoppingProductPreview onSelectSimilar={onSelectSimilar} visible={visible} product={product} onClose={onClose}
+    return <ShoppingProductPreview onSelectVariant={onSelectSimilar} onSelectSimilar={onSelectSimilar} visible={visible} product={product} onClose={onClose}
       onTryOn={onTryOn} onAddToWardrobe={onAddToWardrobe} onSave={onSave} isSaved={isSaved}
       hidePrice={hidePrice} hideBuyNowButton={hideBuyNowButton || isLifestyleItem}
       hideAddToWardrobeButton={hideAddToWardrobeButton}

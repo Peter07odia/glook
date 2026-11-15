@@ -48,6 +48,8 @@ export interface SearchResult {
     country: 'US' | 'CA';
     currency: 'USD' | 'CAD';
     currentColor?: string;
+    currentColorHex?: string;
+    colorFamilyId?: string;
     kind?: 'clothing' | 'footwear' | 'accessories';
     footwearType?: string;
     trendSignals?: string[];

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Modal, ScrollView, StyleSheet, Text, TouchableOpacity, useWindowDimensions, View } from 'react-native';
 import { initialWindowMetrics, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -7,6 +7,8 @@ import { Image } from 'expo-image';
 import * as WebBrowser from 'expo-web-browser';
 import { colors } from '../../constants/colors';
 import ProductBrand from './ProductBrand';
+import ProductColorPicker from './ProductColorPicker';
+import SimilarStylesShortcut from './SimilarStylesShortcut';
 import SimilarCatalogProducts from './SimilarCatalogProducts';
 import type { SearchResult } from '../../services/search/GoogleSearchService';
 import ProductPhotoGallery from './ProductPhotoGallery';
@@ -25,11 +27,12 @@ interface Props {
   hideAddToWardrobeButton?: boolean;
   onViewMoreLikeThis?: () => void;
   onSelectSimilar?: (p: SearchResult) => void;
+  onSelectVariant?: (p: SearchResult) => void;
 }
 
 /** Gallery Index: shared by retail Discover, search and liked products. */
 export default function ShoppingProductPreview({ visible, product, onClose, onTryOn, onAddToWardrobe,
-  onSave, isSaved = false, hidePrice, hideBuyNowButton, hideAddToWardrobeButton, onViewMoreLikeThis, onSelectSimilar }: Props) {
+  onSave, isSaved = false, hidePrice, hideBuyNowButton, hideAddToWardrobeButton, onViewMoreLikeThis, onSelectSimilar, onSelectVariant }: Props) {
   const { width, height } = useWindowDimensions();
   const measuredInsets = useSafeAreaInsets();
   // A fullscreen native modal can briefly report zero insets during refresh.
@@ -38,6 +41,9 @@ export default function ShoppingProductPreview({ visible, product, onClose, onTr
     bottom: measuredInsets.bottom || initialWindowMetrics?.insets.bottom || 0,
     left: measuredInsets.left, right: measuredInsets.right,
   };
+  const scroll=useRef<ScrollView>(null);
+  const similarY=useRef(0);
+  const [hasSimilar,setHasSimilar]=useState(false),[similarVisible,setSimilarVisible]=useState(false);
   const [index, setIndex] = useState(0);
   const [expanded, setExpanded] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
@@ -53,6 +59,7 @@ export default function ShoppingProductPreview({ visible, product, onClose, onTr
 
   useEffect(() => { setIndex(current => Math.min(current, Math.max(0, images.length - 1))); }, [images.length]);
   useEffect(() => { setIndex(0); setExpanded(false); setDetailsOpen(false); }, [product.id, visible]);
+  useEffect(()=>{setHasSimilar(false);setSimilarVisible(false);similarY.current=0;},[product.id]);
 
   const openShop = async () => {
     if (!shop || openingShop) return;
@@ -81,7 +88,7 @@ export default function ShoppingProductPreview({ visible, product, onClose, onTr
           <Heart size={22} strokeWidth={1.7} color={isSaved ? colors.error : colors.text.primary} fill={isSaved ? colors.error : 'transparent'} />
         </TouchableOpacity> : <View style={styles.headerButton} />}
       </View>
-      <ScrollView key={product.id} testID="shopping-product-content" showsVerticalScrollIndicator={false}
+      <ScrollView ref={scroll} key={product.id} scrollEventThrottle={64} onScroll={event=>{const {contentOffset,layoutMeasurement}=event.nativeEvent;setSimilarVisible(similarY.current>0 && contentOffset.y+layoutMeasurement.height>=similarY.current+140);}} testID="shopping-product-content" showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.content} contentInsetAdjustmentBehavior="never">
         <View style={styles.productHeading}>
           <Text style={styles.title}>{getProductDisplayTitle(product)}</Text>
@@ -90,6 +97,7 @@ export default function ShoppingProductPreview({ visible, product, onClose, onTr
         <View style={styles.galleryFrame}>
           <ProductPhotoGallery key={product.id} images={images} title={product.title} width={galleryWidth}
             height={heroHeight} index={index} onIndexChange={setIndex} onExpand={() => setExpanded(true)} hideCounter />
+          {visible&&(onSelectVariant||onSelectSimilar) ? <View style={styles.colorPickerPosition}><ProductColorPicker product={product} maxWidth={galleryWidth-20} onSelect={(onSelectVariant||onSelectSimilar)!} /></View> : null}
         </View>
         {images.length > 1 ? <View style={styles.galleryIndex}>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.thumbnails} contentContainerStyle={styles.thumbnailContent}>
@@ -125,10 +133,10 @@ export default function ShoppingProductPreview({ visible, product, onClose, onTr
             onPress={onAddToWardrobe} accessibilityRole="button" accessibilityLabel="Add to Wardrobe">
             <Plus size={16} color={colors.text.secondary} /><Text style={styles.quietText}>Add to Wardrobe</Text>
           </TouchableOpacity> : null}
-        {onSelectSimilar ? <SimilarCatalogProducts product={product} onSelect={onSelectSimilar} /> : null}
+        {onSelectSimilar ? <View testID="similar-styles-anchor" onLayout={event=>{similarY.current=event.nativeEvent.layout.y;}}><SimilarCatalogProducts product={product} onSelect={onSelectSimilar} onAvailabilityChange={setHasSimilar} /></View> : null}
       </ScrollView>
       <View style={styles.footer}>
-      {onTryOn || shop ? <View style={styles.actionRow}>
+      {onTryOn || shop ? <View testID="product-actions" style={styles.actionRow}>
         {onTryOn ? <TouchableOpacity style={[styles.action, styles.primary]} onPress={onTryOn}
           accessibilityRole="button" accessibilityLabel="Try On" activeOpacity={0.85}>
           <Sparkles size={18} strokeWidth={1.7} color="#FFFFFF" /><Text style={[styles.actionText, styles.primaryText]}>Try On</Text>
@@ -140,6 +148,8 @@ export default function ShoppingProductPreview({ visible, product, onClose, onTr
           <Text style={styles.actionText}>{shop.label}</Text>
         </TouchableOpacity> : null}
       </View> : null}
+      {hasSimilar ? <View testID="product-scroll-cue" style={styles.scrollCue}><SimilarStylesShortcut visible={visible&&!expanded&&!similarVisible}
+        onPress={animated=>{if(similarY.current>0)scroll.current?.scrollTo({y:Math.max(0,similarY.current-12),animated});else scroll.current?.scrollToEnd({animated});}} /></View> : null}
       </View>
     </View>
     <Modal visible={visible && expanded} animationType="fade" presentationStyle="fullScreen" onRequestClose={() => setExpanded(false)}>
@@ -168,6 +178,8 @@ const styles = StyleSheet.create({
   headerButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   headerBrand: { flex: 1, alignItems: 'center', paddingHorizontal: 12 },
   productHeading: { paddingHorizontal: 20, paddingTop: 14, paddingBottom: 16 },
+  colorPickerPosition: { position:'absolute',left:10,bottom:10 },
+  scrollCue: { height:44,alignItems:'center',justifyContent:'center' },
   galleryFrame: { marginHorizontal: 16, borderRadius: 18, overflow: 'hidden' },
   galleryIndex: { flexDirection: 'row', alignItems: 'flex-start', gap: 16, paddingHorizontal: 16, paddingVertical: 14 },
   thumbnails: { flex: 1 },

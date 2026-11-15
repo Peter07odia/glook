@@ -5,22 +5,22 @@ import { catalogBrowseService } from '../../services/catalogBrowseService';
 import { similarCatalogItems, productColors } from '../../lib/catalogDiscovery';
 import type { SearchResult } from '../../services/search/GoogleSearchService';
 import { formatProductPrice, getProductDisplayTitle, type PresentedProduct } from './productPresentation';
-interface Props { product: PresentedProduct; onSelect: (p:SearchResult)=>void }
-export default function SimilarCatalogProducts({product,onSelect}:Props) {
+interface Props { product: PresentedProduct; onSelect: (p:SearchResult)=>void; onAvailabilityChange?:(available:boolean)=>void }
+export default function SimilarCatalogProducts({product,onSelect,onAvailabilityChange}:Props) {
  const [items,setItems]=useState<SearchResult[]>([]),[loading,setLoading]=useState(true),[opening,setOpening]=useState<string|null>(null),[error,setError]=useState(false),[colorNote,setColorNote]=useState('Explore other brands');
- useEffect(()=>{let active=true;setItems([]);setLoading(true);setError(false);
+ useEffect(()=>{let active=true;setItems([]);setLoading(true);setError(false);onAvailabilityChange?.(false);
   const {price,...rest}=product;
   void catalogBrowseService.loadIndex().then(index=>{if(active){
     const source=index.find(p=>p.id===product.id||Boolean(product.url&&p.url===product.url));
     const hero={...source,...rest,catalog:{...source?.catalog,...rest.catalog},price:price===undefined?undefined:String(price)} as Partial<SearchResult>;
     const matches=similarCatalogItems(hero,index),colors=productColors(hero);
-    setItems(matches);
+    setItems(matches);onAvailabilityChange?.(matches.length>0);
     const sameColor=matches.filter(p=>productColors(p).some(c=>colors.includes(c))).length;
     setColorNote(colors.length&&matches.length ? sameColor===0 ? 'Closest styles in other colors' : sameColor<matches.length ? 'Matching colors first, then similar styles' : 'Explore other brands' : 'Explore other brands');
    }})
    .catch(()=>{if(active)setError(true);}).finally(()=>{if(active)setLoading(false);});
   return()=>{active=false;};
- },[product.id]);
+ },[product.id,onAvailabilityChange]);
  const open=async(item:SearchResult)=>{if(opening)return;setOpening(item.id);setError(false);try{onSelect(await catalogBrowseService.getFullProduct(item));}catch{setError(true);}finally{setOpening(null);}};
  if(!loading&&!items.length&&!error)return null;
  return <View style={styles.section}><Text style={styles.heading}>Similar styles</Text><Text style={styles.subtitle}>{colorNote}</Text>

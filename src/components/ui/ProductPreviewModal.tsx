@@ -1514,7 +1514,7 @@ export default function ProductPreviewModal({
   // button for the shop link); editing their details switches to the editor below.
   const isWardrobeItem = product.source === 'wardrobe';
   if (!enableHotspotInspection && (!isWardrobeItem || !isEditingDetails)) {
-    return <ShoppingProductPreview onSelectSimilar={isWardrobeItem ? undefined : onSelectSimilar} visible={visible} product={product} onClose={onClose}
+    return <ShoppingProductPreview onSelectVariant={isWardrobeItem ? undefined : onSelectSimilar} onSelectSimilar={isWardrobeItem ? undefined : onSelectSimilar} visible={visible} product={product} onClose={onClose}
       onTryOn={onTryOn} onAddToWardrobe={onAddToWardrobe} onSave={onSave} isSaved={isSaved}
       hidePrice={hidePrice} hideBuyNowButton={isWardrobeItem ? false : hideBuyNowButton || isLifestyleItem}
       hideAddToWardrobeButton={hideAddToWardrobeButton}

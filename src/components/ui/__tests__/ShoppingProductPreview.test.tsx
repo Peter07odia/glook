@@ -1,5 +1,5 @@
 import React from 'react';
-import { FlatList, TouchableOpacity } from 'react-native';
+import { FlatList, ScrollView, TouchableOpacity } from 'react-native';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import * as WebBrowser from 'expo-web-browser';
 import ShoppingProductPreview from '../ShoppingProductPreview';
@@ -8,6 +8,8 @@ jest.mock('expo-image', () => ({ Image: 'ExpoImage' }));
 jest.mock('react-native-safe-area-context', () => ({ SafeAreaView: 'SafeAreaView', useSafeAreaInsets: () => ({ top: 62, bottom: 34, left: 0, right: 0 }) }));
 jest.mock('../ZoomableImage', () => 'ZoomableImage');
 jest.mock('../SimilarCatalogProducts',()=> 'SimilarCatalogProducts');
+jest.mock('../ProductColorPicker',()=> 'ProductColorPicker');
+jest.mock('../SimilarStylesShortcut',()=> 'SimilarStylesShortcut');
 jest.mock('../ProductBrand', () => 'ProductBrand');
 jest.mock('react-native-gesture-handler', () => ({ GestureHandlerRootView: 'GestureHandlerRootView' }));
 jest.mock('../../navigation/EdgeSwipeBack', () => ({ __esModule: true, default: ({ children }: { children: React.ReactNode }) => children }));
@@ -77,5 +79,23 @@ describe('Gallery Index product preview', () => {
     expect(button('Try On')).toBeTruthy();
     await act(async () => { button('Retry product photo').props.onPress(); });
     expect(renderer.root.findByType('ExpoImage' as any)).toBeTruthy();
+  });
+  it('offers an in-modal jump only when recommendations exist', async () => {
+    const onSelect=jest.fn(), scrollTo=jest.fn();
+    await act(async()=>{renderer.unmount();renderer=create(<ShoppingProductPreview visible product={product} onClose={onClose} onSelectSimilar={onSelect}/>);});
+    renderer.root.findAllByType(ScrollView).find(n=>n.props.testID==='shopping-product-content')!.instance.scrollTo=scrollTo;
+    expect(renderer.root.findAllByType('SimilarStylesShortcut' as any)).toHaveLength(0);
+    await act(async()=>{
+      renderer.root.findByProps({testID:'similar-styles-anchor'}).props.onLayout({nativeEvent:{layout:{y:900}}});
+      renderer.root.findByType('SimilarCatalogProducts' as any).props.onAvailabilityChange(true);
+    });
+    await act(async()=>{renderer.root.findByType('SimilarStylesShortcut' as any).props.onPress(true);});
+    const cue=renderer.root.findByProps({testID:'product-scroll-cue'});
+    const footerChildren=cue.parent!.children;
+    expect(footerChildren.indexOf(cue)).toBeGreaterThan(footerChildren.findIndex((child:any)=>child.props?.testID==='product-actions'));
+    expect(scrollTo).toHaveBeenCalledWith({y:888,animated:true});
+    expect(onSelect).not.toHaveBeenCalled();expect(onClose).not.toHaveBeenCalled();
+    await act(async()=>{renderer.root.findAllByType(ScrollView).find(n=>n.props.testID==='shopping-product-content')!.props.onScroll({nativeEvent:{contentOffset:{y:700},layoutMeasurement:{height:600}}});});
+    expect(renderer.root.findByType('SimilarStylesShortcut' as any).props.visible).toBe(false);
   });
 });

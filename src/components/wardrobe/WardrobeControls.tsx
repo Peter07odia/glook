@@ -12,7 +12,6 @@ import {
 import {
   Check,
   ChevronDown,
-  Plus,
   Search,
   SlidersHorizontal,
   X,
@@ -34,7 +33,6 @@ export interface WardrobeControlsProps {
   onCategoryChange: (value: string) => void;
   onSortChange: (value: WardrobeSort) => void;
   onOpenFilters: () => void;
-  onAddItem: () => void;
   onStartSelection: () => void;
   onCancelSelection: () => void;
   onToggleSelectAll: () => void;
@@ -58,7 +56,6 @@ export function WardrobeControls({
   onCategoryChange,
   onSortChange,
   onOpenFilters,
-  onAddItem,
   onStartSelection,
   onCancelSelection,
   onToggleSelectAll,
@@ -78,13 +75,13 @@ export function WardrobeControls({
 
   return (
     <View style={styles.container}>
-      <View style={styles.headerRow}>
-        <View>
-          {selecting ? <Text style={styles.eyebrow}>ORGANIZE</Text> : null}
-          <Text style={styles.title}>{selecting ? 'Select items' : 'My Wardrobe'}</Text>
-        </View>
-
-        {selecting ? (
+      {/* The title is gone and Add floats over the grid (WardrobeScreen); only selection keeps a header. */}
+      {selecting ? (
+        <View style={styles.headerRow}>
+          <View>
+            <Text style={styles.eyebrow}>ORGANIZE</Text>
+            <Text style={styles.title}>Select items</Text>
+          </View>
           <TouchableOpacity
             style={styles.headerTextButton}
             onPress={onCancelSelection}
@@ -94,18 +91,8 @@ export function WardrobeControls({
             <X size={18} color={wardrobePalette.ink} />
             <Text style={styles.headerTextButtonLabel}>Cancel</Text>
           </TouchableOpacity>
-        ) : (
-          <TouchableOpacity
-            style={styles.addButton}
-            onPress={onAddItem}
-            accessibilityRole="button"
-            accessibilityLabel="Add item"
-          >
-            <Plus size={18} color={wardrobePalette.white} strokeWidth={2.5} />
-            <Text style={styles.addButtonLabel}>Add</Text>
-          </TouchableOpacity>
-        )}
-      </View>
+        </View>
+      ) : null}
 
       {searchOpen ? (
         <View style={styles.searchBox}>
@@ -272,16 +259,6 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     letterSpacing: -0.8,
   },
-  addButton: {
-    alignItems: 'center',
-    backgroundColor: wardrobePalette.ink,
-    borderRadius: 22,
-    flexDirection: 'row',
-    gap: 5,
-    minHeight: 44,
-    paddingHorizontal: 16,
-  },
-  addButtonLabel: { color: wardrobePalette.white, fontSize: 14, fontWeight: '700' },
   headerTextButton: {
     alignItems: 'center',
     flexDirection: 'row',

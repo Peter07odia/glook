@@ -25,7 +25,8 @@ import {
   useRoute,
 } from '@react-navigation/native';
 import { BlurView } from 'expo-blur';
-import { AlertTriangle, RotateCcw, X } from 'lucide-react-native';
+import { AlertTriangle, Plus, RotateCcw, X } from 'lucide-react-native';
+import { useBottomTabBarHeight } from '@react-navigation/bottom-tabs';
 
 import { wardrobePalette } from '../../constants/wardrobePalette';
 import { useAuth } from '../../contexts/AuthContext';
@@ -166,6 +167,7 @@ function LoadingGrid() {
 
 export default function WardrobeScreen() {
   const insets = useSafeAreaInsets();
+  const tabBarHeight = useBottomTabBarHeight();
   const navigation = useNavigation();
   const route = useRoute<RouteProp<RootTabParamList, 'Wardrobe'>>();
   const { user: authUser } = useAuth();
@@ -713,7 +715,6 @@ export default function WardrobeScreen() {
         }}
         onSortChange={setSort}
         onOpenFilters={() => setFilterSheetVisible(true)}
-        onAddItem={() => setAddFlowVisible(true)}
         onStartSelection={() => setSelecting(true)}
         onCancelSelection={cancelSelection}
         onToggleSelectAll={toggleSelectAll}
@@ -753,6 +754,22 @@ export default function WardrobeScreen() {
         showsVerticalScrollIndicator={false}
         extraData={selectedIds}
       />
+
+      {/* Floating Add: stays put over the grid while it scrolls; hidden while selecting (the bulk bar takes the bottom). */}
+      {!selecting ? (
+        <TouchableOpacity
+          style={[styles.addFab, { bottom: tabBarHeight + 16 }]}
+          onPress={() => {
+            haptics.tap();
+            setAddFlowVisible(true);
+          }}
+          activeOpacity={0.85}
+          accessibilityRole="button"
+          accessibilityLabel="Add item"
+        >
+          <Plus size={26} color={wardrobePalette.white} strokeWidth={2.5} />
+        </TouchableOpacity>
+      ) : null}
 
       <WardrobeAddFlow
         visible={addFlowVisible}
@@ -848,4 +865,19 @@ const styles = StyleSheet.create({
   emptyButtonText: { color: wardrobePalette.white, fontSize: 13, fontWeight: '800' },
   secondaryEmptyButton: { alignItems: 'center', borderColor: wardrobePalette.border, borderRadius: 15, borderWidth: 1, justifyContent: 'center', marginTop: 20, minHeight: 48, paddingHorizontal: 18 },
   secondaryEmptyText: { color: wardrobePalette.muted, fontSize: 13, fontWeight: '700' },
+  addFab: {
+    alignItems: 'center',
+    backgroundColor: wardrobePalette.ink,
+    borderRadius: 28,
+    elevation: 6,
+    height: 56,
+    justifyContent: 'center',
+    position: 'absolute',
+    right: 20,
+    shadowColor: wardrobePalette.ink,
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.25,
+    shadowRadius: 10,
+    width: 56,
+  },
 });

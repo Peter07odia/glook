@@ -5,11 +5,16 @@ describe('WardrobeControls', () => {
   const source = fs.readFileSync(path.join(__dirname, '..', 'WardrobeControls.tsx'), 'utf8');
 
   it('contains the approved browsing and selection controls', () => {
-    expect(source).toContain('My Wardrobe');
+    expect(source).not.toContain('My Wardrobe');
     expect(source).toContain('Search item, color, brand, or style');
-    expect(source).toContain('Add item');
     expect(source).toContain('Select all visible items');
     expect(source).toContain('Open wardrobe filters');
+  });
+
+  it('floats Add item over the wardrobe grid instead of the header', () => {
+    const screen = fs.readFileSync(path.join(__dirname, '..', '..', 'screens', 'WardrobeScreen.tsx'), 'utf8');
+    expect(screen).toContain('accessibilityLabel="Add item"');
+    expect(screen).toContain('styles.addFab');
   });
 
   it('offers only the approved sorts and no styling actions', () => {

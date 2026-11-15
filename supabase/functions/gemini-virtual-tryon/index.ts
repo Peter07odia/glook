@@ -33,6 +33,8 @@ import {
   selectTryOnModelRouting,
   sortGarmentsForLayering,
   validateFrameLock,
+  MAX_DETAIL_VIEWS_PER_GARMENT,
+  MAX_DETAIL_VIEWS_PER_PASS,
 } from './tryon-helpers.ts';
 import {
   AVATAR_PROMPT_VERSION,
@@ -981,6 +983,16 @@ async function executeTryOnPass({
   baseImageRole,
   poseDirective
 }) {
+  // Extra product views (back/side/detail) per garment, within a per-pass budget, in garment order.
+  let detailBudget = MAX_DETAIL_VIEWS_PER_PASS;
+  const detailUrlsByGarment = garments.map((garment)=>{
+    const urls = Array.isArray(garment.detailImageUrls)
+      ? garment.detailImageUrls.filter((u)=>typeof u === 'string' && /^https:\/\//.test(u)).slice(0, MAX_DETAIL_VIEWS_PER_GARMENT)
+      : [];
+    const taken = urls.slice(0, Math.max(0, detailBudget));
+    detailBudget -= taken.length;
+    return taken;
+  });
   const preparedGarments = await Promise.all(garments.map(async (garment, index)=>{
     let base64Data;
     if (garment.imageBase64) {
@@ -1022,6 +1034,17 @@ async function executeTryOnPass({
     // the ordinal numbering produced by buildTryOnPrompt exactly.
     const parts = hasReferenceImage ? [createImagePart(base64Data), referencePart] : [createImagePart(base64Data)];
 
+    // Extra views are best-effort like the fit reference: one that will not load is dropped.
+    const detailParts = [];
+    for (const url of detailUrlsByGarment[index]) {
+      try {
+        detailParts.push(createImagePart(await urlToBase64(url)));
+      } catch (detailError) {
+        console.warn(`⚠️ Detail view unavailable for garment ${index + 1}; skipping:`, detailError?.message || detailError);
+      }
+    }
+    parts.push(...detailParts);
+
     return {
       parts,
       input: {
@@ -1035,7 +1058,8 @@ async function executeTryOnPass({
         ratio: garmentFrame.ratio,
         imageUrl: garment.imageUrl || null,
         referenceRole: hasReferenceImage ? 'fit_reference' : null,
-        hasReferenceImage
+        hasReferenceImage,
+        detailViewCount: detailParts.length
       }
     };
   }));

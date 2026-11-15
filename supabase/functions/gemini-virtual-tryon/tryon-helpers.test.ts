@@ -4,6 +4,7 @@ import {
   buildQueuedTryOnMetadata,
   buildTryOnPrompt,
   buildTryOnVariationPrompt,
+  MAX_DETAIL_VIEWS_PER_GARMENT,
   NATURAL_PHOTO_CLAUSE,
   SCENE_INTEGRATION_CLAUSE,
   VARIATION_CAMERA_LOCK_CLAUSE,
@@ -154,6 +155,52 @@ describe('try-on helpers', () => {
     expect(prompt).toContain('The second image is garment reference 1: bottom.');
     expect(prompt).toContain('The third image is garment reference 2: top, shown flat.');
     expect(prompt).toContain('The fourth image shows the SAME top worn on a real body. THIS IMAGE IS THE AUTHORITY FOR FIT.');
+  });
+
+  it('numbers extra product views after the fit reference and limits them to construction detail', () => {
+    const prompt = buildTryOnPrompt({
+      garments: [
+        { category: 'dress', name: 'Swirl Maxi Dress', hasReferenceImage: true, referenceRole: 'fit_reference', detailViewCount: 2 },
+      ],
+      baseFrame: { width: 1200, height: 1800 },
+      passIndex: 1,
+      passCount: 1,
+      baseImageRole: 'avatar_reference',
+    });
+
+    expect(prompt).toContain('The third image shows the SAME dress worn on a real body.');
+    expect(prompt).toContain('The fourth image is another product photo of the SAME dress from a different angle');
+    expect(prompt).toContain('The fifth image is another product photo of the SAME dress from a different angle');
+    expect(prompt).toContain('not any person, face, body, pose, or background');
+  });
+
+  it('keeps later garments numbered correctly after a garment with extra views', () => {
+    const prompt = buildTryOnPrompt({
+      garments: [
+        { category: 'top', name: 'Ribbed Tank', detailViewCount: 1 },
+        { category: 'bottom', name: 'Wide Leg Trousers' },
+      ],
+      baseFrame: { width: 1200, height: 1800 },
+      passIndex: 1,
+      passCount: 1,
+      baseImageRole: 'avatar_reference',
+    });
+
+    // Every image position is named once, in order, whatever the layering order of the garments.
+    const ordinals = [...prompt.matchAll(/^- The (\w+) image (?:is|shows)/gm)].map(m => m[1]);
+    expect(ordinals).toEqual(['first', 'second', 'third', 'fourth']);
+    expect(prompt.match(/another product photo of the SAME/g)).toHaveLength(1);
+  });
+
+  it('caps extra product views per garment', () => {
+    const prompt = buildTryOnPrompt({
+      garments: [{ category: 'dress', name: 'Dress', detailViewCount: 9 }],
+      baseFrame: { width: 1200, height: 1800 },
+      passIndex: 1,
+      passCount: 1,
+      baseImageRole: 'avatar_reference',
+    });
+    expect(prompt.match(/another product photo of the SAME/g)).toHaveLength(MAX_DETAIL_VIEWS_PER_GARMENT);
   });
 
   it('omits the reference line when hasReferenceImage is false (single-image fallback)', () => {

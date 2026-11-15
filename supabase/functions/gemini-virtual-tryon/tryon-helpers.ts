@@ -17,9 +17,21 @@ export interface TryOnGarmentInput {
    */
   referenceImageUrl?: string | null;
   referenceRole?: 'fit_reference' | null;
+  /** Requested extra product photos of this garment (back, side, detail). */
+  detailImageUrls?: string[] | null;
   /** True once the reference image was successfully fetched + attached. */
   hasReferenceImage?: boolean;
+  /**
+   * How many extra product photos of this same garment (back, side, detail)
+   * were attached after the primary and fit images. Construction detail only.
+   */
+  detailViewCount?: number;
 }
+
+/** Most extra product views sent per garment. */
+export const MAX_DETAIL_VIEWS_PER_GARMENT = 2;
+/** Most extra product views sent in one try-on pass, so the image count stays well inside the model's limit. */
+export const MAX_DETAIL_VIEWS_PER_PASS = 4;
 
 export interface TryOnPassPlan {
   passIndex: number;
@@ -594,6 +606,14 @@ export function buildTryOnPrompt({
   // (avatar, then optional face reference, then per garment: primary, then
   // optional reference).
   let imageCursor = hasFaceReference ? 2 : 1; // avatar is 1; face reference (when present) is 2
+  // Extra product views of a garment follow its primary (and fit) image, in order.
+  const detailViewLines = (garment: TryOnGarmentInput): string[] => {
+    const count = Math.max(0, Math.min(MAX_DETAIL_VIEWS_PER_GARMENT, garment.detailViewCount ?? 0));
+    return Array.from({ length: count }, () => {
+      imageCursor += 1;
+      return `- The ${ordinalLabel(imageCursor)} image is another product photo of the SAME ${buildGarmentDescriptor(garment)} from a different angle (for example the back, side, or a close-up). Use it ONLY to understand construction the main image may not show: back details, side seams, closures, straps, length, and fabric. Do not add a second copy of the garment, and take nothing else from it — not any person, face, body, pose, or background.`;
+    });
+  };
   const garmentRoleLines = orderedGarments
     .map((garment, index) => {
       imageCursor += 1;
@@ -621,10 +641,10 @@ export function buildTryOnPrompt({
         // clause, not the headline, so the model does not treat the whole image
         // as "mostly ignore".
         const referenceLine = `- The ${referencePosition} image shows the SAME ${buildGarmentDescriptor(garment)} worn on a real body. THIS IMAGE IS THE AUTHORITY FOR FIT. Reproduce the garment exactly as it fits here: its true length and exactly where the hem falls on the body, how closely it hugs or skims the figure, the silhouette from shoulders to hem, neckline and strap placement, and the way the fabric follows the body's curves. If this image and the flat image disagree about length, tightness, or shape, THIS image wins. Only the pattern, colors, and fabric come from the flat image; the fit, length, and silhouette come from THIS image. Do not change the garment into a looser or shorter version than shown here. (Take ONLY garment fit from this image — keep the person's own face, body shape, skin tone, hair, pose, and background from the first image.)`;
-        return `${primaryLine}\n${referenceLine}`;
+        return [primaryLine, referenceLine, ...detailViewLines(garment)].join('\n');
       }
 
-      return primaryLine;
+      return [primaryLine, ...detailViewLines(garment)].join('\n');
     })
     .join('\n');
 

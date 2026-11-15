@@ -91,6 +91,8 @@ export interface ClothingItem {
    */
   referenceImageUrl?: string | null;
   referenceRole?: 'fit_reference' | null;
+  /** Up to two more product photos of this garment (back, side, detail); construction detail only. */
+  detailImageUrls?: string[];
   inputDimensions?: {
     width?: number;
     height?: number;
@@ -827,6 +829,7 @@ class VirtualTryOnService {
               preparationRequest: item.preparationRequest || null,
               referenceImageUrl: item.referenceImageUrl || null,
               referenceRole: item.referenceImageUrl ? (item.referenceRole || 'fit_reference') : null,
+              detailImageUrls: Array.isArray(item.detailImageUrls) ? item.detailImageUrls.slice(0, 2) : [],
             };
           })
         }

@@ -657,6 +657,8 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
           image: preferredImage,
           imageUrl: preferredImage,
           originalImage: item.image_url,
+          // The product's other photos (back, side, detail), sent to Try On as extra views.
+          productPhotos: item.image_urls ?? [],
           flatLayUrl: item.flat_lay_url,
           flatLayStatus: item.flat_lay_processing_status,
           safetyStatus: item.safety_status,
@@ -2571,6 +2573,13 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
           referenceAttached: !!referenceImageUrl,
         });
 
+        // Up to two more product photos of this garment (back, side, detail), never the
+        // photos already sent as the primary image or the fit reference.
+        const sentUrls = new Set([resolvedImageUrl, tryOnImageUrl, originalImageUrl, referenceImageUrl].filter(Boolean));
+        const detailImageUrls = (Array.isArray(item?.productPhotos) ? item.productPhotos as string[] : [])
+          .filter(url => typeof url === 'string' && url.startsWith('https://') && !sentUrls.has(url))
+          .slice(0, 2);
+
         return {
           category,
           categoryType: normalizedCategory,
@@ -2586,6 +2595,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
           preparationRequest: item?.preparationRequest,
           referenceImageUrl,
           referenceRole: referenceImageUrl ? ('fit_reference' as const) : null,
+          detailImageUrls,
         };
       }));
 
@@ -2656,6 +2666,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
           preparationRequest: item.preparationRequest,
           referenceImageUrl: item.referenceImageUrl,
           referenceRole: item.referenceRole,
+          detailImageUrls: item.detailImageUrls,
         })),
         tryOnMode: selectedItems.length > 1 ? 'outfit' : 'single'
       });

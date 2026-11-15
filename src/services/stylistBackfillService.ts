@@ -83,6 +83,7 @@ const RESPONSE_SCHEMA = responseSchema(TEXT_PROPERTIES);
 const IMAGE_RESPONSE_SCHEMA = responseSchema({
   ...ALL_PROPERTIES,
   category: { type: 'string', enum: [...PHOTO_CATEGORIES] },
+  gender: { type: 'string', enum: ['female', 'male', 'unisex'] },
 });
 /** Fields a version 4 re-tag refreshes: the photo fields and the photo category. */
 const PHOTO_RETAG_FIELDS = [...PHOTO_FIELDS, 'photoCategory'];
@@ -138,6 +139,8 @@ export function buildImageParts(batch: Array<{ item: SavedWardrobeItem; image: I
     ...FIELD_LINES,
     ...PHOTO_FIELD_LINES.map(([field, values, meaning]) => `- ${field} ${values}: ${meaning}`),
     `- category ${PHOTO_CATEGORIES.join('|')}: what the photo shows, whatever the name says; outfit_set when it shows more than one garment sold or worn as one piece (then also give setContents)`,
+    '- gender female|male|unisex: who the piece is cut for, from its shape and styling; unisex when it is worn the same by anyone (most sneakers, plain tees)',
+    '- confidence 0.0-1.0: how sure you are from the photo',
     'Read category, colour, print and mood from the photo, not from the name.',
   ].join('\n');
   const parts: BackfillPart[] = [{ text: prompt }];
@@ -196,6 +199,15 @@ export function mergeBackfillStylist(
   const existing = categorization.stylist;
   if (!existing || typeof existing !== 'object' || Array.isArray(existing)) {
     return { ...current, categorization: { ...categorization, stylist, stylistSource: `${source}_backfill` } };
+  }
+  // A photo re-tag is better evidence than the stored guess (often made from the name alone), so
+  // every field it returns, confidence included, replaces the stored one. Fields it does not
+  // return are kept. User edits live in attribute_overrides and are untouched.
+  if (source === 'image') {
+    return {
+      ...current,
+      categorization: { ...categorization, stylist: { ...existing, ...stylist, stylistVersion: STYLIST_VERSION } },
+    };
   }
   const version = typeof existing.stylistVersion === 'number' ? existing.stylistVersion : 1;
   const newFields = [...(version < 2 ? STYLE_FIELDS : []), ...(version < 4 ? PHOTO_RETAG_FIELDS : [])];

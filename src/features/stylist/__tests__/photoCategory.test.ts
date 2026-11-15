@@ -24,7 +24,7 @@ const saved = (id: string, name: string, category: string, stylist: Record<strin
     style_attributes: {
       categorization: {
         colors: { primary: 'black' },
-        stylist: { formality: 2, formalityMax: 3, warmth: 3, coverage: 'medium', activity: 'everyday', stylistVersion: 4, ...stylist },
+        stylist: { formality: 2, formalityMax: 3, warmth: 3, coverage: 'medium', activity: 'everyday', stylistVersion: 5, ...stylist },
       },
     },
   }) as unknown as SavedWardrobeItem;
@@ -39,8 +39,8 @@ const WARDROBE = [
   saved('sneakers', 'White Sneakers', 'footwear', {}),
 ];
 
-test('STYLIST_VERSION is 4', () => {
-  expect(STYLIST_VERSION).toBe(4);
+test('STYLIST_VERSION is 5', () => {
+  expect(STYLIST_VERSION).toBe(5);
 });
 
 test('normalize keeps a valid photoCategory and drops garbage', () => {

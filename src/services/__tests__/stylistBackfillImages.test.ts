@@ -94,7 +94,7 @@ test('saved image tags carry stylistVersion 3 and the photo fields, validated', 
   });
   await service.run([item(1, { category_type: 'outfit_set' })]);
   expect(saved.get('item-1')).toEqual({
-    stylist: { colorFamily: 'green', isNeutral: false, setContents: ['outerwear'], stylistVersion: 4 },
+    stylist: { colorFamily: 'green', isNeutral: false, setContents: ['outerwear'], stylistVersion: 5 },
     source: 'image',
   });
 });
@@ -137,7 +137,7 @@ test('the photo category is asked for and stored', async () => {
   });
   await service.run([item(1, { category_type: 'bottoms', name: 'Plaid Button Up Shirt' })]);
   expect((imageCalls[0][0] as { text: string }).text).toContain('- category tops|bottoms|dresses|outfit_set|outerwear|footwear|accessories');
-  expect(saved.get('item-1')).toEqual({ stylist: { photoCategory: 'outfit_set', setContents: ['top', 'bottom'], stylistVersion: 4 }, source: 'image' });
+  expect(saved.get('item-1')).toEqual({ stylist: { photoCategory: 'outfit_set', setContents: ['top', 'bottom'], stylistVersion: 5 }, source: 'image' });
 });
 
 test('each item is sent at most once per version, under the v3 key', async () => {
@@ -145,12 +145,12 @@ test('each item is sent at most once per version, under the v3 key', async () =>
   await service.run([item(1)]);
   await service.run([item(1)]);
   expect(imageCalls).toHaveLength(1);
-  expect(JSON.parse(store.get('gem_stylist_backfill_attempted_v4')!)).toEqual(['item-1']);
+  expect(JSON.parse(store.get('gem_stylist_backfill_attempted_v5')!)).toEqual(['item-1']);
 });
 
-test('a version-3 item is re-tagged; a version-4 item is not', async () => {
+test('a version-3 item is re-tagged; a version-5 item is not', async () => {
   const { service, imageCalls } = harness();
-  await service.run([item(1, {}, { formality: 3, stylistVersion: 3 }), item(2, {}, { formality: 3, stylistVersion: 4 })]);
+  await service.run([item(1, {}, { formality: 3, stylistVersion: 3 }), item(2, {}, { formality: 3, stylistVersion: 5 })]);
   expect(imageCalls.map(idsIn)).toEqual([['item-1']]);
 });
 
@@ -244,7 +244,7 @@ describe('mergeBackfillStylist', () => {
     confidence: 0.9,
     stylistVersion: 2,
   };
-  const tags = { formality: 5, texture: 'leather', aesthetic: 'edgy', hasLogoPrint: true, colorFamily: 'blue', isNeutral: true, stylistVersion: 4 };
+  const tags = { formality: 5, texture: 'leather', aesthetic: 'edgy', hasLogoPrint: true, colorFamily: 'blue', isNeutral: true, stylistVersion: 5 };
 
   test('a v2 block gains only the photo fields and the version', () => {
     const current = { extraction: { kind: 'piece' }, categorization: { colors: { primary: 'white' }, stylist: v2, stylistSource: 'vision' } };
@@ -252,31 +252,36 @@ describe('mergeBackfillStylist', () => {
       extraction: { kind: 'piece' },
       categorization: {
         colors: { primary: 'white' },
-        stylist: { ...v2, aesthetic: 'edgy', hasLogoPrint: true, colorFamily: 'blue', isNeutral: true, stylistVersion: 4 },
+        stylist: { ...v2, aesthetic: 'edgy', hasLogoPrint: true, colorFamily: 'blue', isNeutral: true, stylistVersion: 5 },
         stylistSource: 'vision',
       },
     });
   });
 
-  test('a v3 block gains the refreshed photo fields and the photo category, nothing else', () => {
-    const v3 = { ...v2, aesthetic: 'classic', colorFamily: 'white', stylistVersion: 3 };
-    const merged = mergeBackfillStylist({ categorization: { stylist: v3 } }, { ...tags, photoCategory: 'outfit_set', setContents: ['top', 'bottom'] } as never, 'image');
+  test('a photo re-tag replaces every field it returns, confidence included, and keeps the rest', () => {
+    const v3 = { ...v2, confidence: 0.5, aesthetic: 'classic', colorFamily: 'white', stylistVersion: 3 };
+    const photo = { ...tags, photoCategory: 'outfit_set', setContents: ['top', 'bottom'], gender: 'unisex', confidence: 0.9 };
+    const merged = mergeBackfillStylist({ categorization: { stylist: v3 } }, photo as never, 'image');
     expect(merged.categorization.stylist).toEqual({
       ...v3,
+      formality: 5,
+      texture: 'leather',
       aesthetic: 'edgy',
       hasLogoPrint: true,
       colorFamily: 'blue',
       isNeutral: true,
       photoCategory: 'outfit_set',
       setContents: ['top', 'bottom'],
-      stylistVersion: 4,
+      gender: 'unisex',
+      confidence: 0.9,
+      stylistVersion: 5,
     });
   });
 
   test('a v1 block gains the style fields and the photo fields', () => {
     const v1 = { formality: 3, warmth: 2 };
     const merged = mergeBackfillStylist({ categorization: { stylist: v1 } }, tags as never);
-    expect(merged.categorization.stylist).toEqual({ ...v1, texture: 'leather', aesthetic: 'edgy', hasLogoPrint: true, colorFamily: 'blue', isNeutral: true, stylistVersion: 4 });
+    expect(merged.categorization.stylist).toEqual({ ...v1, texture: 'leather', aesthetic: 'edgy', hasLogoPrint: true, colorFamily: 'blue', isNeutral: true, stylistVersion: 5 });
   });
 
   test('an item with no block is tagged from the image source', () => {

@@ -44,13 +44,15 @@ export interface ModelStylistAttributes {
   setContents?: string[];
   /** Category read from the photo (stylist version 4); used by wardrobeItemCategory. */
   photoCategory?: string;
+  /** Who the piece is cut for, read from the photo (stylist version 5); used only when the name does not say. */
+  gender?: string;
   confidence?: number;
   /** Tag version of the stored block; absent means version 1 (no style fields). */
   stylistVersion?: number;
 }
 
 /** Bump when the model is asked for new fields, so stored items are re-tagged once. */
-export const STYLIST_VERSION = 4;
+export const STYLIST_VERSION = 5;
 
 type ModelFields = Partial<
   Pick<
@@ -125,13 +127,18 @@ const isLevel = (v: unknown): v is Level => typeof v === 'number' && Number.isIn
 const oneOf = <T extends string>(options: readonly T[], v: unknown): v is T =>
   typeof v === 'string' && (options as readonly string[]).includes(v);
 
-export type NormalizedModelStylist = ModelFields & { confidence?: number; photoCategory?: (typeof PHOTO_CATEGORIES)[number] };
+export type NormalizedModelStylist = ModelFields & {
+  confidence?: number;
+  photoCategory?: (typeof PHOTO_CATEGORIES)[number];
+  gender?: (typeof GENDERS)[number];
+};
 
 export function normalizeModelStylist(raw: unknown): NormalizedModelStylist {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
   const r = raw as Record<string, unknown>;
   const out: NormalizedModelStylist = {};
   if (oneOf(PHOTO_CATEGORIES, r.photoCategory)) out.photoCategory = r.photoCategory;
+  if (oneOf(GENDERS, r.gender)) out.gender = r.gender;
   if (isLevel(r.formality)) out.formality = r.formality;
   if (out.formality && isLevel(r.formalityMax) && r.formalityMax >= out.formality) out.formalityMax = r.formalityMax;
   if (isLevel(r.warmth)) out.warmth = r.warmth;
@@ -160,7 +167,7 @@ export function normalizeModelStylist(raw: unknown): NormalizedModelStylist {
 
 export function resolveStylistAttributes(item: SavedWardrobeItem): StylistAttributes {
   const heuristic = deriveStylistAttributes(item);
-  const { confidence: _confidence, photoCategory: _photoCategory, ...model } = normalizeModelStylist(item.style_attributes?.categorization?.stylist);
+  const { confidence: _confidence, photoCategory: _photoCategory, gender: modelGender, ...model } = normalizeModelStylist(item.style_attributes?.categorization?.stylist);
   const overrides = (item.attribute_overrides ?? {}) as Record<string, unknown>;
 
   const fromOverrides: Partial<StylistAttributes> = {};
@@ -197,7 +204,11 @@ export function resolveStylistAttributes(item: SavedWardrobeItem): StylistAttrib
     delete model.isNeutral;
   }
 
-  const resolved: StylistAttributes = { ...heuristic, ...model, ...fromOverrides, source };
+  // The photo's read of who a piece is for fills in only when the stored target and the name say nothing.
+  const fromModelGender: Partial<StylistAttributes> =
+    heuristic.effectiveGender === 'unknown' && modelGender ? { effectiveGender: modelGender } : {};
+
+  const resolved: StylistAttributes = { ...heuristic, ...model, ...fromModelGender, ...fromOverrides, source };
   // An all-over logo or monogram reads as a bold print.
   if (resolved.hasLogoPrint) resolved.patternScale = 'bold';
   // Without a model role, a non-layer piece's role follows the resolved statement flag.

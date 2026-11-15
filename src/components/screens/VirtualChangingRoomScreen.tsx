@@ -348,6 +348,8 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
 
   // State management
   const [wardrobeItems, setWardrobeItems] = useState([]);
+  // True once the first wardrobe load has finished (even if empty or failed).
+  const [wardrobeLoaded, setWardrobeLoaded] = useState(false);
   const [isLeftSidebarCollapsed, setIsLeftSidebarCollapsed] = useState(true);
   const [refreshingWardrobe, setRefreshingWardrobe] = useState(false);
   const [isRightSidebarCollapsed, setIsRightSidebarCollapsed] = useState(true); // Closed by default to show try-on screen
@@ -678,6 +680,8 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
     } catch (error) {
       console.error('Failed to load wardrobe items from Supabase:', error);
       setWardrobeItems([]); // Fallback to empty array
+    } finally {
+      setWardrobeLoaded(true);
     }
   }, [authUser?.id]);
 
@@ -811,6 +815,34 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
     // Clear the route param so a re-focus doesn't re-trigger.
     (tryOnNavigation as any).setParams({ product: undefined, garment: undefined, preparation: undefined });
   }, [tryOnRoute.params, tryOnNavigation]);
+
+  // ─── Whole outfit from chat ("Try on outfit") ───
+  // Owned pieces use the canvas's own wardrobe record (flat lay, category), so
+  // this waits for the first wardrobe load; other pieces use the sent image.
+  const consumedOutfitNonceRef = useRef<number | null>(null);
+  useEffect(() => {
+    const outfit = tryOnRoute.params?.outfit;
+    if (!outfit?.pieces?.length) return;
+    if (consumedOutfitNonceRef.current === outfit.nonce) return;
+    const needsWardrobe = outfit.pieces.some(piece => piece.wardrobeItemId);
+    if (needsWardrobe && !wardrobeLoaded) return;
+    consumedOutfitNonceRef.current = outfit.nonce;
+
+    const byId = new Map((wardrobeItems as any[]).map(item => [item.id, item]));
+    const items = outfit.pieces.map(piece => {
+      const owned = piece.wardrobeItemId ? byId.get(piece.wardrobeItemId) : undefined;
+      return owned ?? {
+        id: `outfit_${piece.id}`,
+        name: piece.name,
+        title: piece.name,
+        category: piece.category,
+        image: piece.image,
+        source: 'web',
+      };
+    });
+    stageOutfitItems(items);
+    (tryOnNavigation as any).setParams({ outfit: undefined });
+  }, [tryOnRoute.params, tryOnNavigation, wardrobeLoaded, wardrobeItems]);
 
   // Edit-in-canvas deep link: load a saved result onto the canvas to keep
   // editing it (composite mode). editNonce makes repeated taps re-fire; the
@@ -1540,6 +1572,48 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
   };
 
   // One-shot outfit staging workflow
+  const resolveStagedItem = (item: any) => {
+    const inferredNameCategory = inferCategoryFromName(item.name || item.title || '');
+    const category =
+      (inferredNameCategory === 'outfit_set' ? inferredNameCategory : undefined) ||
+      mapCategoryTypeToTryOnCategory(item.category) ||
+      mapCategoryTypeToTryOnCategory((item as any).wardrobeCategoryType) ||
+      mapCategoryTypeToTryOnCategory((item as any).supabaseCategoryName) ||
+      inferredNameCategory;
+    return { category, stagedItem: { ...item, category } };
+  };
+
+  /**
+   * Stages a whole outfit in one draft update. Calling handleTryOnItem in a loop
+   * would drop pieces: each call reads the same stale `draftOutfit`.
+   */
+  const stageOutfitItems = (items: any[]) => {
+    let nextDraft = draftOutfit;
+    let lastStaged: { category: string; item: any } | null = null;
+    for (const item of items) {
+      const { category, stagedItem } = resolveStagedItem(item);
+      if (
+        normalizeCategoryId(category) === 'accessories'
+        && isAccessoryLimitReached(
+          Array.isArray(nextDraft.accessories) ? nextDraft.accessories : [],
+          stagedItem,
+          getItemKey,
+        )
+      ) {
+        continue;
+      }
+      nextDraft = applyItemToOutfit(nextDraft, category, stagedItem);
+      lastStaged = { category, item: stagedItem };
+    }
+    if (!lastStaged) return;
+    setDraftOutfit(nextDraft);
+    setPendingItem({
+      ...lastStaged,
+      needsTryOn: !areOutfitsEquivalent(nextDraft, committedOutfit),
+    });
+    setShowOutfitFloatingCard(true);
+  };
+
   const handleTryOnItem = (item: any) => {
     debugLog('🎯 Item selected for one-shot outfit staging:', {
       id: item.id,
@@ -1550,17 +1624,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
       image: item.image
     });
 
-    const inferredNameCategory = inferCategoryFromName(item.name || item.title || '');
-    const category =
-      (inferredNameCategory === 'outfit_set' ? inferredNameCategory : undefined) ||
-      mapCategoryTypeToTryOnCategory(item.category) ||
-      mapCategoryTypeToTryOnCategory((item as any).wardrobeCategoryType) ||
-      mapCategoryTypeToTryOnCategory((item as any).supabaseCategoryName) ||
-      inferredNameCategory;
-    const stagedItem = {
-      ...item,
-      category
-    };
+    const { category, stagedItem } = resolveStagedItem(item);
     if (
       normalizeCategoryId(category) === 'accessories'
       && isAccessoryLimitReached(

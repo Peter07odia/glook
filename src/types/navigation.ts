@@ -22,10 +22,27 @@ export type TryOnGarmentDeepLink = {
   detectionVersion?: number;
 };
 
+/** One piece of a whole outfit sent to the Try On canvas. */
+export type TryOnOutfitPieceLink = {
+  id: string;
+  /** Wardrobe record id; the canvas prefers its own loaded record (flat lay). */
+  wardrobeItemId?: string;
+  name: string;
+  category?: string;
+  image: string;
+};
+
+/** A whole outfit for the canvas; `nonce` makes repeated sends re-fire. */
+export type TryOnOutfitLink = {
+  pieces: TryOnOutfitPieceLink[];
+  nonce: number;
+};
+
 export type RootTabParamList = {
   Discover: undefined;
   TryOn: {
     product?: TryOnProductDeepLink;
+    outfit?: TryOnOutfitLink;
     garment?: TryOnGarmentDeepLink;
     preparation?: GarmentPreparationRequest;
     // Load a saved result back onto the canvas to keep editing it (composite).

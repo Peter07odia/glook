@@ -80,7 +80,7 @@ import {
 } from './utils';
 import { buildIntentSummary } from './intentSummary';
 import { stripItemTags, hasItemChips, extractAllChips } from './itemChipParser';
-import { buildTryOnParams } from './tryOnNavigation';
+import { buildOutfitTryOnParams, buildTryOnParams } from './tryOnNavigation';
 import { sanitizeStreamingText } from './streamingText';
 import { fromSessionMessage, toSessionMessage } from './sessionMessageMapping';
 import { GeminiService } from '../../services/ai/base/GeminiService';
@@ -3856,7 +3856,14 @@ const GeminiChatScreen: React.FC = () => {
       >
         <View style={[styles.header, { paddingTop: insets.top + 4 }]}>
           <View style={styles.headerButtonPlaceholder} />
-          <Text style={styles.headerTitle}>{chatHeading}</Text>
+          <View style={styles.headerTitleRow}>
+            <Text style={styles.headerTitle}>{chatHeading}</Text>
+            {GEM_AGENT_V2_ENABLED && !!user?.id ? (
+              <View style={styles.newGemBadge} accessibilityLabel="New Gem chat is on">
+                <Text style={styles.newGemBadgeText}>New Gem</Text>
+              </View>
+            ) : null}
+          </View>
           <View style={styles.headerActions}>
             <TouchableOpacity
               style={styles.headerButton}
@@ -4129,22 +4136,15 @@ const GeminiChatScreen: React.FC = () => {
             searchGenderToken={personalizationProfile.queryGenderToken}
             showItemActions
             onViewItem={openPreview}
-            onShopSimilar={(item) => {
-              closeSheet();
-              sendQuickMessage(`Show me similar options for ${item.name}`);
-            }}
-            onShopItem={(item) => {
-              if (item.url) {
-                openPreview(item);
-                return;
-              }
-              closeSheet();
-              sendQuickMessage(`Find me ${item.name} to shop`);
-            }}
-            onTryOnItem={(item) => {
-              closeSheet();
-              handleTryOn(mapOutfitItemToProduct(item));
-            }}
+            onTryOnOutfit={(() => {
+              const params = buildOutfitTryOnParams(outfit.items, Date.now());
+              return params
+                ? () => {
+                    closeSheet();
+                    navigation.navigate('TryOn', params);
+                  }
+                : undefined;
+            })()}
           />
         );
       })()}
@@ -4219,6 +4219,22 @@ const styles = StyleSheet.create({
     fontSize: 18,
     fontWeight: '600',
     color: colors.text.primary
+  },
+  headerTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  newGemBadge: {
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 8,
+    backgroundColor: colors.text.primary,
+  },
+  newGemBadgeText: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: '#FFFFFF',
   },
   emptyStateContent: {
     paddingHorizontal: 20,

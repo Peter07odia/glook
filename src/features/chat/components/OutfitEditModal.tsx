@@ -66,6 +66,8 @@ interface OutfitEditModalProps {
   onShopSimilar?: (item: OutfitItem) => void;
   onShopItem?: (item: OutfitItem) => void;
   onTryOnItem?: (item: OutfitItem) => void;
+  /** One button that sends the whole outfit to the Try On canvas. */
+  onTryOnOutfit?: () => void;
   searchGenderToken?: 'men' | 'women' | null;
   /** The day's requirement, for ranking swaps; the regular day band when absent. */
   dayRequirement?: DayRequirement | null;
@@ -88,6 +90,7 @@ const OutfitEditModal: React.FC<OutfitEditModalProps> = ({
   onShopSimilar,
   onShopItem,
   onTryOnItem,
+  onTryOnOutfit,
   searchGenderToken,
   dayRequirement,
 }) => {
@@ -469,7 +472,15 @@ const OutfitEditModal: React.FC<OutfitEditModalProps> = ({
                     </Text>
                   </View>
 
-                  {!showItemActions ? (
+                  {onViewItem ? (
+                    <TouchableOpacity
+                      style={StyleSheet.absoluteFill}
+                      onPress={() => onViewItem(item)}
+                      accessibilityRole="button"
+                      accessibilityLabel={`View ${item.name}`}
+                    />
+                  ) : null}
+                  {(
                     isSuggestion ? (
                       <TouchableOpacity
                         style={styles.actionButton}
@@ -487,44 +498,8 @@ const OutfitEditModal: React.FC<OutfitEditModalProps> = ({
                         <Text style={[styles.actionButtonText, styles.swapButtonText]}>Swap</Text>
                       </TouchableOpacity>
                     )
-                  ) : null}
+                  )}
                 </View>
-
-                {showItemActions ? (
-                  <View style={styles.itemActions}>
-                    {onViewItem ? (
-                      <TouchableOpacity style={styles.itemActionChip} onPress={() => onViewItem(item)}>
-                        <Eye size={13} color={colors.text.primary} />
-                        <Text style={styles.itemActionChipText}>View</Text>
-                      </TouchableOpacity>
-                    ) : null}
-                    {onShopSimilar ? (
-                      <TouchableOpacity style={styles.itemActionChip} onPress={() => onShopSimilar(item)}>
-                        <Search size={13} color={colors.text.primary} />
-                        <Text style={styles.itemActionChipText}>Shop Similar</Text>
-                      </TouchableOpacity>
-                    ) : null}
-                    {onShopItem ? (
-                      <TouchableOpacity style={styles.itemActionChip} onPress={() => onShopItem(item)}>
-                        <ShoppingBag size={13} color={colors.text.primary} />
-                        <Text style={styles.itemActionChipText}>Shop</Text>
-                      </TouchableOpacity>
-                    ) : null}
-                    <TouchableOpacity
-                      style={styles.itemActionChip}
-                      onPress={() => handleFindItem(index, item.name)}
-                    >
-                      <ArrowRightLeft size={13} color={colors.text.primary} />
-                      <Text style={styles.itemActionChipText}>Swap</Text>
-                    </TouchableOpacity>
-                    {onTryOnItem ? (
-                      <TouchableOpacity style={[styles.itemActionChip, styles.tryOnActionChip]} onPress={() => onTryOnItem(item)}>
-                        <Shirt size={13} color="#fff" />
-                        <Text style={[styles.itemActionChipText, styles.tryOnActionChipText]}>Try On</Text>
-                      </TouchableOpacity>
-                    ) : null}
-                  </View>
-                ) : null}
 
                 {isExpanded && (
                   <View style={styles.wardrobePicker}>
@@ -787,9 +762,20 @@ const OutfitEditModal: React.FC<OutfitEditModalProps> = ({
           ) : null}
         </ScrollView>
 
-        <View style={styles.footer}>
+        <View style={[styles.footer, onTryOnOutfit ? styles.footerRow : null]}>
+          {onTryOnOutfit ? (
+            <TouchableOpacity
+              style={styles.tryOnOutfitButton}
+              onPress={onTryOnOutfit}
+              accessibilityRole="button"
+              accessibilityLabel="Try on this outfit"
+            >
+              <Shirt size={18} color={colors.text.primary} />
+              <Text style={styles.tryOnOutfitButtonText}>Try on outfit</Text>
+            </TouchableOpacity>
+          ) : null}
           <TouchableOpacity
-            style={[styles.saveButton, isSaved && styles.saveButtonSaved]}
+            style={[styles.saveButton, onTryOnOutfit ? styles.footerButtonFlex : null, isSaved && styles.saveButtonSaved]}
             onPress={onSave}
             disabled={isSaved}
           >
@@ -1168,5 +1154,29 @@ const styles = StyleSheet.create({
   },
   saveButtonTextSaved: {
     color: '#4CAF50'
-  }
+  },
+  footerRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  footerButtonFlex: {
+    flex: 1,
+  },
+  tryOnOutfitButton: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 14,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: colors.text.primary,
+    backgroundColor: '#fff',
+  },
+  tryOnOutfitButtonText: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: colors.text.primary,
+  },
 });

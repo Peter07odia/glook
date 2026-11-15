@@ -62,6 +62,7 @@ export const PHOTO_JUDGE_SCHEMA: Record<string, unknown> = {
       },
     },
     note: { type: 'string' },
+    name: { type: 'string' },
   },
   required: ['choice', 'rejected', 'note'],
 };
@@ -129,6 +130,7 @@ export function judgePromptText(
     'Return JSON:',
     '- choice: the letter of the best option that survives, or null when every option should be rejected.',
     '- rejected: each rejected option letter with a short reason.',
+    '- name: a 2-3 word title for the chosen look (e.g. "Sharp layers"), no brands. Empty when choice is null.',
     '- note: one plain sentence to the user about why the chosen outfit works, using short item nouns (the tee, the loafers), never full product names or brands. Empty when choice is null.',
   );
   return lines.join('\n');
@@ -187,18 +189,18 @@ function cleanNote(raw: string): string {
   return sentence.length <= MAX_NOTE ? sentence : '';
 }
 
-type Verdict = { kind: 'chose'; index: number; note: string } | { kind: 'rejected' } | { kind: 'failed' };
+type Verdict = { kind: 'chose'; index: number; note: string; name: string } | { kind: 'rejected' } | { kind: 'failed' };
 
 async function judgeOnce(options: Candidate[], req: DayRequirement, ctx: JudgeContext, judge: PhotoJudge): Promise<Verdict> {
   try {
     const run = async () => judge.generate(await buildJudgeParts(options, req, ctx, judge.loadImage), PHOTO_JUDGE_SCHEMA);
     const response = await withTimeout(run(), judge.timeoutMs ?? JUDGE_TIMEOUT_MS);
     if (!response || typeof response !== 'object' || Array.isArray(response)) return { kind: 'failed' };
-    const { choice, note } = response as { choice?: unknown; note?: unknown };
+    const { choice, note, name } = response as { choice?: unknown; note?: unknown; name?: unknown };
     if (choice === null) return { kind: 'rejected' };
     const index = typeof choice === 'string' ? LETTERS.indexOf(choice as (typeof LETTERS)[number]) : -1;
     if (index < 0 || index >= options.length) return { kind: 'failed' };
-    return { kind: 'chose', index, note: typeof note === 'string' ? cleanNote(note) : '' };
+    return { kind: 'chose', index, note: typeof note === 'string' ? cleanNote(note) : '', name: cleanName(name) };
   } catch {
     return { kind: 'failed' };
   }
@@ -214,12 +216,12 @@ export async function judgeDay(
   req: DayRequirement,
   ctx: JudgeContext,
   judge: PhotoJudge,
-): Promise<{ index: number; note: string } | null> {
+): Promise<{ index: number; note: string; name: string } | null> {
   if (candidates.length < 2) return null;
   for (let offset = 0; offset < JUDGE_ALTERNATIVES && offset < candidates.length; offset += JUDGE_OPTIONS) {
     const options = candidates.slice(offset, offset + JUDGE_OPTIONS);
     const verdict = await judgeOnce(options, req, ctx, judge);
-    if (verdict.kind === 'chose') return { index: offset + verdict.index, note: verdict.note };
+    if (verdict.kind === 'chose') return { index: offset + verdict.index, note: verdict.note, name: verdict.name };
     if (verdict.kind === 'failed') return null;
   }
   return null;
@@ -258,7 +260,14 @@ export async function judgeWeek(
   const out: Record<string, ChooserChoice> = {};
   days.forEach((a, n) => {
     const v = verdicts[n];
-    if (v) out[a.date] = { date: a.date, choice: v.index + 1, name: '', rationale: v.note };
+    if (v) out[a.date] = { date: a.date, choice: v.index + 1, name: v.name, rationale: v.note };
   });
   return out;
+}
+
+/** A short look title from the model; empty when missing or too long. */
+function cleanName(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  const name = value.replace(/["\n]/g, '').trim();
+  return name && name.split(/\s+/).length <= 5 ? name : '';
 }

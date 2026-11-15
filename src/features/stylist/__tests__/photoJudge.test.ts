@@ -113,9 +113,9 @@ describe('judgeDay', () => {
   const ctx = { userGender: 'female' as const };
 
   test('returns the chosen option and its note', async () => {
-    const generate = jest.fn(async () => ({ choice: 'C', rejected: [{ option: 'A', reason: 'tee with suit' }], note: 'The knit softens the trousers.' }));
+    const generate = jest.fn(async () => ({ choice: 'C', rejected: [{ option: 'A', reason: 'tee with suit' }], note: 'The knit softens the trousers.', name: 'Soft tailoring' }));
     const result = await judgeDay(options(8), req, ctx, judgeWith(generate));
-    expect(result).toEqual({ index: 2, note: 'The knit softens the trousers.' });
+    expect(result).toEqual({ index: 2, note: 'The knit softens the trousers.', name: 'Soft tailoring' });
     expect(generate).toHaveBeenCalledTimes(1);
   });
 
@@ -134,7 +134,7 @@ describe('judgeDay', () => {
       .fn()
       .mockResolvedValueOnce({ choice: null, rejected: [{ option: 'A', reason: 'x' }], note: '' })
       .mockResolvedValueOnce({ choice: 'B', rejected: [], note: 'Clean and calm.' });
-    expect(await judgeDay(options(10), req, ctx, judgeWith(generate))).toEqual({ index: 6, note: 'Clean and calm.' });
+    expect(await judgeDay(options(10), req, ctx, judgeWith(generate))).toEqual({ index: 6, note: 'Clean and calm.', name: '' });
     expect(generate).toHaveBeenCalledTimes(2);
   });
 

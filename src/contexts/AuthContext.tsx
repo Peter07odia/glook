@@ -133,9 +133,10 @@ export function AuthProvider({ children }: AuthProviderProps) {
 
       console.log('✅ AuthContext: Environment variables validated, connecting to Supabase...');
       
+      // Started outside the try so a slow (timed-out) session can still be adopted late.
+      const sessionPromise = supabase.auth.getSession();
       try {
         // Add timeout to Supabase session check
-        const sessionPromise = supabase.auth.getSession();
         const timeoutPromise = new Promise((_, reject) =>
           setTimeout(() => reject(new Error('Auth session timeout')), 5000)
         );
@@ -166,6 +167,17 @@ export function AuthProvider({ children }: AuthProviderProps) {
           console.log('🔄 AuthContext: Setting loading to false due to error');
           setLoading(false);
         }
+        // A slow start (dev builds, cold launches) can outlast the 5s race. Keep the
+        // session when it arrives instead of treating the user as signed out.
+        sessionPromise
+          .then(async ({ data: { session: lateSession } }) => {
+            if (!mounted || !lateSession) return;
+            console.log('✅ AuthContext: Adopted late initial session');
+            await usePlannerStore.getState().setActiveUser(lateSession.user?.id ?? null);
+            setSession(lateSession);
+            setUser(lateSession.user ?? null);
+          })
+          .catch(() => {});
       }
     };
 

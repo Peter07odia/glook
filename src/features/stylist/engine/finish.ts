@@ -8,7 +8,8 @@ import type { DayRequirement } from '../types';
 import type { Candidate } from './candidates';
 import { coreHasOwnOuterwear, inBand, type EngineItem, type Outfit } from './engineItem';
 import { activityAllowed, effectiveFormality, eligibleOuterwear, formalityOverlaps } from './hardRules';
-import type { StylistPrefs } from './scoring';
+import { scoreOutfit, type StylistPrefs } from './scoring';
+import { OUTERWEAR_WEEKLY_MAX } from './weekAssign';
 
 const meanFormality = (core: EngineItem[], req: DayRequirement): number =>
   core.length === 0 ? 3 : core.reduce((sum, i) => sum + effectiveFormality(i.attrs, req.formality), 0) / core.length;
@@ -68,12 +69,16 @@ export interface FinishUses {
  * Completes a chosen candidate. Candidates already carry the outerwear and bag
  * they were scored with; this only fills a slot the candidate left empty.
  */
+/** Per prior use this week, so offered layers rotate like worn ones. */
+const OPTIONAL_LAYER_REPEAT_PENALTY = 6;
+
 export function finishOutfit(
   candidate: Candidate,
   items: EngineItem[],
   req: DayRequirement,
-  _prefs: StylistPrefs,
+  prefs: StylistPrefs,
   used: FinishUses = {},
+  opts: { offerOptionalLayer?: boolean } = {},
 ): Outfit {
   const bagUses = (i: EngineItem) => used.usedBags?.get(i.id) ?? 0;
   const outerwearUses = (i: EngineItem) => used.usedOuterwear?.get(i.id) ?? 0;
@@ -96,10 +101,24 @@ export function finishOutfit(
   // Rotation picks among the closest bags.
   const bag = candidate.bag ?? [...closestBags(candidate.core, items, req)].sort((a, b) => bagUses(a) - bagUses(b) || byId(a, b))[0];
 
-  return {
+  const finished: Outfit = {
     core: candidate.core,
     footwear: candidate.footwear,
     ...(outerwear ? { outerwear } : {}),
     accessories: bag ? [bag] : [],
   };
+
+  // A day that needs no outerwear wears none; the best-scoring owned layer is
+  // offered instead, under the same weekly rotation as a worn layer.
+  if (opts.offerOptionalLayer && !outerwear && !req.outerwearRequired && !coreHasOwnOuterwear(candidate.core)) {
+    let best: { layer: EngineItem; score: number } | null = null;
+    for (const layer of outerwearOptions(candidate.core, items, req)) {
+      const uses = outerwearUses(layer);
+      if (uses >= OUTERWEAR_WEEKLY_MAX) continue;
+      const score = scoreOutfit({ ...finished, outerwear: layer }, req, prefs).score - OPTIONAL_LAYER_REPEAT_PENALTY * uses;
+      if (!best || score > best.score || (score === best.score && byId(layer, best.layer) < 0)) best = { layer, score };
+    }
+    if (best) finished.optionalLayer = best.layer;
+  }
+  return finished;
 }

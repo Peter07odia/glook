@@ -77,6 +77,11 @@ export interface PlannedOutfit {
   transitionItems?: OutfitItem[];
   /** Slots the outfit is missing (e.g. ['shoes']) — set by outfitValidator */
   missingSlots?: string[];
+  /**
+   * A layer offered, not worn: on a day that needs no outerwear the planner
+   * suggests its best owned layer here ("Add" moves it into items).
+   */
+  optionalLayer?: OutfitItem;
   /** Competing-color warning (e.g. "red + mustard") — set by outfitValidator */
   clashWarning?: string;
   /** Over-filled slots (e.g. ['2 bags']) — set by outfitValidator */

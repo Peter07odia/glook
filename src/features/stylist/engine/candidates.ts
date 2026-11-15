@@ -183,7 +183,12 @@ export function generateCandidates(
   items: EngineItem[],
   req: DayRequirement,
   prefs: StylistPrefs,
-  opts: { perSlot?: number; keep?: number } = {},
+  opts: {
+    perSlot?: number;
+    keep?: number;
+    /** Whether a day that needs no outerwear may still wear a layer that makes a layered recipe. Default true. */
+    optionalLayers?: boolean;
+  } = {},
 ): { candidates: Candidate[]; gaps: GapReason[] } {
   if (req.skip) return { candidates: [], gaps: [] };
   const perSlot = opts.perSlot ?? DEFAULT_PER_SLOT;
@@ -213,7 +218,9 @@ export function generateCandidates(
     // Layered recipes depend on the core and the layer only, so the check runs once per core.
     const layers = req.outerwearRequired
       ? options
-      : options.filter(layer => LAYER_RECIPES.has(recipeOf({ core, footwear: null, outerwear: layer, accessories: [] })));
+      : opts.optionalLayers === false
+        ? []
+        : options.filter(layer => LAYER_RECIPES.has(recipeOf({ core, footwear: null, outerwear: layer, accessories: [] })));
     const bags = closestBags(core, items, req);
     // Shoes ranked on the bare outfit; only the best few are dressed with a layer and bags.
     const bareOptions: Array<{ outfit: Outfit; score: number }> = [];

@@ -23,6 +23,8 @@ export interface Outfit {
   footwear: EngineItem | null;
   outerwear?: EngineItem;
   accessories: EngineItem[];
+  /** Offered, not worn: the best layer for a day that needs none. */
+  optionalLayer?: EngineItem;
 }
 
 export const BAG_PATTERN = /bag|tote|clutch|purse|backpack|crossbody/i;

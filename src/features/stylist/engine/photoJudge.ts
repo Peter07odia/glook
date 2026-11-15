@@ -145,6 +145,8 @@ export function judgePromptText(
     '- Proportion clash: shapes that fight, or a jacket worn over a set that already has its own jacket.',
     '- Wrong for the day: it does not suit the occasion or dress code above.',
     '',
+    'A coat or jacket is optional unless the day needs one for cold or rain; never choose an option only because it has a coat.',
+    '',
     'Return JSON:',
     '- choice: the letter of the best option that survives, or null when every option should be rejected.',
     '- rejected: each rejected option letter with a short reason.',

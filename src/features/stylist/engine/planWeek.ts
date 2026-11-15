@@ -94,6 +94,7 @@ function plannedOutfit(outfit: Outfit, req: DayRequirement, pick: Candidate, nam
     items: ordered.map(toOutfitItem),
     createdAt: Date.now(),
     rationale: rationale || templatedRationale(outfit, req, pick.notes),
+    ...(outfit.optionalLayer ? { optionalLayer: toOutfitItem(outfit.optionalLayer) } : {}),
   };
 }
 
@@ -337,7 +338,8 @@ async function planDates(
       out[date] = uniformOutfit();
       continue;
     }
-    const generated = generateCandidates(pool, req, input.prefs, { keep: WEEK_POOL });
+    // Outerwear only when the day needs it; finishing offers an optional layer otherwise.
+    const generated = generateCandidates(pool, req, input.prefs, { keep: WEEK_POOL, optionalLayers: false });
     const gaps = generated.gaps;
     const candidates = kept ? withKept(generated.candidates, kept, req, input.prefs) : generated.candidates;
     if (candidates.length > 0) hadCandidates.add(date);
@@ -419,8 +421,9 @@ async function planDates(
       else out[date] = exhaustedOutfit(req, mode.kind === 'day' ? NO_OTHER_LOOK_RATIONALE : ROTATION_GAP_RATIONALE);
       continue;
     }
-    const outfit = finishOutfit(pick, items, req, input.prefs, { usedBags, usedOuterwear });
+    const outfit = finishOutfit(pick, items, req, input.prefs, { usedBags, usedOuterwear }, { offerOptionalLayer: true });
     if (outfit.outerwear) bump(usedOuterwear, outfit.outerwear.id);
+    if (outfit.optionalLayer) bump(usedOuterwear, outfit.optionalLayer.id);
     for (const a of outfit.accessories) if (a.isBag) bump(usedBags, a.id);
     out[date] = plannedOutfit(outfit, req, pick, name, rationale);
   }

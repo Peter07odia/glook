@@ -19,8 +19,13 @@ type FetchLike = (url: string, init?: { headers?: Record<string, string> }) => P
 const PUBLIC_OBJECT = '/storage/v1/object/public/';
 const PUBLIC_RENDER = '/storage/v1/render/image/public/';
 
-/** Base64 characters above which an image is not sent (keeps a 24-image call well under the proxy's 8MB cap). */
+/** Base64 characters above which a thumbnail is not sent. */
 export const MAX_INLINE_BASE64_CHARS = 1_000_000;
+/** Tighter cap for the original-image fallback: an oversized original is skipped. */
+export const ORIGINAL_MAX_BASE64_CHARS = 400_000;
+
+/** Base64 length of a byte count. */
+const base64Chars = (bytes: number) => Math.ceil(bytes / 3) * 4;
 
 /**
  * A small thumbnail of a Supabase storage public URL through the storage
@@ -42,6 +47,7 @@ export async function fetchImageAsInlineData(
   url: string,
   fetchImpl: FetchLike = fetch as unknown as FetchLike,
   init?: { headers?: Record<string, string> },
+  maxBase64Chars?: number,
 ): Promise<InlineImage> {
   const response = init ? await fetchImpl(url, init) : await fetchImpl(url);
   if (!response.ok) throw new Error(`Failed to fetch image: ${response.status}`);
@@ -51,6 +57,11 @@ export async function fetchImageAsInlineData(
     throw new Error(`Fetched file is not an image: ${contentType}`);
   }
   const mimeType = contentType.startsWith('image/') ? contentType : 'image/jpeg';
+  // Refuse an oversized image before reading its body when the server says how big it is.
+  const length = Number(response.headers.get('content-length'));
+  if (maxBase64Chars !== undefined && Number.isFinite(length) && length > 0 && base64Chars(length) > maxBase64Chars) {
+    throw new Error(`Image too large to send: ${length} bytes`);
+  }
   const blob = await response.blob();
   const data = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
@@ -62,6 +73,7 @@ export async function fetchImageAsInlineData(
     reader.readAsDataURL(blob);
   });
   if (!data) throw new Error('Image was empty');
+  if (maxBase64Chars !== undefined && data.length > maxBase64Chars) throw new Error('Image too large to send');
   return { data, mimeType };
 }
 
@@ -76,8 +88,8 @@ export async function thumbnailInlineData(url: string, fetchImpl?: FetchLike): P
     try {
       // The storage transform returns WebP (~5KB) only when asked; otherwise a full-size PNG.
       const init = attempt.includes(PUBLIC_RENDER) ? { headers: { Accept: 'image/webp,image/*' } } : undefined;
-      const image = await fetchImageAsInlineData(attempt, fetchImpl, init);
-      if (image.data.length <= MAX_INLINE_BASE64_CHARS) return image;
+      const cap = attempt === url ? ORIGINAL_MAX_BASE64_CHARS : MAX_INLINE_BASE64_CHARS;
+      return await fetchImageAsInlineData(attempt, fetchImpl, init, cap);
     } catch {
       // try the next source
     }

@@ -9,7 +9,7 @@ export interface InlineImage {
   mimeType: string;
 }
 
-type FetchLike = (url: string) => Promise<{
+type FetchLike = (url: string, init?: { headers?: Record<string, string> }) => Promise<{
   ok: boolean;
   status: number;
   headers: { get(name: string): string | null };
@@ -38,8 +38,12 @@ export function supabaseThumbnailUrl(url: string, opts: { width?: number; qualit
  * Fetches an image and returns it as base64 inline data. Throws on a non-2xx
  * response or a non-image body, so an error page is never sent as a photo.
  */
-export async function fetchImageAsInlineData(url: string, fetchImpl: FetchLike = fetch as unknown as FetchLike): Promise<InlineImage> {
-  const response = await fetchImpl(url);
+export async function fetchImageAsInlineData(
+  url: string,
+  fetchImpl: FetchLike = fetch as unknown as FetchLike,
+  init?: { headers?: Record<string, string> },
+): Promise<InlineImage> {
+  const response = init ? await fetchImpl(url, init) : await fetchImpl(url);
   if (!response.ok) throw new Error(`Failed to fetch image: ${response.status}`);
   const contentType = (response.headers.get('content-type') || 'image/jpeg').split(';')[0].trim().toLowerCase();
   // Error pages are text or JSON; a generic binary type from a CDN is still sent as a JPEG.
@@ -70,7 +74,9 @@ export async function thumbnailInlineData(url: string, fetchImpl?: FetchLike): P
   const attempts = thumb === url ? [url] : [thumb, url];
   for (const attempt of attempts) {
     try {
-      const image = await fetchImageAsInlineData(attempt, fetchImpl);
+      // The storage transform returns WebP (~5KB) only when asked; otherwise a full-size PNG.
+      const init = attempt.includes(PUBLIC_RENDER) ? { headers: { Accept: 'image/webp,image/*' } } : undefined;
+      const image = await fetchImageAsInlineData(attempt, fetchImpl, init);
       if (image.data.length <= MAX_INLINE_BASE64_CHARS) return image;
     } catch {
       // try the next source

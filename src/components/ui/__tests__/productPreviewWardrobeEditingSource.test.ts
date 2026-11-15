@@ -28,7 +28,7 @@ describe('ProductPreviewModal wardrobe editing contract', () => {
   });
 
   it('lets wardrobe edits pick a category from the shared wardrobe category list', () => {
-    expect(source).toContain('CATEGORY</AppText>');
+    expect(source).toContain('title="Category"');
     expect(source).toContain('WARDROBE_CATEGORY_OPTIONS.map');
     expect(source).toContain('accessibilityLabel={`Category ${option.label}`}');
   });
@@ -49,7 +49,7 @@ describe('ProductPreviewModal wardrobe editing contract', () => {
     expect(source).toContain("{ key: 'formality', label: 'DRESSINESS'");
     expect(source).toContain("{ key: 'warmth', label: 'WARMTH'");
     expect(source).toContain('STYLIST_LEVEL_LABELS[section.key].map');
-    expect(source).toContain('MADE FOR</AppText>');
+    expect(source).toContain('title="Made for"');
     expect(source).toContain('STYLIST_GENDER_LABELS.map');
     expect(source).toContain('changedStylistOverrides(originalDetails.stylist, stylist)');
     expect(source).toContain('...(stylistChanged ? { stylist: stylistChanges } : {})');

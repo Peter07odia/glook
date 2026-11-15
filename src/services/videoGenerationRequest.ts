@@ -25,6 +25,11 @@ export interface VideoGenerationRecovery {
   operationPersisted: false;
 }
 
+/** Baseline used to distinguish a newly submitted job from an older failure. */
+export interface VideoStartRecovery {
+  previousRequestedAt: string | null;
+}
+
 export interface VideoGenerationStartMetadata {
   operationName?: string;
   recoveryToken?: string;

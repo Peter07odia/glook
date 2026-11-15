@@ -1,6 +1,12 @@
 import { virtualTryOnService } from '../virtualTryOnService';
 import { getCurrentUser, supabase } from '../../lib/supabase';
 import { buildVideoSourceMetadata } from '../../../supabase/functions/veo-video-generation/video-source';
+import { AppState } from 'react-native';
+
+jest.mock('react-native/Libraries/AppState/AppState', () => ({
+  __esModule: true,
+  default: { currentState: 'active', addEventListener: jest.fn(() => ({ remove: jest.fn() })) },
+}));
 
 jest.mock('../../lib/supabase', () => ({
   getCurrentUser: jest.fn(),
@@ -18,7 +24,9 @@ jest.mock('../../lib/networkDebug', () => ({
 
 describe('pollVideoGeneration', () => {
   beforeEach(() => {
+    jest.clearAllMocks();
     jest.useFakeTimers();
+    jest.replaceProperty(AppState, 'currentState', 'active');
     jest.spyOn(console, 'log').mockImplementation(() => {});
   });
 
@@ -41,6 +49,83 @@ describe('pollVideoGeneration', () => {
     await jest.runAllTimersAsync();
 
     await expect(polling).resolves.toBe(processing);
+  });
+
+  it('waits in the background without using the polling budget, then resumes the saved job', async () => {
+    const state = jest.replaceProperty(AppState, 'currentState', 'background');
+    let onChange: (state: string) => void;
+    const remove = jest.fn();
+    jest.spyOn(AppState, 'addEventListener').mockImplementation((_event, callback) => {
+      onChange = callback;
+      return { remove };
+    });
+    const ready = { id: 'result-1', result_video_url: 'https://videos/clip.mp4' };
+    const getResult = jest.spyOn(virtualTryOnService, 'getTryOnResult').mockResolvedValue(ready as any);
+    const polling = virtualTryOnService.pollVideoGeneration('result-1', { maxAttempts: 1 });
+    await jest.advanceTimersByTimeAsync(60_000);
+    expect(getResult).not.toHaveBeenCalled();
+    state.replaceValue('active');
+    onChange!('active');
+    await expect(polling).resolves.toBe(ready);
+    expect(remove).toHaveBeenCalledTimes(1);
+  });
+
+  it('can cancel while backgrounded without leaving an app-state listener', async () => {
+    jest.replaceProperty(AppState, 'currentState', 'background');
+    const remove = jest.fn();
+    jest.spyOn(AppState, 'addEventListener').mockReturnValue({ remove });
+    const getResult = jest.spyOn(virtualTryOnService, 'getTryOnResult');
+    const controller = new AbortController();
+    const polling = virtualTryOnService.pollVideoGeneration('result-1', { signal: controller.signal });
+    controller.abort();
+    await expect(polling).resolves.toBeNull();
+    expect(getResult).not.toHaveBeenCalled();
+    expect(remove).toHaveBeenCalledTimes(1);
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  it('retries an interrupted status read rather than treating it as generation failure', async () => {
+    const ready = { id: 'result-1', result_video_url: 'https://videos/clip.mp4' };
+    jest.spyOn(virtualTryOnService, 'getTryOnResult')
+      .mockRejectedValueOnce(new TypeError('Network request failed'))
+      .mockResolvedValue(ready as any);
+    const polling = virtualTryOnService.pollVideoGeneration('result-1', { maxAttempts: 2 });
+    await jest.runAllTimersAsync();
+    await expect(polling).resolves.toBe(ready);
+  });
+
+  it('ignores an older failed job after losing the new start response and checks only the new operation', async () => {
+    const old = { id: 'result-1', processing_status: 'failed', processing_metadata: {
+      video_provider: 'google_veo', video_generation_status: 'failed', video_requested_at: 'old-request',
+      veo_operation_name: 'operations/old',
+    } };
+    const processing = { ...old, processing_status: 'processing', processing_metadata: {
+      video_provider: 'google_veo', video_generation_status: 'processing', video_requested_at: 'new-request',
+      veo_operation_name: 'operations/new',
+    } };
+    const ready = { ...processing, result_video_url: 'https://videos/ready.mp4' };
+    jest.spyOn(virtualTryOnService, 'getTryOnResult')
+      .mockResolvedValueOnce(old as any).mockResolvedValueOnce(processing as any).mockResolvedValue(ready as any);
+    (supabase.functions.invoke as jest.Mock).mockResolvedValue({ data: { data: { status: 'completed' } }, error: null });
+    const polling = virtualTryOnService.pollVideoGeneration('result-1', {
+      maxAttempts: 3, startRecovery: { previousRequestedAt: 'old-request' },
+    });
+    await jest.runAllTimersAsync();
+    await expect(polling).resolves.toBe(ready);
+    expect(supabase.functions.invoke).toHaveBeenCalledTimes(1);
+    expect(supabase.functions.invoke).toHaveBeenCalledWith('veo-video-generation', {
+      body: { action: 'check', tryOnResultId: 'result-1' },
+    });
+  });
+
+  it('leaves an unconfirmed start unknown rather than returning the previous failure', async () => {
+    jest.spyOn(virtualTryOnService, 'getTryOnResult').mockResolvedValue({
+      id: 'result-1', processing_status: 'failed',
+      processing_metadata: { video_requested_at: 'old-request', video_generation_status: 'failed' },
+    } as any);
+    await expect(virtualTryOnService.pollVideoGeneration('result-1', {
+      maxAttempts: 1, startRecovery: { previousRequestedAt: 'old-request' },
+    })).resolves.toBeNull();
   });
 
   it.each([
@@ -96,6 +181,7 @@ describe('pollVideoGeneration', () => {
       signal: controller.signal,
     });
 
+    await jest.advanceTimersByTimeAsync(0);
     controller.abort();
     resolveResult({
       id: 'result-1',
@@ -160,6 +246,34 @@ describe('generateVideoForResult', () => {
 
   afterEach(() => {
     jest.restoreAllMocks();
+  });
+
+  it.each(['returned', 'thrown'])('recovers a %s connection drop without submitting another paid start', async mode => {
+    (getCurrentUser as jest.Mock).mockResolvedValue({ id: 'user-1' });
+    jest.spyOn(virtualTryOnService, 'getTryOnResult').mockResolvedValue({
+      id: 'result-1', result_image_url: 'https://images/look.png', result_video_url: null,
+      processing_status: 'failed', processing_metadata: { video_requested_at: 'previous-attempt' },
+    } as any);
+    const dropped = { name: 'FunctionsFetchError', message: 'Failed to send a request to the Edge Function' };
+    if (mode === 'thrown') (supabase.functions.invoke as jest.Mock).mockRejectedValue(dropped);
+    else (supabase.functions.invoke as jest.Mock).mockResolvedValue({ data: null, error: dropped });
+
+    await expect(virtualTryOnService.generateVideoForResult('result-1')).resolves.toEqual(expect.objectContaining({
+      success: true, startRecovery: { previousRequestedAt: 'previous-attempt' },
+    }));
+    expect(supabase.functions.invoke).toHaveBeenCalledTimes(1);
+  });
+
+  it('resumes the saved operation even when its parent try-on is completed', async () => {
+    (getCurrentUser as jest.Mock).mockResolvedValue({ id: 'user-1' });
+    jest.spyOn(virtualTryOnService, 'getTryOnResult').mockResolvedValue({
+      id: 'result-1', result_image_url: 'https://images/look.png', result_video_url: null,
+      processing_status: 'completed', processing_metadata: {
+        video_provider: 'google_veo', video_generation_status: 'processing', veo_operation_name: 'operations/existing',
+      },
+    } as any);
+    await expect(virtualTryOnService.generateVideoForResult('result-1')).resolves.toEqual(expect.objectContaining({ success: true }));
+    expect(supabase.functions.invoke).not.toHaveBeenCalled();
   });
 
   it('retains the Edge 402 Pro message as the public service message and error', async () => {

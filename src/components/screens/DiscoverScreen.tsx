@@ -1,19 +1,3 @@
-/**
- * DiscoverScreen
- *
- * The "For You" product feed surfaced as the leftmost tab.
- *
- * - Pre-fetches discoverFeedService on mount; hits cache when fresh.
- * - Category chip rail re-filters items on-device (no network).
- * - Image taps open ProductPreviewModal for inline hotspot inspection.
- * - Feed cards flow through two independent masonry columns at natural ratios.
- * - The sparkle affordance routes directly to Try On for that product.
- * - Pull-to-refresh rotates/refetches only the active category and preserves hotspot cache.
- *
- * Design tradeoff: items are bucketed per-category at fetch time so chip
- * taps cost zero network. The downside is one provider request per category
- * on a cold load; that cost is mitigated by local and Supabase caching.
- */
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Dimensions,
@@ -29,71 +13,66 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
 import { useBottomTabBarHeight } from '@react-navigation/bottom-tabs';
-import { Camera, Heart, Search as SearchIcon, Sparkles } from 'lucide-react-native';
+import { Heart, Search as SearchIcon, Sparkles, SlidersHorizontal } from 'lucide-react-native';
 
 import HotspotImageView from '../ui/HotspotImageView';
 import ProductPreviewModal from '../ui/ProductPreviewModal';
+import ProductBrand from '../ui/ProductBrand';
+import { formatProductPrice, getProductBrand } from '../ui/productPresentation';
+import { shouldEnableHotspotInspection } from '../ui/inspectorState';
 import Toast from '../ui/Toast';
 import { AppText, Heading } from '../ui/Typography';
 import { DiscoverMasonrySkeleton, LoadingStateBlock } from '../ui/FashionLoader';
 import { colors } from '../../constants/colors';
-import {
-  discoverFeedService,
-  DISCOVER_CATEGORIES,
-  getDiscoverCategories,
-  DiscoverCategory,
-} from '../../services/discoverFeedService';
+import { getDiscoverCategories, DiscoverCategory } from '../../services/discoverFeedService';
 import { useUserStore } from '../../lib/store/userStore';
 import { searchItemToWardrobeService } from '../../services/searchItemToWardrobeService';
 import { savedItemsService } from '../../services/savedItemsService';
-import { trendingItemsService } from '../../services/trendingItemsService';
 import type { SearchResult } from '../../services/search';
 import {
   DEFAULT_MASONRY_ASPECT_RATIO,
   resolveMasonryAspectRatio,
   splitMasonryColumns,
 } from './discoverMasonryLayout';
-import {
-  applySharedTrendingSelection,
-  usesSharedTrendingSelection,
-} from './discoverTrendingSelection';
+import { useCatalogDiscovery } from './useCatalogDiscovery';
+import { getVisibleDiscoverTabs, getDiscoverTabLabel } from '../../lib/discoverPresentation';
+import { EMPTY_CATALOG_FILTERS, type CatalogFilters } from '../../lib/catalogDiscovery';
+import CatalogFilterSheet from '../ui/CatalogFilterSheet';
+import { catalogBrowseService } from '../../services/catalogBrowseService';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const COLUMN_GAP = 10;
 const SIDE_PADDING = 16;
 
-// Progressive reveal: render this many items first, then grow by the same
-// step as the user scrolls near the bottom. No extra network — the full
-// per-category set is already cached, this only paces what's mounted.
-const PAGE_SIZE = 20;
 const SCROLL_REVEAL_THRESHOLD = 400;
 const CARD_WIDTH = (SCREEN_WIDTH - SIDE_PADDING * 2 - COLUMN_GAP) / 2;
 
 
 type FeedItem = SearchResult;
+type DiscoverTab = DiscoverCategory | 'new arrivals' | 'accessories';
 
 export default function DiscoverScreen() {
   const navigation = useNavigation();
   const tabBarHeight = useBottomTabBarHeight();
 
-  const [feed, setFeed] = useState<Record<DiscoverCategory, FeedItem[]>>(
-    () => emptyFeed(),
-  );
-  const [activeCategory, setActiveCategory] = useState<DiscoverCategory>('trending');
-  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
-  const [loading, setLoading] = useState(true);
+  const [activeCategory, setActiveCategory] = useState<DiscoverTab>('new arrivals');
   const [refreshing, setRefreshing] = useState(false);
-
-  // The chip rail is gender-aware: female/broad audiences see the full set
-  // (incl. dresses & skirts); male profiles get a men's-appropriate subset.
-  // Reading the live profile makes the rail re-render the moment gender
-  // changes (e.g. after onboarding or a fresh login).
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const profile = useUserStore((state) => state.user);
-  const categories = useMemo(() => getDiscoverCategories(profile), [profile]);
+  const defaultDepartment = profile?.gender === 'female' ? 'women' : profile?.gender === 'male' ? 'men' : 'all';
+  const [departmentOverride, setDepartmentOverride] = useState(false);
+  const [filters, setFilters] = useState<CatalogFilters>(() => ({ ...EMPTY_CATALOG_FILTERS, department: defaultDepartment }));
+  useEffect(() => {
+    if (!departmentOverride) setFilters(current => current.department === defaultDepartment ? current : {...current, department: defaultDepartment});
+  }, [defaultDepartment, departmentOverride]);
+  const changeFilters = useCallback((next: CatalogFilters) => {
+    if (next.department !== filters.department) setDepartmentOverride(true);
+    setFilters(next);
+  }, [filters.department]);
+  const categories = useMemo<DiscoverTab[]>(() => getVisibleDiscoverTabs(getDiscoverCategories(null)), []);
+  const arrivals = useCatalogDiscovery(activeCategory, filters, profile?.brands);
 
-  // Guard: if a gender change removes the currently-active chip (e.g. a former
-  // female user's 'dresses' chip disappears), snap back to 'trending' so the
-  // feed never points at a hidden category.
+  // Keep navigation on a supported catalog category if the rail changes.
   useEffect(() => {
     if (!categories.includes(activeCategory)) {
       setActiveCategory('trending');
@@ -132,87 +111,21 @@ export default function DiscoverScreen() {
     };
   }, []);
 
-  const loadFeed = useCallback(async (force = false) => {
-    try {
-      const [discoverResult, trendingResult] = await Promise.allSettled([
-        force ? discoverFeedService.refreshFeed() : discoverFeedService.getFeed(),
-        force
-          ? trendingItemsService.refreshTrendingItems()
-          : trendingItemsService.getTrendingItems(),
-      ]);
-
-      if (discoverResult.status === 'rejected') throw discoverResult.reason;
-
-      const sharedTrending =
-        trendingResult.status === 'fulfilled' ? trendingResult.value : [];
-      setFeed(applySharedTrendingSelection(discoverResult.value, sharedTrending));
-    } catch (err) {
-      console.warn('DiscoverScreen: feed load failed', err);
-    }
-  }, []);
-
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      setLoading(true);
-      await loadFeed();
-      if (!cancelled) setLoading(false);
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [loadFeed]);
-
   const handleRefresh = useCallback(async () => {
     setRefreshing(true);
-    try {
-      if (usesSharedTrendingSelection(activeCategory)) {
-        const items = await trendingItemsService.refreshTrendingItems();
-        setFeed((current) => applySharedTrendingSelection(current, items));
-      } else {
-        const items = await discoverFeedService.refreshCategory(activeCategory);
-        setFeed((current) => ({
-          ...current,
-          [activeCategory]: items as FeedItem[],
-        }));
-      }
-      setVisibleCount(PAGE_SIZE);
-    } catch (err) {
-      console.warn('DiscoverScreen: category refresh failed', err);
-    } finally {
-      setRefreshing(false);
-    }
-  }, [activeCategory]);
-
-  const activeItems = useMemo(() => feed[activeCategory] ?? [], [feed, activeCategory]);
-  const visibleItems = useMemo(
-    () => activeItems.slice(0, visibleCount),
-    [activeItems, visibleCount],
-  );
-  const masonryColumns = useMemo(() => splitMasonryColumns(visibleItems), [visibleItems]);
-
-  // Reset the reveal window whenever the active category changes so each chip
-  // starts from the first page rather than inheriting a prior scroll depth.
-  useEffect(() => {
-    setVisibleCount(PAGE_SIZE);
-  }, [activeCategory]);
-
-  const handleFeedScroll = useCallback(
-    (event: NativeSyntheticEvent<NativeScrollEvent>) => {
-      const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
-      const distanceFromBottom =
-        contentSize.height - (contentOffset.y + layoutMeasurement.height);
-      if (distanceFromBottom > SCROLL_REVEAL_THRESHOLD) return;
-      setVisibleCount((current) =>
-        current < activeItems.length ? current + PAGE_SIZE : current,
-      );
-    },
-    [activeItems.length],
-  );
-
+    try { await arrivals.refresh(); } finally { setRefreshing(false); }
+  }, [arrivals.refresh]);
+  const activeItems = arrivals.items;
+  const masonryColumns = useMemo(() => splitMasonryColumns(activeItems), [activeItems]);
+  const handleFeedScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
+    if (contentSize.height - contentOffset.y - layoutMeasurement.height < SCROLL_REVEAL_THRESHOLD && arrivals.hasMore) arrivals.loadMore();
+  }, [arrivals.hasMore, arrivals.loadMore]);
   const handleImagePress = useCallback((item: FeedItem) => {
     setPreviewProduct(item);
-  }, []);
+    void catalogBrowseService.getFullProduct(item).then(full => setPreviewProduct(current => current?.id === item.id ? full : current))
+      .catch(() => showToast('Additional photos could not load. Please try again.', 'warning'));
+  }, [showToast]);
 
   const handleTryOnPress = useCallback((item: FeedItem) => {
     (navigation as any).navigate('Main', {
@@ -225,6 +138,8 @@ export default function DiscoverScreen() {
           brand: item.brand,
           price: item.price,
           url: item.url,
+          description: item.description,
+          enrichedData: item.enrichedData,
         },
       },
     });
@@ -244,16 +159,24 @@ export default function DiscoverScreen() {
     });
 
     try {
-      await savedItemsService.toggleItemSaved({
+      const fullItem = await catalogBrowseService.getFullProduct(item);
+      const persisted = await savedItemsService.toggleItemSaved({
         id: item.id,
         title: item.title,
         brand: item.brand,
         price: item.price,
+        currency: item.catalog?.currency || item.currency,
+        catalog: fullItem.catalog,
         image: item.image,
         source: 'web',
+        productSource: item.source,
         url: item.url,
+        description: fullItem.description,
+        enriched: fullItem.enriched,
+        enrichedData: fullItem.enrichedData,
         savedAt: new Date().toISOString(),
       });
+      if (!persisted) throw new Error('Unable to save Discover like');
     } catch (err) {
       console.warn('DiscoverScreen: like toggle failed', err);
       // Revert the optimistic change if persistence failed.
@@ -310,18 +233,15 @@ export default function DiscoverScreen() {
     <SafeAreaView style={styles.container} edges={['top']}>
       {/* "Search styles and pieces" bar */}
       <View style={styles.headerRow}>
-        <TouchableOpacity
-          style={styles.searchBar}
-          activeOpacity={0.85}
-          onPress={openSearchModal}
-        >
-          <SearchIcon size={18} color={colors.text.secondary} />
-          <AppText variant="body" color="secondary" style={styles.searchPlaceholder}>
-            Search styles and pieces
-          </AppText>
-          <View style={styles.searchBarSpacer} />
-          <Camera size={18} color={colors.text.secondary} />
-        </TouchableOpacity>
+        <View style={styles.searchBar}>
+          <TouchableOpacity style={styles.searchTrigger} activeOpacity={0.85} onPress={openSearchModal} accessibilityRole="button" accessibilityLabel="Search styles and pieces">
+            <SearchIcon size={18} color={colors.text.secondary} />
+            <AppText variant="body" color="secondary" style={styles.searchPlaceholder}>Search styles and pieces</AppText>
+          </TouchableOpacity>
+          <TouchableOpacity accessibilityRole="button" accessibilityLabel="Open product filters" onPress={() => setFiltersOpen(true)} style={styles.searchFilter}>
+            <SlidersHorizontal size={18} color={filters.brands.length || filters.colors.length || filters.styles.length || filters.shoeTypes?.length || filters.priceBracket !== 'all' || filters.department !== 'all' ? colors.text.primary : colors.text.secondary} />
+          </TouchableOpacity>
+        </View>
       </View>
 
       {/* Category chips */}
@@ -336,23 +256,29 @@ export default function DiscoverScreen() {
           return (
             <TouchableOpacity
               key={cat}
+              accessibilityRole="button"
+              accessibilityLabel={getDiscoverTabLabel(cat)}
+              accessibilityState={{ selected: isActive }}
               activeOpacity={0.85}
-              onPress={() => setActiveCategory(cat)}
+              onPress={() => { setActiveCategory(cat); if(cat !== 'shoes')setFilters(current => current.shoeTypes?.length ? {...current,shoeTypes:[]} : current); }}
               style={[styles.chip, isActive && styles.chipActive]}
             >
               {/* Plain Text avoids AppText's fixed lineHeight (20) which
                   was clipping descenders. */}
               <Text style={[styles.chipText, isActive && styles.chipTextActive]}>
-                {cat}
+                {getDiscoverTabLabel(cat)}
               </Text>
             </TouchableOpacity>
           );
         })}
       </ScrollView>
 
+      {activeCategory === 'trending' ? <Text style={styles.trendCaption}>Retailer bestsellers & trending picks</Text> : null}
+      <CatalogFilterSheet visible={filtersOpen} value={filters} defaultDepartment={defaultDepartment} facets={arrivals.facets} count={arrivals.total} onChange={changeFilters} onClose={() => setFiltersOpen(false)} />
+
       {/* Feed */}
       <ScrollView
-        key={activeCategory}
+        key={`${activeCategory}:${JSON.stringify(filters)}`}
         contentContainerStyle={[styles.feedContent, { paddingBottom: tabBarHeight + 16 }]}
         showsVerticalScrollIndicator={false}
         onScroll={handleFeedScroll}
@@ -361,7 +287,7 @@ export default function DiscoverScreen() {
           <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} tintColor="#FFFFFF" />
         }
       >
-        {loading && activeItems.length === 0 ? (
+        {arrivals.loading && activeItems.length === 0 ? (
           <LoadingStateBlock message="Loading fresh finds...">
             <DiscoverMasonrySkeleton />
           </LoadingStateBlock>
@@ -381,36 +307,47 @@ export default function DiscoverScreen() {
               </View>
             ))}
           </View>
-        ) : loading ? null : (
+        ) : arrivals.loading ? null : (
           <View style={styles.empty}>
             <Sparkles size={32} color={colors.text.secondary} />
             <Heading level={4} style={styles.emptyTitle}>
-              Nothing in this view yet
+              {arrivals.error ? 'Let’s try that again' : 'No items match these filters'}
             </Heading>
             <AppText variant="small" color="secondary" style={styles.emptyCopy}>
-              Pull to refresh, or try another category.
+              {arrivals.error || 'Adjust your filters or explore another category.'}
             </AppText>
           </View>
         )}
+        {arrivals.error ? <TouchableOpacity accessibilityRole="button" accessibilityLabel="Retry For You" onPress={() => void arrivals.refresh()} style={styles.catalogFooter}><AppText variant="small">Try again</AppText></TouchableOpacity> : null}
+        {arrivals.loadingMore ? <View style={styles.catalogFooter}><AppText variant="small" color="secondary">Loading more styles…</AppText></View> : null}
+        {activeItems.length > 0 && !arrivals.hasMore && !arrivals.loading && !arrivals.error ? <View style={styles.catalogFooter}><AppText variant="small" color="secondary">You’re all caught up with these styles.</AppText></View> : null}
       </ScrollView>
 
       {previewProduct ? (
         <ProductPreviewModal
+          onSelectSimilar={handleImagePress}
           visible
           product={{
             id: previewProduct.id,
             title: previewProduct.title,
             brand: previewProduct.brand,
             price: previewProduct.price,
+            currency: previewProduct.currency,
+            catalog: previewProduct.catalog,
             image: previewProduct.image,
             hotspotImage: previewProduct.hotspotImage,
             hotspotSource: previewProduct.hotspotSource,
             originalImageUrl: previewProduct.originalImageUrl,
             url: previewProduct.url,
-            source: 'web',
+            description: previewProduct.description,
+            enriched: previewProduct.enriched,
+            enrichedData: previewProduct.enrichedData,
+            source: previewProduct.source || 'web',
           }}
           onClose={() => setPreviewProduct(null)}
-          enableHotspotInspection
+          enableHotspotInspection={shouldEnableHotspotInspection(previewProduct)}
+          isSaved={likedItemIds.has(previewProduct.id)}
+          onSave={() => void handleLikePress(previewProduct)}
           onTryOn={() => {
             setPreviewProduct(null);
             handleTryOnPress(previewProduct);
@@ -451,6 +388,7 @@ function DiscoverMasonryCard({
   // the existing quick Try On affordance and caption.
   const isLifestyle = item.source === 'google_images';
   const showCaption = !isLifestyle && Boolean(item.title);
+  const price = formatProductPrice(item.price, item.catalog?.currency || item.currency);
 
   return (
     <View style={styles.cardWrap}>
@@ -481,21 +419,13 @@ function DiscoverMasonryCard({
         )}
       </View>
       {showCaption ? (
-        <AppText variant="small" color="secondary" style={styles.cardCaption} numberOfLines={1}>
-          {item.title}
-        </AppText>
+        <View style={styles.cardCaption}>
+          <ProductBrand name={getProductBrand(item)} compact />
+          <AppText style={styles.catalogTitle} numberOfLines={1}>{item.title}</AppText>
+          {price ? <AppText style={styles.catalogPrice}>{price}</AppText> : null}
+        </View>
       ) : null}
     </View>
-  );
-}
-
-function emptyFeed(): Record<DiscoverCategory, FeedItem[]> {
-  return DISCOVER_CATEGORIES.reduce(
-    (acc, cat) => {
-      acc[cat] = [];
-      return acc;
-    },
-    {} as Record<DiscoverCategory, FeedItem[]>,
   );
 }
 
@@ -515,8 +445,9 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(0,0,0,0.05)',
     borderRadius: 14,
     paddingHorizontal: 14,
-    paddingVertical: 12,
-    gap: 10,
+    paddingVertical: 0,
+    minHeight: 48,
+    gap: 8,
   },
   searchPlaceholder: {
     flex: 0,
@@ -570,7 +501,7 @@ const styles = StyleSheet.create({
   },
   cardWrap: {
     width: CARD_WIDTH,
-    marginBottom: COLUMN_GAP,
+    marginBottom: 16,
   },
   cardMedia: {
     position: 'relative',
@@ -597,6 +528,12 @@ const styles = StyleSheet.create({
     marginTop: 6,
     paddingHorizontal: 4,
   },
+  searchTrigger: { flex: 1, minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 10 },
+  searchFilter: { width: 44, height: 44, justifyContent: 'center', alignItems: 'center' },
+  trendCaption: { paddingHorizontal: SIDE_PADDING, paddingBottom: 4, fontSize: 11, color: '#727780' },
+  catalogFooter: { padding: 24, alignItems: 'center' },
+  catalogTitle: { fontSize: 12, lineHeight: 17, color: colors.text.secondary, marginTop: 3 },
+  catalogPrice: { fontSize: 12, lineHeight: 18, fontWeight: '600', color: '#222', marginTop: 2 },
   empty: {
     alignItems: 'center',
     justifyContent: 'center',

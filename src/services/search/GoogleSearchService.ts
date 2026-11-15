@@ -17,17 +17,49 @@ import type {
 import type { HotspotDetectionSource } from '../hotspotModel';
 
 // ===== INTERFACES =====
+export interface ProductEnrichment {
+  images: string[];
+  variants?: Array<{ id?: string; name: string; price?: string; image?: string; attributes: Record<string, string>; availability?: string }>;
+  features?: string[];
+  specifications?: Record<string, string>;
+  availability?: string;
+  sizes?: string[];
+  colors?: string[];
+}
+
 export interface SearchResult {
   id: string;
   title: string;
   brand: string;
   price?: string;
+  currency?: string;
+  originalPrice?: string;
   image?: string;
   hotspotImage?: string;
   hotspotSource?: HotspotDetectionSource;
   originalImageUrl?: string;
   url: string;
   description?: string;
+  enriched?: boolean;
+  enrichedData?: ProductEnrichment;
+  catalog?: {
+    adult: true;
+    department: 'men' | 'women';
+    country: 'US' | 'CA';
+    currency: 'USD' | 'CAD';
+    currentColor?: string;
+    kind?: 'clothing' | 'footwear' | 'accessories';
+    footwearType?: string;
+    trendSignals?: string[];
+    trendSources?: string[];
+    styleTags?: string[];
+    detailPage?: string;
+    category?: string;
+    collectedAt: string;
+    retailer: string;
+    sourceCollection?: string;
+    descriptionSource: 'retailer' | 'not_provided';
+  };
   siteName?: string;
   merchant?: string;
   source?: 'google_shopping' | 'amazon' | 'google_images' | string;

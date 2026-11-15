@@ -12,6 +12,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '../../lib/supabase';
 import type { SearchResult, SearchResponse, SearchOptions } from './GoogleSearchService';
+import { getFashionSearchResultId } from './searchResultIdentity';
 
 const CACHE_PREFIX = 'serpapi_search_v7_';
 const CACHE_TTL = 60 * 60 * 1000; // 1 hour
@@ -25,29 +26,27 @@ export function mapFashionSearchResults(
     const isImageResult = source === 'google_images';
     const rawUrl = (item.url as string) || '';
     const rawImage = (item.image as string) || '';
-    const rawProductId = (item.productId as string) || '';
-    // Image-source results frequently repeat the same page URL across many
-    // images scraped from one article. Fold image URL + index into the hash
-    // so FlatList keyExtractor never sees duplicates.
-    const idSeed = isImageResult
-      ? `${rawUrl}|${rawImage}|${index}`
-      : rawProductId || rawUrl || `${query}_${index}`;
     const rawBrand = (item.brand as string | undefined) ?? '';
     return {
-      id: `serp_${hashString(idSeed)}`,
+      id: getFashionSearchResultId(item, query, index),
       title: (item.title as string) || '',
       // For image-source items, preserve empty brand so the UI can hide
       // the caption row. For shopping items, keep the "Unknown" fallback
       // to preserve existing Search UI behavior.
       brand: isImageResult ? rawBrand : (rawBrand || 'Unknown'),
       price: (item.price as string) || undefined,
+      currency: typeof item.currency === 'string' ? item.currency : undefined,
+      enriched: Boolean(item.enrichedData),
+      enrichedData: item.enrichedData && typeof item.enrichedData === 'object'
+        && Array.isArray((item.enrichedData as SearchResult['enrichedData'])?.images)
+        ? item.enrichedData as SearchResult['enrichedData'] : undefined,
       priceNumeric: typeof item.priceNumeric === 'number' ? item.priceNumeric : null,
       image: rawImage || undefined,
       hotspotImage: (item.hotspotImage as string) || undefined,
       hotspotSource: (item.hotspotSource as SearchResult['hotspotSource']) || undefined,
       originalImageUrl: (item.originalImageUrl as string) || undefined,
       url: rawUrl,
-      description: (item.title as string) || undefined,
+      description: typeof item.description === 'string' ? item.description : undefined,
       siteName: (item.merchant as string) || (item.source as string) || '',
       merchant: (item.merchant as string) || undefined,
       source,
@@ -60,15 +59,6 @@ export function mapFashionSearchResults(
       delivery: (item.delivery as string) || undefined,
     };
   });
-}
-
-function hashString(str: string): number {
-  let hash = 0;
-  for (let i = 0; i < str.length; i++) {
-    hash = (hash << 5) - hash + str.charCodeAt(i);
-    hash |= 0;
-  }
-  return Math.abs(hash);
 }
 
 export class SerpAPISearchService {

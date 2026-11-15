@@ -11,6 +11,16 @@ import { supabase } from '../../../lib/supabase';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 describe('fashion search result mapping', () => {
+  it('preserves source gallery, description, currency and exact product link', () => {
+    const item = {
+      title: 'Satin dress', brand: 'MESHKI', price: '$129.00', currency: 'CAD',
+      image: 'https://images.example/front.jpg',
+      url: 'https://shop.example/dress?color=black',
+      description: 'Lined satin with a draped neckline.',
+      enrichedData: { images: ['https://images.example/front.jpg', 'https://images.example/back.jpg'] },
+    };
+    expect(mapFashionSearchResults([item], 'dress')[0]).toMatchObject({ ...item, enriched: true });
+  });
   beforeEach(() => {
     jest.clearAllMocks();
     AsyncStorage.clear();

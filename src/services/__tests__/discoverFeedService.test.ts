@@ -54,6 +54,7 @@ import {
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useUserStore } from '../../lib/store/userStore';
 import type { User } from '../../lib/store/userStore';
+import { mapFashionSearchResults } from '../search/SerpAPISearchService';
 
 const maleProfile = { gender: 'male' } as User;
 const femaleProfile = { gender: 'female' } as User;
@@ -211,6 +212,61 @@ describe('Discover product catalog queries', () => {
 
     expect(first[0].id).toBe('provider-0');
     expect(second[0].id).toBe('provider-20');
+  });
+
+  it('gives raw shared-pool products distinct ids matching the provider path', async () => {
+    const products = Array.from({ length: 24 }, (_, index) => ({
+      title: `For You product ${index}`,
+      source: 'google_shopping',
+      productId: `product-${index}`,
+      url: `https://store.example/item/${index}`,
+      image: `https://images.example/item/${index}.jpg`,
+    }));
+    mockSupabaseLimit.mockResolvedValue({ data: products.map(item => ({ item })), error: null });
+
+    const first = await discoverFeedService.refreshCategory('for you');
+    const rotated = await discoverFeedService.refreshCategory('for you');
+    const providerItems = mapFashionSearchResults(products, 'any query');
+
+    expect(first.every(item => typeof item.id === 'string' && item.id.length > 0)).toBe(true);
+    expect(new Set(first.map(item => item.id)).size).toBe(products.length);
+    expect(first.map(item => item.id)).toEqual(providerItems.map(item => item.id));
+    for (const item of rotated) {
+      expect(item.id).toBe(first.find(previous => previous.url === item.url)?.id);
+    }
+    expect(googleCustomSearchService.searchFashionItems).not.toHaveBeenCalled();
+  });
+
+  it('repairs missing ids in a warm local feed without refetching or dropping existing ids', async () => {
+    const now = new Date();
+    const startOfYear = new Date(now.getFullYear(), 0, 1);
+    const week = Math.ceil(((now.getTime() - startOfYear.getTime()) / 86400000 + startOfYear.getDay() + 1) / 7);
+    const itemsByCategory = Object.fromEntries(DISCOVER_CATEGORIES.map(category => [category, []]));
+    const products = Array.from({ length: 40 }, (_, index) => ({
+      title: `Cached For You ${index}`,
+      productId: `cached-product-${index}`,
+      url: `https://store.example/cached/${index}`,
+      image: `https://images.example/cached/${index}.jpg`,
+    }));
+    itemsByCategory['for you'] = products as any;
+    itemsByCategory.shirts = [{ ...products[0], id: 'existing-shirt-id' }] as any;
+    const fetchedAt = Date.now();
+    await AsyncStorage.setItem('discover_feed_cache_v15', JSON.stringify({
+      itemsByCategory, fetchedAt, weekKey: `${now.getFullYear()}-W${week}`, profileHash: 'anon',
+    }));
+
+    const feed = await discoverFeedService.getFeed();
+    const nextRead = await discoverFeedService.getFeedByCategory('for you');
+
+    expect(new Set(feed['for you'].map(item => item.id)).size).toBe(40);
+    expect(feed['for you'].map(item => item.id)).toEqual(mapFashionSearchResults(products, '').map(item => item.id));
+    expect(nextRead.map(item => item.id)).toEqual(feed['for you'].map(item => item.id));
+    expect(feed.shirts[0].id).toBe('existing-shirt-id');
+    expect(googleCustomSearchService.searchFashionItems).not.toHaveBeenCalled();
+    expect(mockSupabaseFrom).not.toHaveBeenCalled();
+    const repaired = JSON.parse((await AsyncStorage.getItem('discover_feed_cache_v15'))!);
+    expect(repaired.itemsByCategory['for you'].map((item: { id: string }) => item.id)).toEqual(nextRead.map(item => item.id));
+    expect(repaired.fetchedAt).toBe(fetchedAt);
   });
 
   it('broadens For You when the precise query returns too few items', async () => {

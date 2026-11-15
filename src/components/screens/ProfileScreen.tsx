@@ -52,6 +52,7 @@ import { StackNavigationProp } from '@react-navigation/stack';
 import { RootStackParamList, RootTabParamList } from '../../types/navigation';
 import { favoritesService } from '../../services/favoritesService';
 import { savedItemsService } from '../../services/savedItemsService';
+import { searchItemToWardrobeService } from '../../services/searchItemToWardrobeService';
 import { LikedProfileItem, isDatabaseFavoriteItemId, mergeLikedProfileItems, removeLikedProfileItem } from './searchScreenState';
 import FeatureTip from '../tutorial/FeatureTip';
 import ProductDetailsModal from '../ui/ProductDetailsModal';
@@ -1383,6 +1384,7 @@ export default function ProfileScreen() {
 
   const handleLikedItemPress = (item: LikedProfileItem) => {
     setSelectedLikedItem({
+      ...item,
       id: item.id,
       title: item.title,
       brand: item.brand,
@@ -1912,6 +1914,30 @@ export default function ProfileScreen() {
           onClose={handleCloseLikedItemModal}
           product={selectedLikedItem}
           onTryOn={handleTryOnLikedItem}
+          onSelectSimilar={item => setSelectedLikedItem({ ...item, productSource: item.source })}
+          isSaved={likedItems.some(item => item.id === selectedLikedItem.id)}
+          onSave={async () => {
+            if (likedItems.some(item => item.id === selectedLikedItem.id)) { await handleUnlikeLikedItem(selectedLikedItem); return; }
+            const saved = await savedItemsService.toggleItemSaved({ ...selectedLikedItem, price: String(selectedLikedItem.price || ''), source: 'web', productSource: selectedLikedItem.productSource, savedAt: new Date().toISOString() });
+            if (saved) await loadLikedItems();
+          }}
+          onAddToWardrobe={async () => {
+            try {
+              const result = await searchItemToWardrobeService.saveToWardrobe({
+                id: selectedLikedItem.id, title: selectedLikedItem.title,
+                brand: selectedLikedItem.brand, price: selectedLikedItem.priceLabel ?? String(selectedLikedItem.price || ''),
+                image: selectedLikedItem.image, url: selectedLikedItem.url, source: 'web',
+              });
+              setToastMessage(result.message);
+              setToastType(result.success ? 'success' : 'error');
+              setToastVisible(true);
+              if (result.success) handleCloseLikedItemModal();
+            } catch {
+              setToastMessage('Unable to add this item. Please try again.');
+              setToastType('error');
+              setToastVisible(true);
+            }
+          }}
         />
       )}
 

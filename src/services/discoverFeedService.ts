@@ -21,6 +21,7 @@ import { useUserStore, User } from '../lib/store/userStore';
 import { augmentSearchQuery, buildPersonalizationProfile } from '../lib/personalization';
 import { hotspotService } from './hotspotService';
 import { supabase } from '../lib/supabase';
+import { ensureSearchResultIds } from './search/searchResultIdentity';
 
 export type DiscoverCategory =
   | 'trending'
@@ -521,7 +522,7 @@ class DiscoverFeedService {
         collected.push(...supplemental);
       }
     }
-    const cleaned = deduplicateByUrl(collected.filter((item) => !isNoiseResult(item)));
+    const cleaned = ensureSearchResultIds(deduplicateByUrl(collected.filter((item) => !isNoiseResult(item))));
     let final = cleaned.length ? cleaned : pooled;
     if (options.forceRefresh && final.length) {
       const offset = await readProviderRotationOffset(category, request.discoverPool.segmentKey);
@@ -555,11 +556,11 @@ class DiscoverFeedService {
         return [];
       }
 
-      return deduplicateByUrl(
+      return ensureSearchResultIds(deduplicateByUrl(
         ((data ?? []) as unknown as DiscoverPoolRow[])
           .map((row) => row.item)
           .filter((item): item is SearchResult => Boolean(item?.url && item?.image)),
-      );
+      ));
     } catch (err) {
       console.warn('discoverFeedService: shared pool read threw', err);
       return [];
@@ -617,7 +618,22 @@ class DiscoverFeedService {
         await AsyncStorage.removeItem(CACHE_KEY);
         return null;
       }
-      return cache.itemsByCategory;
+      const itemsByCategory = { ...cache.itemsByCategory };
+      let repaired = false;
+      for (const category of DISCOVER_CATEGORIES) {
+        const original = itemsByCategory[category];
+        const normalized = ensureSearchResultIds(original);
+        if (normalized.some((item, index) => item !== original[index])) repaired = true;
+        itemsByCategory[category] = normalized;
+      }
+      if (repaired) {
+        try {
+          await AsyncStorage.setItem(CACHE_KEY, JSON.stringify({ ...cache, itemsByCategory }));
+        } catch (err) {
+          console.warn('discoverFeedService: cache identity repair could not be saved', err);
+        }
+      }
+      return itemsByCategory;
     } catch (err) {
       console.warn('discoverFeedService: cache read failed', err);
       return null;

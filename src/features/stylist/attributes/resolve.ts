@@ -6,9 +6,12 @@ import type { SavedWardrobeItem } from '../../../services/searchItemToWardrobeSe
 import { wardrobeItemCategory } from '../../chat/categoryInference';
 import type {
   Activity,
+  Aesthetic,
+  ColorFamily,
   GarmentLength,
   Level,
   Metal,
+  SetPart,
   Silhouette,
   StyleRole,
   StylistAttributes,
@@ -34,13 +37,18 @@ export interface ModelStylistAttributes {
   visualWeight?: string;
   metal?: string;
   role?: string;
+  aesthetic?: string;
+  hasLogoPrint?: boolean;
+  colorFamily?: string;
+  isNeutral?: boolean;
+  setContents?: string[];
   confidence?: number;
   /** Tag version of the stored block; absent means version 1 (no style fields). */
   stylistVersion?: number;
 }
 
 /** Bump when the model is asked for new fields, so stored items are re-tagged once. */
-export const STYLIST_VERSION = 2;
+export const STYLIST_VERSION = 3;
 
 type ModelFields = Partial<
   Pick<
@@ -59,6 +67,11 @@ type ModelFields = Partial<
     | 'visualWeight'
     | 'metal'
     | 'role'
+    | 'aesthetic'
+    | 'hasLogoPrint'
+    | 'colorFamily'
+    | 'isNeutral'
+    | 'setContents'
   >
 >;
 
@@ -86,6 +99,24 @@ export const TEXTURES: readonly Texture[] = [
 export const VISUAL_WEIGHTS: readonly VisualWeight[] = ['light', 'medium', 'heavy'];
 export const METALS: readonly Metal[] = ['gold', 'silver', 'mixed', 'none'];
 export const STYLE_ROLES: readonly StyleRole[] = ['base', 'statement', 'layer'];
+export const AESTHETICS: readonly Aesthetic[] = ['classic', 'minimal', 'edgy', 'sporty', 'romantic', 'glam', 'boho', 'street', 'preppy'];
+export const COLOR_FAMILIES: readonly ColorFamily[] = [
+  'black',
+  'white',
+  'grey',
+  'beige',
+  'brown',
+  'blue',
+  'green',
+  'red',
+  'pink',
+  'yellow',
+  'orange',
+  'purple',
+  'metallic',
+];
+export const SET_PARTS: readonly SetPart[] = ['top', 'bottom', 'outerwear', 'dress'];
+const NEUTRAL_FAMILIES: ReadonlySet<ColorFamily> = new Set(['black', 'white', 'grey', 'beige', 'brown']);
 
 const isLevel = (v: unknown): v is Level => typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 5;
 const oneOf = <T extends string>(options: readonly T[], v: unknown): v is T =>
@@ -109,6 +140,14 @@ export function normalizeModelStylist(raw: unknown): ModelFields & { confidence?
   if (oneOf(VISUAL_WEIGHTS, r.visualWeight)) out.visualWeight = r.visualWeight;
   if (oneOf(METALS, r.metal)) out.metal = r.metal;
   if (oneOf(STYLE_ROLES, r.role)) out.role = r.role;
+  if (oneOf(AESTHETICS, r.aesthetic)) out.aesthetic = r.aesthetic;
+  if (typeof r.hasLogoPrint === 'boolean') out.hasLogoPrint = r.hasLogoPrint;
+  if (oneOf(COLOR_FAMILIES, r.colorFamily)) out.colorFamily = r.colorFamily;
+  if (typeof r.isNeutral === 'boolean') out.isNeutral = r.isNeutral;
+  if (Array.isArray(r.setContents)) {
+    const parts = SET_PARTS.filter(p => (r.setContents as unknown[]).includes(p));
+    if (parts.length) out.setContents = [...parts];
+  }
   if (typeof r.confidence === 'number' && r.confidence >= 0 && r.confidence <= 1) out.confidence = r.confidence;
   return out;
 }
@@ -143,7 +182,18 @@ export function resolveStylistAttributes(item: SavedWardrobeItem): StylistAttrib
       ? 'model'
       : 'heuristic';
 
+  // An image-read colour is a known colour; neutrality follows the family unless the model gave it.
+  if (model.colorFamily) {
+    if (model.isNeutral === undefined) model.isNeutral = NEUTRAL_FAMILIES.has(model.colorFamily);
+    (model as Partial<StylistAttributes>).colorKnown = true;
+  } else if (model.isNeutral !== undefined) {
+    // Neutrality without a colour would contradict the heuristic colour; keep them paired.
+    delete model.isNeutral;
+  }
+
   const resolved: StylistAttributes = { ...heuristic, ...model, ...fromOverrides, source };
+  // An all-over logo or monogram reads as a bold print.
+  if (resolved.hasLogoPrint) resolved.patternScale = 'bold';
   // Without a model role, a non-layer piece's role follows the resolved statement flag.
   if (!model.role && heuristic.role !== 'layer') resolved.role = resolved.statement ? 'statement' : 'base';
   return resolved;
@@ -152,5 +202,7 @@ export function resolveStylistAttributes(item: SavedWardrobeItem): StylistAttrib
 export function toStylistItem(item: SavedWardrobeItem): StylistItem | null {
   const category = wardrobeItemCategory(item);
   if (!category) return null;
-  return { id: item.id, name: item.name, category, attrs: resolveStylistAttributes(item) };
+  const attrs = resolveStylistAttributes(item);
+  if (category !== 'outfit_set') delete attrs.setContents;
+  return { id: item.id, name: item.name, category, attrs };
 }

@@ -7,11 +7,11 @@ describe('buildCategorizationStylist', () => {
   test('returns the normalised stylist block', () => {
     expect(
       buildCategorizationStylist({ stylist: { formality: 4, warmth: 2, coverage: 'medium', confidence: 0.8 } } as never),
-    ).toEqual({ formality: 4, warmth: 2, coverage: 'medium', confidence: 0.8, stylistVersion: 2 });
+    ).toEqual({ formality: 4, warmth: 2, coverage: 'medium', confidence: 0.8, stylistVersion: 3 });
   });
 
   test('drops out-of-range values', () => {
-    expect(buildCategorizationStylist({ stylist: { formality: 7, warmth: 3 } } as never)).toEqual({ warmth: 3, stylistVersion: 2 });
+    expect(buildCategorizationStylist({ stylist: { formality: 7, warmth: 3 } } as never)).toEqual({ warmth: 3, stylistVersion: 3 });
   });
 
   test('undefined when absent or empty', () => {
@@ -41,7 +41,7 @@ describe('vision prompt and schema', () => {
     expect(buildCategorizationStylist({ stylist: { formality: 2, formalityMax: 5 } } as never)).toEqual({
       formality: 2,
       formalityMax: 5,
-      stylistVersion: 2,
+      stylistVersion: 3,
     });
   });
 
@@ -63,7 +63,7 @@ describe('vision prompt and schema', () => {
   test('stores the new style fields, validated', () => {
     expect(
       buildCategorizationStylist({ stylist: { texture: 'denim', silhouette: 'baggy', role: 'layer', metal: 'none' } } as never),
-    ).toEqual({ texture: 'denim', role: 'layer', metal: 'none', stylistVersion: 2 });
+    ).toEqual({ texture: 'denim', role: 'layer', metal: 'none', stylistVersion: 3 });
   });
 
   test('categorization stores the stylist block', () => {

@@ -39,6 +39,10 @@ export type Texture =
 export type VisualWeight = 'light' | 'medium' | 'heavy';
 export type Metal = 'gold' | 'silver' | 'mixed' | 'none';
 export type StyleRole = 'base' | 'statement' | 'layer';
+/** The mood a piece reads as, judged from its photo. */
+export type Aesthetic = 'classic' | 'minimal' | 'edgy' | 'sporty' | 'romantic' | 'glam' | 'boho' | 'street' | 'preppy';
+/** Garments an outfit set already includes (a suit: outerwear and bottom). */
+export type SetPart = 'top' | 'bottom' | 'outerwear' | 'dress';
 
 export interface StylistAttributes {
   /** 1 athletic/lounge, 2 casual, 3 smart casual, 4 business, 5 formal/evening */
@@ -74,6 +78,12 @@ export interface StylistAttributes {
   metal?: Metal;
   /** Part the piece plays in a look. */
   role?: StyleRole;
+  /** Mood read from the photo (stylist version 3). Absent on older tags. */
+  aesthetic?: Aesthetic;
+  /** True for an all-over logo or monogram; resolution then makes patternScale bold. */
+  hasLogoPrint?: boolean;
+  /** Outfit sets only: the garments the set already includes. */
+  setContents?: SetPart[];
   source: 'override' | 'model' | 'heuristic';
 }
 

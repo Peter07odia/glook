@@ -21,7 +21,7 @@ jest.mock('expo-blur', () => {
   return { BlurView: View };
 });
 
-jest.mock('../../shared/ModalSwipeBackHandler', () => {
+jest.mock('../../navigation/EdgeSwipeBack', () => {
   const ReactModule = require('react');
   const { View } = require('react-native');
   return {

@@ -39,7 +39,7 @@ import { colors } from '../../constants/colors';
 import { getPoseLabel } from '../../constants/poses';
 import { toThumbnailUrl } from '../../lib/imageThumbnail';
 import { TryOnResult, TryOnVariation, virtualTryOnService } from '../../services/virtualTryOnService';
-import ModalSwipeBackHandler from '../shared/ModalSwipeBackHandler';
+import EdgeSwipeBack from '../navigation/EdgeSwipeBack';
 import { AppText } from './Typography';
 import ZoomableImage from './ZoomableImage';
 
@@ -450,7 +450,7 @@ export default function TryOnResultModal({
         presentationStyle="fullScreen"
       >
         <StatusBar hidden />
-        <ModalSwipeBackHandler enabled={true} threshold={80} edgeActivationWidth={40} onClose={onClose}>
+        <EdgeSwipeBack onBack={onClose}>
           <View style={styles.loadingOnlyContainer}>
             {isLoading ? (
               <View style={styles.inlineLoader}>
@@ -466,7 +466,7 @@ export default function TryOnResultModal({
               </View>
             )}
           </View>
-        </ModalSwipeBackHandler>
+        </EdgeSwipeBack>
       </Modal>
     );
   }
@@ -483,7 +483,7 @@ export default function TryOnResultModal({
       presentationStyle="fullScreen"
     >
       <StatusBar hidden />
-      <ModalSwipeBackHandler enabled={true} threshold={80} edgeActivationWidth={40} onClose={onClose}>
+      <EdgeSwipeBack enabled={!isZoomed} onBack={onClose}>
         <GestureDetector gesture={lookSwipeGesture}>
         <View style={styles.container}>
         {previousLookImageUrl ? (
@@ -732,7 +732,7 @@ export default function TryOnResultModal({
       </Animated.View>
       </View>
       </GestureDetector>
-      </ModalSwipeBackHandler>
+      </EdgeSwipeBack>
     </Modal>
   );
 }

@@ -1,8 +1,7 @@
 import React, { useRef, useEffect } from 'react';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useRoute, useNavigation } from '@react-navigation/native';
-import { Animated, Image, TouchableOpacity, View, Text, StyleSheet } from 'react-native';
+import { Animated, AppState, Image, Platform, View, Text, StyleSheet } from 'react-native';
 import {
   MessageCircle,
   Shirt,
@@ -13,6 +12,9 @@ import {
 import { RootTabParamList } from '../types/navigation';
 import { colors } from '../constants/colors';
 import { useTryOnContext } from '../contexts/TryOnContext';
+import { LiquidGlassProvider, useLiquidGlassPreferences } from '../components/ui/LiquidGlass';
+import { FloatingGlassTabBar } from './FloatingGlassTabBar';
+import { floatingTabClearance } from './floatingTabGeometry';
 
 // Import screens
 import VirtualChangingRoomScreen from '../components/screens/VirtualChangingRoomScreen';
@@ -27,9 +29,10 @@ const wardrobeTabIcon = require('../../assets/wardrobe-tab-icon.png');
 // Animated Try On Icon Component
 const AnimatedTryOnIcon = ({ color, size, focused }: { color: string; size: number; focused: boolean }) => {
   const pulseAnim = useRef(new Animated.Value(1)).current;
+  const { reduceMotion } = useLiquidGlassPreferences();
 
   useEffect(() => {
-    if (focused) {
+    if (focused && !reduceMotion) {
       // Pulse animation when focused on Try On tab
       const pulseAnimation = Animated.loop(
         Animated.sequence([
@@ -45,14 +48,22 @@ const AnimatedTryOnIcon = ({ color, size, focused }: { color: string; size: numb
           }),
         ]),
       );
-      pulseAnimation.start();
+      const updatePlayback = (state: string) => {
+        pulseAnimation.stop();
+        pulseAnimation.reset();
+        pulseAnim.setValue(1);
+        if (state === 'active') pulseAnimation.start();
+      };
+      updatePlayback(AppState.currentState);
+      const listener = AppState.addEventListener('change', updatePlayback);
 
       return () => {
+        listener.remove();
         pulseAnimation.stop();
         pulseAnim.setValue(1);
       };
     }
-  }, [focused, pulseAnim]);
+  }, [focused, pulseAnim, reduceMotion]);
 
   return (
     <Animated.View style={{ 
@@ -111,29 +122,20 @@ const ProfileIconWithBadge = ({ color, size, focused }: { color: string; size: n
 };
 
 export function TabNavigator() {
+  return <LiquidGlassProvider><MainTabs /></LiquidGlassProvider>;
+}
+
+function MainTabs() {
   const insets = useSafeAreaInsets();
   
   return (
     <Tab.Navigator
+      tabBar={props => <FloatingGlassTabBar {...props} />}
       screenOptions={{
         tabBarActiveTintColor: colors.primary,
         tabBarInactiveTintColor: colors.text.secondary,
         tabBarStyle: {
-          backgroundColor: 'rgba(255, 255, 255, 0.95)',
-          borderTopWidth: 1,
-          borderTopColor: 'rgba(0, 0, 0, 0.1)',
-          paddingTop: 6,
-          paddingBottom: Math.max(insets.bottom, 2),
-          height: 60 + Math.max(insets.bottom, 2),
-          position: 'absolute',
-          shadowColor: '#000',
-          shadowOffset: {
-            width: 0,
-            height: -2,
-          },
-          shadowOpacity: 0.1,
-          shadowRadius: 4,
-          elevation: 5,
+          height: floatingTabClearance(insets.bottom, Platform.OS),
         },
         tabBarLabelStyle: {
           fontSize: 11,

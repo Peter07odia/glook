@@ -56,6 +56,9 @@ export default function ShoppingProductPreview({ visible, product, onClose, onTr
   const mediaWidth = width - insets.left - insets.right;
   const galleryWidth = mediaWidth - 32;
   const heroHeight = Math.min(galleryWidth * 1.5, Math.max(260, (height - insets.top - insets.bottom) * 0.52));
+  // Keep the chevrons just above the home indicator instead of lifting the
+  // entire action footer by the full bottom safe-area inset.
+  const footerBottomInset = Math.max(12, insets.bottom - 20);
 
   useEffect(() => { setIndex(current => Math.min(current, Math.max(0, images.length - 1))); }, [images.length]);
   useEffect(() => { setIndex(0); setExpanded(false); setDetailsOpen(false); }, [product.id, visible]);
@@ -77,7 +80,7 @@ export default function ShoppingProductPreview({ visible, product, onClose, onTr
   };
 
   return <Modal visible={visible} animationType="slide" presentationStyle="fullScreen" onRequestClose={onClose}>
-    <View style={[styles.screen, { paddingTop: insets.top, paddingBottom: insets.bottom, paddingLeft: insets.left, paddingRight: insets.right }]}>
+    <View style={[styles.screen, { paddingTop: insets.top, paddingBottom: footerBottomInset, paddingLeft: insets.left, paddingRight: insets.right }]}>
       <View style={styles.header}>
         <TouchableOpacity style={styles.headerButton} onPress={onClose}
           accessibilityRole="button" accessibilityLabel="Back to products"><ArrowLeft size={22} color={colors.text.primary} /></TouchableOpacity>

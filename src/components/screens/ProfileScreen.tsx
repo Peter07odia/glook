@@ -14,6 +14,7 @@ import {
 import { Image } from 'expo-image';
 import * as WebBrowser from 'expo-web-browser';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useBottomTabBarHeight } from '@react-navigation/bottom-tabs';
 import {
   User,
   Heart,
@@ -81,6 +82,7 @@ interface ContentItem {
 type ProfileScreenNavigationProp = StackNavigationProp<RootStackParamList>;
 
 export default function ProfileScreen() {
+  const tabBarHeight = useBottomTabBarHeight();
   const navigation = useNavigation<ProfileScreenNavigationProp>();
   const route = useRoute<RouteProp<RootTabParamList, 'Profile'>>();
   const { shouldShowOnboarding } = useUserStore();
@@ -1638,7 +1640,7 @@ export default function ProfileScreen() {
   );
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
 
       <ScrollView
         style={styles.scrollView}
@@ -1831,7 +1833,7 @@ export default function ProfileScreen() {
         </View>
 
         {/* Bottom padding */}
-        <View style={styles.bottomPadding} />
+        <View style={{ height: tabBarHeight + 16 }} />
       </ScrollView>
 
       {/* Try-On Result Modal */}
@@ -2087,9 +2089,6 @@ const styles = StyleSheet.create({
   contentTitle: {
     textAlign: 'center',
     color: colors.text.primary,
-  },
-  bottomPadding: {
-    height: 100, // Extra space for bottom navigation
   },
 
   // Try-on specific styles - TikTok-style clean look

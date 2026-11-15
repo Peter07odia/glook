@@ -62,12 +62,23 @@ function startContents(history: Content[], userText: string): Content[] {
 async function runTool(tool: GemTool | undefined, args: Record<string, unknown>, input: GemTurnInput): Promise<ToolResult> {
   if (!tool) return { response: { error: 'Unknown tool' } };
   input.onToolStart?.(tool.statusLabel(args));
+  const started = Date.now();
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    return await tool.execute(args, input.ctx);
+    const timeout = new Promise<ToolResult>(resolve => {
+      timer = setTimeout(() => resolve({ response: { error: 'That took too long. Try a simpler request.' } }), TOOL_TIMEOUT_MS);
+    });
+    const outcome = await Promise.race([tool.execute(args, input.ctx), timeout]);
+    return outcome;
   } catch (e) {
     return { response: { error: errorMessage(e) } };
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 }
+
+/** A tool that has not answered by then is reported to the model as an error, so a turn never hangs. */
+const TOOL_TIMEOUT_MS = 20_000;
 
 export async function runGemTurn(input: GemTurnInput): Promise<GemTurnResult> {
   const maxRounds = input.maxRounds ?? DEFAULT_MAX_ROUNDS;

@@ -52,7 +52,7 @@ export interface ModelStylistAttributes {
 }
 
 /** Bump when the model is asked for new fields, so stored items are re-tagged once. */
-export const STYLIST_VERSION = 5;
+export const STYLIST_VERSION = 6;
 
 type ModelFields = Partial<
   Pick<

@@ -94,7 +94,7 @@ test('saved image tags carry stylistVersion 3 and the photo fields, validated', 
   });
   await service.run([item(1, { category_type: 'outfit_set' })]);
   expect(saved.get('item-1')).toEqual({
-    stylist: { colorFamily: 'green', isNeutral: false, setContents: ['outerwear'], stylistVersion: 5 },
+    stylist: { colorFamily: 'green', isNeutral: false, setContents: ['outerwear'], stylistVersion: 6 },
     source: 'image',
   });
 });
@@ -137,7 +137,7 @@ test('the photo category is asked for and stored', async () => {
   });
   await service.run([item(1, { category_type: 'bottoms', name: 'Plaid Button Up Shirt' })]);
   expect((imageCalls[0][0] as { text: string }).text).toContain('- category tops|bottoms|dresses|outfit_set|outerwear|footwear|accessories');
-  expect(saved.get('item-1')).toEqual({ stylist: { photoCategory: 'outfit_set', setContents: ['top', 'bottom'], stylistVersion: 5 }, source: 'image' });
+  expect(saved.get('item-1')).toEqual({ stylist: { photoCategory: 'outfit_set', setContents: ['top', 'bottom'], stylistVersion: 6 }, source: 'image' });
 });
 
 test('each item is sent at most once per version, under the v3 key', async () => {
@@ -145,12 +145,12 @@ test('each item is sent at most once per version, under the v3 key', async () =>
   await service.run([item(1)]);
   await service.run([item(1)]);
   expect(imageCalls).toHaveLength(1);
-  expect(JSON.parse(store.get('gem_stylist_backfill_attempted_v5')!)).toEqual(['item-1']);
+  expect(JSON.parse(store.get('gem_stylist_backfill_attempted_v6')!)).toEqual(['item-1']);
 });
 
-test('a version-3 item is re-tagged; a version-5 item is not', async () => {
+test('a version-3 item is re-tagged; a version-6 item is not', async () => {
   const { service, imageCalls } = harness();
-  await service.run([item(1, {}, { formality: 3, stylistVersion: 3 }), item(2, {}, { formality: 3, stylistVersion: 5 })]);
+  await service.run([item(1, {}, { formality: 3, stylistVersion: 3 }), item(2, {}, { formality: 3, stylistVersion: 6 })]);
   expect(imageCalls.map(idsIn)).toEqual([['item-1']]);
 });
 
@@ -244,7 +244,7 @@ describe('mergeBackfillStylist', () => {
     confidence: 0.9,
     stylistVersion: 2,
   };
-  const tags = { formality: 5, texture: 'leather', aesthetic: 'edgy', hasLogoPrint: true, colorFamily: 'blue', isNeutral: true, stylistVersion: 5 };
+  const tags = { formality: 5, texture: 'leather', aesthetic: 'edgy', hasLogoPrint: true, colorFamily: 'blue', isNeutral: true, stylistVersion: 6 };
 
   test('a v2 block gains only the photo fields and the version', () => {
     const current = { extraction: { kind: 'piece' }, categorization: { colors: { primary: 'white' }, stylist: v2, stylistSource: 'vision' } };
@@ -252,7 +252,7 @@ describe('mergeBackfillStylist', () => {
       extraction: { kind: 'piece' },
       categorization: {
         colors: { primary: 'white' },
-        stylist: { ...v2, aesthetic: 'edgy', hasLogoPrint: true, colorFamily: 'blue', isNeutral: true, stylistVersion: 5 },
+        stylist: { ...v2, aesthetic: 'edgy', hasLogoPrint: true, colorFamily: 'blue', isNeutral: true, stylistVersion: 6 },
         stylistSource: 'vision',
       },
     });
@@ -274,14 +274,14 @@ describe('mergeBackfillStylist', () => {
       setContents: ['top', 'bottom'],
       gender: 'unisex',
       confidence: 0.9,
-      stylistVersion: 5,
+      stylistVersion: 6,
     });
   });
 
   test('a v1 block gains the style fields and the photo fields', () => {
     const v1 = { formality: 3, warmth: 2 };
     const merged = mergeBackfillStylist({ categorization: { stylist: v1 } }, tags as never);
-    expect(merged.categorization.stylist).toEqual({ ...v1, texture: 'leather', aesthetic: 'edgy', hasLogoPrint: true, colorFamily: 'blue', isNeutral: true, stylistVersion: 5 });
+    expect(merged.categorization.stylist).toEqual({ ...v1, texture: 'leather', aesthetic: 'edgy', hasLogoPrint: true, colorFamily: 'blue', isNeutral: true, stylistVersion: 6 });
   });
 
   test('an item with no block is tagged from the image source', () => {
@@ -306,4 +306,17 @@ test('the default image call uses gemini-2.5-flash as backfill with no thinking 
   expect(call[4]).toEqual({ thinkingConfig: { thinkingBudget: 0 } });
   jest.dontMock('../ai/base/GeminiService');
   jest.dontMock('../ai/imageInlineData');
+});
+
+test('the photo re-tag requires category, gender, confidence, formality and warmth', async () => {
+  const generateWithImages = jest.fn(async () => ({ items: [] }));
+  const svc = new StylistBackfillService({
+    generateWithImages,
+    loadImage: async () => ({ data: 'x', mimeType: 'image/jpeg' }),
+    save: jest.fn(),
+    storage: { getItem: async () => null, setItem: async () => undefined } as never,
+  } as unknown as BackfillDeps);
+  await svc.run([{ id: 'a', name: 'Dress', image_url: 'https://x/a.jpg' } as never]);
+  const schema = (generateWithImages.mock.calls[0] as unknown as [unknown, any])[1];
+  expect(schema.properties.items.items.required).toEqual(['id', 'category', 'gender', 'confidence', 'formality', 'warmth']);
 });

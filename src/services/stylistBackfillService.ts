@@ -68,12 +68,12 @@ const ALL_PROPERTIES = STYLIST_VISION_SCHEMA.properties as Record<string, unknow
 /** The text path cannot see the photo, so it is not asked for the photo fields. */
 const TEXT_PROPERTIES = Object.fromEntries(Object.entries(ALL_PROPERTIES).filter(([field]) => !PHOTO_FIELDS.includes(field)));
 
-const responseSchema = (properties: Record<string, unknown>): Record<string, unknown> => ({
+const responseSchema = (properties: Record<string, unknown>, required: string[] = []): Record<string, unknown> => ({
   type: 'object',
   properties: {
     items: {
       type: 'array',
-      items: { type: 'object', properties: { id: { type: 'string' }, ...properties }, required: ['id'] },
+      items: { type: 'object', properties: { id: { type: 'string' }, ...properties }, required: ['id', ...required] },
     },
   },
   required: ['items'],
@@ -84,7 +84,8 @@ const IMAGE_RESPONSE_SCHEMA = responseSchema({
   ...ALL_PROPERTIES,
   category: { type: 'string', enum: [...PHOTO_CATEGORIES] },
   gender: { type: 'string', enum: ['female', 'male', 'unisex'] },
-});
+  // Without these the model may skip them, leaving an item's old name-based guess (and its review flag) in place.
+}, ['category', 'gender', 'confidence', 'formality', 'warmth']);
 /** Fields a version 4 re-tag refreshes: the photo fields and the photo category. */
 const PHOTO_RETAG_FIELDS = [...PHOTO_FIELDS, 'photoCategory'];
 

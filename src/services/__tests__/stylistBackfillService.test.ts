@@ -56,12 +56,12 @@ test('needsBackfill is true without a stylist block or below stylist version 4',
   expect(service.needsBackfill(item(1))).toBe(true);
   expect(service.needsBackfill(item(2, { formality: 3 }))).toBe(true);
   expect(service.needsBackfill(item(3, { formality: 3, stylistVersion: 1 }))).toBe(true);
-  expect(service.needsBackfill(item(4, { formality: 3, stylistVersion: 5 }))).toBe(false);
+  expect(service.needsBackfill(item(4, { formality: 3, stylistVersion: 6 }))).toBe(false);
 });
 
-test('a version-3 item is re-sent; a version-5 item is not', async () => {
+test('a version-3 item is re-sent; a version-6 item is not', async () => {
   const { service, calls } = harness();
-  await service.run([item(1, { formality: 3, warmth: 2 }), item(2, { formality: 3, stylistVersion: 5 })]);
+  await service.run([item(1, { formality: 3, warmth: 2 }), item(2, { formality: 3, stylistVersion: 6 })]);
   expect(calls).toEqual([['item-1']]);
 });
 
@@ -71,13 +71,13 @@ test('items attempted under the version-1 key are sent once more, then remembere
   await service.run([item(1)]);
   await service.run([item(1)]);
   expect(calls).toEqual([['item-1']]);
-  expect(JSON.parse(store.get('gem_stylist_backfill_attempted_v5')!)).toEqual(['item-1']);
+  expect(JSON.parse(store.get('gem_stylist_backfill_attempted_v6')!)).toEqual(['item-1']);
 });
 
 test('saved stylist data carries stylistVersion 4', async () => {
   const { service, saved } = harness();
   await service.run([item(1)]);
-  expect(saved.get('item-1')).toEqual({ formality: 3, warmth: 2, confidence: 0.8, stylistVersion: 5 });
+  expect(saved.get('item-1')).toEqual({ formality: 3, warmth: 2, confidence: 0.8, stylistVersion: 6 });
 });
 
 test('a visit sends every pending item up to the 300-item ceiling', async () => {
@@ -94,7 +94,7 @@ test('the new style fields are validated before saving', async () => {
     }),
   });
   await service.run([item(1)]);
-  expect(saved.get('item-1')).toEqual({ silhouette: 'fitted', metal: 'gold', length: 'long', visualWeight: 'heavy', stylistVersion: 5 });
+  expect(saved.get('item-1')).toEqual({ silhouette: 'fitted', metal: 'gold', length: 'long', visualWeight: 'heavy', stylistVersion: 6 });
 });
 
 const retag = { id: 'item-1', formality: 4, warmth: 3, coverage: 'low', texture: 'knit', silhouette: 'relaxed', role: 'base', confidence: 0.7 };
@@ -139,7 +139,7 @@ test('re-tagging an existing v1 block writes only the six style fields and the v
         texture: 'knit',
         silhouette: 'relaxed',
         role: 'base',
-        stylistVersion: 5,
+        stylistVersion: 6,
       },
       stylistSource: 'vision',
     },
@@ -152,7 +152,7 @@ test('an item with no stylist block gets the full set of fields', async () => {
   expect(updates[0].style_attributes).toEqual({
     categorization: {
       colors: { primary: 'black' },
-      stylist: { ...fields, stylistVersion: 5 },
+      stylist: { ...fields, stylistVersion: 6 },
       stylistSource: 'text_backfill',
     },
   });
@@ -173,7 +173,7 @@ test('maxBatches 1 processes 20 and reports 25 remaining', async () => {
 
 test('items that already have stylist attributes are not sent', async () => {
   const { service, calls } = harness();
-  await service.run([item(1, { formality: 2, stylistVersion: 5 }), item(2)]);
+  await service.run([item(1, { formality: 2, stylistVersion: 6 }), item(2)]);
   expect(calls).toEqual([['item-2']]);
 });
 
@@ -190,7 +190,7 @@ test('out-of-range values are dropped before saving', async () => {
     generate: async () => ({ items: [{ id: 'item-1', formality: 9, warmth: 4 }] }),
   });
   await service.run([item(1)]);
-  expect(saved.get('item-1')).toEqual({ warmth: 4, stylistVersion: 5 });
+  expect(saved.get('item-1')).toEqual({ warmth: 4, stylistVersion: 6 });
 });
 
 test('a failing batch is skipped; the others are still saved', async () => {

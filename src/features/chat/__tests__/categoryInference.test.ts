@@ -136,3 +136,25 @@ describe('wardrobeItemCategory: mis-filed sets', () => {
     expect(wardrobeItemCategory({ category_type: 'tops', category_override: 'outerwear', name: 'Shacket' })).toBe('outerwear');
   });
 });
+
+describe('wardrobeItemCategory: category read from the photo', () => {
+  const withPhoto = (photoCategory: unknown, extra: Record<string, unknown> = {}) => ({
+    category_type: 'bottoms',
+    name: 'Plaid Button Up Shirt',
+    style_attributes: { categorization: { stylist: { photoCategory, stylistVersion: 4 } } },
+    ...extra,
+  });
+
+  it('the photo category beats the stored category and the name', () => {
+    expect(wardrobeItemCategory(withPhoto('outfit_set'))).toBe('outfit_set');
+  });
+
+  it("the user's override still wins", () => {
+    expect(wardrobeItemCategory(withPhoto('outfit_set', { category_override: 'tops' }))).toBe('tops');
+  });
+
+  it('an unknown photo category is ignored', () => {
+    expect(wardrobeItemCategory(withPhoto('hat'))).toBe('bottoms');
+    expect(wardrobeItemCategory(withPhoto(undefined))).toBe('bottoms');
+  });
+});

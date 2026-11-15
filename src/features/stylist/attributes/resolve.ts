@@ -42,13 +42,15 @@ export interface ModelStylistAttributes {
   colorFamily?: string;
   isNeutral?: boolean;
   setContents?: string[];
+  /** Category read from the photo (stylist version 4); used by wardrobeItemCategory. */
+  photoCategory?: string;
   confidence?: number;
   /** Tag version of the stored block; absent means version 1 (no style fields). */
   stylistVersion?: number;
 }
 
 /** Bump when the model is asked for new fields, so stored items are re-tagged once. */
-export const STYLIST_VERSION = 3;
+export const STYLIST_VERSION = 4;
 
 type ModelFields = Partial<
   Pick<
@@ -116,16 +118,20 @@ export const COLOR_FAMILIES: readonly ColorFamily[] = [
   'metallic',
 ];
 export const SET_PARTS: readonly SetPart[] = ['top', 'bottom', 'outerwear', 'dress'];
+export const PHOTO_CATEGORIES = ['tops', 'bottoms', 'dresses', 'outfit_set', 'outerwear', 'footwear', 'accessories'] as const;
 const NEUTRAL_FAMILIES: ReadonlySet<ColorFamily> = new Set(['black', 'white', 'grey', 'beige', 'brown']);
 
 const isLevel = (v: unknown): v is Level => typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 5;
 const oneOf = <T extends string>(options: readonly T[], v: unknown): v is T =>
   typeof v === 'string' && (options as readonly string[]).includes(v);
 
-export function normalizeModelStylist(raw: unknown): ModelFields & { confidence?: number } {
+export type NormalizedModelStylist = ModelFields & { confidence?: number; photoCategory?: (typeof PHOTO_CATEGORIES)[number] };
+
+export function normalizeModelStylist(raw: unknown): NormalizedModelStylist {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
   const r = raw as Record<string, unknown>;
-  const out: ModelFields & { confidence?: number } = {};
+  const out: NormalizedModelStylist = {};
+  if (oneOf(PHOTO_CATEGORIES, r.photoCategory)) out.photoCategory = r.photoCategory;
   if (isLevel(r.formality)) out.formality = r.formality;
   if (out.formality && isLevel(r.formalityMax) && r.formalityMax >= out.formality) out.formalityMax = r.formalityMax;
   if (isLevel(r.warmth)) out.warmth = r.warmth;
@@ -154,7 +160,7 @@ export function normalizeModelStylist(raw: unknown): ModelFields & { confidence?
 
 export function resolveStylistAttributes(item: SavedWardrobeItem): StylistAttributes {
   const heuristic = deriveStylistAttributes(item);
-  const { confidence: _confidence, ...model } = normalizeModelStylist(item.style_attributes?.categorization?.stylist);
+  const { confidence: _confidence, photoCategory: _photoCategory, ...model } = normalizeModelStylist(item.style_attributes?.categorization?.stylist);
   const overrides = (item.attribute_overrides ?? {}) as Record<string, unknown>;
 
   const fromOverrides: Partial<StylistAttributes> = {};

@@ -83,7 +83,7 @@ const USER_CATEGORIES: ReadonlySet<string> = new Set([
 
 /**
  * Effective category of a stored wardrobe item. A user's category override
- * always wins. Otherwise trust category_type when it is a real garment
+ * always wins, then the category read from the item's photo. Otherwise trust category_type when it is a real garment
  * category; 'outfit_set' rows and missing values fall back to text: a single
  * named garment (a jacket the model filed as a set) is that garment, and a
  * set keeps its set category. Single source of truth for matching AND swap
@@ -98,6 +98,11 @@ export function wardrobeItemCategory(item: {
 }): WardrobeCategory | undefined {
   if (item.category_override && USER_CATEGORIES.has(item.category_override)) {
     return item.category_override as WardrobeCategory;
+  }
+  // The category read from the item's photo (stylist re-tag) beats the stored one.
+  const photoCategory = item.style_attributes?.categorization?.stylist?.photoCategory;
+  if (typeof photoCategory === 'string' && USER_CATEGORIES.has(photoCategory)) {
+    return photoCategory as WardrobeCategory;
   }
   if (item.category_type && item.category_type !== 'outfit_set') {
     return item.category_type as WardrobeCategory;

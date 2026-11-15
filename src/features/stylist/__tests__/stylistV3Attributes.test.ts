@@ -20,8 +20,8 @@ const saved = (over: Partial<SavedWardrobeItem> & { stylist?: Record<string, unk
 };
 
 describe('stylist version 3 fields', () => {
-  test('STYLIST_VERSION is 3', () => {
-    expect(STYLIST_VERSION).toBe(3);
+  test('STYLIST_VERSION is at least 3', () => {
+    expect(STYLIST_VERSION).toBeGreaterThanOrEqual(3);
   });
 
   test('normalize keeps valid aesthetic, hasLogoPrint, colorFamily, isNeutral and setContents', () => {
@@ -109,11 +109,11 @@ describe('stylist version 3 fields', () => {
     }
   });
 
-  test('categorization stores the new fields at version 3', () => {
+  test('categorization stores the new fields at the current version', () => {
     expect(buildCategorizationStylist({ stylist: { aesthetic: 'glam', hasLogoPrint: false } } as never)).toEqual({
       aesthetic: 'glam',
       hasLogoPrint: false,
-      stylistVersion: 3,
+      stylistVersion: STYLIST_VERSION,
     });
   });
 });

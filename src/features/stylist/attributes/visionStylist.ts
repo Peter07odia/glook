@@ -35,10 +35,10 @@ export const PHOTO_FIELD_LINES: Array<[field: string, values: string, meaning: s
   ['hasLogoPrint', 'true|false', 'true only for an all-over logo or monogram print (e.g. a monogram canvas bag)'],
   ['colorFamily', COLOR_FAMILIES.join('|'), 'the dominant colour you see in the photo, not the colour in the name'],
   ['isNeutral', 'true|false', 'true when the dominant colour styles as a neutral (black, white, grey, beige, brown, navy, denim)'],
-  ['setContents', `[${SET_PARTS.join('|')}]`, 'outfit sets only: which garments the set includes, e.g. a suit is ["outerwear","bottom"]; omit for other items'],
+  ['setContents', `[${SET_PARTS.join('|')}]`, 'whenever the photo shows more than one garment (a set): which garments it includes, e.g. a suit is ["outerwear","bottom"], a shirt and skirt set is ["top","bottom"]; omit for a single garment'],
 ];
 
-/** The version 3 field names, for merging a re-tag into a stored block. */
+/** The photo field names (versions 3 and 4), for merging a re-tag into a stored block. */
 export const PHOTO_FIELDS = PHOTO_FIELD_LINES.map(([field]) => field);
 
 export const STYLIST_VISION_PROMPT_BLOCK = `  "stylist": {

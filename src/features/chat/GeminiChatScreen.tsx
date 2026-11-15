@@ -91,7 +91,6 @@ import {
   agentFooterState,
   hasSuggestionItems,
   isEmptyAgentMessage,
-  parseGemAgentFlag,
   shouldUseGemAgent,
 } from './agent/screenBridge';
 import { buildOwnershipDirective } from './fashionContextDirective';
@@ -153,9 +152,8 @@ import {
   buildPersonalizationProfile,
 } from '../../lib/personalization';
 
-// Gem chat on tool calling (Phase 4). Off unless EXPO_PUBLIC_GEM_AGENT_V2 is exactly 'true'.
-// Read with a literal process.env access so Expo inlines it at build time.
-const GEM_AGENT_V2_ENABLED = parseGemAgentFlag(process.env.EXPO_PUBLIC_GEM_AGENT_V2);
+// Gem chat runs on tool calling (Phase 4) for every signed-in user; there is no switch back.
+const GEM_AGENT_V2_ENABLED = true;
 const INITIAL_VISIBLE_RESULTS = 6;
 const RESULTS_INCREMENT = 6;
 // SerpAPI returns its whole result set in one call (no server-side paging),

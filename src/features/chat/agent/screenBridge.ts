@@ -5,11 +5,6 @@
  */
 import type { ChatMessage } from '../types';
 
-/** `EXPO_PUBLIC_GEM_AGENT_V2` is on only when set to exactly 'true'. */
-export function parseGemAgentFlag(value: string | undefined): boolean {
-  return value === 'true';
-}
-
 /**
  * Image attachments and an open weekly-intake question stay on the existing
  * path; everything else typed goes to the agent when the flag is on.

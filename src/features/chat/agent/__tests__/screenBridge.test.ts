@@ -2,23 +2,12 @@ import {
   agentFooterState,
   hasSuggestionItems,
   isEmptyAgentMessage,
-  parseGemAgentFlag,
   shouldUseGemAgent,
 } from '../screenBridge';
 import type { ChatMessage } from '../../types';
 
 const msg = (over: Partial<ChatMessage> = {}): ChatMessage => ({
   id: 'gem-1', text: '', isUser: false, timestamp: new Date(0), ...over,
-});
-
-describe('parseGemAgentFlag', () => {
-  it('is on only for the string "true"', () => {
-    expect(parseGemAgentFlag('true')).toBe(true);
-    expect(parseGemAgentFlag(undefined)).toBe(false);
-    expect(parseGemAgentFlag('')).toBe(false);
-    expect(parseGemAgentFlag('1')).toBe(false);
-    expect(parseGemAgentFlag('TRUE')).toBe(false);
-  });
 });
 
 describe('shouldUseGemAgent', () => {

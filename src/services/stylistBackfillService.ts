@@ -2,11 +2,14 @@
  * Fills `style_attributes.categorization.stylist` for wardrobe items saved
  * before the vision prompt asked for it, or tagged at an older stylist version.
  * Items with a photo are re-tagged from a small thumbnail (flat lay first),
- * six per call, each image labelled with its item id; items without a usable
- * photo fall back to the stored text analysis. Each item is sent at most once
+ * six per call (3MB at most), each image labelled with its item id; items
+ * with no photo use the stored text analysis. An item whose photo does not
+ * load waits for a later visit. Two failed photo calls stop the photo path for
+ * six hours. Each item is sent at most once
  * per install per tag version, and a visit sends at most 100 items.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { mapLimited } from '../lib/mapLimited';
 import type { SavedWardrobeItem } from './searchItemToWardrobeService';
 import {
   normalizeModelStylist,
@@ -38,6 +41,8 @@ export interface BackfillDeps {
   loadImage?: (url: string) => Promise<InlineImage | null>;
   save?: (itemId: string, stylist: ModelStylistAttributes, source?: BackfillSource) => Promise<void>;
   storage?: { getItem(key: string): Promise<string | null>; setItem(key: string, value: string): Promise<void> };
+  /** Clock, for the photo-path cool-down. */
+  now?: () => number;
 }
 
 /** Versioned with STYLIST_VERSION so a new tag version sends every item once more. */
@@ -46,6 +51,15 @@ const DEFAULT_BATCH_SIZE = 20;
 const DEFAULT_MAX_BATCHES = 5;
 /** Photos per image call: keeps each call small while sharing the prompt. */
 const IMAGE_BATCH_SIZE = 6;
+/** Base64 characters of photos per call. */
+const IMAGE_BATCH_MAX_CHARS = 3_000_000;
+/** Photo fetches in flight at once. */
+const IMAGE_LOAD_CONCURRENCY = 6;
+/** Failed photo calls in one visit before the photo path stops. */
+const MAX_PHOTO_FAILURES = 2;
+/** After the photo path stops, it is skipped for this long; the text path still runs. */
+const PHOTO_COOLDOWN_MS = 6 * 60 * 60 * 1000;
+const PHOTO_FAILED_AT_KEY = 'gem_stylist_backfill_photo_failed_at';
 const MAX_OUTPUT_TOKENS = 4000;
 
 const ALL_PROPERTIES = STYLIST_VISION_SCHEMA.properties as Record<string, unknown>;
@@ -209,6 +223,7 @@ export class StylistBackfillService {
   private readonly loadImage: NonNullable<BackfillDeps['loadImage']>;
   private readonly save: NonNullable<BackfillDeps['save']>;
   private readonly storage: NonNullable<BackfillDeps['storage']>;
+  private readonly now: () => number;
   private inFlight: Promise<{ processed: number; remaining: number }> | null = null;
 
   constructor(deps: BackfillDeps = {}) {
@@ -217,6 +232,18 @@ export class StylistBackfillService {
     this.loadImage = deps.loadImage ?? defaultLoadImage;
     this.save = deps.save ?? defaultSave;
     this.storage = deps.storage ?? AsyncStorage;
+    this.now = deps.now ?? Date.now;
+  }
+
+  /** True while a recent photo-path failure is cooling down. */
+  private async photoCoolingDown(): Promise<boolean> {
+    try {
+      const raw = await this.storage.getItem(PHOTO_FAILED_AT_KEY);
+      const at = raw ? Number(raw) : NaN;
+      return Number.isFinite(at) && this.now() - at < PHOTO_COOLDOWN_MS;
+    } catch {
+      return false;
+    }
   }
 
   needsBackfill(item: SavedWardrobeItem): boolean {
@@ -288,32 +315,55 @@ export class StylistBackfillService {
     const visit = pending.slice(0, cap);
     let processed = 0;
 
-    // Photo path: items whose photo loads, six per call.
+    // Photo path: items with a photo, six per call within the byte budget.
+    // Items whose photo does not load are left for a later visit (not text-tagged).
     const withPhoto = visit.filter(i => !!photoOf(i));
-    const loaded = await Promise.all(
-      withPhoto.map(async item => {
+    if (withPhoto.length && !(await this.photoCoolingDown())) {
+      const loaded = await mapLimited(withPhoto, IMAGE_LOAD_CONCURRENCY, async item => {
         try {
           return { item, image: await this.loadImage(photoOf(item)!) };
         } catch {
           return { item, image: null };
         }
-      }),
-    );
-    const photos = loaded.filter((p): p is { item: SavedWardrobeItem; image: InlineImage } => !!p.image);
-    for (let b = 0; b * IMAGE_BATCH_SIZE < photos.length; b += 1) {
-      const batch = photos.slice(b * IMAGE_BATCH_SIZE, (b + 1) * IMAGE_BATCH_SIZE);
-      let response: BackfillResponse;
-      try {
-        response = await this.generateWithImages(buildImageParts(batch), IMAGE_RESPONSE_SCHEMA);
-      } catch {
-        continue; // transient model failure: these items stay eligible for a later run
+      });
+      const photos = loaded.filter((p): p is { item: SavedWardrobeItem; image: InlineImage } => !!p.image);
+      const batches: Array<typeof photos> = [];
+      let chars = 0;
+      for (const p of photos) {
+        const last = batches[batches.length - 1];
+        if (!last || last.length >= IMAGE_BATCH_SIZE || chars + p.image.data.length > IMAGE_BATCH_MAX_CHARS) {
+          batches.push([p]);
+          chars = p.image.data.length;
+        } else {
+          last.push(p);
+          chars += p.image.data.length;
+        }
       }
-      processed += await this.saveBatch(batch.map(p => p.item), response, attempted, 'image');
+      let failures = 0;
+      for (const batch of batches) {
+        let response: BackfillResponse;
+        try {
+          response = await this.generateWithImages(buildImageParts(batch), IMAGE_RESPONSE_SCHEMA);
+        } catch {
+          // Transient failure: these items stay eligible. Two failures stop the photo path for a while.
+          failures += 1;
+          if (failures >= MAX_PHOTO_FAILURES) {
+            try {
+              await this.storage.setItem(PHOTO_FAILED_AT_KEY, String(this.now()));
+            } catch {
+              // a lost write only means the photo path may run again sooner
+            }
+            break;
+          }
+          continue;
+        }
+        failures = 0;
+        processed += await this.saveBatch(batch.map(p => p.item), response, attempted, 'image');
+      }
     }
 
-    // Text path: items without a usable photo.
-    const sentAsPhoto = new Set(photos.map(p => p.item.id));
-    const textOnly = visit.filter(i => !sentAsPhoto.has(i.id));
+    // Text path: items with no photo at all.
+    const textOnly = visit.filter(i => !photoOf(i));
     for (let b = 0; b * batchSize < textOnly.length; b += 1) {
       const batch = textOnly.slice(b * batchSize, (b + 1) * batchSize);
       let response: BackfillResponse;

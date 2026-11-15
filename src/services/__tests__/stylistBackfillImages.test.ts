@@ -26,6 +26,11 @@ const idsIn = (parts: BackfillPart[]) =>
     .map(p => /^Item id "(item-\d+)"/.exec(p.text)?.[1])
     .filter((id): id is string => !!id);
 
+const clock = { now: Date.UTC(2026, 10, 14, 12) };
+beforeEach(() => {
+  clock.now = Date.UTC(2026, 10, 14, 12);
+});
+
 function harness(over: Partial<BackfillDeps> = {}) {
   const imageCalls: BackfillPart[][] = [];
   const textCalls: string[][] = [];
@@ -47,6 +52,7 @@ function harness(over: Partial<BackfillDeps> = {}) {
     save: async (id, stylist, source) => {
       saved.set(id, { stylist, source });
     },
+    now: () => clock.now,
     storage: {
       getItem: async k => store.get(k) ?? null,
       setItem: async (k, v) => {
@@ -93,13 +99,18 @@ test('saved image tags carry stylistVersion 3 and the photo fields, validated', 
   });
 });
 
-test('an item whose photo will not load falls back to the text path', async () => {
-  const { service, imageCalls, textCalls } = harness({
-    loadImage: async url => (url.endsWith('/2.jpg') ? null : { data: 'x', mimeType: 'image/jpeg' }),
+test('an item whose photo will not load is not text-tagged and stays eligible for a photo attempt', async () => {
+  let broken = true;
+  const { service, imageCalls, textCalls, saved } = harness({
+    loadImage: async url => (broken && url.endsWith('/2.jpg') ? null : { data: 'x', mimeType: 'image/jpeg' }),
   });
   await service.run([item(1), item(2), item(3, { image_url: '' })]);
   expect(imageCalls.map(idsIn)).toEqual([['item-1']]);
-  expect(textCalls).toEqual([['item-2', 'item-3']]);
+  expect(textCalls).toEqual([['item-3']]);
+  expect(saved.has('item-2')).toBe(false);
+  broken = false;
+  await service.run([item(1), item(2), item(3, { image_url: '' })]);
+  expect(imageCalls.map(idsIn)).toEqual([['item-1'], ['item-2']]);
 });
 
 test('a visit keeps the 100-item cap across image and text batches', async () => {
@@ -141,6 +152,68 @@ test('a failing image call leaves its items eligible for a later visit', async (
   await service.run([item(1)]);
   expect(imageCalls).toHaveLength(2);
   expect(saved.has('item-1')).toBe(true);
+});
+
+test('each photo call stays under the 3MB base64 budget', async () => {
+  const { service, imageCalls } = harness({ loadImage: async () => ({ data: 'x'.repeat(900_000), mimeType: 'image/jpeg' }) });
+  await service.run(Array.from({ length: 7 }, (_, i) => item(i + 1)));
+  for (const parts of imageCalls) {
+    const total = parts.reduce((sum, p) => sum + ('inlineData' in p ? p.inlineData.data.length : 0), 0);
+    expect(total).toBeLessThanOrEqual(3_000_000);
+  }
+  expect(imageCalls.map(idsIn).map(ids => ids.length)).toEqual([3, 3, 1]);
+});
+
+test('two failed photo calls stop the photo path for the visit and for 6 hours; text is unaffected', async () => {
+  const generateWithImages = jest.fn(async () => {
+    throw new Error('model down');
+  });
+  const { service, textCalls, store } = harness({ generateWithImages });
+  const visit = [...Array.from({ length: 30 }, (_, i) => item(i + 1)), item(99, { image_url: '' })];
+  await service.run(visit);
+  expect(generateWithImages).toHaveBeenCalledTimes(2);
+  expect(textCalls).toEqual([['item-99']]);
+  expect(store.get('gem_stylist_backfill_photo_failed_at')).toBe(String(clock.now));
+
+  clock.now += 5 * 3600_000;
+  await service.run(visit);
+  expect(generateWithImages).toHaveBeenCalledTimes(2);
+
+  clock.now += 2 * 3600_000;
+  await service.run(visit);
+  expect(generateWithImages).toHaveBeenCalledTimes(4);
+});
+
+test('a single failed photo call does not stop the visit', async () => {
+  let n = 0;
+  const { service, imageCalls, store } = harness({
+    generateWithImages: async parts => {
+      imageCalls.push(parts);
+      n += 1;
+      if (n === 1) throw new Error('blip');
+      return { items: idsIn(parts).map(id => ({ id, aesthetic: 'classic' })) };
+    },
+  });
+  await service.run(Array.from({ length: 18 }, (_, i) => item(i + 1)));
+  expect(imageCalls).toHaveLength(3);
+  expect(store.has('gem_stylist_backfill_photo_failed_at')).toBe(false);
+});
+
+test('at most 6 photos load at once', async () => {
+  let active = 0;
+  let peak = 0;
+  const { service } = harness({
+    loadImage: async () => {
+      active += 1;
+      peak = Math.max(peak, active);
+      await new Promise(r => setTimeout(r, 2));
+      active -= 1;
+      return { data: 'x', mimeType: 'image/jpeg' };
+    },
+  });
+  await service.run(Array.from({ length: 40 }, (_, i) => item(i + 1)));
+  expect(peak).toBeLessThanOrEqual(6);
+  expect(peak).toBeGreaterThan(1);
 });
 
 describe('mergeBackfillStylist', () => {

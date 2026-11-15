@@ -27,7 +27,11 @@ const RECIPE_REPEAT_PENALTY = 6;
 const BAG_REPEAT_PENALTY = 8;
 /** Per prior use this week of the same outer layer, so coats rotate when there is a choice. */
 const OUTERWEAR_REPEAT_PENALTY = 6;
-const FOOTWEAR_SOFT_MAX = 2;
+/** Days a pair of shoes is worn per week whenever another valid option exists. */
+export const FOOTWEAR_SOFT_MAX = 2;
+/** Days a bag or an outer layer may be chosen per week by a model choice (re-checked by applyChoices). */
+export const BAG_WEEKLY_MAX = 2;
+export const OUTERWEAR_WEEKLY_MAX = 2;
 
 const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 

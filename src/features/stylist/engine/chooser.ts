@@ -9,7 +9,7 @@ import type { DayRequirement } from '../types';
 import type { Candidate } from './candidates';
 import type { EngineItem } from './engineItem';
 import { weeklyCap } from './rotation';
-import type { WeekAssignment } from './weekAssign';
+import { BAG_WEEKLY_MAX, FOOTWEAR_SOFT_MAX, OUTERWEAR_WEEKLY_MAX, type WeekAssignment } from './weekAssign';
 
 export interface ChooserChoice {
   date: string;
@@ -138,10 +138,27 @@ export async function chooseAndExplain(
   }
 }
 
+export interface PreservedRotation {
+  use: Record<string, number>;
+  signatures: string[];
+  /** Uses on saved days, by item id. */
+  footwearUse?: Record<string, number>;
+  bagUse?: Record<string, number>;
+  outerwearUse?: Record<string, number>;
+}
+
+/**
+ * Applies model choices in date order. A choice is valid when it adds no
+ * rotation violation the week does not already have: core caps, repeated core
+ * signatures, shoes over FOOTWEAR_SOFT_MAX, bags or outer layers over their
+ * weekly max. An invalid choice falls back to the next valid alternative after
+ * it (without the model's name and note, which described the rejected look),
+ * else the engine pick stands.
+ */
 export function applyChoices(
   assignments: WeekAssignment[],
   choices: Record<string, ChooserChoice>,
-  preserved?: { use: Record<string, number>; signatures: string[] },
+  preserved?: PreservedRotation,
 ): Array<{ date: string; pick: Candidate | null; name?: string; rationale?: string }> {
   const current = new Map<string, Candidate | null>(assignments.map((a) => [a.date, a.pick]));
   /** Weekly cap per core id, from the categories of every offered option. */
@@ -153,20 +170,36 @@ export function applyChoices(
   /** Items seen only on saved days keep the strictest cap. */
   const capOf = (id: string) => caps.get(id) ?? 2;
 
-  /** Rotation excess per key: core-item uses over the category cap, and repeats of a core signature. */
+  /**
+   * Rotation excess per key: core-item uses over the category cap, repeats of
+   * a core signature, and shoe, bag and outer-layer uses over their weekly max.
+   */
   const excessOf = (date: string, swap: Candidate | null): Map<string, number> => {
     const uses = new Map<string, number>(Object.entries(preserved?.use ?? {}));
+    const shoes = new Map<string, number>(Object.entries(preserved?.footwearUse ?? {}));
+    const bags = new Map<string, number>(Object.entries(preserved?.bagUse ?? {}));
+    const layers = new Map<string, number>(Object.entries(preserved?.outerwearUse ?? {}));
+    const bump = (m: Map<string, number>, id: string) => m.set(id, (m.get(id) ?? 0) + 1);
     const sigs = new Map<string, number>();
     for (const s of preserved?.signatures ?? []) sigs.set(s, (sigs.get(s) ?? 0) + 1);
     for (const [d, p] of current) {
       const c = d === date ? swap : p;
       if (!c) continue;
       sigs.set(c.signature, (sigs.get(c.signature) ?? 0) + 1);
-      for (const i of c.core) uses.set(i.id, (uses.get(i.id) ?? 0) + 1);
+      for (const i of c.core) bump(uses, i.id);
+      bump(shoes, c.footwear.id);
+      if (c.bag) bump(bags, c.bag.id);
+      if (c.outerwear) bump(layers, c.outerwear.id);
     }
     const excess = new Map<string, number>();
     for (const [id, n] of uses) if (n > capOf(id)) excess.set(`use:${id}`, n - capOf(id));
     for (const [s, n] of sigs) if (n > 1) excess.set(`sig:${s}`, n - 1);
+    const over = (prefix: string, m: Map<string, number>, max: number) => {
+      for (const [id, n] of m) if (n > max) excess.set(`${prefix}:${id}`, n - max);
+    };
+    over('shoe', shoes, FOOTWEAR_SOFT_MAX);
+    over('bag', bags, BAG_WEEKLY_MAX);
+    over('layer', layers, OUTERWEAR_WEEKLY_MAX);
     return excess;
   };
 
@@ -187,12 +220,17 @@ export function applyChoices(
     const ch = choices[a.date];
     if (!ch || !Number.isInteger(ch.choice) || ch.choice < 1 || ch.choice > a.alternatives.length) continue;
     const candidate = a.alternatives[ch.choice - 1];
-    if (!valid(candidate, a.date)) continue;
-    current.set(a.date, candidate);
-    accepted.set(a.date, {
-      ...(ch.name ? { name: ch.name } : {}),
-      ...(ch.rationale ? { rationale: ch.rationale } : {}),
-    });
+    if (valid(candidate, a.date)) {
+      current.set(a.date, candidate);
+      accepted.set(a.date, {
+        ...(ch.name ? { name: ch.name } : {}),
+        ...(ch.rationale ? { rationale: ch.rationale } : {}),
+      });
+      continue;
+    }
+    // The next valid alternative after the choice; its own templated rationale applies.
+    const fallback = a.alternatives.slice(ch.choice).find(c => valid(c, a.date));
+    if (fallback) current.set(a.date, fallback);
   }
 
   return assignments.map((a) => ({ date: a.date, pick: current.get(a.date) ?? null, ...(accepted.get(a.date) ?? {}) }));

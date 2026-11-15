@@ -20,7 +20,7 @@ import { applyChoices, chooseAndExplain, type ChooserGenerate } from './chooser'
 import { CORE_CATEGORIES, toEngineItems, type EngineItem, type Outfit } from './engineItem';
 import { violatedRules } from './hardRules';
 import { finishOutfit } from './finish';
-import { JUDGE_ALTERNATIVES, judgeWeek, type PhotoJudge } from './photoJudge';
+import { JUDGE_ALTERNATIVES, JUDGE_OPTIONS, judgeWeek, type PhotoJudge } from './photoJudge';
 import { gapRationale, templatedRationale } from './rationale';
 import { recipeOf } from './recipes';
 import { scoreOutfit, type StylistPrefs } from './scoring';
@@ -347,7 +347,11 @@ async function planDates(
     planned.push(date);
   }
 
-  const rotation = preservedRotation(preserved);
+  const rotation = {
+    ...preservedRotation(preserved),
+    bagUse: preservedBags(preserved, byId),
+    outerwearUse: preservedOuterwear(preserved, byId),
+  };
   const assignments = assignWeek({
     dates: planned,
     candidatesByDate,
@@ -355,16 +359,33 @@ async function planDates(
     preservedSignatures: rotation.signatures,
     preservedFootwearUse: rotation.footwearUse,
     preservedRecipeUse: preservedRecipes(preserved, byId),
-    preservedBagUse: preservedBags(preserved, byId),
-    preservedOuterwearUse: preservedOuterwear(preserved, byId),
-    ...(input.judge ? { maxAlternatives: JUDGE_ALTERNATIVES } : {}),
+    preservedBagUse: rotation.bagUse,
+    preservedOuterwearUse: rotation.outerwearUse,
+    // A single day ("Plan this day", "Try another look") gets one batch, so it never waits past one call.
+    ...(input.judge ? { maxAlternatives: mode.kind === 'day' ? JUDGE_OPTIONS : JUDGE_ALTERNATIVES } : {}),
   });
 
   // The photo judge (or, without one, the text chooser) only picks among
   // validated alternatives; applyChoices re-checks rotation.
   const chooserInput = { assignments, requirements, userGender: input.userGender, preferenceText: input.preferenceText };
+  /** Names of the shoes or bags on saved days, for the judge's "already planned" line. */
+  const savedNames = (kind: 'shoes' | 'bags') =>
+    preserved.flatMap(o =>
+      o.items
+        .filter(i => (kind === 'shoes' ? i.category === 'footwear' : !!byId.get(i.wardrobeItemId ?? i.id)?.isBag))
+        .map(i => i.name),
+    );
   const choices = input.judge
-    ? await judgeWeek(assignments, requirements, chooserInput, input.judge)
+    ? await judgeWeek(
+        assignments,
+        requirements,
+        {
+          ...chooserInput,
+          alreadyUsed: { shoes: savedNames('shoes'), bags: savedNames('bags') },
+          maxBatches: mode.kind === 'day' ? 1 : JUDGE_ALTERNATIVES / JUDGE_OPTIONS,
+        },
+        input.judge,
+      )
     : input.generate
       ? await chooseAndExplain(chooserInput, input.generate)
       : {};

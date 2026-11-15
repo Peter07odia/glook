@@ -138,15 +138,15 @@ describe('judgeDay', () => {
     expect(generate).toHaveBeenCalledTimes(2);
   });
 
-  test('all rejected twice: the engine pick stands', async () => {
+  test('all rejected twice with no reasons: the engine top (fewest rejections, engine order) stands', async () => {
     const generate = jest.fn(async () => ({ choice: null, rejected: [], note: '' }));
-    expect(await judgeDay(options(10), req, ctx, judgeWith(generate))).toBeNull();
+    expect(await judgeDay(options(10), req, ctx, judgeWith(generate))).toEqual({ index: 0, note: '', name: '' });
     expect(generate).toHaveBeenCalledTimes(2);
   });
 
   test('all rejected with no further candidates: the engine pick stands after one call', async () => {
     const generate = jest.fn(async () => ({ choice: null, rejected: [], note: '' }));
-    expect(await judgeDay(options(4), req, ctx, judgeWith(generate))).toBeNull();
+    expect((await judgeDay(options(4), req, ctx, judgeWith(generate)))?.index).toBe(0);
     expect(generate).toHaveBeenCalledTimes(1);
   });
 

@@ -268,3 +268,49 @@ describe('chooser item description', () => {
   });
 });
 
+
+describe('applyChoices: shoe, bag and outer-layer rotation', () => {
+  const boots = item('boots', 'Black Boots', 'footwear');
+  const flats = item('flats', 'Flats', 'footwear');
+  const bagA = { ...item('bagA', 'Tote', 'accessories'), isBag: true } as EngineItem;
+  const coat = item('coat', 'Coat', 'outerwear');
+  const c = (core: string, extra: Partial<Candidate> = {}): Candidate => ({
+    core: [item(core, `Name ${core}`, 'tops')],
+    footwear: flats,
+    score: 1,
+    notes: [],
+    signature: core,
+    ...extra,
+  });
+
+  it('rejects a choice that puts the same shoes on a third day, falling back to the next valid option', () => {
+    const a = [
+      asg('d1', [c('a', { footwear: boots })]),
+      asg('d2', [c('b', { footwear: boots })]),
+      asg('d3', [c('x'), c('y', { footwear: boots }), c('z')]),
+    ];
+    const out = applyChoices(a, { d3: choice('d3', 2) });
+    expect(out[2].pick?.footwear.id).toBe('flats');
+    expect(ids(out[2].pick)).toEqual(['z']);
+    // The note described the rejected option, so it is not used.
+    expect(out[2].rationale).toBeUndefined();
+  });
+
+  it('counts saved days: shoes worn twice on saved days cannot be chosen again', () => {
+    const a = [asg('d1', [c('x'), c('y', { footwear: boots })])];
+    const out = applyChoices(a, { d1: choice('d1', 2) }, { use: {}, signatures: [], footwearUse: { boots: 2 } });
+    expect(ids(out[0].pick)).toEqual(['x']);
+  });
+
+  it('a bag or outer layer may not be chosen a third time', () => {
+    const a = [
+      asg('d1', [c('a', { bag: bagA, outerwear: coat })]),
+      asg('d2', [c('b', { bag: bagA, outerwear: coat })]),
+      asg('d3', [c('x'), c('y', { bag: bagA })]),
+      asg('d4', [c('p'), c('q', { outerwear: coat })]),
+    ];
+    const out = applyChoices(a, { d3: choice('d3', 2), d4: choice('d4', 2) });
+    expect(ids(out[2].pick)).toEqual(['x']);
+    expect(ids(out[3].pick)).toEqual(['p']);
+  });
+});

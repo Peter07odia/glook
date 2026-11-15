@@ -24,5 +24,6 @@ export function normalizePlannedOutfit(outfit: PlannedOutfit): PlannedOutfit {
     ...outfit,
     items: Array.isArray(outfit.items) ? outfit.items.map(normalizeOutfitItem) : [],
     transitionItems: outfit.transitionItems?.map(normalizeOutfitItem),
+    ...(outfit.optionalLayer ? { optionalLayer: normalizeOutfitItem(outfit.optionalLayer) } : {}),
   };
 }

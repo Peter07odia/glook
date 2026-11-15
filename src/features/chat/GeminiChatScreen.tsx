@@ -101,6 +101,7 @@ import { buildStyleSuggestionSearchQueries } from './styleSuggestionSearch';
 import { isWeeklyPlanResponse, parseWeeklyPlan, computePlanStartDate } from './weeklyPlanParser';
 import { enrichOutfitItems, buildOutfitFromChips, enrichSuggestionItemsFromWeb, enrichWeeklyPlanSuggestions, mergeEnrichedOutfits } from './enrichPlanItems';
 import { validateOutfit } from './outfitValidator';
+import { addOptionalLayer } from '../planner/optionalLayer';
 import RichMessageText from './RichMessageText';
 import { buildAdviceSearchPayload, parseAdviceAnswer } from './adviceAnswerParser';
 import type { AdviceCard } from './adviceAnswerParser';
@@ -1668,6 +1669,34 @@ const GeminiChatScreen: React.FC = () => {
         clashWarning: validation.clashWarning ?? undefined,
         duplicateSlots: validation.duplicateSlots.length ? validation.duplicateSlots : undefined,
       });
+    }
+  }, [syncApprovedPlannerOutfit]);
+
+  /** "Add" on a day's optional layer: an edit like a swap, so a saved day's planner entry follows. */
+  const handleAddOptionalLayer = useCallback((messageId: string, dateKey: string) => {
+    const sourceMessage = messagesRef.current.find(message => message.id === messageId);
+    const source = sourceMessage?.weeklyPlanData?.outfits[dateKey];
+    if (!source?.optionalLayer) return;
+    const merged = addOptionalLayer(source);
+    const validation = validateOutfit(merged.items);
+    const updated: PlannedOutfit = {
+      ...merged,
+      missingSlots: validation.missingSlots.length ? validation.missingSlots : undefined,
+      clashWarning: validation.clashWarning ?? undefined,
+      duplicateSlots: validation.duplicateSlots.length ? validation.duplicateSlots : undefined,
+    };
+    setMessages(prev => prev.map(message => {
+      if (message.id !== messageId || !message.weeklyPlanData) return message;
+      return {
+        ...message,
+        weeklyPlanData: {
+          ...message.weeklyPlanData,
+          outfits: { ...message.weeklyPlanData.outfits, [dateKey]: updated },
+        },
+      };
+    }));
+    if (sourceMessage?.weeklyPlanData?.savedDays[dateKey]) {
+      syncApprovedPlannerOutfit(dateKey, updated);
     }
   }, [syncApprovedPlannerOutfit]);
 
@@ -3272,6 +3301,7 @@ const GeminiChatScreen: React.FC = () => {
             .map(([key, ids]) => [key.slice(item.id.length + 1), ids]))}
           onTogglePin={(dateKey, itemId) => handleTogglePin(item.id, dateKey, itemId)}
           onKeepSavedLook={(dateKey) => handleKeepSavedLook(item.id, dateKey)}
+          onAddOptionalLayer={(dateKey) => handleAddOptionalLayer(item.id, dateKey)}
           dayNotes={Object.fromEntries(Object.entries(regenerateDayNotes)
             .filter(([key]) => key.startsWith(`${item.id}:`))
             .map(([key, note]) => [key.slice(item.id.length + 1), note]))}

@@ -14,6 +14,7 @@ import { countPlannedInMonth } from './plannedCount';
 import { DayLookActions, EmptyDayPlanner } from './components/DayPlanActions';
 import { buildPlanThisDayInput } from './planThisDay';
 import { pinIdOf } from './pinId';
+import { addOptionalLayer } from './optionalLayer';
 import { createRunGuard } from './runGuard';
 import { loadPlannerBase } from '../stylist/loadPlannerBase';
 import { NO_OTHER_LOOK_RATIONALE } from '../stylist/engine/planWeek';
@@ -418,6 +419,15 @@ const PlannerSheet = () => {
     setPlanNote(selectedDate, null);
   }, [draftByDate, dropDraft, saveEditedOutfit, selectedDate, setPlanNote]);
 
+  /**
+   * "Add" on the optional layer: the layer joins the look as an unsaved draft
+   * (a saved look stays saved until the draft is saved).
+   */
+  const addLayerToSelected = useCallback((outfit: PlannedOutfit) => {
+    const date = selectedDate;
+    setDraftByDate(prev => ({ ...prev, [date]: addOptionalLayer(outfit) }));
+  }, [selectedDate]);
+
   const togglePin = useCallback((item: OutfitItem) => {
     const id = pinIdOf(item);
     setPinsByDate(prev => {
@@ -481,6 +491,7 @@ const PlannerSheet = () => {
                   dateLabel={dateLabel}
                   pinnedItemIds={pinsByDate[selectedDate] ?? []}
                   onTogglePin={togglePin}
+                  onAddOptionalLayer={() => addLayerToSelected(selectedDraft)}
                 />
                 <DayLookActions
                   isDraft
@@ -504,6 +515,7 @@ const PlannerSheet = () => {
                   onCollagePress={() => setIsEditingOutfit(true)}
                   pinnedItemIds={pinsByDate[selectedDate] ?? []}
                   onTogglePin={togglePin}
+                  onAddOptionalLayer={() => addLayerToSelected(selectedOutfit)}
                 />
                 {selectedOutfit.items.length > 0 ? (
                   <DayLookActions

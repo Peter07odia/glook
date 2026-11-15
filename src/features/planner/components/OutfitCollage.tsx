@@ -4,6 +4,7 @@ import { Plus, Check, RefreshCw, Pin } from 'lucide-react-native';
 import { colors } from '../../../constants/colors';
 import { PlannedOutfit, OutfitItem } from '../types';
 import { isPinnable, pinIdOf } from '../pinId';
+import { optionalLayerLine } from '../optionalLayer';
 
 interface OutfitCollageProps {
   outfit: PlannedOutfit;
@@ -21,6 +22,8 @@ interface OutfitCollageProps {
   pinnedItemIds?: string[];
   /** When given, wardrobe tiles show a "Keep this piece" toggle. */
   onTogglePin?: (item: OutfitItem, index: number) => void;
+  /** When given, the optional-layer line shows an "Add" button that wears the layer. */
+  onAddOptionalLayer?: () => void;
 }
 
 const CARD_PADDING = 16;
@@ -47,7 +50,9 @@ export const OutfitCollage: React.FC<OutfitCollageProps> = ({
   editMode = false,
   pinnedItemIds,
   onTogglePin,
+  onAddOptionalLayer,
 }) => {
+  const layerLine = optionalLayerLine(outfit);
   // Only YYYY-MM-DD labels are formatted; anything else is hidden.
   const formattedDate = React.useMemo(() => {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(dateLabel)) return null;
@@ -181,6 +186,25 @@ export const OutfitCollage: React.FC<OutfitCollageProps> = ({
         </View>
       ) : null}
 
+      {/* Optional layer: offered on days that need no outerwear */}
+      {layerLine ? (
+        <View style={styles.optionalLayerRow}>
+          <Text style={styles.optionalLayerText} numberOfLines={2}>{layerLine}</Text>
+          {onAddOptionalLayer ? (
+            <TouchableOpacity
+              style={styles.optionalLayerButton}
+              onPress={onAddOptionalLayer}
+              activeOpacity={0.7}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              accessibilityRole="button"
+              accessibilityLabel={`Add the optional layer: ${outfit.optionalLayer!.name}`}
+            >
+              <Text style={styles.optionalLayerButtonText}>Add</Text>
+            </TouchableOpacity>
+          ) : null}
+        </View>
+      ) : null}
+
       {/* Styling rationale */}
       {outfit.rationale ? (
         <View style={styles.rationaleContainer}>
@@ -236,6 +260,31 @@ export const OutfitCollage: React.FC<OutfitCollageProps> = ({
 };
 
 const styles = StyleSheet.create({
+  optionalLayerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 4,
+    marginBottom: 6,
+    paddingHorizontal: 2,
+  },
+  optionalLayerText: {
+    flex: 1,
+    fontSize: 13,
+    color: colors.text.secondary,
+  },
+  optionalLayerButton: {
+    marginLeft: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: 'rgba(0,0,0,0.15)',
+  },
+  optionalLayerButtonText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: colors.text.primary,
+  },
   card: {
     marginHorizontal: CARD_PADDING,
     backgroundColor: '#fff',

@@ -41,6 +41,8 @@ interface WeeklyPlanCollagesProps {
   onTogglePin?: (dateKey: string, itemId: string) => void;
   /** Restores the saved look of a saved day showing a "Try another look" draft. */
   onKeepSavedLook?: (dateKey: string) => void;
+  /** "Add" on a day's optional layer: the layer joins that day's look. */
+  onAddOptionalLayer?: (dateKey: string) => void;
 }
 
 const NO_PINS: string[] = [];
@@ -57,6 +59,7 @@ const WeeklyPlanCollages: React.FC<WeeklyPlanCollagesProps> = ({
   pinnedItemIds,
   onTogglePin,
   onKeepSavedLook,
+  onAddOptionalLayer,
 }) => {
   const regenerateBusy = regeneratingDate != null;
   const sortedDateKeys = Object.keys(weeklyPlanData.outfits).sort();
@@ -106,6 +109,7 @@ const WeeklyPlanCollages: React.FC<WeeklyPlanCollagesProps> = ({
               onTogglePin={onTogglePin
                 ? (item) => onTogglePin(dateKey, pinIdOf(item))
                 : undefined}
+              onAddOptionalLayer={onAddOptionalLayer ? () => onAddOptionalLayer(dateKey) : undefined}
             />
             {note ? <Text style={styles.noteText}>{note}</Text> : null}
             {onKeepSavedLook && weeklyPlanData.savedOutfits?.[dateKey] ? (

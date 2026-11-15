@@ -59,6 +59,8 @@ interface SavedWardrobeItem {
   image_url: string;
   /** Every stored photo, the main one first (shopping products keep several angles). */
   image_urls?: string[];
+  /** The retailer's product description, when the item came from a shop. */
+  description?: string | null;
   flat_lay_url?: string;
   flat_lay_processing_status?: 'pending' | 'processing' | 'completed' | 'failed';
   safety_status?: ItemSafetyStatus;
@@ -1077,6 +1079,7 @@ class SearchItemToWardrobeService {
             gender_target,
             price,
             images,
+            tags,
             flat_lay_url,
             flat_lay_processing_status,
             flat_lay_metadata,
@@ -1161,6 +1164,10 @@ class SearchItemToWardrobeService {
             is_favorite: item.is_favorite === true,
             name: nameOverride || fashionItem.name,
             image_url: fashionItem.images?.[0] || '',
+            // "<title> from <brand/search>" is a placeholder written at save, not a real description.
+            description: typeof fashionItem.description === 'string' && !/^[^.]{0,200} from [^.]{1,60}$/.test(fashionItem.description.trim())
+              ? fashionItem.description.trim()
+              : null,
             image_urls: Array.isArray(fashionItem.images) ? fashionItem.images.filter((u: unknown): u is string => typeof u === 'string' && !!u) : [],
             flat_lay_url: fashionItem.flat_lay_url,
             flat_lay_processing_status: fashionItem.flat_lay_processing_status,

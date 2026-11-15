@@ -1468,12 +1468,21 @@ export default function ProductPreviewModal({
     );
   };
 
-  if (product.source !== 'wardrobe' && !enableHotspotInspection) {
-    return <ShoppingProductPreview onSelectSimilar={onSelectSimilar} visible={visible} product={product} onClose={onClose}
+  // Wardrobe items use the same clean layout as Discover (no similar items, a small cart
+  // button for the shop link); editing their details switches to the editor below.
+  const isWardrobeItem = product.source === 'wardrobe';
+  if (!enableHotspotInspection && (!isWardrobeItem || !isEditingDetails)) {
+    return <ShoppingProductPreview onSelectSimilar={isWardrobeItem ? undefined : onSelectSimilar} visible={visible} product={product} onClose={onClose}
       onTryOn={onTryOn} onAddToWardrobe={onAddToWardrobe} onSave={onSave} isSaved={isSaved}
-      hidePrice={hidePrice} hideBuyNowButton={hideBuyNowButton || isLifestyleItem}
+      hidePrice={hidePrice} hideBuyNowButton={isWardrobeItem ? false : hideBuyNowButton || isLifestyleItem}
       hideAddToWardrobeButton={hideAddToWardrobeButton}
-      onViewMoreLikeThis={onViewMoreLikeThis ? handleViewMoreLikeThis : undefined} />;
+      compactShop={isWardrobeItem}
+      onEditDetails={isWardrobeItem && canEditDetails ? () => {
+        setDetailsDraft(originalDetails);
+        setDetailsError(null);
+        setIsEditingDetails(true);
+      } : undefined}
+      onViewMoreLikeThis={!isWardrobeItem && onViewMoreLikeThis ? handleViewMoreLikeThis : undefined} />;
   }
 
   return (

@@ -10,6 +10,7 @@ jest.mock('../ZoomableImage', () => 'ZoomableImage');
 jest.mock('../SimilarCatalogProducts',()=> 'SimilarCatalogProducts');
 jest.mock('../ProductBrand', () => 'ProductBrand');
 jest.mock('react-native-gesture-handler', () => ({ GestureHandlerRootView: 'GestureHandlerRootView' }));
+jest.mock('../../navigation/EdgeSwipeBack', () => ({ __esModule: true, default: ({ children }: { children: React.ReactNode }) => children }));
 jest.mock('expo-web-browser', () => ({ openBrowserAsync: jest.fn().mockResolvedValue({ type: 'dismiss' }), WebBrowserPresentationStyle: { FULL_SCREEN: 'fullScreen' } }));
 
 const product = { id: 'dress', title: 'Marine satin & velvet maxi dress', brand: 'MESHKI', price: '$409.00', currency: 'CAD',

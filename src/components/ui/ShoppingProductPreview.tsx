@@ -3,7 +3,7 @@ import { haptics } from '../../lib/haptics';
 import { ActivityIndicator, Alert, Modal, ScrollView, StyleSheet, Text, TouchableOpacity, useWindowDimensions, View } from 'react-native';
 import { initialWindowMetrics, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
-import { ArrowLeft, ChevronDown, ChevronUp, ExternalLink, Heart, Plus, Search, Sparkles, X } from 'lucide-react-native';
+import { ArrowLeft, ChevronDown, ChevronUp, ExternalLink, Heart, Pencil, Plus, Search, ShoppingCart, Sparkles, X } from 'lucide-react-native';
 import { Image } from 'expo-image';
 import * as WebBrowser from 'expo-web-browser';
 import { colors } from '../../constants/colors';
@@ -11,6 +11,7 @@ import ProductBrand from './ProductBrand';
 import SimilarCatalogProducts from './SimilarCatalogProducts';
 import type { SearchResult } from '../../services/search/GoogleSearchService';
 import ProductPhotoGallery from './ProductPhotoGallery';
+import EdgeSwipeBack from '../navigation/EdgeSwipeBack';
 import { formatProductPrice, getProductDisplayTitle, getProductBrand, getProductImages, getProductShopAction, hasProductDetails, type PresentedProduct } from './productPresentation';
 
 interface Props {
@@ -26,11 +27,16 @@ interface Props {
   hideAddToWardrobeButton?: boolean;
   onViewMoreLikeThis?: () => void;
   onSelectSimilar?: (p: SearchResult) => void;
+  /** Wardrobe items: a small Edit button beside the title. */
+  onEditDetails?: () => void;
+  /** Wardrobe items: the shop link is a small cart button beside Try On instead of a full button. */
+  compactShop?: boolean;
 }
 
 /** Gallery Index: shared by retail Discover, search and liked products. */
 export default function ShoppingProductPreview({ visible, product, onClose, onTryOn, onAddToWardrobe,
-  onSave, isSaved = false, hidePrice, hideBuyNowButton, hideAddToWardrobeButton, onViewMoreLikeThis, onSelectSimilar }: Props) {
+  onSave, isSaved = false, hidePrice, hideBuyNowButton, hideAddToWardrobeButton, onViewMoreLikeThis, onSelectSimilar,
+  onEditDetails, compactShop }: Props) {
   const { width, height } = useWindowDimensions();
   const measuredInsets = useSafeAreaInsets();
   // A fullscreen native modal can briefly report zero insets during refresh.
@@ -71,6 +77,7 @@ export default function ShoppingProductPreview({ visible, product, onClose, onTr
   };
 
   return <Modal visible={visible} animationType="slide" presentationStyle="fullScreen" onRequestClose={onClose}>
+    <EdgeSwipeBack onBack={onClose}>
     <View style={[styles.screen, { paddingTop: insets.top, paddingBottom: insets.bottom, paddingLeft: insets.left, paddingRight: insets.right }]}>
       <View style={styles.header}>
         <TouchableOpacity style={styles.headerButton} onPress={onClose}
@@ -84,9 +91,15 @@ export default function ShoppingProductPreview({ visible, product, onClose, onTr
       </View>
       <ScrollView key={product.id} testID="shopping-product-content" showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.content} contentInsetAdjustmentBehavior="never">
-        <View style={styles.productHeading}>
-          <Text style={styles.title}>{getProductDisplayTitle(product)}</Text>
-          {!hidePrice && price ? <Text style={styles.price}>{price}</Text> : null}
+        <View style={[styles.productHeading, onEditDetails && styles.productHeadingRow]}>
+          <View style={styles.productHeadingText}>
+            <Text style={styles.title}>{getProductDisplayTitle(product)}</Text>
+            {!hidePrice && price ? <Text style={styles.price}>{price}</Text> : null}
+          </View>
+          {onEditDetails ? <TouchableOpacity style={styles.editButton} onPress={onEditDetails}
+            accessibilityRole="button" accessibilityLabel="Edit product details">
+            <Pencil size={14} color={colors.text.primary} /><Text style={styles.editText}>Edit</Text>
+          </TouchableOpacity> : null}
         </View>
         <View style={styles.galleryFrame}>
           <ProductPhotoGallery key={product.id} images={images} title={product.title} width={galleryWidth}
@@ -134,7 +147,12 @@ export default function ShoppingProductPreview({ visible, product, onClose, onTr
           accessibilityRole="button" accessibilityLabel="Try On" activeOpacity={0.85}>
           <Sparkles size={18} strokeWidth={1.7} color="#FFFFFF" /><Text style={[styles.actionText, styles.primaryText]}>Try On</Text>
         </TouchableOpacity> : null}
-        {shop ? <TouchableOpacity style={[styles.action, styles.secondary]} onPress={() => void openShop()}
+        {shop && compactShop ? <TouchableOpacity style={styles.cartButton} onPress={() => void openShop()}
+          disabled={openingShop} accessibilityRole="link" accessibilityLabel={`${shop.label}${brand ? ` at ${brand}` : ''}`}
+          accessibilityState={{ busy: openingShop, disabled: openingShop }} activeOpacity={0.85}>
+          {openingShop ? <ActivityIndicator size="small" color={colors.text.primary} /> : <ShoppingCart size={19} strokeWidth={1.7} color={colors.text.primary} />}
+        </TouchableOpacity> : null}
+        {shop && !compactShop ? <TouchableOpacity style={[styles.action, styles.secondary]} onPress={() => void openShop()}
           disabled={openingShop} accessibilityRole="link" accessibilityLabel={`${shop.label}${brand ? ` at ${brand}` : ''}`}
           accessibilityState={{ busy: openingShop, disabled: openingShop }} activeOpacity={0.85}>
           {openingShop ? <ActivityIndicator size="small" color={colors.text.primary} /> : <ExternalLink size={17} strokeWidth={1.7} color={colors.text.primary} />}
@@ -143,6 +161,7 @@ export default function ShoppingProductPreview({ visible, product, onClose, onTr
       </View> : null}
       </View>
     </View>
+    </EdgeSwipeBack>
     <Modal visible={visible && expanded} animationType="fade" presentationStyle="fullScreen" onRequestClose={() => setExpanded(false)}>
       <GestureHandlerRootView style={styles.screen}>
         <View style={[styles.expanded, { paddingTop: insets.top, paddingBottom: insets.bottom, paddingLeft: insets.left, paddingRight: insets.right }]}>
@@ -169,6 +188,13 @@ const styles = StyleSheet.create({
   headerButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   headerBrand: { flex: 1, alignItems: 'center', paddingHorizontal: 12 },
   productHeading: { paddingHorizontal: 20, paddingTop: 14, paddingBottom: 16 },
+  productHeadingRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 12 },
+  productHeadingText: { flex: 1 },
+  editButton: { minHeight: 36, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12,
+    borderRadius: 18, borderWidth: 1, borderColor: colors.border.light },
+  editText: { fontFamily: 'System', fontSize: 13, lineHeight: 18, fontWeight: '600', color: colors.text.primary },
+  cartButton: { width: 48, height: 48, borderRadius: 24, borderWidth: 1, borderColor: '#A1A5AD',
+    alignItems: 'center', justifyContent: 'center' },
   galleryFrame: { marginHorizontal: 16, borderRadius: 18, overflow: 'hidden' },
   galleryIndex: { flexDirection: 'row', alignItems: 'flex-start', gap: 16, paddingHorizontal: 16, paddingVertical: 14 },
   thumbnails: { flex: 1 },

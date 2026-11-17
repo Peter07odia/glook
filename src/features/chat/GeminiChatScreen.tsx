@@ -1135,6 +1135,8 @@ const GeminiChatScreen: React.FC = () => {
         title: item.title,
         brand: item.brand,
         price: item.price,
+        currency: item.catalog?.currency || item.currency,
+        catalog: item.catalog,
         image: item.image,
         source: 'web',
         url: item.url,

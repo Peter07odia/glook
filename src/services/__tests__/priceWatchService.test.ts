@@ -15,9 +15,12 @@ const catalogItem = {
 };
 
 describe('canWatchPrice', () => {
-  it('only offers the bell on curated catalog products with a retailer link', () => {
+  it('offers the bell on any https link from a store the price checker reads', () => {
     expect(canWatchPrice(catalogItem)).toBe(true);
-    expect(canWatchPrice({ ...catalogItem, catalog: undefined })).toBe(false);
+    // Liked from chat, Search or before likes stored the catalog: no catalog field, same store.
+    expect(canWatchPrice({ ...catalogItem, catalog: undefined })).toBe(true);
+    expect(canWatchPrice({ ...catalogItem, url: 'https://fashionnova.com/products/x' })).toBe(true);
+    expect(canWatchPrice({ ...catalogItem, url: 'https://www.zara.com/p/1', catalog: { retailer: 'zara' } })).toBe(false);
     expect(canWatchPrice({ ...catalogItem, url: undefined })).toBe(false);
     expect(canWatchPrice({ ...catalogItem, url: 'http://www.gap.com/x' })).toBe(false);
     expect(canWatchPrice(null)).toBe(false);

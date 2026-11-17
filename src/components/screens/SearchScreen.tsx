@@ -524,6 +524,7 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
         brand: mappedProduct.brand,
         price: mappedProduct.price,
         currency: mappedProduct.currency,
+        catalog: mappedProduct.catalog,
         productSource: mappedProduct.source,
         finder: mappedProduct.finder,
         finderMatchType: mappedProduct.finderMatchType,

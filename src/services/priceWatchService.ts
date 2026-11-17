@@ -1,4 +1,6 @@
 import { supabase } from '../lib/supabase';
+// Pure shared rule (no Deno APIs); the same list the price-watch function enforces.
+import { isTrackableProductUrl } from '../../supabase/functions/_shared/priceReader';
 
 /**
  * Price-drop watches for liked catalog products.
@@ -41,9 +43,14 @@ export interface StartWatchResult {
 // Not in the generated Database types until they are regenerated after the migration.
 const table = () => (supabase as any).from('price_watches');
 
-/** Only curated-catalog products carry a stable retailer product URL. */
+/**
+ * The bell shows for any product link on a store the price checker can read.
+ * The same host rule runs server-side, so the button never offers a watch the
+ * server would refuse. It does not need the catalog field: likes from chat,
+ * Search, or saved before likes stored it, have the link but no catalog.
+ */
 export function canWatchPrice(product: WatchableProduct | null | undefined): boolean {
-  return Boolean(product?.url && product.url.startsWith('https://') && product.catalog?.retailer);
+  return isTrackableProductUrl(product?.url);
 }
 
 function mapRow(row: any): PriceWatch {

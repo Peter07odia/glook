@@ -1,7 +1,8 @@
 export type PushPreferenceKey =
   | 'dailyLookReady'
   | 'tryOnNeedsAction'
-  | 'videoCompleted';
+  | 'videoCompleted'
+  | 'priceDrops';
 
 export type ExpoPushMessage = {
   title: string;

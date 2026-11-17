@@ -96,6 +96,15 @@ function isAllowedImageUrl(url: string): boolean {
   try {
     const u = new URL(url);
     if (u.protocol !== 'https:') return false;
+    if (u.username || u.password) return false;
+    // Finder uploads to this project's public search bucket. Other projects,
+    // buckets, signed URLs, and encoded path traversal remain disallowed.
+    const projectUrl = Deno.env.get('SUPABASE_URL');
+    const searchPrefix = '/storage/v1/object/public/search-images/';
+    if (projectUrl && u.origin === new URL(projectUrl).origin && u.pathname.startsWith(searchPrefix)) {
+      const parts = u.pathname.slice(searchPrefix.length).split('/').map(decodeURIComponent);
+      return parts.length >= 2 && parts.every(part => part && part !== '.' && part !== '..' && !/[\\/]/.test(part));
+    }
     const host = u.hostname.toLowerCase();
     return ALLOWED_IMAGE_HOSTS.some(
       (allowed) => host === allowed || host.endsWith(`.${allowed}`),

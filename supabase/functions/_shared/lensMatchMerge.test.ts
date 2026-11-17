@@ -35,4 +35,12 @@ describe('mergeLensMatches', () => {
     const merged = mergeLensMatches([{ title: 'no link a' }, { title: 'no link b' }], []);
     expect(merged).toHaveLength(2);
   });
+
+  it('fills missing shopping money without replacing visual identity or mutating inputs', () => {
+    const hit = { link: 'https://shop/item', title: 'Visual identity' };
+    const money = { value: 'GBP 125', extracted_value: 125, currency: 'GBP' };
+    const merged = mergeLensMatches([hit], [{ link: hit.link, title: 'Shopping title', price: money }]);
+    expect(merged[0]).toMatchObject({ title: 'Visual identity', price: money });
+    expect(hit).not.toHaveProperty('price');
+  });
 });

@@ -58,6 +58,22 @@ describe('garment detection request handling', () => {
     jest.restoreAllMocks();
   });
 
+  it('detects Finder uploads from this project without accepting arbitrary storage hosts or buckets', async () => {
+    const own = 'https://example.supabase.co/storage/v1/object/public/search-images/test-user/outfit.jpg';
+    const blocked = [
+      'https://another.supabase.co/storage/v1/object/public/search-images/test-user/outfit.jpg',
+      'https://example.supabase.co/storage/v1/object/public/avatars/test-user/avatar.jpg',
+      'https://example.supabase.co.evil.test/storage/v1/object/public/search-images/test-user/outfit.jpg',
+      'https://example.supabase.co/storage/v1/object/public/search-images/user/%2e%2e%2fsecret.jpg',
+    ];
+    global.fetch = jest.fn().mockImplementation(async (url) => url === own ? image : gemini());
+    const result = await handler(request([own, ...blocked]));
+    const body = await result.json();
+    expect(body.results[0].hotspots).toHaveLength(1);
+    expect(body.results.slice(1).every((record: any) => record.hotspots.length === 0)).toBe(true);
+    expect((global.fetch as jest.Mock).mock.calls.filter(([url]) => blocked.includes(url))).toHaveLength(0);
+  });
+
   it('returns a fast image even when another download hangs, without persisting the failure', async () => {
     global.fetch = jest.fn().mockImplementation(async (url) => {
       if (url === slowUrl) return new Promise(() => {});

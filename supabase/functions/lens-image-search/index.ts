@@ -5,7 +5,8 @@
 // default 300).
 import { serve } from 'https://deno.land/std@0.177.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
-import { mergeLensMatches } from '../_shared/lensMatchMerge.ts';
+import { combineLensResults, fetchLensMatches } from '../_shared/lensProvider.ts';
+import { finderMoney } from '../_shared/finderMoney.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -21,7 +22,7 @@ serve(async (req) => {
     const apiKeys = serpApiKeys();
     const body = await req.json().catch(() => ({}));
     const imageUrl = typeof body.imageUrl === 'string' ? body.imageUrl.trim() : '';
-    const limit = Math.max(1, Math.min(Number(body.limit) || 24, 40));
+    const limit = Math.max(1, Math.min(Number(body.limit) || 80, 100));
     if (!/^https:\/\//.test(imageUrl)) {
       return json({ success: false, error: 'imageUrl must be a public https URL' }, 400);
     }
@@ -53,27 +54,26 @@ serve(async (req) => {
       }, 429);
     }
 
-    // Visual matches carry the exact-garment hits (what the Lens "All" tab
-    // shows); products carry buyable lookalikes. Run both in parallel and
-    // lead with visual so users see the exact item before similar shopping
-    // results. Either side failing degrades to the other (failover returns
-    // [] when all keys are exhausted).
-    const [visualMatches, productMatches] = await Promise.all([
-      lensSearchWithFailover(apiKeys, imageUrl, 'visual_matches'),
-      lensSearchWithFailover(apiKeys, imageUrl, 'products'),
+    // The retired products tab must not consume requests or hide exact-image sources.
+    const [exact, visual] = await Promise.all([
+      fetchLensMatches(apiKeys, imageUrl, 'exact_matches'),
+      fetchLensMatches(apiKeys, imageUrl, 'visual_matches'),
     ]);
-    const matches = mergeLensMatches(visualMatches, productMatches);
+    if (exact.status === 'unavailable' && visual.status === 'unavailable') {
+      return json({ success: false, error: 'Photo search is temporarily unavailable. Please try again.' }, 503);
+    }
+    const matches = combineLensResults(exact.matches, visual.matches);
 
     const items = matches
       .map((match) => ({
         title: match.title || '',
-        price: match.price?.value || null,
-        priceNumeric: typeof match.price?.extracted_value === 'number' ? match.price.extracted_value : null,
+        ...finderMoney(match.price),
         image: match.thumbnail || match.image?.link || match.image || null,
         url: match.link || '',
         merchant: match.source || '',
         source: 'google_lens',
         provider: 'serpapi',
+        finderMatchType: match.finderMatchType,
         rating: typeof match.rating === 'number' ? match.rating : null,
         reviewCount: typeof match.reviews === 'number' ? match.reviews : null,
         inStock: typeof match.in_stock === 'boolean' ? match.in_stock : null,
@@ -81,48 +81,13 @@ serve(async (req) => {
       .filter((item) => item.url && item.image)
       .slice(0, limit);
 
-    return json({ success: true, data: { items } });
+    return json({ success: true, data: { items, counts: { exact: exact.matches.length, visual: visual.matches.length },
+      partial: exact.status === 'unavailable' || visual.status === 'unavailable' } });
   } catch (error) {
     console.error('lens-image-search failed:', error);
     return json({ success: false, error: error instanceof Error ? error.message : 'Unknown error' }, 500);
   }
 });
-
-// Some keys in the shared pool can be exhausted accounts that SerpAPI
-// black-holes instead of failing fast. Mirror fashion-search: try keys in
-// pool order with a short per-key timeout and take the first success.
-async function lensSearchWithFailover(
-  apiKeys: string[],
-  imageUrl: string,
-  type: 'products' | 'visual_matches',
-) {
-  for (const apiKey of apiKeys) {
-    const matches = await lensSearch(apiKey, imageUrl, type);
-    if (matches !== null) return matches;
-  }
-  return [];
-}
-
-async function lensSearch(apiKey: string, imageUrl: string, type: 'products' | 'visual_matches') {
-  const url = new URL('https://serpapi.com/search.json');
-  url.searchParams.set('engine', 'google_lens');
-  url.searchParams.set('url', imageUrl);
-  url.searchParams.set('type', type);
-  url.searchParams.set('api_key', apiKey);
-  try {
-    const response = await fetch(url.toString(), { signal: AbortSignal.timeout(12_000) });
-    if (!response.ok) {
-      const detail = await response.text().catch(() => '');
-      console.error('SerpAPI lens error:', response.status, detail.slice(0, 300));
-      return null;
-    }
-    const payload = await response.json();
-    return Array.isArray(payload?.visual_matches) ? payload.visual_matches : [];
-  } catch (error) {
-    console.error('SerpAPI lens request failed:', error instanceof Error ? error.message : error);
-    return null;
-  }
-}
 
 function serpApiKeys(): string[] {
   const pool = (Deno.env.get('SERP_API_KEYS') || Deno.env.get('SERP_API_KEY') || Deno.env.get('SERPAPI_KEY') || '')

@@ -14,7 +14,15 @@ export const MAX_CALLS_PER_ROUND = 4;
 const PAID_TOOLS: ReadonlySet<string> = new Set(['search_products']);
 export const MAX_PAID_CALLS_PER_TURN = 2;
 
-const TOO_MANY_CALLS = { error: 'Too many calls in one step' };
+/**
+ * After one of these tools succeeds, the next round must call a tool from its list.
+ * Without this the model can write "Here's the look" and stop, leaving a lead-in with no card.
+ */
+const REQUIRED_NEXT: Readonly<Record<string, readonly string[]>> = {
+  build_outfit: ['present_outfit', 'build_outfit', 'search_wardrobe', 'ask_choice'],
+};
+
+const TOO_MANY_CALLS ={ error: 'Too many calls in one step' };
 const SEARCH_LIMIT = { error: 'Search limit reached for this message' };
 const OUT_OF_STEPS = { error: 'Out of steps' };
 
@@ -88,6 +96,7 @@ export async function runGemTurn(input: GemTurnInput): Promise<GemTurnResult> {
   const contents = startContents(input.history, input.userText);
   const result: GemTurnResult = { text: '', ui: [], toolCalls: [], aborted: false, rounds: 0 };
   let paidCalls = 0;
+  let requiredNext: string[] = [];
 
   while (result.rounds < maxRounds) {
     if (signal?.aborted) {
@@ -102,6 +111,9 @@ export async function runGemTurn(input: GemTurnInput): Promise<GemTurnResult> {
         systemInstruction: input.systemInstruction,
         contents,
         tools: declarations,
+        ...(declarations && requiredNext.length
+          ? { toolConfig: { functionCallingConfig: { mode: 'ANY' as const, allowedFunctionNames: requiredNext } } }
+          : {}),
         signal,
         onText: (_delta, accumulated) => input.onText?.(joinText(before, accumulated)),
       });
@@ -127,6 +139,7 @@ export async function runGemTurn(input: GemTurnInput): Promise<GemTurnResult> {
     const responses: Part[] = [];
     let endsTurn = false;
     let anyError = false;
+    const nextRequired = new Set<string>();
     // The model never sees results from the last round, so its calls are answered, not run.
     const finalRound = result.rounds >= maxRounds;
     for (const [index, call] of turn.functionCalls.entries()) {
@@ -148,12 +161,14 @@ export async function runGemTurn(input: GemTurnInput): Promise<GemTurnResult> {
       if (ok && outcome.ui) result.ui.push(outcome.ui);
       if (ok && outcome.endsTurn) endsTurn = true;
       if (!ok) anyError = true;
+      if (ok) for (const name of REQUIRED_NEXT[call.name] ?? []) if (toolsByName.has(name)) nextRequired.add(name);
       responses.push({
         functionResponse: { name: call.name, ...(call.id ? { id: call.id } : {}), response: outcome.response },
       });
     }
     if (result.aborted) break;
     contents.push({ role: 'user', parts: responses });
+    requiredNext = [...nextRequired];
     if (endsTurn && !anyError) {
       break;
     }

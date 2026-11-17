@@ -95,6 +95,32 @@ describe('runGemTurn', () => {
     expect(Array.isArray(fr.functionResponse.response.options)).toBe(true);
   });
 
+  it('after a successful build_outfit the next round must call a tool, so a lead-in cannot end the turn', async () => {
+    // Live failure 2026-11-17: "Swap the shoes" got build_outfit, then a text-only round and no card.
+    const { requests, streamTurn } = scripted([
+      turn("Here's another look with different shoes.", [{ name: 'build_outfit', args: { occasion: 'dancing' } }]),
+      turn('', [{ name: 'present_outfit', args: { title: 'Dancing', itemIds: INTERVIEW_ITEMS, rationale: 'Fun.' } }]),
+    ]);
+    const result = await runGemTurn(input({ streamTurn }));
+    expect(requests[0].toolConfig).toBeUndefined();
+    expect(requests[1].toolConfig).toEqual({
+      functionCallingConfig: {
+        mode: 'ANY',
+        allowedFunctionNames: ['present_outfit', 'build_outfit', 'search_wardrobe', 'ask_choice'],
+      },
+    });
+    expect(result.ui.map(b => b.kind)).toEqual(['outfit']);
+  });
+
+  it('a failed build_outfit does not force the next round', async () => {
+    const { requests, streamTurn } = scripted([
+      turn('', [{ name: 'build_outfit', args: {} }]),
+      turn('What is the occasion?'),
+    ]);
+    await runGemTurn(input({ streamTurn }));
+    expect(requests[1].toolConfig).toBeUndefined();
+  });
+
   it('a failing present_outfit leads to a third round', async () => {
     const { streamTurn, requests } = scripted([
       turn('', [{ name: 'build_outfit', args: { occasion: 'interview' } }]),

@@ -7,6 +7,7 @@ import { STYLIST_LEVEL_LABELS } from '../../../wardrobe/wardrobeItemDetails';
 import { toEngineItems, type EngineItem } from '../../../stylist/engine/engineItem';
 import type { StylistAttributes } from '../../../stylist/types';
 import type { ToolContext } from '../types';
+import { GARMENT_KINDS, garmentKindsOf, isGarmentKind, type GarmentKind } from '../../../wardrobe/garmentKind';
 
 export const MAX_TOOL_ITEMS = 25;
 
@@ -83,6 +84,31 @@ export function engineItemsOf(ctx: ToolContext): EngineItem[] {
   }
   return items;
 }
+
+const kindCache = new WeakMap<ToolContext, Map<string, GarmentKind[]>>();
+
+/** Garment kinds of each engine item, by id, computed once per context. */
+export function kindsByIdOf(ctx: ToolContext): Map<string, GarmentKind[]> {
+  let kinds = kindCache.get(ctx);
+  if (!kinds) {
+    const savedById = new Map(ctx.wardrobe.map(i => [i.id, i]));
+    kinds = new Map();
+    for (const item of engineItemsOf(ctx)) {
+      const saved = savedById.get(item.id);
+      kinds.set(item.id, saved ? garmentKindsOf(saved as Parameters<typeof garmentKindsOf>[0], item.category) : []);
+    }
+    kindCache.set(ctx, kinds);
+  }
+  return kinds;
+}
+
+/** The `kinds` argument: known garment kinds, unknown ones reported separately. */
+export function kindsArg(args: Record<string, unknown>): { kinds: GarmentKind[]; unknown: string[] } {
+  const raw = strList(args, 'kinds').map(k => k.trim().toLowerCase());
+  return { kinds: [...new Set(raw.filter(isGarmentKind))], unknown: raw.filter(k => !isGarmentKind(k)) };
+}
+
+export const KINDS_SCHEMA = { type: 'array', items: { type: 'string', enum: [...GARMENT_KINDS] } } as const;
 
 export const errorResult = (error: string) => ({ response: { error } });
 

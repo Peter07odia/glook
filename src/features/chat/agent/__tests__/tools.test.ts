@@ -201,6 +201,56 @@ describe('build_outfit', () => {
     expect((response.gaps as string[]).length).toBeGreaterThan(0);
   });
 
+  describe('kinds', () => {
+    // The fixture has no jumpsuit; add two, filed as one-pieces like the live wardrobe.
+    const dress = FEMALE.items.find(i => /dress/i.test(i.name))!;
+    const withJumpsuits = () => makeCtx({
+      wardrobe: [
+        ...FEMALE.items,
+        { ...dress, id: 'js-1', name: 'Black Corset Jumpsuit' },
+        { ...dress, id: 'js-2', name: 'Knit Sweater', style_attributes: { ...(dress.style_attributes ?? {}), catalog: { category: 'jumpsuits' } } },
+      ] as typeof FEMALE.items,
+    });
+
+    it('every option is built around an owned piece of the asked kind', async () => {
+      const { response } = await run('build_outfit', { occasion: 'night out dancing', kinds: ['jumpsuit'] }, withJumpsuits());
+      const options = response.options as Array<{ items: Array<Listed & { kinds?: string[] }> }>;
+      expect(options.length).toBeGreaterThanOrEqual(1);
+      for (const option of options) {
+        expect(option.items.some(i => i.id === 'js-1' || i.id === 'js-2')).toBe(true);
+        expect(option.items.some(i => i.category === 'tops' || i.category === 'bottoms')).toBe(false);
+      }
+      expect(response.notOwned).toBeUndefined();
+    });
+
+    it('a kind the user owns none of is reported, not silently replaced', async () => {
+      const { response } = await run('build_outfit', { occasion: 'night out dancing', kinds: ['jumpsuit'] });
+      expect(response.notOwned).toEqual(['jumpsuit']);
+      expect((response.options as Option[]).length).toBeGreaterThanOrEqual(1);
+    });
+
+    it('a shoe kind limits the shoes', async () => {
+      const ctx = makeCtx();
+      const { response } = await run('build_outfit', { occasion: 'dinner', kinds: ['boots'] }, ctx);
+      const options = response.options as Option[];
+      expect(options.length).toBeGreaterThanOrEqual(1);
+      for (const option of options) {
+        const shoe = option.items.find(i => i.category === 'footwear')!;
+        expect(shoe.name).toMatch(/boots/i);
+      }
+    });
+
+    it('rejects unknown kinds', async () => {
+      const { response } = await run('build_outfit', { occasion: 'dinner', kinds: ['spacesuit'] });
+      expect(response.error).toBe('Unknown kinds: spacesuit');
+    });
+
+    it('search_wardrobe filters by kind, using the shop category too', async () => {
+      const { response } = await run('search_wardrobe', { kinds: ['jumpsuit'] }, withJumpsuits());
+      expect((response.items as Listed[]).map(i => i.id).sort()).toEqual(['js-1', 'js-2']);
+    });
+  });
+
   it('survives a forecast failure', async () => {
     const ctx = makeCtx({ getForecast: jest.fn(async () => { throw new Error('offline'); }) });
     const { response } = await run('build_outfit', { occasion: 'dinner' }, ctx);

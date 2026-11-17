@@ -4,8 +4,23 @@ import { finishOutfit } from '../../../stylist/engine/finish';
 import { activityAllowed, formalityOverlaps } from '../../../stylist/engine/hardRules';
 import { occasionToRequirement } from '../../../stylist/occasionBand';
 import type { DayRequirement, Level } from '../../../stylist/types';
+import type { WardrobeCategory } from '../../../planner/types';
+import { garmentKindCategory, garmentKindLabel, type GarmentKind } from '../../../wardrobe/garmentKind';
 import type { GemTool } from '../types';
-import { bandLabel, dressinessArg, engineItemsOf, errorResult, idError, isDateKey, resolveItemIds, str, strList } from './shared';
+import {
+  KINDS_SCHEMA,
+  bandLabel,
+  dressinessArg,
+  engineItemsOf,
+  errorResult,
+  idError,
+  isDateKey,
+  kindsArg,
+  kindsByIdOf,
+  resolveItemIds,
+  str,
+  strList,
+} from './shared';
 
 const MAX_OPTIONS = 3;
 /** Candidates scored before must-include filtering, so a must-include piece still finds partners. */
@@ -35,6 +50,13 @@ function exempted(item: EngineItem, req: DayRequirement): EngineItem {
   };
 }
 
+/** Core categories a requested kind of this category competes with for the same slot. */
+const SLOT_RIVALS: Partial<Record<WardrobeCategory, readonly WardrobeCategory[]>> = {
+  dresses: ['tops', 'bottoms', 'outfit_set'],
+  tops: ['dresses', 'outfit_set'],
+  bottoms: ['dresses', 'outfit_set'],
+};
+
 const idsOf = (c: Candidate): string[] => [
   ...c.core.map(i => i.id),
   c.footwear.id,
@@ -47,7 +69,7 @@ export const buildOutfitTool: GemTool = {
   declaration: {
     name: 'build_outfit',
     description:
-      "Build complete outfits from the user's own wardrobe for an occasion. Always use this instead of inventing combinations. Then show the best one with present_outfit. Returns up to 3 options with item ids, and gaps when the wardrobe lacks a piece. Use mustIncludeItemIds to build around a piece and avoidItemIds to swap pieces out.",
+      "Build complete outfits from the user's own wardrobe for an occasion. Always use this instead of inventing combinations. Then show the best one with present_outfit. Returns up to 3 options with item ids, and gaps when the wardrobe lacks a piece. Use mustIncludeItemIds to build around a piece and avoidItemIds to swap pieces out. When the user names a kind of piece (a jumpsuit, heels, a skirt, a blazer), pass it in kinds so every option uses one they own; kinds they own none of come back in notOwned.",
     parameters: {
       type: 'object',
       properties: {
@@ -58,6 +80,10 @@ export const buildOutfitTool: GemTool = {
         look: { type: 'string', description: 'Desired look, e.g. "elegant", "minimal".' },
         mustIncludeItemIds: { type: 'array', items: { type: 'string' } },
         avoidItemIds: { type: 'array', items: { type: 'string' } },
+        kinds: {
+          ...KINDS_SCHEMA,
+          description: 'Kinds of piece the user asked for, e.g. ["jumpsuit"] or ["heels"]. Several kinds of the same slot mean any of them, e.g. ["jumpsuit", "romper"].',
+        },
       },
       required: ['occasion'],
     },
@@ -81,7 +107,43 @@ export const buildOutfitTool: GemTool = {
     const avoid = new Set(avoidIds.filter(id => !mustIds.includes(id)));
     const exempt = new Set(must.filter(i => !fitsDay(i, req)).map(i => i.id));
 
-    const pool = all.filter(i => !avoid.has(i.id)).map(i => (exempt.has(i.id) ? exempted(i, req) : i));
+    // Requested kinds: only pieces of that kind may fill their slot. A kind the
+    // user owns none of is reported instead of silently replaced.
+    const { kinds, unknown: unknownKinds } = kindsArg(args);
+    if (unknownKinds.length) return errorResult(`Unknown kinds: ${unknownKinds.join(', ')}`);
+    const kindsById = kindsByIdOf(ctx);
+    const isKind = (id: string, wanted: GarmentKind[]) => (kindsById.get(id) ?? []).some(k => wanted.includes(k));
+    const wantedByCategory = new Map<WardrobeCategory, GarmentKind[]>();
+    for (const kind of kinds) {
+      const category = garmentKindCategory(kind);
+      wantedByCategory.set(category, [...(wantedByCategory.get(category) ?? []), kind]);
+    }
+    const notOwned: GarmentKind[] = [];
+    const kindNotes: string[] = [];
+    const dropped = new Set<string>();
+    let kindOuter: EngineItem | undefined;
+    for (const [category, wanted] of wantedByCategory) {
+      const owned = all.filter(i => !avoid.has(i.id) && i.category === category && isKind(i.id, wanted));
+      if (!owned.length) {
+        notOwned.push(...wanted);
+        continue;
+      }
+      const rivals = SLOT_RIVALS[category] ?? [];
+      for (const item of all) {
+        if ((item.category === category && !isKind(item.id, wanted)) || rivals.includes(item.category)) dropped.add(item.id);
+      }
+      if (!owned.some(i => fitsDay(i, req))) {
+        for (const item of owned) exempt.add(item.id);
+        kindNotes.push(`your ${wanted.map(garmentKindLabel).join(' or ')} pieces are outside the ${bandLabel(req.formality)} range for this; kept because you asked for one`);
+      }
+      if (category === 'outerwear') kindOuter = owned.find(i => fitsDay(i, req)) ?? owned[0];
+    }
+    // A piece the user asked for by id is never dropped by a kind.
+    for (const id of mustIds) dropped.delete(id);
+
+    const pool = all
+      .filter(i => !avoid.has(i.id) && !dropped.has(i.id))
+      .map(i => (exempt.has(i.id) ? exempted(i, req) : i));
     const { candidates, gaps } = generateCandidates(pool, req, ctx.prefs, { keep: CANDIDATE_POOL });
 
     // Core pieces and shoes must be in the candidate; outer layers and accessories are added to it.
@@ -105,7 +167,7 @@ export const buildOutfitTool: GemTool = {
 
     const options = picked.map(c => {
       const finished = finishOutfit(c, pool, req, ctx.prefs);
-      const outerwear = mustOuter ?? finished.outerwear;
+      const outerwear = mustOuter ?? finished.outerwear ?? (kindOuter && byId.get(kindOuter.id));
       const accessories = mustAccessories.some(a => a.isBag)
         ? mustAccessories
         : [...finished.accessories, ...mustAccessories];
@@ -116,8 +178,11 @@ export const buildOutfitTool: GemTool = {
         ...accessories,
       ].map(i => byId.get(i.id) ?? i);
       return {
-        items: pieces.map(i => ({ id: i.id, name: i.name, category: i.category })),
-        why: [...exemptNotes, ...c.notes],
+        items: pieces.map(i => {
+          const itemKinds = kindsById.get(i.id) ?? [];
+          return { id: i.id, name: i.name, category: i.category, ...(itemKinds.length ? { kinds: itemKinds } : {}) };
+        }),
+        why: [...exemptNotes, ...kindNotes, ...c.notes],
       };
     });
 
@@ -131,6 +196,9 @@ export const buildOutfitTool: GemTool = {
         requirement: `${req.label}: ${bandLabel(req.formality)}`,
         options,
         gaps: gapReasons,
+        ...(notOwned.length
+          ? { notOwned: notOwned.map(garmentKindLabel), notOwnedNote: 'Tell the user plainly they do not own one; these options do not include it.' }
+          : {}),
       },
     };
   },

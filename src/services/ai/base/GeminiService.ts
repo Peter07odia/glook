@@ -34,6 +34,8 @@ export interface StreamTurnRequest {
   systemInstruction: string;
   contents: Content[];
   tools?: Array<{ functionDeclarations: unknown[] }>;
+  /** Sent as the request's top-level `toolConfig`; the proxy forwards it only with tools. */
+  toolConfig?: { functionCallingConfig: { mode: 'AUTO' | 'ANY' | 'NONE'; allowedFunctionNames?: string[] } };
   config?: GenerateContentConfig;
   /** Keep the caller's thinkingConfig; otherwise chat turns force thinkingBudget 0. */
   allowThinking?: boolean;
@@ -637,7 +639,10 @@ export class GeminiService {
       : { ...request.config, thinkingConfig: CHAT_REPLY_CONFIG.thinkingConfig };
     const extraBody: Record<string, unknown> = {};
     if (request.systemInstruction) extraBody.systemInstruction = { parts: [{ text: request.systemInstruction }] };
-    if (request.tools?.length) extraBody.tools = request.tools;
+    if (request.tools?.length) {
+      extraBody.tools = request.tools;
+      if (request.toolConfig) extraBody.toolConfig = request.toolConfig;
+    }
 
     const addParts = (parts: Array<Record<string, unknown>>, emitText: boolean) => {
       for (const part of parts) {

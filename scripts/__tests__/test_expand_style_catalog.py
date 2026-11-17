@@ -14,6 +14,11 @@ class SourceTests(unittest.TestCase):
  def test_children_are_excluded(self):
   p=self.product();p['title']='Girls pumps'
   self.assertIsNone(m.shopify_product(p,'ninewest','https://ninewest.com','pump'))
+ def test_explicit_mens_collection_keeps_its_department(self):
+  p=self.product();p.update(title='Suede shirt',product_type='Tops')
+  n=m.shopify_product(p,'amiri','https://amiri.com',department='men')
+  self.assertEqual(n['department'],'men');self.assertIsNone(n['footwearType'])
+  with self.assertRaises(ValueError):m.shopify_product(p,'amiri','https://amiri.com',department='all')
  def test_bestseller_membership_retains_the_official_collection(self):
   url='https://ninewest.com/collections/best-sellers-collection'
   p=m.shopify_product(self.product(),'ninewest','https://ninewest.com','pump',url)

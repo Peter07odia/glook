@@ -3,8 +3,12 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import dotenv from 'dotenv';
 import {createClient} from '@supabase/supabase-js';
+import {splitBrowseIndex} from './catalog-browse-parts.mjs';
+import {deduplicateCatalogOffers} from './catalog-product-offers.mjs';
 dotenv.config({quiet:true});
-const dir=path.resolve('output/for-you-release-2026-11-15');
+const outputArg=process.argv.indexOf('--output-dir');
+if(outputArg>=0 && (!process.argv[outputArg+1] || process.argv[outputArg+1].startsWith('--')))throw Error('--output-dir requires a directory');
+const dir=path.resolve(outputArg>=0?process.argv[outputArg+1]:'output/for-you-release-2026-11-15');
 const base=process.env.EXPO_PUBLIC_SUPABASE_URL+'/storage/v1/object/public/discover-catalog/';
 const read=async p=>JSON.parse(await fs.readFile(path.join(dir,p),'utf8'));
 const write=async(p,v)=>fs.writeFile(path.join(dir,p),JSON.stringify(v,null,2));
@@ -41,7 +45,7 @@ if(process.argv.includes('--prepare')){
  }
  // Interleave validated sources per retailer, then category, for each stream.
  const all=[...legacy.values(),...items];
- for(const p of all){if(p.catalog.kind==='footwear' && /\b(?:t[- ]?shirts?|tees?|sweaters?|blouses?)\b/i.test(p.title)){p.catalog.kind='clothing';p.catalog.category='tops';}if(/\bdress[- ]shirts?\b/i.test(p.title))p.catalog.category='tops';else if(/\bdress[- ](?:pants|trousers?)\b/i.test(p.title))p.catalog.category='trousers';}const unique=[...new Map(all.map(p=>[p.catalog.country+'|'+p.url,p])).values()];unique.forEach(validate);
+ for(const p of all){if(p.catalog.kind==='footwear' && /\b(?:t[- ]?shirts?|tees?|sweaters?|blouses?)\b/i.test(p.title)){p.catalog.kind='clothing';p.catalog.category='tops';}if(/\bdress[- ]shirts?\b/i.test(p.title))p.catalog.category='tops';else if(/\bdress[- ](?:pants|trousers?)\b/i.test(p.title))p.catalog.category='trousers';}const unique=deduplicateCatalogOffers(all);unique.forEach(validate);
  const snapshot=new Date().toISOString().replace(/\D/g,'');const streams={},pages={};
  const ordered=(arr)=>{const groups=new Map();for(const p of arr){const k=p.catalog.retailer;if(!groups.has(k))groups.set(k,[]);groups.get(k).push(p);}const result=[];while([...groups.values()].some(a=>a.length))for(const group of groups.values())if(group.length)result.push(group.shift());return result;};
  for(const country of ['US','CA'])for(const department of ['men','women','all'])for(const category of [null,...cats]){
@@ -62,7 +66,7 @@ if(process.argv.includes('--prepare')){
    return {id:p.id,title:p.title,brand:p.brand,price:p.price,priceNumeric:Number(p.price),currency:p.currency,image:p.image,url:p.url,source:p.source,enriched:true,enrichedData:{images:[p.image]},catalog:{...p.catalog,styleTags,detailPage}};
  });
  const indexFile=`new-arrivals/${snapshot}/browse.json`,parts=[];
- for(let offset=0;offset<index.length;offset+=500){const file=`new-arrivals/${snapshot}/browse-${offset/500+1}.json`;parts.push(file);pages[file]={version:1,items:index.slice(offset,offset+500)};}
+ for(const items of splitBrowseIndex(index)){const file=`new-arrivals/${snapshot}/browse-${parts.length+1}.json`;parts.push(file);pages[file]={version:1,items};}
  pages[indexFile]={version:1,count:index.length,parts};
  const manifest={version:1,snapshot,collectedAt:new Date().toISOString(),streams,browseIndex:{file:indexFile,count:index.length}};
  await write('prepared-products.json',unique);await write('manifest.json',manifest);await write('pages.json',pages);
@@ -76,7 +80,7 @@ if(process.argv.includes('--publish')){
  if(current.snapshot!==expected.snapshot)throw Error('Live catalog changed since preparation; rebuild before publishing');
  const client=createClient(process.env.EXPO_PUBLIC_SUPABASE_URL,process.env.SUPABASE_SERVICE_ROLE_KEY,{auth:{persistSession:false}});
  const bucket=client.storage.from('discover-catalog');
- const entries=Object.entries(pages);let next=0;
+ const entries=Object.entries(pages);let next=0,uploaded=0;
  async function worker(){while(next<entries.length){
   const [file,data]=entries[next++],body=JSON.stringify(data);
   if(Buffer.byteLength(body)>1000000)throw Error('Prepared catalog file must be split further: '+file);
@@ -86,6 +90,7 @@ if(process.argv.includes('--publish')){
    if(response.status!==404){let missing=false;try{const detail=await response.json();missing=String(detail.statusCode)==='404'||detail.error==='not_found';}catch{}if(!missing)throw Error('Resume read HTTP '+response.status);}
   }
   const {error}=await bucket.upload(file,body,{contentType:'application/json',cacheControl:'31536000',upsert:false});if(error)throw Error('Page upload: '+error.message);
+  if(++uploaded%100===0)console.log(JSON.stringify({uploaded,total:entries.length}));
  }}
  await Promise.all(Array.from({length:4},worker));
  // Verify every nonempty stream before changing the manifest pointer.

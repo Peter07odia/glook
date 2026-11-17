@@ -96,15 +96,35 @@ def flight_chunks(document):
                 stream += value[1]
         except (ValueError, IndexError):
             continue
+    # Rows are "<id>:<json>\n", except text rows "<id>:T<hex byte length>,<raw text>",
+    # which hold long strings (product descriptions) with no newline terminator
+    # and may contain newlines themselves, so they are read by byte length.
+    data = stream.encode('utf-8')
+    row = re.compile(rb'([0-9a-f]+):')
     chunks = {}
-    for line in stream.splitlines():
-        index = line.find(':')
-        if index < 0:
+    position = 0
+    while position < len(data):
+        match = row.match(data, position)
+        if not match:
+            newline = data.find(b'\n', position)
+            position = len(data) if newline < 0 else newline + 1
             continue
+        key = match[1].decode()
+        start = match.end()
+        text_row = re.match(rb'T([0-9a-f]+),', data[start:start+20])
+        if text_row:
+            begin = start + text_row.end()
+            end = begin + int(text_row[1], 16)
+            chunks[key] = data[begin:end].decode('utf-8', errors='replace')
+            position = end
+            continue
+        newline = data.find(b'\n', start)
+        end = len(data) if newline < 0 else newline
         try:
-            chunks[line[:index]] = json.loads(line[index+1:])
+            chunks[key] = json.loads(data[start:end])
         except ValueError:
-            continue
+            pass
+        position = end + 1
     return chunks
 
 
@@ -208,6 +228,7 @@ def extract_luxury(document, url, store):
 def extract_houseofcb(document, url):
     chunks = flight_chunks(document)
     p = next(o for c in chunks.values() for o in walk(c) if isinstance(o, dict) and 'rawVariants' in o)
+    description = resolve_flight(p.get('description'), chunks)
     sizes = p['sizes']
     if isinstance(sizes, str):
         try:
@@ -228,7 +249,8 @@ def extract_houseofcb(document, url):
     return dict(id=str(p['product_id']), title=p['pageTitle'], url=url,
         source='flight-storefront-display', currency=p['currency'], price=p['rawPriceCurrency'],
         displayedPrice=p['price'], internalBasePrice=p['rawPrice'],
-        description=text(p.get('description')), colors=p.get('colors'), images=p.get('media'),
+        description=text(description if isinstance(description, str) and not description.startswith('$') else None),
+        colors=p.get('colors'), images=p.get('media'),
         variants=variants, allColorFamiliesProven=False)
 
 

@@ -30,6 +30,19 @@ class ProductSourceTests(unittest.TestCase):
         self.assertEqual(p['price'], 499)
         self.assertIsNone(p['variants'][0]['available'])
 
+    def test_houseofcb_description_text_row_is_resolved(self):
+        import json
+        text = '<p>Vegan leather midi dress.</p>\n<ul><li>Ruched – “fitted” bodice</li></ul>'
+        data = dict(product_id=2, pageTitle='Dress', currency='USD', rawPriceCurrency=1, rawPrice=1,
+                    price='USD $1', rawVariants={}, sizes=[], description='$ac')
+        size = format(len(text.encode('utf-8')), 'x')
+        flight = 'ac:T'+size+','+text+'a:'+json.dumps(data)+'\n'
+        source = '<script>self.__next_f.push('+json.dumps([1,flight])+')</script>'
+        p = extract_houseofcb(Document(source), 'https://example.com/dress')
+        self.assertIn('Vegan leather midi dress.', p['description'])
+        self.assertIn('“fitted” bodice', p['description'])
+        self.assertNotIn('$ac', p['description'])
+
     def test_flight_references_are_resolved_without_javascript_execution(self):
         chunks = {'b9': ['$', 'section', None, {'children': {'price': 62}}]}
         self.assertEqual(resolve_flight('$b9:props:children:price',chunks),62)

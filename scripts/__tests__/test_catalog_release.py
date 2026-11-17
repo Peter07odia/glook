@@ -29,6 +29,10 @@ class ReleaseTests(unittest.TestCase):
   self.assertEqual(m.category({'title':'Satin maxi dress with scarf'}),'dresses')
   self.assertIsNone(m.category({'title':'Cosmetic Pink Cap Sleeve Bandage'}))
   self.assertEqual(m.category({'title':'Leather shoulder bag'}),'accessories')
+ def test_jewelry_sets_are_accessories_and_clothing_details_remain_clothing(self):
+  for title in ('Came Home Late Bracelet Set','Iced Hoop 5 Piece Earring Set','Layered Ring Set'):
+   self.assertEqual(m.category({'title':title}),'accessories')
+  self.assertEqual(m.category({'title':'Ring Detail Dress Set'}),'dresses')
  def test_trending_requires_source_tags(self):
   p=self.item();p['tags']=['new-arrivals','TTS Best Sellers','trending']
   n=m.normalize('dynamite',p)
@@ -57,4 +61,21 @@ class ReleaseTests(unittest.TestCase):
    for c in ['tops','dresses']:
     products.append({'id':store+c,'enrichedData':{'images':['img']},'catalog':{'retailer':store,'category':c}})
   self.assertEqual([p['catalog']['retailer'] for p in m.balance(products)],['one','two','one','two'])
+ def test_large_womens_collection_does_not_consume_mens_allowance(self):
+  products=[{'id':f'{dept}-{i}','enrichedData':{'images':['img']},'catalog':{'retailer':'one','department':dept,'category':'tops','kind':'clothing'}} for dept in ('women','men') for i in range(450)]
+  selected=m.balance(products)
+  self.assertEqual(sum(p['catalog']['department']=='men' for p in selected),400)
+  self.assertEqual(sum(p['catalog']['department']=='women' for p in selected),400)
+ def test_expanded_mens_colorways_are_not_cut_back_to_the_old_shoe_sample(self):
+  products=[{'id':f'{dept}-{i}','enrichedData':{'images':['img']},'catalog':{'retailer':'nike','department':dept,'category':'footwear','kind':'footwear'}} for dept in ('women','men') for i in range(300)]
+  selected=m.balance(products)
+  self.assertEqual(sum(p['catalog']['department']=='men' for p in selected),300)
+  self.assertEqual(sum(p['catalog']['department']=='women' for p in selected),120)
+ def test_stockist_manufacturer_and_actual_retailer_stay_distinct(self):
+  p=self.item();p.update(title='Samba OG Shoes',department='men',footwearType='sneaker',brand='Adidas',url='https://size.ca/products/samba',currency='CAD')
+  n=m.normalize('sizeca',p,'CA')
+  self.assertEqual(n['brand'],'Adidas');self.assertEqual(n['catalog']['retailer'],'sizeca')
+  self.assertEqual(n['catalog']['currency'],'CAD');self.assertEqual(n['url'],p['url'])
+ def test_football_jerseys_are_clothing(self):
+  self.assertEqual(m.category({'title':"Portugal Home Men's Soccer Jersey"}),'tops')
 if __name__=='__main__':unittest.main()

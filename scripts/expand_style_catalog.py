@@ -20,7 +20,8 @@ SOURCES={
 def clean(v):return re.sub(r'\s+',' ',html.unescape(re.sub('<[^>]+>',' ',str(v or '')))).strip()
 def save(store,items):
  folder=ROOT/store;folder.mkdir(exist_ok=True);(folder/'products.json').write_text(json.dumps(items,indent=2));return len(items)
-def shopify_product(p,store,base,hint=None,trend=None):
+def shopify_product(p,store,base,hint=None,trend=None,department='women'):
+ if department not in ('men','women'):raise ValueError('An explicit adult department is required')
  if re.search(r'\b(kids?|children|toddlers?|babies|baby|boys?|girls?)\b',p['title']+' '+p['product_type'],re.I):return None
  options=p.get('options',[]);color_opt=next((v['position'] for v in options if v['name'].lower() in ('color','colour')),None)
  variants=p.get('variants',[])
@@ -46,7 +47,7 @@ def shopify_product(p,store,base,hint=None,trend=None):
   footwear=hint if hint in ('wedge','slipper','pump','flat') else next((k for k,rx in kinds if re.search(rx,identity,re.I)),hint)
   if not footwear:return None
  else:footwear=None
- return dict(id=str(p['id']),title=title,url=base+'/products/'+p['handle'],department='women',country='US',currency='USD',price=price,
+ return dict(id=str(p['id']),title=title,url=base+'/products/'+p['handle'],department=department,country='US',currency='USD',price=price,
   color=color,images=images[:12],description=desc,productType=ptype,footwearType=footwear,tags=tags+(['Retailer best sellers'] if trend else []),
   trendSources=[trend] if trend else [],sourceCollection=trend,collectedAt=NOW,source='direct-public-product-feed')
 def read_feeds():

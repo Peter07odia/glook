@@ -6,6 +6,7 @@ import argparse, concurrent.futures, datetime, hashlib, html, json, os, re, subp
 from pathlib import Path
 from urllib.parse import urljoin,urlsplit,parse_qs
 import requests
+from decimal import Decimal, InvalidOperation
 from catalog_product_sources import Document, walk
 from catalog_image_quality import gallery
 ROOT=Path('output/catalog-expansion-2026-11-15')
@@ -37,7 +38,8 @@ def fetch(session,url):
  if r.status_code in (401,403,429):raise Limited(f'HTTP {r.status_code}')
  r.raise_for_status();return r
 
-def extract_page(source,url,store,department):
+def extract_page(source,url,store,department,*,surface='catalog'):
+ if surface not in ('catalog','glook_finder'):raise ValueError('Unknown extraction surface')
  doc=Document(source);objects=[]
  for attrs,s in doc.scripts:
   if attrs.get('type')=='application/ld+json':
@@ -53,7 +55,15 @@ def extract_page(source,url,store,department):
  if not p:return None
  offers=p['offers'];offer=offers[0] if isinstance(offers,list) else offers
  price=offer.get('price');currency=offer.get('priceCurrency')
- if price is None or currency not in ('USD','CAD'):return None
+ if surface=='glook_finder':
+  currency=currency.strip().upper() if isinstance(currency,str) else None
+  supported=json.loads((Path(__file__).parent/'finder_currency_codes.json').read_text())
+  if currency not in supported:return None
+  try:
+   amount=Decimal(str(price))
+   if not amount.is_finite() or amount<0:return None
+  except (InvalidOperation,TypeError,ValueError):return None
+ elif price is None or currency not in ('USD','CAD'):return None
  color=p.get('color');name=clean(obj.get('name') or p.get('name'))
  images=p.get('image') or obj.get('image') or []
  if isinstance(images,(str,dict)):images=[images]
@@ -76,7 +86,7 @@ def extract_page(source,url,store,department):
  images=gallery([urljoin(url,i) for i in images if isinstance(i,str) and i])
  if not images:return None
  return dict(id=str(obj.get('productGroupID') or p.get('sku') or hashlib.sha256(url.encode()).hexdigest()[:16]),title=name,
-  url=url,store=store,country='US' if currency=='USD' else 'CA',department=department,
+  url=url,store=store,country=('US' if currency=='USD' else 'CA') if surface=='catalog' else None,department=department,
   price=price,currency=currency,images=images,description=clean(obj.get('description') or p.get('description')),
   color=color,collectedAt=now(),source='direct-jsonld')
 

@@ -9,9 +9,14 @@ from urllib.parse import urljoin,urlsplit,parse_qs
 ROOT=Path('output/catalog-integration-2026-11-15')
 OUT=Path('output/for-you-release-2026-11-15')
 BRANDS={'meshki':'MESHKI','ohpolly':'Oh Polly','plt':'PrettyLittleThing','boohoo':'boohoo','gap':'Gap','prada':'Prada','miumiu':'Miu Miu','houseofcb':'House of CB','balenciaga':'Balenciaga','river-island':'River Island','dynamite':'Dynamite','fashionnova':'Fashion Nova','hm':'H&M','amiri':'AMIRI','balmain':'Balmain','rickowens':'Rick Owens','puma':'Puma','nike':'Nike','nike-footwear':'Nike','adidas':'Adidas','newbalance':'New Balance','timberland':'Timberland','lulus':'Lulus','levis':"Levi's",'mango':'Mango','gucci':'Gucci','chromehearts':'Chrome Hearts','uniqlo':'UNIQLO','stevemadden':'Steve Madden','dolcevita':'Dolce Vita','ninewest':'Nine West','birdies':'Birdies'}
+BRANDS.update({'converse':'Converse','asics':'ASICS','reebok':'Reebok','vans':'Vans','saucony':'Saucony','jordan':'Jordan','clarks':'Clarks'})
+BRANDS.update({'quay':'QUAY','lespecs':'Le Specs','illesteva':'Illesteva','diff':'DIFF Eyewear'})
+BRANDS.update({'skims':'SKIMS','princesspolly':'Princess Polly','whitefox':'White Fox','represent':'Represent','fearofgod':'Fear of God','cultgaia':'Cult Gaia','selfportrait':'Self-Portrait','alexanderwang':'Alexander Wang','kith':'Kith','jaded':'Jaded London'})
+STOCKISTS={'sizeca','nrml','solestop','livestock'}
+SOURCE_BRANDS={'Nike','Jordan','Adidas','New Balance','Puma','ASICS','Converse','Vans','Reebok','Saucony','Clarks'}
 KIDS=re.compile(r'\b(?:kids?|children|toddler|babies|baby|junior|boys?|girls?|youth|infant)\b',re.I)
 SHOES=re.compile(r'\b(?:shoes?|sneakers?|trainers?|loafers?|pumps?|sandals?|mules?|heels?|wedges?|flats?|slides?|flip[- ]flops?|slippers?|clogs?|espadrilles?|boots?(?![-\s]?cut)|cloudnova)\b',re.I)
-CATS=[('dresses',r'\bdress(?:es)?\b(?![- ](?:shirts?|pants|trousers?|shoes?|boots?|pumps?|sandals?|heels?|wedges?|mules?|flats?))'),('sets',r'\b(?:sets?|co-?ords?|two[- ]piece)\b'),('jumpsuits',r'\b(?:jumpsuits?|rompers?|playsuits?|overalls)\b'),('jeans',r'\b(?:jeans?|denim (?:pants|trousers))\b'),('skirts',r'\b(?:skirts?|skorts?)\b'),('trousers',r'\b(?:trousers?|pants|shorts|leggings?|joggers?|sweatpants)\b'),('outerwear',r'\b(?:jackets?|coats?|blazers?|vests?|gilets?|waistcoats?|parkas?)\b'),('tops',r'\b(?:shirts?|t[- ]?shirts?|tees?|tops?|blouses?|bodysuits?|corsets?|bustiers?|cardigans?|jumpers?|sweaters?|hoodies?|sweatshirts?|tank|polo|knitwear)\b')]
+CATS=[('dresses',r'\bdress(?:es)?\b(?![- ](?:shirts?|pants|trousers?|shoes?|boots?|pumps?|sandals?|heels?|wedges?|mules?|flats?))'),('sets',r'\b(?:sets?|co-?ords?|two[- ]piece)\b'),('jumpsuits',r'\b(?:jumpsuits?|rompers?|playsuits?|overalls)\b'),('jeans',r'\b(?:jeans?|denim (?:pants|trousers))\b'),('skirts',r'\b(?:skirts?|skorts?)\b'),('trousers',r'\b(?:trousers?|pants|shorts|leggings?|joggers?|sweatpants)\b'),('outerwear',r'\b(?:jackets?|coats?|blazers?|vests?|gilets?|waistcoats?|parkas?)\b'),('tops',r'\b(?:shirts?|t[- ]?shirts?|tees?|tops?|blouses?|bodysuits?|corsets?|bustiers?|cardigans?|jumpers?|sweaters?|hoodies?|sweatshirts?|tank|polo|jerseys?|knitwear)\b')]
 def text(v):
  if isinstance(v,list):v=' '.join(map(str,v))
  return re.sub(r'\s+',' ',html.unescape(re.sub('<[^>]+>',' ',str(v or '')))).strip()
@@ -34,14 +39,24 @@ def footwear_type(p):
 
 def category(p):
  identity=' '.join([text(p.get('productType')),text(p.get('title'))])
+ identity=re.sub(r'\bpant\b','pants',identity,flags=re.I)
  identity=re.sub(r'\bcap[- ]sleeve\b','',identity,flags=re.I)
  context=identity+' '+urlsplit(p.get('url','')).path
  if KIDS.search(context):return None
  if p.get('footwearType'):return 'footwear'
+ if p.get('accessoryType')=='sunglasses':return 'accessories'
+ if text(p.get('productType')).lower() in ('accessories','jewelry','jewellery','bags'):return 'accessories'
  if re.search(r'\b(?:bra|knickers?|thongs?|panties|underwear|lingerie|socks?)\b',identity,re.I):return None
  # Prefer a clothing identity over styling accessories mentioned in its title.
  for label,pattern in CATS:
-  if re.search(pattern,identity,re.I):return label
+  if re.search(pattern,identity,re.I):
+   # Jewelry bundles use "set" too. Keep them out of clothing and Trending;
+   # a real garment identity still wins over decorative ring/chain details.
+   if label=='sets' and re.search(r'\b(?:earrings?|bracelets?|necklaces?|jewelry|jewellery|rings?)\b',identity,re.I):
+    for garment,garment_pattern in CATS:
+     if garment!='sets' and re.search(garment_pattern,identity,re.I):return garment
+    return 'accessories'
+   return label
  if re.search(r'\b(?:handbags?|bags?|jewelry|jewellery|necklaces?|earrings?|bracelets?|rings?|scarves|scarf|belts?|hats?|caps?|sunglasses|hair clips?)\b',identity,re.I):return 'accessories'
  if re.search(r'\b(?:bra|knickers?|thongs?|panties|underwear|lingerie|socks?)\b',identity,re.I):return None
  if SHOES.search(context):return 'footwear'
@@ -106,8 +121,12 @@ def normalize(store,p,country='US',collected=None):
  if not cat:return None
  # Keep the ID transport namespace understood by existing installed clients.
  # Actual provenance is direct_catalog, never represented as an Apify run.
- ident='apify_direct_'+hashlib.sha256((store+'|'+country+'|'+url).encode()).hexdigest()[:24]
+ # Explicitly shared sunglasses need distinct department IDs for installed
+ # clients that filter one department per offer. Other existing IDs stay stable.
+ identity=store+'|'+country+'|'+url+('|'+department if p.get('sharedDepartmentOffer') else '')
+ ident='apify_direct_'+hashlib.sha256(identity.encode()).hexdigest()[:24]
  brand='Steve Madden' if store=='fashionnova' and re.match(r'^Steve\s+Madden\b',title,re.I) else BRANDS.get(store,store)
+ if store in STOCKISTS|{'nike'} and p.get('brand') in SOURCE_BRANDS:brand=p['brand']
  return dict(id=ident,title=title,brand=brand,price=f'{amount:.2f}',currency=currency,priceNumeric=amount,
   image=images[0],url=url,description=desc[:5000] or None,source='direct_catalog',enriched=True,enrichedData={'images':images},
   catalog=dict(adult=True,department=department,country=country,currency=currency,retailer=store,collectedAt=collected or p.get('collectedAt') or datetime.datetime.now(datetime.timezone.utc).isoformat(),descriptionSource='retailer' if desc else 'not_provided',category=cat,footwearType=footwear_type(p) if cat=='footwear' else None,currentColor=color or None,trendSources=p.get('trendSources',[]),sourceCollection=p.get('sourceCollection'),kind=cat if cat in ('footwear','accessories') else 'clothing',trendSignals=[t for t in p.get('tags',[]) if re.search(r'\bbest[\s_-]?sellers?\b|\btrending\b|\bviral\b|\bpopular\b',t,re.I)][:8]))
@@ -133,10 +152,29 @@ def local_records():
  for p in json.loads(file.read_text()):yield 'fashionnova','CA',p,None
  for store in Path('output/catalog-expansion-2026-11-15').glob('*/products.json'):
   for p in json.loads(store.read_text()):yield store.parent.name,p.get('country','US'),p,p.get('collectedAt')
+ # Retain the independently staged men's sources on subsequent normalization.
+ file=Path('output/mens-catalog-2026-11-15/source-records.json')
+ if file.exists():
+  for store,records in json.loads(file.read_text()).items():
+   for p in records:yield store,p.get('country','US'),p,p.get('collectedAt')
+
+ file=Path('output/mens-style-expansion-2026-11-15/source-records.json')
+ if file.exists():
+  for p in json.loads(file.read_text()):yield p['store'],p.get('country','US'),p,p.get('collectedAt')
+
+ file=Path('output/sunglasses-expansion-2026-11-15/source-records.json')
+ if file.exists():
+  for p in json.loads(file.read_text()):yield p['store'],p['country'],p,p.get('collectedAt')
+
+ file=Path('output/brand-expansion-2026-11-15/source-records.json')
+ if file.exists():
+  for p in json.loads(file.read_text()):yield p['store'],p['country'],p,p.get('collectedAt')
 
 def balance(items):
  buckets=collections.defaultdict(lambda:collections.defaultdict(list))
- for p in items:buckets[p['catalog']['retailer']][p['catalog'].get('footwearType') or p['catalog']['category']].append(p)
+ # Each department needs its own allowance; a large women's collection must
+ # not consume the same retailer's men's quota before it reaches publication.
+ for p in items:buckets[(p['catalog']['retailer'],p['catalog'].get('department','all'))][p['catalog'].get('footwearType') or p['catalog']['category']].append(p)
  queues={}
  for retailer,categories in buckets.items():
   for group in categories.values():group.sort(key=lambda p:(-bool(p['catalog'].get('trendSignals')),-len(p['enrichedData']['images']),p['id']))
@@ -144,7 +182,9 @@ def balance(items):
   while any(categories.values()):
    for cat in sorted(categories):
     if categories[cat]:queue.append(categories[cat].pop(0))
-  queues[retailer]=queue[:120 if queue and queue[0]['catalog'].get('kind')=='footwear' else 400]
+  # The expanded men's sneaker assortment needs room for real colorways.
+  cap=120 if queue and queue[0]['catalog'].get('kind')=='footwear' and retailer[1]!='men' else 400
+  queues[retailer]=queue[:cap]
  result=[]
  while any(queues.values()):
   for retailer in sorted(queues):

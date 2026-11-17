@@ -1,35 +1,29 @@
 import { serve } from 'https://deno.land/std@0.177.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
-import { decodeJwsPayload } from '../_shared/appleVerification.ts';
+import {
+  decodeJwsPayload,
+  entitlementFromSubscriptionStatus,
+  getAppleSubscriptionStatus,
+} from '../_shared/appleVerification.ts';
 
 /**
  * App Store Server Notifications V2 webhook.
  *
  * Apple POSTs a { signedPayload } JWS on subscription lifecycle events. We
  * decode it, find the user(s) by original_transaction_id, and update their
- * entitlement accordingly. Public endpoint (Apple sends no Supabase JWT);
- * safe because it only acts on Apple-signed payloads mapped to existing
- * transactions.
+ * entitlement accordingly. Public endpoint (Apple sends no Supabase JWT).
  *
- * Notification types:
- *   Upgrade/keep pro: SUBSCRIBED, DID_RENEW, DID_CHANGE_RENEWAL_STATUS (on)
- *   Downgrade to free: EXPIRED, GRACE_PERIOD_EXPIRED, REVOKE, REFUND
+ * The pushed payload is NOT trusted: its signature is not verified here, so
+ * anyone could POST a fake "DID_RENEW". It is used only to learn which
+ * original transaction changed. The entitlement is then decided from Apple's
+ * App Store Server API (Get All Subscription Statuses), called with our signed
+ * API token, so a forged notification can only trigger an honest re-check.
+ *
+ * Apple status → entitlement: active or grace period keep pro; expired or
+ * revoked (refund) mean free; billing retry changes nothing.
  *
  * Reference: https://developer.apple.com/documentation/appstoreservernotifications
  */
-
-const DOWNGRADE = new Set([
-  'EXPIRED',
-  'GRACE_PERIOD_EXPIRED',
-  'REVOKE',
-  'REFUND',
-]);
-
-const UPGRADE = new Set([
-  'SUBSCRIBED',
-  'DID_RENEW',
-  'OFFER_REDEEMED',
-]);
 
 serve(async (req: Request) => {
   if (req.method !== 'POST') {
@@ -40,6 +34,7 @@ serve(async (req: Request) => {
   let notificationType = 'UNKNOWN';
   let subtype = '';
   let productId: string | null = null;
+  let environmentHint: 'sandbox' | 'production' = 'production';
 
   try {
     const body = await req.json();
@@ -47,7 +42,8 @@ serve(async (req: Request) => {
     notificationType = String(payload.notificationType ?? 'UNKNOWN');
     subtype = String(payload.subtype ?? '');
 
-    const data = payload.data as { signedTransactionInfo?: string } | undefined;
+    const data = payload.data as { signedTransactionInfo?: string; environment?: string } | undefined;
+    if (data?.environment === 'Sandbox') environmentHint = 'sandbox';
     if (data?.signedTransactionInfo) {
       const tx = decodeJwsPayload(data.signedTransactionInfo);
       originalTransactionId = tx.originalTransactionId ? String(tx.originalTransactionId) : null;
@@ -84,22 +80,34 @@ serve(async (req: Request) => {
     return new Response('ok', { status: 200 });
   }
 
-  const isDowngrade = DOWNGRADE.has(notificationType);
-  // DID_CHANGE_RENEWAL_STATUS with subtype AUTO_RENEW_DISABLED is just the user
-  // turning off renewal — they keep access until expiry, so do NOT downgrade.
-  const isUpgrade =
-    UPGRADE.has(notificationType) ||
-    (notificationType === 'DID_CHANGE_RENEWAL_STATUS' && subtype === 'AUTO_RENEW_ENABLED');
+  // Ask Apple for the subscription's real current state; never act on the payload.
+  let verified: Awaited<ReturnType<typeof getAppleSubscriptionStatus>>;
+  try {
+    verified = await getAppleSubscriptionStatus(originalTransactionId, environmentHint);
+  } catch (e) {
+    console.error('⚠️ Apple status lookup failed:', e instanceof Error ? e.message : e);
+    // Non-200 makes Apple retry the notification later.
+    return new Response('retry', { status: 503 });
+  }
+  if (!verified) {
+    console.log('🔔 Apple does not know this subscription; ignoring:', originalTransactionId);
+    return new Response('ok', { status: 200 });
+  }
+
+  const entitlement = entitlementFromSubscriptionStatus(verified.status);
+  console.log(
+    `🔔 Verified with Apple: status=${verified.status} product=${verified.productId} env=${verified.environment} → ${entitlement ?? 'no change'} (notification said ${notificationType})`,
+  );
 
   for (const uid of userIds) {
-    if (isDowngrade) {
+    if (entitlement === 'free') {
       await supabase
         .from('profiles')
         .update({ subscription_tier: 'free', subscription_billing_period: null })
         .eq('id', uid);
-      console.log(`🔻 Downgraded user ${uid} to free (${notificationType})`);
-    } else if (isUpgrade) {
-      const billingPeriod = productId?.endsWith('.yearly') ? 'yearly' : 'monthly';
+      console.log(`🔻 Downgraded user ${uid} to free (Apple status ${verified.status})`);
+    } else if (entitlement === 'pro') {
+      const billingPeriod = verified.productId?.endsWith('.yearly') ? 'yearly' : 'monthly';
       await supabase
         .from('profiles')
         .update({
@@ -108,9 +116,9 @@ serve(async (req: Request) => {
           subscription_billing_period: billingPeriod,
         })
         .eq('id', uid);
-      console.log(`🔺 Kept/activated pro for user ${uid} (${notificationType})`);
+      console.log(`🔺 Kept/activated pro for user ${uid} (Apple status ${verified.status})`);
     } else {
-      console.log(`ℹ️ No entitlement change for ${notificationType} (user ${uid})`);
+      console.log(`ℹ️ No entitlement change for user ${uid} (Apple status ${verified.status})`);
     }
   }
 

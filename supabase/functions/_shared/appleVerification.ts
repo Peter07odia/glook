@@ -68,6 +68,47 @@ export function evaluateAppleTransaction(
   };
 }
 
+/**
+ * What a subscription status from Apple's App Store Server API grants.
+ * Status codes: 1 active, 2 expired, 3 billing retry, 4 grace period, 5 revoked.
+ * Billing retry and unknown codes return null: leave the entitlement as it is.
+ */
+export function entitlementFromSubscriptionStatus(status: number | undefined): 'pro' | 'free' | null {
+  if (status === 1 || status === 4) return 'pro';
+  if (status === 2 || status === 5) return 'free';
+  return null;
+}
+
+/**
+ * The status and product of one original transaction in a Get All Subscription
+ * Statuses response. The response comes straight from Apple over TLS with our
+ * signed API token, so its contents are trusted (unlike a pushed notification).
+ */
+export function pickSubscriptionStatus(
+  response: unknown,
+  originalTransactionId: string,
+): { status: number; productId: string | null } | null {
+  const groups = (response as { data?: Array<{ lastTransactions?: unknown[] }> } | null)?.data;
+  if (!Array.isArray(groups)) return null;
+  for (const group of groups) {
+    for (const raw of group.lastTransactions ?? []) {
+      const tx = raw as { originalTransactionId?: unknown; status?: unknown; signedTransactionInfo?: unknown };
+      if (String(tx.originalTransactionId) !== originalTransactionId || typeof tx.status !== 'number') continue;
+      let productId: string | null = null;
+      if (typeof tx.signedTransactionInfo === 'string') {
+        try {
+          const info = decodeJwsPayload(tx.signedTransactionInfo);
+          productId = typeof info.productId === 'string' ? info.productId : null;
+        } catch {
+          productId = null;
+        }
+      }
+      return { status: tx.status, productId };
+    }
+  }
+  return null;
+}
+
 // ---------------------------------------------------------------------------
 // Runtime (ES256 signing + App Store Server API). Uses Web Crypto (Deno/Node20+).
 // ---------------------------------------------------------------------------
@@ -161,4 +202,28 @@ export async function getAppleTransaction(
     throw new Error('Apple response missing signedTransactionInfo');
   }
   return evaluateAppleTransaction(signedTransactionInfo, claimedProductId);
+}
+
+/**
+ * Current status of a subscription, asked of Apple directly. Tries the given
+ * environment first, then the other (a sandbox purchase is unknown to production).
+ */
+export async function getAppleSubscriptionStatus(
+  originalTransactionId: string,
+  preferred: 'sandbox' | 'production',
+): Promise<{ status: number; productId: string | null; environment: 'sandbox' | 'production' } | null> {
+  const order: Array<'sandbox' | 'production'> =
+    preferred === 'sandbox' ? ['sandbox', 'production'] : ['production', 'sandbox'];
+  const jwt = await signAppleJwt();
+  for (const environment of order) {
+    const base = environment === 'production' ? APPLE_PROD : APPLE_SANDBOX;
+    const res = await fetch(`${base}/inApps/v1/subscriptions/${encodeURIComponent(originalTransactionId)}`, {
+      headers: { Authorization: `Bearer ${jwt}` },
+    });
+    if (res.status === 404) continue;
+    if (!res.ok) throw new Error(`Apple subscription status lookup failed: ${res.status}`);
+    const picked = pickSubscriptionStatus(await res.json(), originalTransactionId);
+    if (picked) return { ...picked, environment };
+  }
+  return null;
 }

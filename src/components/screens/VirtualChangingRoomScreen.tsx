@@ -149,7 +149,10 @@ const AVATAR_PROCESSING_MESSAGES = [
 const AVATAR_PROCESSING_MESSAGE_INTERVAL_MS = 9000; // ~9s per message across the window
 
 const TRY_ON_RESULT_POLL_ATTEMPTS = 60; // One observation window; long jobs keep the same result ID.
-const AVATAR_IMAGE_FRAME = { width: '90%', height: '85%', borderRadius: 28 } as const;
+// Navigation already reserves its own space; use the full remaining canvas height.
+// Edge-to-edge: the avatar/try-on photo fills the whole canvas between the
+// header buttons and the tab bar (cover crops only the plain studio sides).
+const AVATAR_IMAGE_FRAME = { width: '100%', height: '100%' } as const;
 
 // Sample current outfit state
 const initialOutfitState = {
@@ -3274,7 +3277,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
                 <Image
                   source={displayedAvatarSource as ImageSourcePropType}
                   style={styles.avatarImage as ImageStyle}
-                  resizeMode="contain"
+                  resizeMode="cover"
                   onLoad={() => {
                     debugLog('🖼️ Avatar canvas image loaded:', {
                       isTryOnResult: !!canvasTryOnResult?.result_image_url,
@@ -3299,6 +3302,8 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
                 <TryOnLoadingExperience
                   key={`${canvasLoadingSession.kind ?? 'tryon'}-${canvasLoadingSession.id}`}
                   session={canvasLoadingSession}
+                  source={displayedAvatarSource as ImageSourcePropType}
+                  resultSource={canvasTryOnResult?.result_image_url ? { uri: canvasTryOnResult.result_image_url } : null}
                   frameStyle={styles.tryOnLoadingFrame}
                   visible={isTryOnScreenFocused && (canvasActionLoading.session ? !canvasActionLoading.minimized : showTryOnLoadingModal)}
                   onMinimize={() => {
@@ -3923,7 +3928,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#f5f5f5',
+    backgroundColor: '#FFFFFF',
   },
   
   mainContainer: {
@@ -4202,14 +4207,13 @@ const styles = StyleSheet.create({
 
   tryOnLoadingFrame: {
     ...AVATAR_IMAGE_FRAME,
-    left: '5%',
   },
 
   emptyAvatarPlaceholder: {
     ...AVATAR_IMAGE_FRAME,
     borderWidth: 1,
     borderColor: colors.border.light,
-    backgroundColor: colors.background.off,
+    backgroundColor: '#FFFFFF',
   },
   
   // Floating Control Icons

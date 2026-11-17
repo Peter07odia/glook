@@ -30,6 +30,26 @@ const denimAnalysis = {
   seasons: ['spring' as const, 'fall' as const],
 };
 
+describe('one-piece garments', () => {
+  it.each(['jumpsuit', 'knit romper', 'playsuit', 'catsuit'])('files a "%s" read as a top under dresses', async (subCategory) => {
+    const payload = await itemCategorizationService.buildPayloadFromAnalysis(
+      { ...denimAnalysis, category: 'tops', subCategory, description: `A black ${subCategory}.` },
+      null,
+      { skipCategoryLookup: true },
+    );
+    expect(payload.categoryType).toBe('dresses');
+  });
+
+  it('keeps a jumpsuit-print top as a top only when the item is not one piece', async () => {
+    const payload = await itemCategorizationService.buildPayloadFromAnalysis(
+      { ...denimAnalysis, category: 'tops', subCategory: 'cropped tee', description: 'A cropped tee.' },
+      null,
+      { skipCategoryLookup: true },
+    );
+    expect(payload.categoryType).toBe('tops');
+  });
+});
+
 describe('item categorization wardrobe enrichment', () => {
   let updatePayload: Record<string, any> | null;
 

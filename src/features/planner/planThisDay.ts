@@ -35,8 +35,12 @@ export function buildPlanThisDayInput(args: {
   /** The look on screen for the date (saved or an unsaved draft), excluded from the result. */
   current?: PlannedOutfit | null;
   keptItemIds?: string[];
+  /** What the day is for, from the chat intake; a plain day off when absent. */
+  context?: WeeklyPlanningContext;
+  /** Pieces the day must be built around (the direction the user agreed to in chat). */
+  mustIncludeItemIds?: string[];
 }): PlanWeekInput & { date: string; excludeSignatures: string[]; mustIncludeItemIds?: string[] } {
-  const { base, date, days, current, keptItemIds } = args;
+  const { base, date, days, current, keptItemIds, context, mustIncludeItemIds } = args;
   const week = new Set(windowOf(date));
   const stored = plannableOutfits(
     Object.fromEntries(Object.entries(days).filter(([d]) => week.has(d) && d !== date).map(([d, day]) => [d, day.outfit])),
@@ -45,9 +49,14 @@ export function buildPlanThisDayInput(args: {
   const input = buildRegenerateInput({
     date,
     outfits,
-    base: { ...base, context: PLAN_THIS_DAY_CONTEXT },
+    base: { ...base, context: context ?? PLAN_THIS_DAY_CONTEXT },
     keptItemIds,
   });
   // buildRegenerateInput takes its dates from the outfits; the target date is always one of them.
-  return { ...input, dates: [...new Set([...input.dates, date])].sort() };
+  const must = [...new Set([...(input.mustIncludeItemIds ?? []), ...(mustIncludeItemIds ?? [])])];
+  return {
+    ...input,
+    dates: [...new Set([...input.dates, date])].sort(),
+    ...(must.length ? { mustIncludeItemIds: must } : {}),
+  };
 }

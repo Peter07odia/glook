@@ -85,9 +85,11 @@ describe('violatedRules', () => {
     expect(result).toEqual(['formality_spread']);
   });
 
-  it('flags warmth outside the band on core only', () => {
+  it('flags warmth outside the band on the core, and on shoes beyond one level', () => {
     expect(run(outfit({ core: [item('t', 'tops', { warmth: 1 }), item('b', 'bottoms')] }))).toEqual(['warmth_band']);
-    expect(run(outfit({ footwear: item('s', 'footwear', { warmth: 1 }) }))).toEqual([]);
+    // Hot-weather-only sandals on a 2-4 day are out; level-2 shoes on it are fine.
+    expect(run(outfit({ footwear: item('s', 'footwear', { warmth: 1 }) }))).toEqual(['warmth_band']);
+    expect(run(outfit({ footwear: item('s', 'footwear', { warmth: 2 }) }))).toEqual([]);
   });
 
   it('flags missing outerwear only when an eligible piece exists', () => {

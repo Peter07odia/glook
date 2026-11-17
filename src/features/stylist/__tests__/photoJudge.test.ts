@@ -115,7 +115,7 @@ describe('judgeDay', () => {
   test('returns the chosen option and its note', async () => {
     const generate = jest.fn(async () => ({ choice: 'C', rejected: [{ option: 'A', reason: 'tee with suit' }], note: 'The knit softens the trousers.', name: 'Soft tailoring' }));
     const result = await judgeDay(options(8), req, ctx, judgeWith(generate));
-    expect(result).toEqual({ index: 2, note: 'The knit softens the trousers.', name: 'Soft tailoring' });
+    expect(result).toEqual({ index: 2, note: 'The knit softens the trousers.', name: 'Soft tailoring', rejected: [0] });
     expect(generate).toHaveBeenCalledTimes(1);
   });
 
@@ -134,13 +134,13 @@ describe('judgeDay', () => {
       .fn()
       .mockResolvedValueOnce({ choice: null, rejected: [{ option: 'A', reason: 'x' }], note: '' })
       .mockResolvedValueOnce({ choice: 'B', rejected: [], note: 'Clean and calm.' });
-    expect(await judgeDay(options(10), req, ctx, judgeWith(generate))).toEqual({ index: 6, note: 'Clean and calm.', name: '' });
+    expect(await judgeDay(options(10), req, ctx, judgeWith(generate))).toEqual({ index: 6, note: 'Clean and calm.', name: '', rejected: [0] });
     expect(generate).toHaveBeenCalledTimes(2);
   });
 
   test('all rejected twice with no reasons: the engine top (fewest rejections, engine order) stands', async () => {
     const generate = jest.fn(async () => ({ choice: null, rejected: [], note: '' }));
-    expect(await judgeDay(options(10), req, ctx, judgeWith(generate))).toEqual({ index: 0, note: '', name: '' });
+    expect(await judgeDay(options(10), req, ctx, judgeWith(generate))).toEqual({ index: 0, note: '', name: '', rejected: [] });
     expect(generate).toHaveBeenCalledTimes(2);
   });
 

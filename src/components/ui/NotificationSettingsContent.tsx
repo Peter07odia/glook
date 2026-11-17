@@ -6,7 +6,7 @@ import {
   Switch,
   View,
 } from 'react-native';
-import { Bell, Shirt, Video } from 'lucide-react-native';
+import { Bell, Shirt, Tag, Video } from 'lucide-react-native';
 
 import { colors } from '../../constants/colors';
 import {
@@ -50,6 +50,13 @@ const preferenceRows: PreferenceRow[] = [
     description: 'Notify me when a style video finishes generating.',
     accessibilityLabel: 'Video ready notifications',
     icon: <Video size={20} color={colors.text.secondary} />,
+  },
+  {
+    key: 'priceDrops',
+    title: 'Price drops',
+    description: 'Notify me when an item I am watching drops in price.',
+    accessibilityLabel: 'Price drop notifications',
+    icon: <Tag size={20} color={colors.text.secondary} />,
   },
 ];
 

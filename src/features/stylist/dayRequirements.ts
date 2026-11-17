@@ -113,6 +113,10 @@ export function buildDayRequirement(
     if (context.dressCode === 'uniform') skip = 'uniform';
   }
 
+  // The vibe picked for a single day from chat ("cosy" vs "dressy" dinner) sets its band.
+  const vibe = context.dayStyle;
+  if (vibe?.formality) formality = [vibe.formality[0], vibe.formality[1]] as Band;
+
   const warmth = warmthFor(weather);
   const special = context.special ?? [];
 
@@ -127,6 +131,7 @@ export function buildDayRequirement(
     label: warmth.meanF === null ? governing : `${governing}, ${Math.round(warmth.meanF)}°F`,
   };
   if (!travel && event?.lookPreference) requirement.look = event.lookPreference;
+  else if (vibe?.look) requirement.look = vibe.look;
   if (skip) requirement.skip = skip;
   return requirement;
 }

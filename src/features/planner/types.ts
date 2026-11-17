@@ -152,6 +152,8 @@ export interface WeeklyPlanningContext {
   travel: Array<{ type: WeeklyTravelType; days: WeekdayKey[] }>;
   special: WeeklySpecialPreference[];
   surpriseMe?: boolean;
+  /** A single day planned from chat: the vibe the user picked (formality band and desired look). */
+  dayStyle?: { formality?: [number, number]; look?: string };
 }
 
 export interface WardrobePlanningItem {

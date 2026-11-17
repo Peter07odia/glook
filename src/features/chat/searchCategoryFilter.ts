@@ -55,6 +55,36 @@ export function buildPlannerFindQueries(input: {
   return [...new Set([primary, broad, categoryFallback].filter(Boolean))];
 }
 
+/**
+ * Queries for "Find similar online" when swapping a piece: the piece itself
+ * (its type, colour and material from the photo analysis), then broader. The
+ * rest of the outfit is for ranking, not for the query.
+ */
+export function buildSimilarItemQueries(input: {
+  genderToken?: 'men' | 'women' | null;
+  /** The piece's type, e.g. "platform mule sandal". */
+  subCategory: string;
+  color?: string | null;
+  materials?: string[];
+}): string[] {
+  const gender = input.genderToken === 'women' ? "women's" : input.genderToken === 'men' ? "men's" : '';
+  const type = input.subCategory.trim().toLowerCase();
+  const words = new Set(type.split(/\s+/));
+  // Colour and one material that the type does not already say ("leather boots").
+  const extra = [input.color, ...(input.materials ?? []).slice(0, 1)]
+    .map(v => (v ?? '').trim().toLowerCase())
+    .filter(v => v && !v.split(/\s+/).every(w => words.has(w)));
+  const unique = [...new Set(extra)];
+  const join = (...parts: string[]) => parts.filter(Boolean).join(' ').trim();
+  const lastWord = type.split(/\s+/).pop() ?? type;
+  return [...new Set([
+    join(gender, ...unique, type),
+    join(gender, ...unique.slice(1), type),
+    join(gender, type),
+    join(gender, lastWord),
+  ].filter(Boolean))];
+}
+
 const DRESS_CONTEXT = /\b(dress|gown|jumpsuit|romper)\b/i;
 const DRESSY_CONTEXT = /\b(gown|cocktail|party|evening|formal|wedding|date|backless|ruched|lace|satin|silk|bodycon|mini dress|glam|romantic|elegant|faux leather|pu leather|leather|glossy)\b/i;
 const CASUAL_DRESS_CONTEXT = /\b(casual|sundress|shirt dress|t-shirt dress|denim dress|day dress|beach|brunch)\b/i;

@@ -77,6 +77,9 @@ export type RootTabParamList = {
     // paywall inside ProfileScreen's SettingsModal. Used by other tabs to route
     // an "Upgrade" tap to the real in-app paywall instead of an external page.
     openSubscription?: number;
+    // Price-drop notification tap: the watch to open, plus a one-shot nonce.
+    priceWatchId?: string;
+    priceWatchNonce?: number;
   } | undefined;
 };
 
@@ -85,5 +88,5 @@ export type RootStackParamList = {
   Onboarding: undefined;
   ProductDetail: { productId: string };
   TryOnResult: { imageUri: string; productId: string };
-  SearchScreen: { mode?: 'search' | 'trending'; initialQuery?: string } | undefined;
+  SearchScreen: { mode?: 'search' | 'trending'; initialQuery?: string; photoSearchRequestId?: number } | undefined;
 };

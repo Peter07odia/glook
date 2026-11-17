@@ -17,6 +17,8 @@ export interface ChooserChoice {
   choice: number;
   name: string;
   rationale: string;
+  /** 1-based options the photo judge rejected (clashes); a fallback avoids them. */
+  rejected?: number[];
 }
 
 export type ChooserGenerate = (prompt: string, schema: Record<string, unknown>) => Promise<{ days: ChooserChoice[] }>;
@@ -61,6 +63,7 @@ const describeItem = (item: EngineItem): string => {
   const w = STYLIST_LEVEL_LABELS.warmth[item.attrs.warmth - 1];
   if (f) parts.push(f);
   if (w) parts.push(w);
+  if (item.details) parts.push(`details: ${item.details}`);
   return parts.join(', ');
 };
 
@@ -79,7 +82,8 @@ export function buildChooserPrompt(input: ChooserInput): string {
   const lines: string[] = [
     'You are a personal stylist. For each day below, choose the best outfit option by its number, considering the whole week together (variety, no repeated feel).',
     'For each chosen outfit give a 2-4 word outfit name and a 1-2 sentence rationale written to the user that mentions the occasion and why the pieces work together.',
-    'Ground each rationale in the "why it works" notes of the chosen option; do not invent other reasons.',
+    'Use each item\'s details to judge how the pieces coordinate (cut, fabric, neckline, length, shine).',
+    'Ground each rationale in the "why it works" notes and the listed item details of the chosen option; do not invent other reasons.',
     'Choose only by option number. Never name an item that is not listed for that option.',
     'Return one entry per listed date, with the date, the option number as "choice", the "name" and the "rationale".',
   ];
@@ -147,19 +151,23 @@ export interface PreservedRotation {
   outerwearUse?: Record<string, number>;
 }
 
+/** The week's rotation state: which candidate each day holds, and whether a swap is allowed. */
+export interface WeekRotation {
+  /** True when giving the day this candidate adds no rotation violation the week does not already have. */
+  valid(candidate: Candidate, date: string): boolean;
+  /** Gives the day this candidate. */
+  set(date: string, candidate: Candidate): void;
+  /** The candidate the day holds now. */
+  pickOf(date: string): Candidate | null;
+}
+
 /**
- * Applies model choices in date order. A choice is valid when it adds no
- * rotation violation the week does not already have: core caps, repeated core
- * signatures, shoes over FOOTWEAR_SOFT_MAX, bags or outer layers over their
- * weekly max. An invalid choice falls back to the next valid alternative after
- * it (without the model's name and note, which described the rejected look),
- * else the engine pick stands.
+ * Rotation over the week's current picks (engine picks to start with): core
+ * caps, repeated core signatures, shoes over FOOTWEAR_SOFT_MAX, bags or outer
+ * layers over their weekly max. Saved days may already break rotation; that
+ * must not block an otherwise harmless choice.
  */
-export function applyChoices(
-  assignments: WeekAssignment[],
-  choices: Record<string, ChooserChoice>,
-  preserved?: PreservedRotation,
-): Array<{ date: string; pick: Candidate | null; name?: string; rationale?: string }> {
+export function createWeekRotation(assignments: WeekAssignment[], preserved?: PreservedRotation): WeekRotation {
   const current = new Map<string, Candidate | null>(assignments.map((a) => [a.date, a.pick]));
   /** Weekly cap per core id, from the categories of every offered option. */
   const caps = new Map<string, number>();
@@ -214,6 +222,30 @@ export function applyChoices(
     return [...after].every(([key, n]) => n <= (before.get(key) ?? 0));
   };
 
+  return {
+    valid,
+    set: (date, candidate) => {
+      current.set(date, candidate);
+    },
+    pickOf: date => current.get(date) ?? null,
+  };
+}
+
+/**
+ * Applies model choices in date order. A choice is valid when it adds no
+ * rotation violation the week does not already have: core caps, repeated core
+ * signatures, shoes over FOOTWEAR_SOFT_MAX, bags or outer layers over their
+ * weekly max. An invalid choice falls back to a valid alternative the judge did
+ * not reject, else the next valid one after it (without the model's name and
+ * note, which described the refused look), else the engine pick stands.
+ */
+export function applyChoices(
+  assignments: WeekAssignment[],
+  choices: Record<string, ChooserChoice>,
+  preserved?: PreservedRotation,
+): Array<{ date: string; pick: Candidate | null; name?: string; rationale?: string }> {
+  const rotation = createWeekRotation(assignments, preserved);
+  const valid = (candidate: Candidate, date: string) => rotation.valid(candidate, date);
   const accepted = new Map<string, { name?: string; rationale?: string }>();
   const ordered = [...assignments].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
   for (const a of ordered) {
@@ -221,17 +253,25 @@ export function applyChoices(
     if (!ch || !Number.isInteger(ch.choice) || ch.choice < 1 || ch.choice > a.alternatives.length) continue;
     const candidate = a.alternatives[ch.choice - 1];
     if (valid(candidate, a.date)) {
-      current.set(a.date, candidate);
+      rotation.set(a.date, candidate);
       accepted.set(a.date, {
         ...(ch.name ? { name: ch.name } : {}),
         ...(ch.rationale ? { rationale: ch.rationale } : {}),
       });
       continue;
     }
-    // The next valid alternative after the choice; its own templated rationale applies.
-    const fallback = a.alternatives.slice(ch.choice).find(c => valid(c, a.date));
-    if (fallback) current.set(a.date, fallback);
+    // The next valid option after the choice that the judge did not reject (then
+    // those before it), else the next valid one after it; its own templated
+    // rationale applies.
+    const rejected = new Set(ch.rejected ?? []);
+    const order = [...a.alternatives.keys()].filter(i => i + 1 !== ch.choice);
+    const afterFirst = [...order.filter(i => i >= ch.choice), ...order.filter(i => i < ch.choice)];
+    const unrejected = afterFirst.find(i => !rejected.has(i + 1) && valid(a.alternatives[i], a.date));
+    const fallback =
+      (unrejected !== undefined ? a.alternatives[unrejected] : undefined) ??
+      a.alternatives.slice(ch.choice).find(c => valid(c, a.date));
+    if (fallback) rotation.set(a.date, fallback);
   }
 
-  return assignments.map((a) => ({ date: a.date, pick: current.get(a.date) ?? null, ...(accepted.get(a.date) ?? {}) }));
+  return assignments.map((a) => ({ date: a.date, pick: rotation.pickOf(a.date), ...(accepted.get(a.date) ?? {}) }));
 }

@@ -66,6 +66,11 @@ interface PlannerState {
   refreshFromCloud: () => Promise<void>;
   openPlanner: (date?: Date) => void;
   closePlanner: () => void;
+  /** A calendar day the user asked to plan in chat (YYYY-MM-DD); chat asks what the day is for. */
+  dayPlanRequest: string | null;
+  /** Closes the planner and asks chat to plan this day. */
+  requestDayPlan: (date: string) => void;
+  clearDayPlanRequest: () => void;
   setSelectedDate: (date: string) => void;
   setVisibleMonth: (monthKey: string) => void;
   goToNextMonth: () => void;
@@ -164,6 +169,7 @@ export const usePlannerStore = create<PlannerState>()((set, get) => ({
   activeUserId: null,
   isHydrating: false,
   isOpen: false,
+  dayPlanRequest: null,
   ...getDateDefaults(),
   days: {},
   summaries: {},
@@ -231,6 +237,8 @@ export const usePlannerStore = create<PlannerState>()((set, get) => ({
     }));
   },
   closePlanner: () => set({ isOpen: false }),
+  requestDayPlan: (date: string) => set({ isOpen: false, dayPlanRequest: date }),
+  clearDayPlanRequest: () => set({ dayPlanRequest: null }),
   setSelectedDate: (dateKey: string) => {
     set({ selectedDate: dateKey });
   },

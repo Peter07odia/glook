@@ -106,19 +106,28 @@ function checkFormalityBand(items: StylistItem[], req: DayRequirement): Violatio
 }
 
 function checkFormalitySpread(items: StylistItem[], req: DayRequirement): Violation[] {
-  const levels = items.filter(i => isCore(i) || isFootwear(i)).map(i => wornLevel(i, req.formality));
+  // The outer layer is seen with the outfit, so it counts toward the spread.
+  const levels = items
+    .filter(i => isCore(i) || isFootwear(i) || i.category === 'outerwear')
+    .map(i => wornLevel(i, req.formality));
   if (levels.length < 2) return [];
   const spread = Math.max(...levels) - Math.min(...levels);
   return spread > 1 ? [violation('formality_spread', req.date, `formality spread ${spread}`)] : [];
 }
 
 function checkWarmthBand(items: StylistItem[], req: DayRequirement): Violation[] {
-  return items
+  const [lo, hi] = req.warmth;
+  // Shoes get one level either side, but hot-weather-only shoes (level 1) need a day that reaches level 1.
+  const shoeBand: [number, number] = [lo <= 1 ? 1 : Math.max(2, lo - 1), hi + 1];
+  const core = items
     .filter(isCore)
     .filter(i => !inBand(i.attrs.warmth, req.warmth))
-    .map(i =>
-      violation('warmth_band', req.date, `${i.name} warmth ${i.attrs.warmth} outside ${req.warmth[0]}-${req.warmth[1]}`, i.id),
-    );
+    .map(i => violation('warmth_band', req.date, `${i.name} warmth ${i.attrs.warmth} outside ${lo}-${hi}`, i.id));
+  const shoes = items
+    .filter(isFootwear)
+    .filter(i => !inBand(i.attrs.warmth, shoeBand))
+    .map(i => violation('warmth_band', req.date, `${i.name} warmth ${i.attrs.warmth} outside ${shoeBand[0]}-${shoeBand[1]} for shoes`, i.id));
+  return [...core, ...shoes];
 }
 
 function checkOuterwear(

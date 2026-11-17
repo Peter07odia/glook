@@ -109,6 +109,7 @@ export default function ShoppingProductPreview({ visible, product, onClose, onTr
           <View style={styles.productHeadingText}>
             <Text style={styles.title}>{getProductDisplayTitle(product)}</Text>
             {!hidePrice && price ? <Text style={styles.price}>{price}</Text> : null}
+            {product.finder?.status === 'unavailable' ? <Text style={{ fontSize: 12, lineHeight: 18, color: '#6B7280', marginTop: 8 }}>View full details and the latest price at the store.</Text> : null}
           </View>
           {onEditDetails ? <TouchableOpacity style={styles.editButton} onPress={onEditDetails}
             accessibilityRole="button" accessibilityLabel="Edit product details">

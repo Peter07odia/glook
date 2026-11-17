@@ -1,6 +1,6 @@
 import React from 'react';
 import { View, Text, Image, StyleSheet, TouchableOpacity } from 'react-native';
-import { Plus, Check, RefreshCw, Pin } from 'lucide-react-native';
+import { Plus, Check, RefreshCcw, Pin } from 'lucide-react-native';
 import { colors } from '../../../constants/colors';
 import { PlannedOutfit, OutfitItem } from '../types';
 import { isPinnable, pinIdOf } from '../pinId';
@@ -92,7 +92,7 @@ export const OutfitCollage: React.FC<OutfitCollageProps> = ({
               accessibilityRole="button"
               accessibilityLabel={`Swap ${item.name}`}
             >
-              <RefreshCw size={15} color={colors.text.primary} />
+              <RefreshCcw size={15} color={colors.text.primary} />
             </TouchableOpacity>
           ) : null}
           {onTogglePin && isPinnable(item) ? (() => {

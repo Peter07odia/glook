@@ -51,6 +51,7 @@ export function mapFashionSearchResults(
       merchant: (item.merchant as string) || undefined,
       source,
       provider: (item.provider as string) || undefined,
+      finderMatchType: item.finderMatchType === 'exact_image' || item.finderMatchType === 'visual' ? item.finderMatchType : undefined,
       productId: (item.productId as string) || undefined,
       immersiveProductPageToken: (item.immersiveProductPageToken as string) || undefined,
       detailLookupUrl: (item.detailLookupUrl as string) || undefined,

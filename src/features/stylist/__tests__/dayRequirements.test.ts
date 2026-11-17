@@ -110,3 +110,23 @@ test('label names the governing context and the mean temperature', () => {
   expect(r.label).toBe('Interview, 41°F');
   expect(r.date).toBe('2026-11-16');
 });
+
+test('a single-day vibe sets the formality and the desired look', () => {
+  const dressyDinner = ctx({
+    noWork: true,
+    events: [{ type: 'dinner', days: ['mon'] }],
+    dayStyle: { formality: [4, 5], look: 'dressy, evening-ready' },
+  });
+  const r = buildDayRequirement(dressyDinner, '2026-11-16', null);
+  expect(r.formality).toEqual([4, 5]);
+  expect(r.look).toBe('dressy, evening-ready');
+});
+
+test('an event look preference beats the day vibe look, but the vibe still sets formality', () => {
+  const r = buildDayRequirement(ctx({
+    events: [{ type: 'dinner', days: ['mon'], lookPreference: 'all black' }],
+    dayStyle: { formality: [2, 3], look: 'cosy' },
+  }), '2026-11-16', null);
+  expect(r.formality).toEqual([2, 3]);
+  expect(r.look).toBe('all black');
+});

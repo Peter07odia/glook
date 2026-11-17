@@ -1,20 +1,22 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Animated, StyleSheet, Text, TouchableOpacity, View, type StyleProp, type ViewStyle,
+  Image, StyleSheet, TouchableOpacity, View,
+  type ImageSourcePropType, type StyleProp, type ViewStyle,
 } from 'react-native';
-import LottieView from 'lottie-react-native';
+import { LinearGradient } from 'expo-linear-gradient';
 import { X } from 'lucide-react-native';
-import {
-  getTryOnLoadingPercentage, TRY_ON_LOADING_SEGMENTS, TRY_ON_LOADING_STILL_FRAME,
-  type TryOnLoadingPresentation, type TryOnLoadingSession,
-} from './tryOnLoadingModel';
+import Animated, { Easing, cancelAnimation, runOnJS, useAnimatedStyle, useSharedValue, withDelay, withTiming } from 'react-native-reanimated';
+import { type TryOnLoadingPresentation, type TryOnLoadingSession } from './tryOnLoadingModel';
 import { useTryOnLoadingPresentation } from './useTryOnLoadingPresentation';
 import { TryOnLoadingStatus } from './TryOnLoadingStatus';
-
-const animation = require('../../../assets/animations/tryon-loading.json');
+import { FROSTED_LOADER_FINISH_MS, frostedLoaderLayout } from './frostedLoaderGeometry';
+import { frostedLoaderNative } from './frostedLoaderNative';
 
 export interface TryOnLoadingOverlayProps extends TryOnLoadingPresentation {
   visible: boolean;
+  source?: ImageSourcePropType | null;
+  resultSource?: ImageSourcePropType | null;
+  isVideo?: boolean;
   frameStyle?: StyleProp<ViewStyle>;
   reduceMotion: boolean;
   onMinimize: () => void;
@@ -22,131 +24,116 @@ export interface TryOnLoadingOverlayProps extends TryOnLoadingPresentation {
   minimizeLabel?: string;
 }
 
-/** Lives over the canvas image, leaving the surrounding screen and tabs available. */
+function sourceUri(source?: ImageSourcePropType | null) {
+  if (!source) return null;
+  const resolved = Image.resolveAssetSource(source);
+  return resolved?.uri ?? null;
+}
+
+/** Owns only presentation; service completion and session identity remain app-controlled. */
 export function TryOnLoadingOverlay({
-  visible, progress, state, message, activeItem, frameStyle, reduceMotion, onMinimize, onFinish, minimizeLabel = 'Minimize try-on progress',
+  visible, source, resultSource, isVideo = false, progress, state, message, activeItem,
+  frameStyle, reduceMotion, onMinimize, onFinish, minimizeLabel = 'Minimize try-on progress',
 }: TryOnLoadingOverlayProps) {
-  const player = useRef<LottieView>(null);
-  const [introComplete, setIntroComplete] = useState(false);
-  const [assetFailed, setAssetFailed] = useState(false);
-  const fill = useRef(new Animated.Value(0)).current;
-  const [barWidth, setBarWidth] = useState(0);
-  const finished = useRef(false);
-  const finishCallback = useRef(onFinish);
+  const initialSource = useRef(source);
+  if (!initialSource.current && source) initialSource.current = source;
+  const baseUri = sourceUri(initialSource.current);
+  const nextUri = isVideo ? null : sourceUri(resultSource);
+  const resultUri = nextUri === baseUri ? null : nextUri;
+  const [size, setSize] = useState({ width: 0, height: 0 });
+  const [preparedKey, setPreparedKey] = useState<string | null>(null);
+  const [materialFailed, setMaterialFailed] = useState(false);
+  const intro = useSharedValue(reduceMotion ? 1 : 0), mix = useSharedValue(0), reveal = useSharedValue(0);
+  const rowOpacity = useSharedValue(0), overlayOpacity = useSharedValue(1);
+  const finished = useRef(false), finishCallback = useRef(onFinish);
   finishCallback.current = onFinish;
-  const revealOpacity = useRef(new Animated.Value(1)).current;
-  const staticFrame = reduceMotion || state === 'background' || assetFailed;
-  const segmentName = state === 'done' ? 'finish'
-    : state === 'slow' || state === 'saving' ? 'loop_slow' : introComplete ? 'loop' : 'intro';
-  const segment = TRY_ON_LOADING_SEGMENTS[segmentName];
-
-  const playSegment = useCallback(() => {
-    if (!visible || staticFrame || state === 'failed') { player.current?.pause(); return; }
-    player.current?.play(segment.start, segment.end);
-  }, [visible, staticFrame, state, segment]);
-
-  useEffect(() => {
-    if (!visible) { setIntroComplete(false); finished.current = false; player.current?.pause(); }
-    else playSegment();
-  }, [visible, playSegment]);
-
   const finish = useCallback(() => {
     if (finished.current) return;
-    finished.current = true;
-    finishCallback.current();
+    finished.current = true; finishCallback.current();
   }, []);
+  const failMaterial = useCallback(() => setMaterialFailed(true), []);
+  const Surface = materialFailed ? null : frostedLoaderNative?.SkiaTryOnLoadingSurface;
+  const canReveal = !Surface || !baseUri || preparedKey === (resultUri || baseUri);
+  const ready = state === 'done' && canReveal;
+  const layout = frostedLoaderLayout(size.width || 360, size.height);
 
   useEffect(() => {
-    if (visible && state === 'done' && staticFrame) finish();
-  }, [visible, state, staticFrame, finish]);
+    if (!visible) return;
+    intro.value = withTiming(1, { duration: reduceMotion ? 0 : 800, easing: Easing.out(Easing.cubic) });
+    rowOpacity.value = withTiming(1, { duration: reduceMotion ? 0 : 800, easing: Easing.out(Easing.cubic) });
+    return () => { cancelAnimation(intro); cancelAnimation(rowOpacity); };
+  }, [visible, reduceMotion, intro, rowOpacity]);
 
   useEffect(() => {
-    if (!visible || state !== 'done') { revealOpacity.setValue(1); return; }
-    if (reduceMotion) return;
-    const reveal = Animated.timing(revealOpacity, { toValue: 0, duration: 600, useNativeDriver: true });
-    reveal.start(({ finished }) => { if (finished) finish(); });
-    return () => reveal.stop();
-  }, [visible, state, reduceMotion, revealOpacity, finish]);
+    if (!visible || !ready) return;
+    const duration = reduceMotion || !Surface ? 180 : FROSTED_LOADER_FINISH_MS;
+    if (reduceMotion || !Surface) {
+      overlayOpacity.value = withTiming(0, { duration }, complete => { if (complete) runOnJS(finish)(); });
+    } else {
+      mix.value = withTiming(1, { duration: 500, easing: Easing.inOut(Easing.cubic) });
+      reveal.value = withDelay(500, withTiming(1, { duration: 1300, easing: Easing.inOut(Easing.cubic) }));
+      rowOpacity.value = withDelay(2100, withTiming(0, { duration: 500 }));
+      // This also reveals the already-ready native video beneath the frozen still.
+      overlayOpacity.value = withDelay(isVideo ? 500 : 2100, withTiming(0, { duration: isVideo ? 1800 : 500 }, complete => {
+        if (complete) runOnJS(finish)();
+      }));
+    }
+    // A paused frame clock or missing native callback cannot trap a ready result.
+    const timer = setTimeout(finish, duration + 200);
+    return () => { clearTimeout(timer); [mix, reveal, rowOpacity, overlayOpacity].forEach(cancelAnimation); };
+  }, [visible, ready, reduceMotion, Surface, isVideo, mix, reveal, rowOpacity, overlayOpacity, finish]);
 
   useEffect(() => {
-    if (!visible || state !== 'done' || staticFrame) return;
-    // A missing native animation callback must never hide an already-ready photo.
-    const timer = setTimeout(finish, 750);
+    if (!visible || state !== 'done' || canReveal) return;
+    const timer = setTimeout(failMaterial, 5000);
     return () => clearTimeout(timer);
-  }, [visible, state, staticFrame, finish]);
-
-  const handleAnimationFinish = useCallback((cancelled: boolean) => {
-    if (cancelled) return;
-    if (state === 'done') finish();
-    else if (segmentName === 'intro') setIntroComplete(true);
-  }, [state, segmentName, finish]);
-  const handleAnimationFailure = useCallback(() => setAssetFailed(true), []);
-
-  useEffect(() => {
-    const target = Math.min(1, Math.max(0, Number.isFinite(progress) ? progress : 0));
-    if (reduceMotion) { fill.setValue(target); return; }
-    const transition = Animated.timing(fill, { toValue: target, duration: state === 'done' ? 180 : 120, useNativeDriver: true });
-    transition.start();
-    return () => transition.stop();
-  }, [fill, progress, reduceMotion, state]);
-
-  const percentage = getTryOnLoadingPercentage(progress, state);
+  }, [visible, state, canReveal, failMaterial]);
+  const overlayStyle = useAnimatedStyle(() => ({ opacity: overlayOpacity.value }));
+  const rowStyle = useAnimatedStyle(() => ({ opacity: rowOpacity.value }));
+  const finishingMessage = isVideo ? 'Your video is ready' : 'Your look is ready';
+  const visibleMessage = state === 'done' && !ready ? (isVideo ? 'Loading your video…' : 'Almost ready…') : ready ? finishingMessage : message;
   if (!visible) return null;
   return (
-    <Animated.View testID="tryon-canvas-loading" style={[styles.overlay, frameStyle, { opacity: revealOpacity }]}>
-      <View style={styles.dotField} pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-        <LottieView
-          ref={player} source={animation} style={styles.animation} resizeMode="cover" autoPlay={false}
-          speed={1}
-          loop={!staticFrame && segment.loop} progress={staticFrame ? TRY_ON_LOADING_STILL_FRAME : undefined}
-          onAnimationLoaded={playSegment}
-          onAnimationFinish={handleAnimationFinish}
-          onAnimationFailure={handleAnimationFailure}
-          testID="tryon-dot-animation"
-        />
+    <Animated.View testID="tryon-canvas-loading" style={[styles.overlay, frameStyle, overlayStyle]}
+      onLayout={({ nativeEvent: { layout } }) => setSize(previous => previous.width === layout.width && previous.height === layout.height ? previous : { width: layout.width, height: layout.height })}>
+      <View pointerEvents="none" style={StyleSheet.absoluteFill} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+        {initialSource.current && <Image source={initialSource.current} style={StyleSheet.absoluteFill} resizeMode="contain" blurRadius={Surface ? 0 : layout.blur} />}
+        {!Surface && <View style={[StyleSheet.absoluteFill, styles.fallbackTint]} />}
+        {Surface && size.width > 0 && size.height > 0 && <Surface
+          source={baseUri} resultSource={resultUri} width={size.width} height={size.height}
+          visible={visible} still={reduceMotion} paused={state === 'background' || state === 'failed' || ready}
+          intro={intro} mix={mix} reveal={reveal} rowOpacity={rowOpacity}
+          onReady={setPreparedKey} onError={failMaterial} />}
+        {!Surface && <LinearGradient colors={['rgba(255,255,255,0)', 'rgba(255,255,255,.75)']}
+          style={[styles.fallbackWash, { height: layout.washHeight }]} />}
       </View>
-      <View style={styles.status}>
-        <TryOnLoadingStatus message={message} activeItem={activeItem} reduceMotion={reduceMotion} visible={visible} />
-        <View style={styles.progressRow} accessible accessibilityRole="progressbar" accessibilityLabel="Estimated try-on progress" accessibilityValue={{ min: 0, max: 100, now: percentage }}>
-          <View style={styles.progressTrack} onLayout={event => setBarWidth(event.nativeEvent.layout.width)}>
-            <Animated.View testID="tryon-progress-fill" style={[styles.progressFill, { transform: [
-              { translateX: fill.interpolate({ inputRange: [0, 1], outputRange: [-barWidth / 2, 0] }) },
-              { scaleX: fill },
-            ] }]} />
-          </View>
-          <Text style={styles.percentage} testID="tryon-percentage">{percentage}%</Text>
-        </View>
-      </View>
+      <Animated.View style={[styles.status, { bottom: layout.rowBottom }, rowStyle]}>
+        <TryOnLoadingStatus message={visibleMessage} activeItem={activeItem} reduceMotion={reduceMotion}
+          visible={visible} width={size.width || 360} progress={ready ? 1 : Math.min(.99, progress)} done={ready} />
+      </Animated.View>
       <TouchableOpacity style={styles.close} onPress={onMinimize} accessibilityRole="button" accessibilityLabel={minimizeLabel}>
-        <X size={18} color="#6B7280" />
+        <X size={16} color="#555555" />
       </TouchableOpacity>
     </Animated.View>
   );
 }
 
-/** App-side controller. Its clock never comes from the animation asset. */
-export function TryOnLoadingExperience({ session, visible, frameStyle, onMinimize, onFinish }: {
-  session: TryOnLoadingSession;
-  visible: boolean;
-  frameStyle?: StyleProp<ViewStyle>;
-  onMinimize: () => void;
-  onFinish: () => void;
+export function TryOnLoadingExperience({ session, visible, source, resultSource, frameStyle, onMinimize, onFinish }: {
+  session: TryOnLoadingSession; visible: boolean; source?: ImageSourcePropType | null; resultSource?: ImageSourcePropType | null;
+  frameStyle?: StyleProp<ViewStyle>; onMinimize: () => void; onFinish: () => void;
 }) {
-  const presentation = useTryOnLoadingPresentation(session, visible);
-  useEffect(() => {
-    if (!visible && session.phase === 'done') onFinish();
-  }, [visible, session.phase, onFinish]);
-  return <TryOnLoadingOverlay {...presentation} visible={visible} frameStyle={frameStyle} minimizeLabel={session.kind === 'video' ? 'Dismiss video progress' : undefined} onMinimize={onMinimize} onFinish={onFinish} />;
+  const { appActive, ...presentation } = useTryOnLoadingPresentation(session, visible);
+  const shown = visible && appActive;
+  useEffect(() => { if (!shown && session.phase === 'done') onFinish(); }, [shown, session.phase, onFinish]);
+  return <TryOnLoadingOverlay {...presentation} source={source} resultSource={resultSource} isVideo={session.kind === 'video'}
+    visible={shown} frameStyle={frameStyle} minimizeLabel={session.kind === 'video' ? 'Dismiss video progress' : undefined}
+    onMinimize={onMinimize} onFinish={onFinish} />;
 }
 
 const styles = StyleSheet.create({
-  overlay: { position: 'absolute', top: 0, left: 0, width: '100%', height: '100%', borderRadius: 28, overflow: 'hidden', backgroundColor: '#FAFAFA', zIndex: 1 },
-  close: { position: 'absolute', top: 4, right: 4, width: 44, height: 44, borderRadius: 22, backgroundColor: 'rgba(250,250,250,0.94)', alignItems: 'center', justifyContent: 'center' },
-  animation: { width: '100%', height: '100%' },
-  status: { paddingTop: 16, paddingBottom: 22, paddingHorizontal: 22 },
-  progressRow: { flexDirection: 'row', alignItems: 'center', gap: 14, marginTop: 12 },
-  percentage: { width: 46, color: '#303C4C', textAlign: 'right', fontSize: 18, lineHeight: 26, fontWeight: '600', fontVariant: ['tabular-nums'] },
-  progressTrack: { flex: 1, height: 3, borderRadius: 2, backgroundColor: '#E5E7E9', overflow: 'hidden' },
-  progressFill: { ...StyleSheet.absoluteFillObject, backgroundColor: '#333C47', borderRadius: 2 },
-  dotField: { flex: 1, overflow: 'hidden' },
+  overlay: { position: 'absolute', top: 0, left: 0, width: '100%', height: '100%', borderRadius: 24, overflow: 'hidden', backgroundColor: '#FFFFFF', zIndex: 1 },
+  close: { position: 'absolute', top: 4, right: 4, width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  status: { position: 'absolute', left: 0, right: 0 },
+  fallbackTint: { backgroundColor: 'rgba(255,255,255,.3)' },
+  fallbackWash: { position: 'absolute', bottom: 0, left: 0, right: 0 },
 });

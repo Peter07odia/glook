@@ -43,6 +43,17 @@ describe('buildPlanThisDayInput', () => {
     expect(input.mustIncludeItemIds).toBeUndefined();
   });
 
+  it('plans the day for what the user said it is for', () => {
+    const context = { events: [{ type: 'date-night' as const, days: ['thu' as const] }], travel: [], special: [], noWork: true };
+    const input = buildPlanThisDayInput({ base, date: '2026-11-19', days, context });
+    expect(input.context).toBe(context);
+  });
+
+  it('passes pieces the day must be built around, even with no look on screen', () => {
+    const input = buildPlanThisDayInput({ base, date: '2026-11-19', days, mustIncludeItemIds: ['red-maxi', 'shearling'] });
+    expect(input.mustIncludeItemIds).toEqual(['red-maxi', 'shearling']);
+  });
+
   it('excludes the shown look (saved or draft) and passes kept pieces', () => {
     const draft = outfit(item('t-draft', 'tops'), item('b-draft', 'bottoms'));
     const input = buildPlanThisDayInput({

@@ -26,6 +26,10 @@ export interface StructuredWeeklyPlannerInput {
   userGender: 'male' | 'female' | null;
   forecastByDate: PlanWeekInput['forecastByDate'];
   prefs: StylistPrefs;
+  /** Progress for the waiting copy: the day being chosen now. */
+  onProgress?: PlanWeekInput['onProgress'];
+  /** Exact dates to plan (YYYY-MM-DD); default the 7 days from startDate. */
+  dates?: string[];
 }
 
 /**
@@ -67,11 +71,16 @@ const defaultGenerate: ChooserGenerate = async (prompt, schema) => {
   );
 };
 
-const JUDGE_MAX_OUTPUT_TOKENS = 600;
+/** The judge reasons about the photos before it chooses and names the look. */
+const JUDGE_THINKING_BUDGET = 1024;
+/** Thinking counts against the output cap; 600 tokens stay for the answer itself. */
+const JUDGE_MAX_OUTPUT_TOKENS = JUDGE_THINKING_BUDGET + 2000;
+/** A thinking call over a dozen photos takes several seconds; 15s cut some off. */
+const JUDGE_CALL_TIMEOUT_MS = 45_000;
 const JUDGE_SYSTEM_INSTRUCTION =
   'You are Gem, the stylist inside Glook. Choose only among the lettered outfits given, judging them from their photos.';
 
-/** The photo judge call: cheap model, no thinking, small thumbnails. */
+/** The photo judge call: cheap model with thinking, small thumbnails. */
 const defaultJudgeGenerate: JudgeGenerate = async (parts, schema) => {
   const { GeminiService } = require('./ai/base/GeminiService') as typeof import('./ai/base/GeminiService');
   return new GeminiService('planner-vision').generateStructuredWithParts<unknown>(
@@ -79,12 +88,13 @@ const defaultJudgeGenerate: JudgeGenerate = async (parts, schema) => {
     schema,
     JUDGE_SYSTEM_INSTRUCTION,
     JUDGE_MAX_OUTPUT_TOKENS,
-    { thinkingConfig: { thinkingBudget: 0 } },
+    { thinkingConfig: { thinkingBudget: JUDGE_THINKING_BUDGET } },
   );
 };
 
 const defaultJudge = (): PhotoJudge => ({
   generate: defaultJudgeGenerate,
+  timeoutMs: JUDGE_CALL_TIMEOUT_MS,
   loadImage: url => {
     const { thumbnailInlineData } = require('./ai/imageInlineData') as typeof import('./ai/imageInlineData');
     return thumbnailInlineData(url);
@@ -120,13 +130,14 @@ export class StructuredWeeklyPlannerService {
       wardrobeItems: input.wardrobeItems,
       userGender: input.userGender,
       context: input.context,
-      dates: getUpcomingDates(input.startDate),
+      dates: input.dates?.length ? [...input.dates].sort() : getUpcomingDates(input.startDate),
       forecastByDate: input.forecastByDate,
       prefs: input.prefs,
       preferenceText: input.preferenceText,
       preservedOutfits: input.preservedOutfits,
       generate: this.generate,
       ...(this.judge ? { judge: this.judge } : {}),
+      ...(input.onProgress ? { onProgress: input.onProgress } : {}),
     });
   }
 

@@ -25,7 +25,6 @@ import {
   Search as SearchIcon,
   Send,
   Sparkles,
-  TrendingUp,
   ThumbsDown,
   ThumbsUp,
   X,
@@ -66,6 +65,29 @@ import { RootStackParamList, RootTabParamList } from '../../types/navigation';
 import { ChatMessage, ClarificationChip, ShoppingClarificationState } from './types';
 import type { ExpectedResponseKind } from './types';
 import type { WeeklyStage } from './loadingCopy';
+import { createWaitingTicker, dayWaitingLine, weeklyWaitingLines } from './weeklyWaitingCopy';
+import {
+  applyDayContextText,
+  createDayContextSession,
+  dayLabel,
+  dayPlanPreferenceText,
+  getDayContextView,
+  occasionWords,
+  selectDayContextPill,
+  withProposal,
+  type DayContextSession,
+} from './dayPlanningContext';
+import { planAgreedDay, proposeDayDirection } from './dayDirection';
+import {
+  createWeekWindowSession,
+  describeWeekWindow,
+  findWeekWindow,
+  getWeekWindowView,
+  selectWeekWindowPill,
+} from './weekWindow';
+import { CORE_CATEGORIES, toEngineItems } from '../stylist/engine/engineItem';
+import { nounOf } from '../stylist/engine/styleRules';
+import { buildPlanThisDayInput } from '../planner/planThisDay';
 import GemStatusIndicator from './components/GemStatusIndicator';
 import SkeletonOutfitCard from './components/SkeletonOutfitCard';
 import {
@@ -118,6 +140,11 @@ import FeatureTip from '../../components/tutorial/FeatureTip';
 import { weatherService } from '../../services/weatherService';
 import { wardrobeContextService } from '../../services/wardrobeContextService';
 import { gemMemoryService } from '../../services/gemMemoryService';
+import { signatureStyleService } from '../../services/signatureStyleService';
+import { catalogBrowseService } from '../../services/catalogBrowseService';
+import { signatureStyleContext } from './journeys/model';
+import { useStylingJourney } from './journeys/useStylingJourney';
+import JourneyCard from './journeys/JourneyCard';
 import { savedItemsService } from '../../services/savedItemsService';
 import { useFeedbackStore } from '../../lib/store/feedbackStore';
 import { haptics } from '../../lib/haptics';
@@ -581,6 +608,14 @@ const CHAT_RESULT_CARD_GAP = 10;
 const CHAT_RESULT_CARD_WIDTH = Math.floor((CHAT_SCREEN_WIDTH - 40 - CHAT_RESULT_CARD_GAP - 16) / 2);
 const CHAT_RESULT_CARD_HEIGHT = CHAT_RESULT_CARD_WIDTH;
 
+
+/** A reply that arrived moments ago reveals word by word; older ones (history) show at once. */
+const FRESH_MESSAGE_MS = 8000;
+const isFreshMessage = (message: { timestamp?: Date | string | number }): boolean => {
+  const at = message.timestamp ? new Date(message.timestamp).getTime() : NaN;
+  return Number.isFinite(at) && Date.now() - at < FRESH_MESSAGE_MS;
+};
+
 const GeminiChatScreen: React.FC = () => {
   const insets = useSafeAreaInsets();
   const navigation = useNavigation<any>();
@@ -644,6 +679,8 @@ const GeminiChatScreen: React.FC = () => {
   const [selectedProduct, setSelectedProduct] = useState<any>(null);
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [chatHeading, setChatHeading] = useState('Chat with Gem');
+  const resetStylingJourneyRef = useRef<(() => void) | null>(null);
+  const productHydrationRef = useRef(0);
   const [savedSearchItemIds, setSavedSearchItemIds] = useState<Set<string>>(new Set());
   const lastHandledProductIdRef = useRef<string | null>(null);
   const attachmentAnalysisRequestRef = useRef(0);
@@ -709,6 +746,7 @@ const GeminiChatScreen: React.FC = () => {
   }, []);
 
   const hydrateSessionById = useCallback(async (sessionId: string) => {
+    resetStylingJourneyRef.current?.();
     try {
       const result = await chatSessionService.getSession(sessionId);
       if (!result.success || !result.session) {
@@ -1016,7 +1054,14 @@ const GeminiChatScreen: React.FC = () => {
   }, [scrollToBottom]);
 
   const handleProductPreview = useCallback((product: any) => {
+    const request = ++productHydrationRef.current;
     setSelectedProduct(withProductPhotos(product));
+    if (product.catalog?.detailPage) {
+      void catalogBrowseService.getFullProduct(product).then(full => {
+        if (request !== productHydrationRef.current) return;
+        setSelectedProduct(current => current?.id === product.id ? withProductPhotos(full) : current);
+      }).catch(() => { /* Keep the verified hero available when extra photos cannot load. */ });
+    }
   }, []);
 
   const closeProductPreview = useCallback(() => {
@@ -1024,6 +1069,7 @@ const GeminiChatScreen: React.FC = () => {
   }, []);
 
   const handleStartNewChat = useCallback(() => {
+    resetStylingJourneyRef.current?.();
     Keyboard.dismiss();
     setMessages([]);
     setInputText('');
@@ -2009,13 +2055,15 @@ const GeminiChatScreen: React.FC = () => {
       // Merge intent summary + wardrobe context + any extra context (weather, occasion, etc.)
       // Free-form chat gets the same rich, id-tagged wardrobe grounding the
       // weekly planner uses — so Gem builds from what the user actually owns.
-      const [wardrobeSummary, gemMemory] = await Promise.all([
+      const [wardrobeSummary, gemMemory, signatureStyle] = await Promise.all([
         user?.id ? wardrobeContextService.getRichSummary(user.id, { allowedGenders }).catch(() => null) : null,
         user?.id ? gemMemoryService.getMemory(user.id).catch(() => null) : null,
+        user?.id ? signatureStyleService.get(user.id).catch(() => null) : null,
       ]);
       const fullContext = [
         personalizationProfile.summary,
         gemMemoryService.formatForContext(gemMemory),
+        signatureStyleContext(signatureStyle),
         intentSummary,
         // Concrete style guidance when the user named a style (e.g. what
         // "quiet luxury" actually means: palette, fabrics, footwear, avoid).
@@ -2413,6 +2461,22 @@ const GeminiChatScreen: React.FC = () => {
   const sendChatMessageRef = useRef(sendChatMessage);
   sendChatMessageRef.current = sendChatMessage;
   const startWeeklyPlanChatRef = useRef<(() => Promise<void>) | null>(null);
+  const advanceDayConversationRef = useRef<((from: ChatMessage, next: DayContextSession, userText?: string) => void) | null>(null);
+
+  const stylingJourney = useStylingJourney({
+    userId: user?.id,
+    gender: onboardingProfile?.gender === 'male' || onboardingProfile?.gender === 'female' ? onboardingProfile.gender : null,
+    messages,
+    appendMessage,
+    persistMessage: persistSessionMessage,
+    loadWardrobe: async () => {
+      if (!user?.id) return [];
+      const items = filterWardrobeByGender(await searchItemToWardrobeService.getWardrobeItems(user.id));
+      wardrobeItemsRef.current = items;
+      return items;
+    },
+  });
+  resetStylingJourneyRef.current = stylingJourney.reset;
 
   const agentServices = useMemo(() => createGemAgentServices({
     loadBase: async () => {
@@ -2421,9 +2485,14 @@ const GeminiChatScreen: React.FC = () => {
       wardrobeItemsRef.current = loaded.base.wardrobeItems;
       return loaded;
     },
-    loadMemory: async () => user?.id
-      ? gemMemoryService.formatForContext(await gemMemoryService.getMemory(user.id))
-      : null,
+    loadMemory: async () => {
+      if (!user?.id) return null;
+      const [memory, style] = await Promise.all([
+        gemMemoryService.getMemory(user.id),
+        signatureStyleService.get(user.id).catch(() => null),
+      ]);
+      return [gemMemoryService.formatForContext(memory), signatureStyleContext(style)].filter(Boolean).join('\n\n') || null;
+    },
     search: async (query, limit) => (await runSearch(query, { limit }))?.results ?? null,
     profileSummary: () => personalizationProfile.summary ?? '',
     profileGender: () => onboardingProfile?.gender === 'male' || onboardingProfile?.gender === 'female'
@@ -2526,12 +2595,34 @@ const GeminiChatScreen: React.FC = () => {
 
   const handleSend = useCallback(() => {
     const text = inputText.trim();
-    if (!text || isTyping || isAnalyzingImage) return;
+    if (!text || isTyping || isAnalyzingImage || stylingJourney.busy) return;
 
     const attachmentRef = attachment ? { ...attachment } : null;
     const visionRef = visionAnalysis ? { ...visionAnalysis } : null;
 
     setInputText('');
+
+    if (stylingJourney.active) {
+      setAttachment(null);
+      setVisionAnalysis(null);
+      void stylingJourney.reply(text, attachmentRef ? { url: attachmentRef.url ?? attachmentRef.uri, uri: attachmentRef.uri, visionAnalysis: visionRef ?? undefined } : undefined, visionRef ? formatAttachedItemContext(visionRef) : undefined);
+      return;
+    }
+
+    // A typed answer to "What's <day> for?" plans that day with the user's words.
+    const activeDayContextMessage = [...messagesRef.current]
+      .reverse()
+      .find(message => Boolean(message.dayContextSession));
+    if (activeDayContextMessage?.dayContextSession) {
+      const userMessage: ChatMessage = { id: Date.now().toString(), text, isUser: true, timestamp: new Date() };
+      appendMessage(userMessage);
+      void persistSessionMessage(userMessage);
+      advanceDayConversationRef.current?.(
+        activeDayContextMessage,
+        applyDayContextText(activeDayContextMessage.dayContextSession, text),
+      );
+      return;
+    }
 
     const activeWeeklyContextMessage = [...messagesRef.current]
       .reverse()
@@ -2566,7 +2657,7 @@ const GeminiChatScreen: React.FC = () => {
       attachment: attachmentRef,
       visionAnalysis: visionRef
     });
-  }, [appendMessage, attachment, inputText, isAnalyzingImage, isTyping, persistSessionMessage, sendAgentMessage, sendChatMessage, user?.id, visionAnalysis]);
+  }, [appendMessage, attachment, inputText, isAnalyzingImage, isTyping, persistSessionMessage, sendAgentMessage, sendChatMessage, user?.id, visionAnalysis, stylingJourney]);
 
   const formatProductPrice = useCallback((price?: number, currency?: string) => {
     if (price === undefined || price === null) return undefined;
@@ -2575,6 +2666,11 @@ const GeminiChatScreen: React.FC = () => {
   }, []);
 
   const handleQuickPromptPress = useCallback((message: ChatMessage, prompt: string) => {
+    if (stylingJourney.busy) return;
+    if (stylingJourney.active && !message.productReference) {
+      void stylingJourney.reply(prompt);
+      return;
+    }
     const product = message.productReference;
     if (!product) {
       if (shouldUseGemAgent({
@@ -2645,7 +2741,7 @@ const GeminiChatScreen: React.FC = () => {
     }
 
     sendQuickMessage(prompt);
-  }, [attachment, launchSearchFromPrompt, sendAgentMessage, sendChatMessage, sendQuickMessage, user?.id, visionAnalysis]);
+  }, [attachment, launchSearchFromPrompt, sendAgentMessage, sendChatMessage, sendQuickMessage, user?.id, visionAnalysis, stylingJourney]);
 
   const handleAdviceOptionPress = useCallback((card: AdviceCard) => {
     const payload = buildAdviceSearchPayload(card);
@@ -2966,21 +3062,38 @@ const GeminiChatScreen: React.FC = () => {
     weeklyPlanLaunchRef.current = true;
     setIsTyping(true);
     setMessages(prev => prev.map(message => message.id === messageId
-      ? { ...message, text: 'Analyzing your wardrobe...', weeklyContextSession: undefined, isError: false }
+      ? { ...message, weeklyContextSession: undefined, isError: false }
       : message));
+    // Rotating waiting lines shaped by the user's week; the day being chosen interrupts them.
+    const ticker = createWaitingTicker({
+      lines: weeklyWaitingLines(context),
+      onText: text => setMessages(prev => prev.map(message => message.id === messageId ? { ...message, text } : message)),
+    });
 
     try {
       const { weeklyForecast, plannerDays, base } = await loadStructuredPlannerBase(user.id);
+      // The week this intake was for: its chosen days are planned (a chosen saved
+      // day is replanned); its other saved days stay and count for rotation.
+      const weekPlan = messagesRef.current.find(message => message.id === messageId)?.weekPlan;
+      const chosen = new Set(weekPlan?.selected ?? []);
       // Stored outfits with no items are not preserved, so those days get re-planned.
       const preservedOutfits = plannableOutfits(
-        Object.fromEntries(Object.entries(plannerDays).map(([date, day]) => [date, day.outfit])),
+        Object.fromEntries(Object.entries(plannerDays)
+          .filter(([date]) => !chosen.has(date))
+          .map(([date, day]) => [date, day.outfit])),
       );
+      const dates = weekPlan
+        ? weekPlan.dates.filter(date => chosen.has(date) || Boolean(preservedOutfits[date]))
+        : undefined;
       const plan = await structuredWeeklyPlannerService.plan({
         ...base,
         context,
         startDate: new Date(),
+        ...(dates ? { dates } : {}),
         preservedOutfits,
+        onProgress: event => ticker.focus(dayWaitingLine(event.date, context)),
       });
+      ticker.stop();
       const outfits = Object.fromEntries(plan.days.map(day => {
         const weather = buildDailyWeatherSnapshot(weeklyForecast, day.date);
         return [day.date, weather ? { ...day.outfit, weather } : day.outfit];
@@ -3016,11 +3129,13 @@ const GeminiChatScreen: React.FC = () => {
         weeklyPlanData,
       });
     } catch (error) {
+      ticker.stop();
       console.error('Structured weekly planner error', error);
       setMessages(prev => prev.map(message => message.id === messageId
         ? { ...message, text: getChatFailureMessage(error), isError: true }
         : message));
     } finally {
+      ticker.stop();
       weeklyPlanLaunchRef.current = false;
       setIsTyping(false);
     }
@@ -3088,6 +3203,169 @@ const GeminiChatScreen: React.FC = () => {
     }
   }, [loadStructuredPlannerBase, user?.id]);
 
+  /**
+   * Plans one calendar day ("Plan this day") for what the user said the day is
+   * for, against the stored days around it, and shows it as a one-day plan card.
+   */
+  const generateStructuredDayPlan = useCallback(async (messageId: string, session: DayContextSession) => {
+    if (weeklyPlanLaunchRef.current || !user?.id) return;
+    weeklyPlanLaunchRef.current = true;
+    setIsTyping(true);
+    setMessages(prev => prev.map(message => message.id === messageId
+      ? { ...message, dayContextSession: undefined, isError: false }
+      : message));
+    const ticker = createWaitingTicker({
+      lines: [dayWaitingLine(session.date, session.context), ...weeklyWaitingLines(session.context)],
+      onText: text => setMessages(prev => prev.map(message => message.id === messageId ? { ...message, text } : message)),
+    });
+
+    try {
+      const { weeklyForecast, plannerDays, base } = await loadStructuredPlannerBase(user.id);
+      const preferenceText = [base.preferenceText, dayPlanPreferenceText(session)].filter(Boolean).join('\n') || null;
+      // The outfit is built around the pieces Gem named and the user agreed to.
+      const agreedIds = session.proposalItemIds ?? [];
+      const engineById = new Map(toEngineItems(base.wardrobeItems, base.userGender).map(i => [i.id, i]));
+      const coreIds = agreedIds.filter(id => {
+        const category = engineById.get(id)?.category;
+        return category !== undefined && CORE_CATEGORIES.has(category);
+      });
+      const { day, missingIds } = await planAgreedDay({
+        agreedIds,
+        coreIds,
+        plan: mustIncludeItemIds => structuredWeeklyPlannerService.planDay(buildPlanThisDayInput({
+          base: { ...base, preferenceText },
+          date: session.date,
+          days: plannerDays,
+          context: session.context,
+          mustIncludeItemIds,
+        })),
+      });
+      ticker.stop();
+      if (day.outfit.items.length === 0) {
+        const text = day.outfit.rationale || `I couldn't put together a look for ${dayLabel(session.date)} from your wardrobe.`;
+        setMessages(prev => prev.map(message => message.id === messageId ? { ...message, text } : message));
+        return;
+      }
+      const weather = buildDailyWeatherSnapshot(weeklyForecast, session.date);
+      const weeklyPlanData: NonNullable<ChatMessage['weeklyPlanData']> = {
+        outfits: { [session.date]: weather ? { ...day.outfit, weather } : day.outfit },
+        savedDays: {},
+        planningContext: session.context,
+      };
+      const weekday = dayLabel(session.date).split(',')[0];
+      const what = occasionWords(session);
+      const intro = what === 'the day' || session.occasion === 'surprise-me'
+        ? `Here's what I'd wear on ${weekday}.`
+        : `Here's what I'd wear for ${what} on ${weekday}.`;
+      // Honest when part of the agreed idea could not be used.
+      const missingNouns = missingIds.map(id => engineById.get(id)).filter(Boolean).map(i => `the ${nounOf(i!)}`);
+      const swapped = missingNouns.length
+        ? ` I couldn't make ${missingNouns.join(' and ')} work with the rest on ${weekday}, so I picked something else there.`
+        : '';
+      const text = `${intro}${swapped} Swap any piece you'd like.`;
+      setMessages(prev => prev.map(message => message.id === messageId
+        ? { ...message, text, isWeeklyPlan: true, weeklyPlanData, planSaved: false }
+        : message));
+      void persistSessionMessage({ id: messageId, text, isUser: false, timestamp: new Date(), isWeeklyPlan: true, weeklyPlanData });
+    } catch (error) {
+      ticker.stop();
+      console.error('Plan this day error', error);
+      setMessages(prev => prev.map(message => message.id === messageId
+        ? { ...message, text: getChatFailureMessage(error), isError: true }
+        : message));
+    } finally {
+      ticker.stop();
+      weeklyPlanLaunchRef.current = false;
+      setIsTyping(false);
+    }
+  }, [loadStructuredPlannerBase, persistSessionMessage, user?.id]);
+
+  /** "Plan this day" from the calendar: chat asks what the day is for; the date is already set. */
+  const startDayPlanChat = useCallback(async (date: string) => {
+    if (weeklyPlanLaunchRef.current || isTyping) return;
+    Keyboard.dismiss();
+    const userMessage: ChatMessage = {
+      id: Date.now().toString(),
+      text: `Plan ${dayLabel(date)}.`,
+      isUser: true,
+      timestamp: new Date(),
+    };
+    appendMessage(userMessage);
+    await persistSessionMessage(userMessage);
+    const session = createDayContextSession(date);
+    appendMessage({
+      id: `${Date.now()}-day-context`,
+      text: getDayContextView(session).question,
+      isUser: false,
+      timestamp: new Date(),
+      dayContextSession: session,
+    });
+  }, [appendMessage, isTyping, persistSessionMessage]);
+
+  const dayPlanRequest = usePlannerStore(state => state.dayPlanRequest);
+  const clearDayPlanRequest = usePlannerStore(state => state.clearDayPlanRequest);
+  useEffect(() => {
+    if (!dayPlanRequest || isTyping) return;
+    clearDayPlanRequest();
+    void startDayPlanChat(dayPlanRequest);
+  }, [clearDayPlanRequest, dayPlanRequest, isTyping, startDayPlanChat]);
+
+  /** Gem writes a direction for the day (grounded in pieces that suit it), then waits for the user's yes. */
+  const requestDayDirection = useCallback(async (messageId: string, session: DayContextSession) => {
+    if (!user?.id) return;
+    setIsTyping(true);
+    try {
+      const { base } = await loadStructuredPlannerBase(user.id);
+      const { message: proposal, itemIds } = await proposeDayDirection({
+        session,
+        wardrobeItems: base.wardrobeItems,
+        userGender: base.userGender,
+        weather: base.forecastByDate[session.date] ?? null,
+      });
+      const next = withProposal(session, proposal, itemIds);
+      setMessages(prev => prev.map(message => message.id === messageId
+        ? { ...message, text: proposal, dayContextSession: next }
+        : message));
+    } catch (error) {
+      console.error('Day direction error', error);
+      setMessages(prev => prev.map(message => message.id === messageId
+        ? { ...message, text: getChatFailureMessage(error), isError: true, dayContextSession: undefined }
+        : message));
+    } finally {
+      setIsTyping(false);
+    }
+  }, [loadStructuredPlannerBase, user?.id]);
+
+  /**
+   * One turn of the day conversation: the earlier question loses its pills,
+   * the user's answer shows as their message (a tap's label; typed text is
+   * already shown), and Gem replies in a new message: the next question, a
+   * proposed direction, or the planned day.
+   */
+  const advanceDayConversation = useCallback((from: ChatMessage, next: DayContextSession, userText?: string) => {
+    setMessages(prev => prev.map(message => message.id === from.id ? { ...message, dayContextSession: undefined } : message));
+    if (userText) {
+      const userMessage: ChatMessage = { id: `${Date.now()}-day-answer`, text: userText, isUser: true, timestamp: new Date() };
+      appendMessage(userMessage);
+      void persistSessionMessage(userMessage);
+    }
+    const view = getDayContextView(next);
+    const id = `${Date.now()}-day-reply`;
+    appendMessage({ id, text: view.question, isUser: false, timestamp: new Date(), dayContextSession: next });
+    if (view.ready) void generateStructuredDayPlan(id, next);
+    else if (view.needsProposal) void requestDayDirection(id, next);
+  }, [appendMessage, generateStructuredDayPlan, persistSessionMessage, requestDayDirection]);
+  advanceDayConversationRef.current = advanceDayConversation;
+
+  const handleDayContextPillPress = useCallback((message: ChatMessage, pillId: string) => {
+    const session = message.dayContextSession;
+    if (!session || isTyping) return;
+    const pill = getDayContextView(session).pills.find(p => p.id === pillId);
+    const next = selectDayContextPill(session, pillId);
+    if (!pill || next === session) return;
+    advanceDayConversation(message, next, pill.label);
+  }, [advanceDayConversation, isTyping]);
+
   const handleWeeklyContextPillPress = useCallback((message: ChatMessage, pillId: string) => {
     const session = message.weeklyContextSession;
     if (!session || isTyping) return;
@@ -3112,6 +3390,51 @@ const GeminiChatScreen: React.FC = () => {
       : current));
   }, [isTyping]);
 
+  /** The usual week questions, for the chosen days of the week. */
+  const appendWeeklyIntake = useCallback((weekPlan: { dates: string[]; selected: string[] }) => {
+    const session = createWeeklyContextSession();
+    appendMessage({
+      id: `${Date.now()}-weekly-context`,
+      text: getWeeklyContextView(session).question,
+      isUser: false,
+      timestamp: new Date(),
+      weeklyContextSession: session,
+      weekPlan,
+    });
+  }, [appendMessage]);
+
+  /** "Yes, plan those", "Choose days", and the day toggles of a week plan's opening. */
+  const handleWeekWindowPillPress = useCallback((message: ChatMessage, pillId: string) => {
+    const session = message.weekWindowSession;
+    if (!session || isTyping) return;
+    const next = selectWeekWindowPill(session, pillId);
+    if (next === session) return;
+    const label = getWeekWindowView(session).pills.find(p => p.id === pillId)?.label ?? '';
+    if (next.step === 'choose' && session.step === 'choose') {
+      // Toggling a day updates the row in place.
+      setMessages(prev => prev.map(m => m.id === message.id ? { ...m, weekWindowSession: next } : m));
+      return;
+    }
+    setMessages(prev => prev.map(m => m.id === message.id ? { ...m, weekWindowSession: undefined } : m));
+    const answer = next.step === 'done' && session.step === 'choose'
+      ? `Plan ${next.selected.length} ${next.selected.length === 1 ? 'day' : 'days'}`
+      : label;
+    const userMessage: ChatMessage = { id: `${Date.now()}-week-answer`, text: answer, isUser: true, timestamp: new Date() };
+    appendMessage(userMessage);
+    void persistSessionMessage(userMessage);
+    if (next.step === 'choose') {
+      appendMessage({
+        id: `${Date.now()}-week-choose`,
+        text: 'Which days should I plan? Tap a planned day to replan it.',
+        isUser: false,
+        timestamp: new Date(),
+        weekWindowSession: next,
+      });
+      return;
+    }
+    appendWeeklyIntake({ dates: next.window.dates, selected: next.selected });
+  }, [appendMessage, appendWeeklyIntake, isTyping, persistSessionMessage]);
+
   const startWeeklyPlanChat = useCallback(async () => {
     if (weeklyPlanLaunchRef.current || isTyping) return;
     Keyboard.dismiss();
@@ -3124,17 +3447,25 @@ const GeminiChatScreen: React.FC = () => {
     appendMessage(userMessage);
     await persistSessionMessage(userMessage);
 
-    const session = createWeeklyContextSession();
-    const view = getWeeklyContextView(session);
-    const assistantMessage: ChatMessage = {
-      id: `${Date.now()}-weekly-context`,
-      text: view.question,
-      isUser: false,
-      timestamp: new Date(),
-      weeklyContextSession: session,
-    };
-    appendMessage(assistantMessage);
-  }, [appendMessage, isTyping, persistSessionMessage]);
+    // The week starts at the first day with nothing planned; say what is already planned first.
+    const savedDays = usePlannerStore.getState().days;
+    const plannedDates = new Set(Object.keys(plannableOutfits(
+      Object.fromEntries(Object.entries(savedDays).map(([date, day]) => [date, day.outfit])),
+    )));
+    const window = findWeekWindow(plannedDates);
+    const opening = describeWeekWindow(window);
+    if (opening) {
+      appendMessage({
+        id: `${Date.now()}-week-window`,
+        text: opening,
+        isUser: false,
+        timestamp: new Date(),
+        weekWindowSession: createWeekWindowSession(window),
+      });
+      return;
+    }
+    appendWeeklyIntake({ dates: window.dates, selected: window.open });
+  }, [appendMessage, appendWeeklyIntake, isTyping, persistSessionMessage]);
   startWeeklyPlanChatRef.current = startWeeklyPlanChat;
 
   const OCCASIONS = useMemo(() => CHAT_OCCASIONS.map(occasion => ({
@@ -3217,37 +3548,37 @@ const GeminiChatScreen: React.FC = () => {
 
   const quickActions = useMemo(() => [
     {
-      id: 'scan-outfit',
-      title: 'View trending outfits this week',
-      description: 'See what styles are hot right now.',
-      Icon: TrendingUp,
+      id: 'wardrobe-shopping',
+      title: 'Shop',
+      description: 'Find thoughtful additions that work with your wardrobe.',
+      image: require('../../../assets/chat-quick-actions/shopping.png'),
       onPress: () => {
         Keyboard.dismiss();
-        navigation.navigate('SearchScreen', { mode: 'trending' });
+        void stylingJourney.start('shopping');
+      }
+    },
+    {
+      id: 'photo-search',
+      title: 'Find by photo',
+      description: 'Find pieces from social media screenshots or your camera.',
+      image: require('../../../assets/chat-quick-actions/photo.png'),
+      onPress: () => {
+        Keyboard.dismiss();
+        navigation.navigate('SearchScreen', { mode: 'search', initialQuery: undefined, photoSearchRequestId: Date.now() });
       }
     },
     {
       id: 'weekly-fits',
-      title: 'Plan my weekly fits',
+      title: 'Plan my week',
       description: 'Start a chat to map outfits for the week with Gem.',
-      Icon: Calendar,
+      image: require('../../../assets/chat-quick-actions/weekly.png'),
       onPress: startWeeklyPlanChat
     },
     {
-      id: 'trend-search',
-      title: 'Find pieces',
-      description: 'Search and discover items to shop right now.',
-      Icon: SearchIcon,
-      onPress: () => {
-        Keyboard.dismiss();
-        navigation.navigate('SearchScreen', { mode: 'search' });
-      }
-    },
-    {
       id: 'dress-occasion',
-      title: 'Dress for an occasion',
+      title: 'Occasion',
       description: 'Get outfit advice for any event or setting.',
-      Icon: Sparkles,
+      image: require('../../../assets/chat-quick-actions/occasion.png'),
       onPress: () => {
         setShowOccasionPicker(prev => {
           if (prev) setOccasionStep(null);
@@ -3256,9 +3587,25 @@ const GeminiChatScreen: React.FC = () => {
         setTimeout(() => emptyStateScrollRef.current?.scrollToEnd({ animated: true }), 80);
       }
     }
-  ], [navigation, startWeeklyPlanChat]);
+  ], [navigation, startWeeklyPlanChat, stylingJourney.start]);
 
   const renderMessage = useCallback(({ item }: { item: ChatMessage }) => {
+    if (item.stylingJourney?.ownerUserId && item.stylingJourney.ownerUserId !== user?.id) return null;
+    if (item.stylingJourney && !item.isUser) return (
+      <JourneyCard
+        state={item.stylingJourney}
+        text={item.text}
+        active={stylingJourney.latestId === item.id}
+        busy={stylingJourney.busy || isTyping}
+        onAnswer={answer => { void stylingJourney.reply(answer); }}
+        onAction={id => { void stylingJourney.action(item, id); }}
+        onProduct={handleProductPreview}
+        onTryOn={outfit => {
+          const params = buildOutfitTryOnParams(outfit.items, Date.now());
+          if (params) navigation.navigate('TryOn', params);
+        }}
+      />
+    );
     const shouldTruncate = shouldTruncateMessage(item.text, !!item.isExpanded);
     const contentText = shouldTruncate ? truncateMessage(item.text) : item.text;
     const visibleResults = item.searchResults?.length
@@ -3666,6 +4013,7 @@ const GeminiChatScreen: React.FC = () => {
             isError={item.isError}
             onWardrobeItemPress={handleWardrobeChipPress}
             onSuggestionPress={handleSuggestionChipPress}
+            reveal={{ animateOnMount: isFreshMessage(item) }}
           />
         )}
         {shouldTruncate && !item.weeklyPlanData && (
@@ -3695,6 +4043,98 @@ const GeminiChatScreen: React.FC = () => {
           </View>
         ) : null}
 
+        {item.weekWindowSession && getWeekWindowView(item.weekWindowSession).pills.length ? (() => {
+          const session = item.weekWindowSession;
+          const pills = getWeekWindowView(session).pills;
+          if (session.step === 'confirm') {
+            return (
+              <View style={styles.weeklyConfirmationActions}>
+                {pills.map(pill => {
+                  const isPrimary = pill.id === 'confirm';
+                  return (
+                    <TouchableOpacity
+                      key={`${item.id}-week-${pill.id}`}
+                      style={isPrimary ? styles.weeklyPlanNowButton : styles.weeklyKeepPlanningButton}
+                      onPress={() => handleWeekWindowPillPress(item, pill.id)}
+                      accessibilityRole="button"
+                    >
+                      <Text style={isPrimary ? styles.weeklyPlanNowText : styles.weeklyKeepPlanningText}>{pill.label}</Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            );
+          }
+          const selected = new Set(session.selected);
+          return (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              style={styles.choiceScroll}
+              contentContainerStyle={styles.choiceScrollContent}
+            >
+              {pills.map(pill => {
+                const on = selected.has(pill.id);
+                return (
+                  <TouchableOpacity
+                    key={`${item.id}-week-${pill.id}`}
+                    style={[styles.choiceChip, on && styles.choiceChipSelected, pill.id === 'done' && styles.choiceChipDone]}
+                    onPress={() => handleWeekWindowPillPress(item, pill.id)}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: on }}
+                  >
+                    <Text style={[styles.choiceChipText, pill.id === 'done' && styles.choiceChipDoneText]}>{pill.label}</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+          );
+        })() : null}
+
+        {item.dayContextSession && getDayContextView(item.dayContextSession).pills.length ? (() => {
+          const session = item.dayContextSession;
+          const pills = getDayContextView(session).pills;
+          // A proposed direction is a decision: two buttons, like the weekly "Plan now".
+          if (session.step === 'proposal') {
+            return (
+              <View style={styles.weeklyConfirmationActions}>
+                {pills.map(pill => {
+                  const isPrimary = pill.id === 'accept';
+                  return (
+                    <TouchableOpacity
+                      key={`${item.id}-day-${pill.id}`}
+                      style={isPrimary ? styles.weeklyPlanNowButton : styles.weeklyKeepPlanningButton}
+                      onPress={() => handleDayContextPillPress(item, pill.id)}
+                      accessibilityRole="button"
+                    >
+                      <Text style={isPrimary ? styles.weeklyPlanNowText : styles.weeklyKeepPlanningText}>{pill.label}</Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            );
+          }
+          return (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              style={styles.choiceScroll}
+              contentContainerStyle={styles.choiceScrollContent}
+            >
+              {pills.map(pill => (
+                <TouchableOpacity
+                  key={`${item.id}-day-${pill.id}`}
+                  style={styles.choiceChip}
+                  onPress={() => handleDayContextPillPress(item, pill.id)}
+                  accessibilityRole="button"
+                >
+                  <Text style={styles.choiceChipText}>{pill.label}</Text>
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
+          );
+        })() : null}
+
         {item.weeklyContextSession ? (() => {
           const contextView = getWeeklyContextView(item.weeklyContextSession);
           const selections = getWeeklyContextSelections(item.weeklyContextSession);
@@ -3717,17 +4157,23 @@ const GeminiChatScreen: React.FC = () => {
                 </View>
               ) : null}
               {contextView.pills.length ? (
-                <View style={styles.quickPromptRow}>
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  style={styles.choiceScroll}
+                  contentContainerStyle={styles.choiceScrollContent}
+                >
                   {contextView.pills.map(pill => (
                     <TouchableOpacity
                       key={`${item.id}-weekly-${pill.id}`}
-                      style={styles.quickPromptChip}
+                      style={styles.choiceChip}
                       onPress={() => handleWeeklyContextPillPress(item, pill.id)}
+                      accessibilityRole="button"
                     >
-                      <Text style={styles.quickPromptText}>{pill.label}</Text>
+                      <Text style={styles.choiceChipText}>{pill.label}</Text>
                     </TouchableOpacity>
                   ))}
-                </View>
+                </ScrollView>
               ) : null}
               {contextView.actions.length ? (
                 <View style={styles.weeklyConfirmationActions}>
@@ -3883,7 +4329,7 @@ const GeminiChatScreen: React.FC = () => {
         ) : null}
       </View>
     );
-  }, [applyStyleSuggestionReplacement, clearStyleSuggestionResults, formatProductPrice, handleAddToWardrobe, handleAdviceOptionPress, handleClarificationChipPress, handleComplementaryChoice, handleProductPreview, handleQuickPromptPress, handleSearchFeedback, handleSearchResultLike, handleShowMoreInline, handleStyleSuggestionSearch, handleSwapStyleItem, handleTryOn, handleWardrobeChipPress, handleSuggestionChipPress, handleRegenerateDay, handleSaveDayToPlanner, handleSaveOutfitToPlanner, handleWeeklyContextPillPress, handleWeeklyContextRemove, mapGroupedResultsToOutfit, openGroupedResultProduct, savedSearchItemIds, selectedStyleContext, selectStyleSuggestion, sendQuickMessage, loadingState, regenerateDayNotes, regeneratingDayByMessage, pinnedByDay, handleTogglePin, handleKeepSavedLook]);
+  }, [applyStyleSuggestionReplacement, clearStyleSuggestionResults, formatProductPrice, handleAddToWardrobe, handleAdviceOptionPress, handleClarificationChipPress, handleComplementaryChoice, handleProductPreview, handleQuickPromptPress, handleSearchFeedback, handleSearchResultLike, handleShowMoreInline, handleStyleSuggestionSearch, handleSwapStyleItem, handleTryOn, handleWardrobeChipPress, handleSuggestionChipPress, handleRegenerateDay, handleSaveDayToPlanner, handleSaveOutfitToPlanner, handleWeeklyContextPillPress, handleWeeklyContextRemove, handleDayContextPillPress, handleWeekWindowPillPress, mapGroupedResultsToOutfit, openGroupedResultProduct, savedSearchItemIds, selectedStyleContext, selectStyleSuggestion, sendQuickMessage, loadingState, regenerateDayNotes, regeneratingDayByMessage, pinnedByDay, handleTogglePin, handleKeepSavedLook, stylingJourney, isTyping, navigation, user?.id]);
 
   return (
     <SafeAreaView style={styles.container} edges={['left', 'right']}>
@@ -3931,15 +4377,12 @@ const GeminiChatScreen: React.FC = () => {
             keyboardShouldPersistTaps="handled"
           >
             <View style={styles.quickActionsGrid}>
-              {quickActions.map(({ id, title, description, Icon, onPress }) => (
-                <TouchableOpacity key={id} style={styles.quickActionCard} onPress={onPress} activeOpacity={0.9}>
-                  <View style={styles.quickActionIconWrapper}>
-                    <Icon size={24} color={colors.primary} />
+              {quickActions.map(({ id, title, description, image, onPress }) => (
+                <TouchableOpacity key={id} style={styles.quickActionCard} onPress={onPress} activeOpacity={0.9} accessibilityRole="button" accessibilityLabel={title} accessibilityHint={description}>
+                  <View style={styles.quickActionImageFrame}>
+                    <Image source={image} style={styles.quickActionImage} resizeMode="contain" accessibilityIgnoresInvertColors />
                   </View>
-                  <View style={styles.quickActionTextGroup}>
-                    <Text style={styles.quickActionTitle}>{title}</Text>
-                    <Text style={styles.quickActionDescription}>{description}</Text>
-                  </View>
+                  <Text style={styles.quickActionTitle} numberOfLines={1}>{title}</Text>
                 </TouchableOpacity>
               ))}
             </View>
@@ -4070,11 +4513,11 @@ const GeminiChatScreen: React.FC = () => {
               </TouchableOpacity>
             ) : (
             <TouchableOpacity
-              style={[styles.sendButton, (!inputText.trim() || isTyping || isAnalyzingImage) && styles.sendButtonDisabled]}
+              style={[styles.sendButton, (!inputText.trim() || isTyping || isAnalyzingImage || stylingJourney.busy) && styles.sendButtonDisabled]}
               onPress={handleSend}
-              disabled={!inputText.trim() || isTyping || isAnalyzingImage}
+              disabled={!inputText.trim() || isTyping || isAnalyzingImage || stylingJourney.busy}
             >
-              <Send size={18} color={(!inputText.trim() || isTyping || isAnalyzingImage) ? colors.text.secondary : '#fff'} />
+              <Send size={18} color={(!inputText.trim() || isTyping || isAnalyzingImage || stylingJourney.busy) ? colors.text.secondary : '#fff'} />
             </TouchableOpacity>
             )}
           </View>
@@ -4274,7 +4717,9 @@ const styles = StyleSheet.create({
     width: '48%',
     backgroundColor: 'rgba(17, 24, 39, 0.04)',
     borderRadius: 20,
-    padding: 20,
+    paddingHorizontal: 12,
+    paddingTop: 12,
+    paddingBottom: 14,
     marginBottom: 16,
     borderWidth: 1,
     borderColor: 'rgba(17, 24, 39, 0.15)',
@@ -4284,27 +4729,21 @@ const styles = StyleSheet.create({
     shadowRadius: 12,
     elevation: 3
   },
-  quickActionIconWrapper: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: 'rgba(17, 24, 39, 0.12)',
-    alignItems: 'center',
-    justifyContent: 'center'
+  quickActionImageFrame: {
+    alignSelf: 'stretch',
+    aspectRatio: 1.25
   },
-  quickActionTextGroup: {
-    marginTop: 14,
-    gap: 6
+  quickActionImage: {
+    ...StyleSheet.absoluteFillObject,
+    width: undefined,
+    height: undefined
   },
   quickActionTitle: {
-    fontSize: 15,
+    marginTop: 10,
+    fontSize: 14,
     fontWeight: '600',
-    color: colors.text.primary
-  },
-  quickActionDescription: {
-    fontSize: 13,
-    color: colors.text.secondary,
-    lineHeight: 18
+    color: colors.text.primary,
+    textAlign: 'center'
   },
   occasionPickerContainer: {
     marginTop: 8,
@@ -4350,20 +4789,25 @@ const styles = StyleSheet.create({
     borderRadius: 20,
     padding: 16
   },
+  // A very light grey bubble with dark text, like Claude's.
   userMessage: {
     alignSelf: 'flex-end',
-    backgroundColor: colors.primary
+    backgroundColor: '#F3F4F6'
   },
+  // Gem's replies sit on the page like ChatGPT/Claude: no bubble, aligned to the gutter.
   aiMessage: {
-    alignSelf: 'flex-start',
-    backgroundColor: colors.background.off
+    alignSelf: 'stretch',
+    maxWidth: '100%',
+    backgroundColor: 'transparent',
+    paddingHorizontal: 0,
+    paddingVertical: 4
   },
   messageText: {
     fontSize: 16,
     lineHeight: 22
   },
   userMessageText: {
-    color: '#fff'
+    color: colors.text.primary
   },
   aiMessageText: {
     color: colors.text.primary
@@ -4514,6 +4958,40 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '500',
     color: colors.primary
+  },
+  // Answer choices: one horizontal row that bleeds to the screen edges (messagesContent has a 20px gutter).
+  choiceScroll: {
+    marginHorizontal: -20,
+    marginTop: 14,
+    flexGrow: 0
+  },
+  choiceScrollContent: {
+    paddingHorizontal: 20,
+    gap: 8
+  },
+  choiceChip: {
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: colors.border.light,
+    backgroundColor: colors.background.main
+  },
+  choiceChipSelected: {
+    backgroundColor: '#F3F4F6',
+    borderColor: colors.text.primary
+  },
+  choiceChipDone: {
+    backgroundColor: colors.text.primary,
+    borderColor: colors.text.primary
+  },
+  choiceChipDoneText: {
+    color: colors.background.main
+  },
+  choiceChipText: {
+    fontSize: 15,
+    fontWeight: '500',
+    color: colors.text.primary
   },
   quickPromptRow: {
     flexDirection: 'row',

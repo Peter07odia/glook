@@ -4,6 +4,7 @@ import { visionAnalysisService } from './visionAnalysisService';
 import { FashionCategory, VisionAnalysisResult } from '../types/vision';
 import { ItemTarget, normalizeItemTarget } from '../lib/personalization';
 import { detectOutfitSetFromText } from './itemSetDetection';
+import { isOnePieceGarment } from '../features/wardrobe/onePiece';
 import { buildCategorizationStylist } from '../features/stylist/attributes/visionStylist';
 import {
   looksLikeJunkName,
@@ -357,6 +358,12 @@ class ItemCategorizationService {
 
     if (setDetection.isSet) {
       return 'outfit_set';
+    }
+
+    // A jumpsuit or romper is worn alone like a dress, whatever top-level
+    // category the photo model gave it.
+    if (isOnePieceGarment(`${sourceTitle || ''} ${analysis.subCategory || ''}`)) {
+      return 'dresses';
     }
 
     const text = `${sourceTitle || ''} ${analysis.subCategory || ''} ${analysis.description || ''} ${category}`.toLowerCase();

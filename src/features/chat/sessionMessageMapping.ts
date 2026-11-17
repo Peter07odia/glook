@@ -21,6 +21,7 @@ export function toSessionMessage(chatMessage: ChatMessage): ChatSessionMessage {
       weeklyPlanData: chatMessage.weeklyPlanData || undefined,
       outfitData: chatMessage.outfitData || undefined,
       adviceAnswer: chatMessage.adviceAnswer || undefined,
+      ...(chatMessage.stylingJourney ? { stylingJourney: chatMessage.stylingJourney } : {}),
       ...(chatMessage.modelContext ? { modelContext: chatMessage.modelContext } : {}),
     },
   };
@@ -34,6 +35,7 @@ export function fromSessionMessage(sessionMessage: ChatSessionMessage, index: nu
     text: sessionMessage.content,
     isUser: sessionMessage.role === 'user',
     timestamp,
+    ...(sessionMessage.metadata?.stylingJourney?.version === 1 ? { stylingJourney: sessionMessage.metadata.stylingJourney } : {}),
     isWeeklyPlan: sessionMessage.metadata?.isWeeklyPlan,
     weeklyPlanData: sessionMessage.metadata?.weeklyPlanData,
     outfitData: sessionMessage.metadata?.outfitData,

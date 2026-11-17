@@ -18,6 +18,8 @@ import { useBottomTabBarHeight } from '@react-navigation/bottom-tabs';
 import {
   User,
   Heart,
+  Bell,
+  BellRing,
   ShoppingBag,
   Bookmark,
   Shirt,
@@ -54,6 +56,8 @@ import { StackNavigationProp } from '@react-navigation/stack';
 import { RootStackParamList, RootTabParamList } from '../../types/navigation';
 import { favoritesService } from '../../services/favoritesService';
 import { savedItemsService } from '../../services/savedItemsService';
+import { canWatchPrice, priceWatchService } from '../../services/priceWatchService';
+import { pushNotificationService } from '../../services/pushNotificationService';
 import { searchItemToWardrobeService } from '../../services/searchItemToWardrobeService';
 import { LikedProfileItem, isDatabaseFavoriteItemId, mergeLikedProfileItems, removeLikedProfileItem } from './searchScreenState';
 import FeatureTip from '../tutorial/FeatureTip';
@@ -103,6 +107,10 @@ export default function ProfileScreen() {
   const [loadingProfile, setLoadingProfile] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [likedItems, setLikedItems] = useState<LikedProfileItem[]>([]);
+  // Product URLs the user is watching for price drops (server-side rows).
+  const [watchedPriceUrls, setWatchedPriceUrls] = useState<Set<string>>(new Set());
+  const [pendingPriceUrl, setPendingPriceUrl] = useState<string | null>(null);
+  const openedPriceWatchNonceRef = useRef<number | null>(null);
   const [loadingLiked, setLoadingLiked] = useState(false);
   const [selectedLikedItem, setSelectedLikedItem] = useState<any>(null);
   const [showLikedItemModal, setShowLikedItemModal] = useState(false);
@@ -664,6 +672,32 @@ export default function ProfileScreen() {
       });
   }, [isAuthenticated, route.params?.tryOnResultId, showToast]);
 
+  // Price-drop notification tap: open the Liked tab on that product. The nonce
+  // re-fires repeated taps; the ref guard ignores unrelated re-renders.
+  useEffect(() => {
+    const nonce = route.params?.priceWatchNonce;
+    const watchId = route.params?.priceWatchId;
+    if (!watchId || typeof nonce !== 'number' || !isAuthenticated) return;
+    if (openedPriceWatchNonceRef.current === nonce) return;
+    openedPriceWatchNonceRef.current = nonce;
+    setActiveTab('liked');
+    priceWatchService.getWatch(watchId)
+      .then((watch) => {
+        if (!watch) return;
+        setSelectedLikedItem({
+          id: watch.productId ?? watch.id,
+          title: watch.title ?? 'Liked item',
+          image: watch.imageUrl ?? undefined,
+          url: watch.productUrl,
+          price: watch.lastPrice ?? watch.baselinePrice,
+          currency: watch.baselineCurrency ?? undefined,
+          source: 'web',
+        });
+        setShowLikedItemModal(true);
+      })
+      .catch(() => showToast('We could not open that item.', 'error'));
+  }, [isAuthenticated, route.params?.priceWatchId, route.params?.priceWatchNonce, showToast]);
+
   // Deep-link from other tabs: open the in-app subscription paywall.
   // The nonce changes on every request so repeated upgrade taps re-fire,
   // and the ref guard prevents re-opening on unrelated re-renders/refocus.
@@ -700,6 +734,9 @@ export default function ProfileScreen() {
       ]);
 
       if (result.success) {
+        void priceWatchService.listWatches()
+          .then(watches => setWatchedPriceUrls(new Set(watches.map(watch => watch.productUrl))))
+          .catch(error => console.warn('Price watches unavailable:', error?.message ?? error));
         const mergedItems = mergeLikedProfileItems(savedItems, result.favorites);
         console.log('✅ Loaded liked items:', mergedItems.length);
         setLikedItems(mergedItems);
@@ -1341,13 +1378,56 @@ export default function ProfileScreen() {
         authUser?.id && isDatabaseFavoriteItemId(item.id)
           ? favoritesService.removeFavorite(authUser.id, item.id)
           : Promise.resolve(),
+        // Unliking also stops price alerts for it.
+        item.url && watchedPriceUrls.has(item.url)
+          ? priceWatchService.stopWatch(item.url)
+          : Promise.resolve(),
       ]);
+      if (item.url) {
+        const url = item.url;
+        setWatchedPriceUrls(prev => { if (!prev.has(url)) return prev; const next = new Set(prev); next.delete(url); return next; });
+      }
     } catch (error) {
       console.error('❌ Failed to unlike item:', error);
     }
-  }, [authUser?.id, selectedLikedItem?.id]);
+  }, [authUser?.id, selectedLikedItem?.id, watchedPriceUrls]);
+
+  const handleTogglePriceWatch = useCallback(async (item: LikedProfileItem, event?: any) => {
+    event?.stopPropagation?.();
+    const url = item.url;
+    if (!url || !authUser?.id || pendingPriceUrl) return;
+    haptics.tap();
+    setPendingPriceUrl(url);
+    const watching = watchedPriceUrls.has(url);
+    try {
+      if (watching) {
+        await priceWatchService.stopWatch(url);
+        setWatchedPriceUrls(prev => { const next = new Set(prev); next.delete(url); return next; });
+        showToast('Price alerts off for this item.', 'info');
+        return;
+      }
+      const result = await priceWatchService.startWatch(item);
+      if (!result.ok) {
+        showToast(result.message ?? 'Could not start tracking this price.', result.code === 'unsupported_store' ? 'info' : 'error');
+        return;
+      }
+      setWatchedPriceUrls(prev => new Set(prev).add(url));
+      // Asks for notification permission the first time; registers this device.
+      const push = await pushNotificationService.syncForAuthenticatedUser(authUser.id).catch(() => null);
+      showToast(push && !push.permissionsGranted
+        ? 'Watching the price. Turn on notifications in Settings to hear about drops.'
+        : "Watching the price. We'll let you know if it drops.", push && !push.permissionsGranted ? 'warning' : 'success');
+    } catch (error) {
+      console.error('❌ Price watch toggle failed:', error);
+      showToast('Could not update price alerts. Please try again.', 'error');
+    } finally {
+      setPendingPriceUrl(null);
+    }
+  }, [authUser?.id, pendingPriceUrl, showToast, watchedPriceUrls]);
 
   const renderLikedItem = ({ item, index }: { item: LikedProfileItem; index: number }) => {
+    const priceWatchable = canWatchPrice(item);
+    const priceWatched = !!item.url && watchedPriceUrls.has(item.url);
     return (
       <TouchableOpacity
         style={[
@@ -1383,6 +1463,23 @@ export default function ProfileScreen() {
           >
             <Heart size={14} color="#FF3040" fill="#FF3040" />
           </TouchableOpacity>
+
+          {priceWatchable && (
+            <TouchableOpacity
+              style={[styles.priceWatchBadge, priceWatched && styles.priceWatchBadgeActive]}
+              onPress={(event) => handleTogglePriceWatch(item, event)}
+              disabled={pendingPriceUrl === item.url}
+              hitSlop={{ top: 8, right: 8, bottom: 8, left: 8 }}
+              activeOpacity={0.8}
+              accessibilityRole="switch"
+              accessibilityState={{ checked: priceWatched, busy: pendingPriceUrl === item.url }}
+              accessibilityLabel={priceWatched ? 'Stop price drop alerts' : 'Alert me when the price drops'}
+            >
+              {priceWatched
+                ? <BellRing size={14} color="#FFFFFF" />
+                : <Bell size={14} color={colors.text.primary} />}
+            </TouchableOpacity>
+          )}
         </View>
       </TouchableOpacity>
     );
@@ -2125,6 +2222,22 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+
+  priceWatchBadge: {
+    position: 'absolute',
+    top: 8,
+    left: 8,
+    backgroundColor: 'rgba(255, 255, 255, 0.9)',
+    borderRadius: 12,
+    paddingHorizontal: 6,
+    paddingVertical: 4,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+
+  priceWatchBadgeActive: {
+    backgroundColor: colors.text.primary,
   },
 
   likedBadge: {

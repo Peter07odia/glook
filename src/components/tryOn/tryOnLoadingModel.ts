@@ -77,7 +77,8 @@ export function getTryOnLoadingPresentation(
   progress = session.phase === 'done' ? 1 : session.phase === 'failed' ? previousProgress
     : Math.max(previousProgress, clamp(progress, 0, session.phase === 'saving' ? 0.99 : 0.97));
 
-  const itemIndex = Math.floor(elapsed / 5000) % Math.max(1, session.items.length);
+  const carouselStep = Math.floor(Math.max(0, elapsed - 600) / 1900);
+  const itemIndex = carouselStep % Math.max(1, session.items.length);
   const item = session.items[itemIndex];
   const label = (item?.label || item?.name || 'outfit').replace(/\s+/g, ' ').trim().toLowerCase();
   const shortLabel = label.length > 22 ? 'outfit' : label;
@@ -89,7 +90,7 @@ export function getTryOnLoadingPresentation(
   ];
   const messages: Record<TryOnLoadingState, string> = {
     preparing: 'Getting your outfit ready…',
-    creating: elapsed >= 25000 ? 'Adding the final details…' : creatingMessages[Math.floor(elapsed / 5000) % creatingMessages.length],
+    creating: elapsed >= 25000 ? 'Adding the final details…' : creatingMessages[carouselStep % creatingMessages.length],
     saving: 'Almost ready…',
     done: 'Your look is ready.',
     slow: 'Taking a little longer. Still working…',
@@ -104,7 +105,7 @@ export function getTryOnLoadingPresentation(
       video: ['Bringing your look to life…', 'Adding natural movement…', 'Keeping your outfit details…', 'Rendering your video…'],
     }[kind];
     messages.preparing = video ? 'Getting your video ready…' : 'Getting your changes ready…';
-    messages.creating = actionMessages[Math.floor(elapsed / 5000) % actionMessages.length];
+    messages.creating = actionMessages[carouselStep % actionMessages.length];
     messages.saving = video ? 'Loading your video…' : 'Almost ready…';
     messages.done = video ? 'Your video is ready.' : 'Your look is ready.';
     messages.slow = video ? 'Your video is still being created…' : messages.slow;

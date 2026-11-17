@@ -58,9 +58,9 @@ describe('try-on loading progress and copy', () => {
     const shoes = { name: 'Slingback pumps', label: 'slingback pumps', imageUrl: 'shoes.jpg' };
     const bag = { name: 'Shoulder bag', label: 'shoulder bag', imageUrl: 'bag.jpg' };
     const session = updateTryOnLoadingPhase({ ...initial, items: [dress, shoes, bag] }, 'creating', 1000);
-    expect(getTryOnLoadingPresentation(session, 2000)).toMatchObject({ message: 'Fitting your midi dress…', activeItem: dress });
-    expect(getTryOnLoadingPresentation(session, 5000)).toMatchObject({ message: 'Matching your slingback pumps…', activeItem: shoes });
-    expect(getTryOnLoadingPresentation(session, 10000).activeItem).toBe(bag);
+    expect(getTryOnLoadingPresentation(session, 1000)).toMatchObject({ message: 'Fitting your midi dress…', activeItem: dress });
+    expect(getTryOnLoadingPresentation(session, 2500)).toMatchObject({ message: 'Matching your slingback pumps…', activeItem: shoes });
+    expect(getTryOnLoadingPresentation(session, 4400).activeItem).toBe(bag);
     const at14 = getTryOnLoadingPresentation(session, 14000).progress;
     expect(at14).toBeLessThan(0.65);
     const nearFinish = [24000, 27000, 30000, 33000].map(now => getTryOnLoadingPercentage(getTryOnLoadingPresentation(session, now).progress, 'creating'));

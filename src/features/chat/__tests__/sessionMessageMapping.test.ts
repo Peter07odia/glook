@@ -70,3 +70,11 @@ describe('session message mapping', () => {
     });
   });
 });
+
+describe('guided journey snapshots', () => {
+  it('restores the exact question, answers, budget and feedback after reopening', () => {
+    const stylingJourney = { version: 1 as const, id: 'journey', ownerUserId: 'user-1', kind: 'shopping' as const, step: 'amount' as const, answers: { goal: 'Shoes', budgetMode: 'A total for this trip', currency: 'CAD' }, selectedStyles: [], feedback: [] };
+    const original: ChatMessage = { id: 'j1', text: 'Total budget?', isUser: false, timestamp: at, stylingJourney };
+    expect(fromSessionMessage(toSessionMessage(original), 0).stylingJourney).toEqual(stylingJourney);
+  });
+});

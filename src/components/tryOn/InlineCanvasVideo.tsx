@@ -80,7 +80,7 @@ export function InlineCanvasVideo({
 const styles = StyleSheet.create({
   frame: {
     width: '90%',
-    height: '85%',
+    height: '100%',
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: 28,

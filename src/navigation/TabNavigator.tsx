@@ -16,6 +16,7 @@ import { useTryOnContext } from '../contexts/TryOnContext';
 import { LiquidGlassProvider, useLiquidGlassPreferences } from '../components/ui/LiquidGlass';
 import { FloatingGlassTabBar } from './FloatingGlassTabBar';
 import { floatingTabClearance } from './floatingTabGeometry';
+import { createNativeTabsNavigator } from './NativeTabsNavigator';
 
 // Import screens
 import VirtualChangingRoomScreen from '../components/screens/VirtualChangingRoomScreen';
@@ -25,7 +26,12 @@ import ProfileScreen from '../components/screens/ProfileScreen';
 import DiscoverScreen from '../components/screens/DiscoverScreen';
 
 const Tab = createBottomTabNavigator<RootTabParamList>();
+const NativeTab = createNativeTabsNavigator<RootTabParamList>();
 const wardrobeTabIcon = require('../../assets/wardrobe-tab-icon.png');
+const nativeWardrobeIcon = {
+  // A simple outline with matching @2x/@3x pixels stays legible under the lens.
+  templateSource: Image.resolveAssetSource(require('../../assets/icons/wardrobe-tab.png')),
+};
 
 // Animated Try On Icon Component
 const AnimatedTryOnIcon = ({ color, size, focused }: { color: string; size: number; focused: boolean }) => {
@@ -123,7 +129,30 @@ const ProfileIconWithBadge = ({ color, size, focused }: { color: string; size: n
 };
 
 export function TabNavigator() {
-  return <LiquidGlassProvider><MainTabs /></LiquidGlassProvider>;
+  return <LiquidGlassProvider>{Platform.OS === 'ios' ? <NativeMainTabs /> : <MainTabs />}</LiquidGlassProvider>;
+}
+
+function NativeMainTabs() {
+  const { showProfileBadge, profileBadgeCount } = useTryOnContext();
+  return (
+    <NativeTab.Navigator
+      screenListeners={({ navigation }) => ({
+        tabPress: () => { if (!navigation.isFocused()) haptics.tick(); },
+      })}
+    >
+      <NativeTab.Screen name="Discover" component={DiscoverScreen}
+        options={{ tabBarLabel: 'Discover', nativeIcon: { sfSymbolName: 'sparkles' } }} />
+      <NativeTab.Screen name="Search" component={AIChatStylistScreen}
+        options={{ tabBarLabel: 'Chat', nativeIcon: { sfSymbolName: 'bubble.left' } }} />
+      <NativeTab.Screen name="TryOn" component={VirtualChangingRoomScreen}
+        options={{ tabBarLabel: 'Try On', nativeIcon: { sfSymbolName: 'tshirt' } }} />
+      <NativeTab.Screen name="Wardrobe" component={WardrobeScreen}
+        options={{ tabBarLabel: 'Wardrobe', nativeIcon: nativeWardrobeIcon }} />
+      <NativeTab.Screen name="Profile" component={ProfileScreen}
+        options={{ tabBarLabel: 'Profile', nativeIcon: { sfSymbolName: 'person' },
+          tabBarBadge: showProfileBadge && profileBadgeCount > 0 ? profileBadgeCount : undefined }} />
+    </NativeTab.Navigator>
+  );
 }
 
 function MainTabs() {

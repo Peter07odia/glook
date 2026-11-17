@@ -63,6 +63,15 @@ export function eligibleOuterwear(items: EngineItem[], req: DayRequirement): Eng
   );
 }
 
+/**
+ * Warmth levels a pair of shoes may have on a day: one level either side of
+ * the band, except that hot-weather-only shoes (level 1: open sandals, raffia)
+ * need a day whose band reaches level 1.
+ */
+export function footwearWarmthBand([lo, hi]: Band): Band {
+  return [lo <= 1 ? 1 : Math.max(2, lo - 1), hi + 1];
+}
+
 export function violatedRules(
   outfit: Outfit,
   req: DayRequirement,
@@ -78,10 +87,15 @@ export function violatedRules(
 
   if (dressed.some(i => !formalityOverlaps(i.attrs, req.formality))) violated.push('formality_band');
 
-  const levels = dressed.map(i => effectiveFormality(i.attrs, req.formality));
+  // The outer layer is seen with the outfit, so it must match its dressiness too.
+  const worn = outerwear ? [...dressed, outerwear] : dressed;
+  const levels = worn.map(i => effectiveFormality(i.attrs, req.formality));
   if (levels.length >= 2 && Math.max(...levels) - Math.min(...levels) > 1) violated.push('formality_spread');
 
-  if (core.some(i => !inBand(i.attrs.warmth, req.warmth))) violated.push('warmth_band');
+  if (
+    core.some(i => !inBand(i.attrs.warmth, req.warmth)) ||
+    (footwear && !inBand(footwear.attrs.warmth, footwearWarmthBand(req.warmth)))
+  ) violated.push('warmth_band');
 
   if (req.outerwearRequired && !outerwear && !coreHasOwnOuterwear(core) && ctx.eligibleOuterwearExists) violated.push('outerwear_required');
 

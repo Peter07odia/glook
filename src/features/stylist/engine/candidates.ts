@@ -11,7 +11,7 @@ import { STYLIST_LEVEL_LABELS } from '../../wardrobe/wardrobeItemDetails';
 import type { DayRequirement } from '../types';
 import { inBand, setTakesNoTop, type EngineItem, type Outfit } from './engineItem';
 import { closestBags, outerwearOptions } from './finish';
-import { formalityOverlaps, violatedRules } from './hardRules';
+import { effectiveFormality, formalityOverlaps, violatedRules } from './hardRules';
 import { recipeOf, type RecipeId } from './recipes';
 import { scoreOutfit, type StylistPrefs } from './scoring';
 
@@ -162,10 +162,23 @@ function bagShortlist(outfit: Outfit, bags: EngineItem[]): EngineItem[] {
 function withOuterwear(bare: Outfit, bareScore: number, layers: EngineItem[], req: DayRequirement, prefs: StylistPrefs): Outfit {
   let best = bare;
   let bestScore = req.outerwearRequired ? -Infinity : bareScore;
-  // Shortlist: layers that echo the outfit first, then the closest. On mild
-  // days `layers` already make a layered recipe.
-  const echoing = layers.filter(l => echoesOutfit(l, bare));
-  const pool = echoing.concat(layers.filter(l => !echoing.includes(l))).slice(0, LAYERS_PER_OUTFIT);
+  // Only layers the outfit can wear (a casual layer over dressy shoes breaks
+  // the formality spread); otherwise rule-breaking layers fill the shortlist
+  // and the whole outfit is dropped. Then: layers that echo the outfit first,
+  // then the closest. On mild days `layers` already make a layered recipe.
+  // Layer options already pass warmth, activity and the own-jacket rule, so
+  // only the formality spread (outerwear counts) can newly break; the full
+  // rule check still runs on every assembled candidate.
+  const worn = [...bare.core, ...(bare.footwear ? [bare.footwear] : [])].map(i => effectiveFormality(i.attrs, req.formality));
+  const lo = Math.min(...worn);
+  const hi = Math.max(...worn);
+  const keepsSpread = (l: EngineItem) => {
+    const level = effectiveFormality(l.attrs, req.formality);
+    return Math.max(hi, level) - Math.min(lo, level) <= 1;
+  };
+  const wearable = layers.filter(keepsSpread);
+  const echoing = wearable.filter(l => echoesOutfit(l, bare));
+  const pool = echoing.concat(wearable.filter(l => !echoing.includes(l))).slice(0, LAYERS_PER_OUTFIT);
   for (const layer of pool) {
     const layered: Outfit = { ...bare, outerwear: layer };
     const score = scoreOutfit(layered, req, prefs).score;

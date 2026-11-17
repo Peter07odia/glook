@@ -74,3 +74,20 @@ describe('loadPlannerBase', () => {
     ).rejects.toThrow('down');
   });
 });
+
+describe('confirmed signature style in planning', () => {
+  it('reuses confirmed directions and comfort notes alongside existing preferences', async () => {
+    const { base } = await loadPlannerBase('user-1', { gender: 'female', styles: ['casual'], favoriteColors: ['navy'] }, deps({
+      getSignatureStyle: async () => ({ version: 1, goal: 'Polished without feeling formal', lifestyle: 'Work', comfort: 'No tight tops', palette: 'Earth tones', preferredStyles: ['minimalist'], feedback: [], updatedAt: '2026-11-16' }),
+    }));
+    expect(base.prefs.preferredStyles).toEqual(['minimalist']);
+    expect(base.prefs.favoriteColors).toEqual(['blue']);
+    expect(base.preferenceText).toContain('likes blue');
+    expect(base.preferenceText).toContain('No tight tops');
+  });
+  it('keeps existing preferences when signature style is unavailable', async () => {
+    const { base } = await loadPlannerBase('user-1', { styles: ['casual'] }, deps({ getSignatureStyle: async () => { throw new Error('offline'); } }));
+    expect(base.prefs.preferredStyles).toEqual(['casual']);
+    expect(base.preferenceText).toBe('likes blue');
+  });
+});

@@ -11,7 +11,7 @@ describe('add to wardrobe routing', () => {
 
     expect(handlerSource).toContain('searchItemToWardrobeService.saveToWardrobe');
     expect(handlerSource).toContain('setPreviewProduct(null)');
-    expect(handlerSource).toContain('added to Wardrobe');
+    expect(handlerSource).toContain('✓ added to wardrobe.');
     expect(handlerSource).toContain('showToast');
     expect(handlerSource).not.toContain('.navigate(');
     expect(handlerSource).not.toContain("screen: 'Wardrobe'");

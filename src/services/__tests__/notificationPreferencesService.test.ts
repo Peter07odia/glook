@@ -36,6 +36,7 @@ describe('notificationPreferencesService', () => {
       dailyLookReady: true,
       tryOnNeedsAction: true,
       videoCompleted: true,
+      priceDrops: true,
     });
 
     expect(mockSelect).toHaveBeenCalledWith('notification_preferences');
@@ -67,6 +68,7 @@ describe('notificationPreferencesService', () => {
       dailyLookReady: false,
       tryOnNeedsAction: true,
       videoCompleted: false,
+      priceDrops: true,
     });
 
     expect(mockUpdate).toHaveBeenCalledWith({
@@ -74,6 +76,7 @@ describe('notificationPreferencesService', () => {
         dailyLookReady: false,
         tryOnNeedsAction: true,
         videoCompleted: false,
+        priceDrops: true,
       },
       updated_at: expect.any(String),
     });

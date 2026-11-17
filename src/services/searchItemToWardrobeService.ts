@@ -1,4 +1,5 @@
 import { supabase } from '../lib/supabase';
+import { usableProductDescription } from '../features/wardrobe/productDescription';
 import { getCurrentUser } from '../lib/supabase';
 import { logger } from '../lib/logger';
 import { pipelineLogsEnabled } from '../lib/debugLogging';
@@ -153,7 +154,7 @@ class SearchItemToWardrobeService {
       return 'outerwear';
     }
 
-    if (['dresses', 'dress', 'gown'].includes(normalized)) {
+    if (['dresses', 'dress', 'gown', 'jumpsuits', 'jumpsuit', 'rompers', 'romper', 'playsuits', 'playsuit'].includes(normalized)) {
       return 'dresses';
     }
 
@@ -1164,10 +1165,9 @@ class SearchItemToWardrobeService {
             is_favorite: item.is_favorite === true,
             name: nameOverride || fashionItem.name,
             image_url: fashionItem.images?.[0] || '',
-            // "<title> from <brand/search>" is a placeholder written at save, not a real description.
-            description: typeof fashionItem.description === 'string' && !/^[^.]{0,200} from [^.]{1,60}$/.test(fashionItem.description.trim())
-              ? fashionItem.description.trim()
-              : null,
+            // Placeholders, scrape artifacts ("$ac") and shop boilerplate are not
+            // product copy; null lets screens fall back to the photo analysis.
+            description: usableProductDescription(fashionItem.description),
             image_urls: Array.isArray(fashionItem.images) ? fashionItem.images.filter((u: unknown): u is string => typeof u === 'string' && !!u) : [],
             flat_lay_url: fashionItem.flat_lay_url,
             flat_lay_processing_status: fashionItem.flat_lay_processing_status,

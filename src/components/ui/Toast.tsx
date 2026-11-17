@@ -78,8 +78,8 @@ export default function Toast({
     switch (type) {
       case 'success':
         return {
-          backgroundColor: '#22c55e',
-          borderColor: '#16a34a',
+          backgroundColor: '#000000',
+          borderColor: '#000000',
         };
       case 'error':
         return {
@@ -98,8 +98,8 @@ export default function Toast({
         };
       default:
         return {
-          backgroundColor: '#22c55e',
-          borderColor: '#16a34a',
+          backgroundColor: '#000000',
+          borderColor: '#000000',
         };
     }
   };

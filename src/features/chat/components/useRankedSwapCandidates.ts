@@ -4,6 +4,7 @@ import type { OutfitItem } from '../../planner/types';
 import { buildSwapIndex, rankWardrobeSwapCandidates, type RankedSwap } from '../../stylist/engine/swapRanking';
 import type { DayRequirement } from '../../stylist/types';
 import { wardrobeItemCategory } from '../categoryInference';
+import { accessoryKindOf, type AccessoryKind } from '../../wardrobe/accessoryKind';
 
 const NONE: RankedSwap<SavedWardrobeItem>[] = [];
 
@@ -20,8 +21,10 @@ export function useRankedSwapCandidates(args: {
   outfitItems: OutfitItem[];
   wardrobeItems: SavedWardrobeItem[];
   req: DayRequirement | null | undefined;
+  /** Accessories: only this kind (a bag for a bag). */
+  accessoryKind?: AccessoryKind | null;
 }): RankedSwap<SavedWardrobeItem>[] {
-  const { slotIndex, category, matchResults, outfitItems, wardrobeItems, req } = args;
+  const { slotIndex, category, matchResults, outfitItems, wardrobeItems, req, accessoryKind } = args;
   const index = useMemo(() => buildSwapIndex(wardrobeItems), [wardrobeItems]);
   // Callers may rebuild the requirement each render; key it by value.
   const reqKey = req ? JSON.stringify(req) : '';
@@ -31,7 +34,8 @@ export function useRankedSwapCandidates(args: {
     if (slotIndex === null) return NONE;
     // The slot's category by the same logic as outfit matching (stored category,
     // else name inference); a wrong-category swap is worse than an empty list.
-    const candidates = matchResults ?? (category ? wardrobeItems.filter(wi => wardrobeItemCategory(wi) === category) : wardrobeItems);
+    const inCategory = matchResults ?? (category ? wardrobeItems.filter(wi => wardrobeItemCategory(wi) === category) : wardrobeItems);
+    const candidates = accessoryKind ? inCategory.filter(wi => accessoryKindOf(wi) === accessoryKind) : inCategory;
     return rankWardrobeSwapCandidates({ outfitItems, slotIndex, candidates, wardrobeItems, req: stableReq, index });
-  }, [category, index, matchResults, outfitItems, stableReq, slotIndex, wardrobeItems]);
+  }, [accessoryKind, category, index, matchResults, outfitItems, stableReq, slotIndex, wardrobeItems]);
 }

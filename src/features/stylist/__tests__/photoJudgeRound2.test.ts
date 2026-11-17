@@ -53,7 +53,7 @@ test('all rejected twice: the candidate with the fewest rejections wins, ties in
     .fn()
     .mockResolvedValueOnce({ choice: null, rejected: ['A', 'B', 'C', 'D', 'E'].map(option => ({ option, reason: 'x' })), note: '' })
     .mockResolvedValueOnce({ choice: null, rejected: ['A', 'C', 'D', 'E'].map(option => ({ option, reason: 'x' })), note: '' });
-  expect(await judgeDay(options(10), req, ctx, judgeWith(generate))).toEqual({ index: 6, note: '', name: '' });
+  expect(await judgeDay(options(10), req, ctx, judgeWith(generate))).toEqual({ index: 6, note: '', name: '', rejected: [] });
   const tie = jest.fn(async () => ({ choice: null, rejected: [], note: '' }));
   expect((await judgeDay(options(10), req, ctx, judgeWith(tie)))?.index).toBe(0);
 });
@@ -79,7 +79,9 @@ test('the prompt names shoes and bags already planned this week', async () => {
     prompts.push(textOf(parts));
     return { choice: 'A', rejected: [], note: 'Works.' };
   }) }));
-  expect(prompts.some(p => /Already planned on other days this week \(avoid repeating\): shoes: .+/.test(p))).toBe(true);
+  expect(prompts.some(p => /Already planned on other days this week: shoes: .+/.test(p))).toBe(true);
+  // Repeats break ties; they are never a reason to reject (a small wardrobe repeats every option).
+  expect(prompts.some(p => /never reject an option only because a piece repeats/i.test(p))).toBe(true);
 });
 
 test('a judge that always prefers the same boots gets them on at most FOOTWEAR_SOFT_MAX days', async () => {
@@ -97,4 +99,41 @@ test('a judge that always prefers the same boots gets them on at most FOOTWEAR_S
   const days = judged.days.filter(d => d.outfit.items.some(i => i.name === favourite)).length;
   expect(days).toBeLessThanOrEqual(Math.max(FOOTWEAR_SOFT_MAX, counts.get(favourite) ?? 0));
   expect(days).toBeLessThanOrEqual(FOOTWEAR_SOFT_MAX);
+});
+
+test('a week plan reports each day it judges, in date order, before judging it', async () => {
+  const events: string[] = [];
+  const generate: JudgeGenerate = async () => {
+    events.push('judge');
+    return { choice: 'A', rejected: [], note: 'Works.' };
+  };
+  await planWeek(input({ judge: judgeWith(generate), onProgress: e => events.push(e.date) }));
+  const dates = events.filter(e => e !== 'judge');
+  expect(dates.length).toBeGreaterThan(0);
+  expect([...dates].sort()).toEqual(dates);
+  // Every judge call is announced first.
+  events.forEach((e, i) => { if (e === 'judge') expect(events[i - 1]).not.toBe('judge'); });
+});
+
+test('the judge only sees options the week can still take, so every choice it makes is kept', async () => {
+  // A judge that always wants the most common boots: in a parallel judge these
+  // choices collide on the weekly shoe cap and get thrown away.
+  const counts = new Map<string, number>();
+  const prompts: string[] = [];
+  const generate: JudgeGenerate = async parts => {
+    const text = textOf(parts);
+    prompts.push(text);
+    const lines = text.split('\n').filter(l => /^Option [A-E]:/.test(l));
+    for (const l of lines) for (const m of l.matchAll(/shoes: ([^;]+)/g)) counts.set(m[1], (counts.get(m[1]) ?? 0) + 1);
+    const favourite = [...counts].sort((a, b) => b[1] - a[1])[0]?.[0];
+    const hit = lines.find(l => favourite && l.includes(`shoes: ${favourite}`));
+    return { choice: hit ? hit.slice(7, 8) : 'A', rejected: [], note: 'Works.', name: 'Judged look' };
+  };
+  const judged = await planWeek(input({ judge: judgeWith(generate) }));
+  const named = judged.days.filter(d => d.outfit.name === 'Judged look').length;
+  expect(prompts.length).toBeGreaterThan(2);
+  expect(named).toBe(prompts.length);
+  const shoeDays = new Map<string, number>();
+  for (const d of judged.days) for (const i of d.outfit.items) if (i.category === 'footwear') shoeDays.set(i.id, (shoeDays.get(i.id) ?? 0) + 1);
+  expect(Math.max(...shoeDays.values())).toBeLessThanOrEqual(FOOTWEAR_SOFT_MAX);
 });

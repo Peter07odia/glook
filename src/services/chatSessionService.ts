@@ -33,6 +33,7 @@ export interface ChatSessionMessage {
     contextTag?: string;
     /** Model-visible description of the cards the message showed (Gem agent). */
     modelContext?: string;
+    stylingJourney?: import('../features/chat/journeys/model').StylingJourney;
   };
 }
 

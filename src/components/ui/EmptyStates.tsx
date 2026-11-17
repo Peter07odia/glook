@@ -1,5 +1,8 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import {
+  Animated,
+  Easing,
+  Image,
   View,
   ScrollView,
   StyleSheet,
@@ -7,12 +10,12 @@ import {
 } from 'react-native';
 import {
   Search,
-  Camera,
-  ChevronRight,
   Heart,
   Sparkles,
   RefreshCw,
+  Clock,
 } from 'lucide-react-native';
+import type { SearchLandingChip } from '../screens/searchLandingChips';
 import { AppText, Heading } from './Typography';
 import { Button } from './Button';
 import { colors } from '../../constants/colors';
@@ -97,94 +100,131 @@ function EmptyState({
   );
 }
 
+const DEFAULT_LANDING_CHIPS: SearchLandingChip[] = [
+  { label: 'Sneakers', query: 'Sneakers' },
+  { label: 'Jackets', query: 'Jackets' },
+  { label: 'Jeans', query: 'Jeans' },
+  { label: 'Knitwear', query: 'Knitwear' },
+  { label: 'Bags', query: 'Bags' },
+  { label: 'Sunglasses', query: 'Sunglasses' },
+];
+
+/** Gentle staggered fade + rise for landing sections. */
+function FadeInSection({ delay = 0, children }: { delay?: number; children: React.ReactNode }) {
+  const progress = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    const animation = Animated.timing(progress, {
+      toValue: 1,
+      duration: 360,
+      delay,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    });
+    animation.start();
+    return () => animation.stop();
+  }, [delay, progress]);
+  return (
+    <Animated.View
+      style={{
+        opacity: progress,
+        transform: [{ translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [10, 0] }) }],
+      }}
+    >
+      {children}
+    </Animated.View>
+  );
+}
+
 function SearchEmptyState({
   onTrendingSearch,
-  onPhotoSearch,
+  recentSearches = [],
+  chips = DEFAULT_LANDING_CHIPS,
+  onClearRecents,
 }: {
   onTrendingSearch?: (query: string) => void;
-  onPhotoSearch?: () => void;
+  /** Already de-duplicated, most recent first. */
+  recentSearches?: string[];
+  chips?: SearchLandingChip[];
+  onClearRecents?: () => void;
 }) {
-  const discoverySearches = [
-    {
-      title: 'Summer dresses',
-      query: 'Summer Dresses',
-    },
-    {
-      title: 'Everyday sneakers',
-      query: 'Sneakers',
-    },
-    {
-      title: 'Vintage jackets',
-      query: 'Vintage Jackets',
-    },
-    {
-      title: 'Accessories',
-      query: 'Accessories',
-    },
-  ];
-
   return (
     <ScrollView
       style={styles.searchEmptyScroll}
       contentContainerStyle={styles.searchEmptyContainer}
       showsVerticalScrollIndicator={false}
+      keyboardShouldPersistTaps="handled"
     >
-      <View style={styles.searchIntro}>
-        <Heading level={2} style={styles.welcomeTitle}>
-          Find your next look
-        </Heading>
-        <AppText variant="body" color="secondary" style={styles.welcomeDescription}>
-          Search by item, brand, color, or style.
-        </AppText>
-      </View>
-
-      <TouchableOpacity
-        style={styles.photoSearchRow}
-        activeOpacity={0.72}
-        onPress={onPhotoSearch}
-        accessibilityRole="button"
-        accessibilityLabel="Search by photo"
-        accessibilityHint="Take a photo or choose one from your library to find similar fashion"
-      >
-        <View style={styles.photoSearchIcon}>
-          <Camera size={21} color={colors.primary} />
-        </View>
-        <View style={styles.photoSearchCopy}>
-          <AppText variant="body" style={styles.photoSearchTitle}>
-            Search by photo
-          </AppText>
-          <AppText variant="small" color="secondary" style={styles.photoSearchDescription}>
-            Take or upload a picture to find similar pieces
-          </AppText>
-        </View>
-        <ChevronRight size={19} color={colors.text.tertiary} />
-      </TouchableOpacity>
-
-      <View style={styles.discoveryContainer}>
-        <Heading level={5} style={styles.sectionTitle}>
-          Explore
-        </Heading>
-        <View style={styles.discoveryList}>
-          {discoverySearches.map((search, index) => (
-            <TouchableOpacity
-              key={search.query}
-              style={[
-                styles.discoveryRow,
-                index < discoverySearches.length - 1 && styles.discoveryRowBorder,
-              ]}
-              onPress={() => onTrendingSearch?.(search.query)}
-              activeOpacity={0.68}
-              accessibilityRole="button"
-              accessibilityLabel={`Search for ${search.title}`}
+      {recentSearches.length > 0 && (
+        <FadeInSection>
+          <View style={styles.landingSection}>
+            <View style={styles.landingSectionHeader}>
+              <AppText style={styles.landingSectionTitle}>Recents</AppText>
+              {onClearRecents && (
+                <TouchableOpacity
+                  onPress={onClearRecents}
+                  hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                  accessibilityRole="button"
+                  accessibilityLabel="Clear recent searches"
+                >
+                  <AppText style={styles.landingSectionAction}>Clear</AppText>
+                </TouchableOpacity>
+              )}
+            </View>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+              contentContainerStyle={styles.recentPillRow}
+              style={styles.recentPillScroll}
             >
-              <AppText variant="body" style={styles.discoveryTitle}>
-                {search.title}
-              </AppText>
-              <ChevronRight size={18} color={colors.text.tertiary} />
-            </TouchableOpacity>
-          ))}
+              {recentSearches.map(query => (
+                <TouchableOpacity
+                  key={`recent-${query}`}
+                  style={styles.recentPill}
+                  onPress={() => onTrendingSearch?.(query)}
+                  activeOpacity={0.7}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Search for ${query}`}
+                >
+                  <Clock size={14} color={colors.text.secondary} />
+                  <AppText style={styles.recentPillText} numberOfLines={1}>
+                    {query}
+                  </AppText>
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
+          </View>
+        </FadeInSection>
+      )}
+
+      <FadeInSection delay={recentSearches.length ? 90 : 0}>
+        <View style={styles.landingSection}>
+          <View style={styles.landingSectionHeader}>
+            <AppText style={styles.landingSectionTitle}>Explore</AppText>
+          </View>
+          <View style={styles.exploreChipWrap}>
+            {chips.map(chip => (
+              <TouchableOpacity
+                key={`chip-${chip.query}`}
+                style={styles.exploreChip}
+                onPress={() => onTrendingSearch?.(chip.query)}
+                activeOpacity={0.7}
+                accessibilityRole="button"
+                accessibilityLabel={`Search for ${chip.label}`}
+              >
+                <View style={styles.exploreChipThumb}>
+                  {chip.image ? (
+                    <Image source={{ uri: chip.image }} style={styles.exploreChipImage} resizeMode="cover" />
+                  ) : (
+                    <Search size={14} color={colors.text.tertiary} />
+                  )}
+                </View>
+                <AppText style={styles.exploreChipText}>{chip.label}</AppText>
+              </TouchableOpacity>
+            ))}
+          </View>
         </View>
-      </View>
+      </FadeInSection>
     </ScrollView>
   );
 }
@@ -202,7 +242,7 @@ function SearchHistoryDropdown({
     <View style={[styles.searchHistoryDropdown, { top }]}>
       <View style={styles.searchHistoryDropdownHeader}>
         <AppText variant="small" style={styles.searchHistoryDropdownTitle}>
-          Recent searches
+          Recents
         </AppText>
       </View>
 
@@ -307,7 +347,7 @@ const styles = StyleSheet.create({
   },
   searchEmptyContainer: {
     paddingHorizontal: 20,
-    paddingTop: 24,
+    paddingTop: 20,
     paddingBottom: 48,
   },
   searchEmptyScroll: {
@@ -355,9 +395,6 @@ const styles = StyleSheet.create({
     color: colors.text.primary,
     fontWeight: '600',
   },
-  searchIntro: {
-    marginBottom: 24,
-  },
   iconContainer: {
     marginBottom: 16,
     padding: 16,
@@ -368,51 +405,10 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     marginBottom: 8,
   },
-  welcomeTitle: {
-    marginBottom: 5,
-    color: colors.text.primary,
-    fontSize: 28,
-    lineHeight: 34,
-  },
   description: {
     textAlign: 'center',
     marginBottom: 24,
     lineHeight: 20,
-  },
-  welcomeDescription: {
-    maxWidth: 340,
-    lineHeight: 22,
-  },
-  photoSearchRow: {
-    minHeight: 76,
-    borderRadius: 16,
-    paddingHorizontal: 14,
-    marginBottom: 32,
-    backgroundColor: '#F5F5F7',
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-  },
-  photoSearchCopy: {
-    flex: 1,
-    paddingVertical: 12,
-  },
-  photoSearchTitle: {
-    color: colors.text.primary,
-    fontWeight: '600',
-    lineHeight: 21,
-  },
-  photoSearchDescription: {
-    lineHeight: 18,
-    marginTop: 1,
-  },
-  photoSearchIcon: {
-    width: 42,
-    height: 42,
-    borderRadius: 12,
-    backgroundColor: colors.background.main,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   actionButton: {
     marginBottom: 24,
@@ -507,28 +503,92 @@ const styles = StyleSheet.create({
     color: colors.text.primary,
     marginBottom: 12,
   },
-  discoveryContainer: {
-    width: '100%',
+  landingSection: {
+    marginBottom: 28,
   },
-  discoveryList: {
-    borderRadius: 16,
-    paddingHorizontal: 16,
-    backgroundColor: '#F5F5F7',
-  },
-  discoveryRow: {
-    minHeight: 54,
+  landingSectionHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    marginBottom: 12,
   },
-  discoveryRowBorder: {
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#D7D7DB',
-  },
-  discoveryTitle: {
-    flex: 1,
+  landingSectionTitle: {
     color: colors.text.primary,
+    fontSize: 17,
+    fontWeight: '700',
+    letterSpacing: -0.2,
+  },
+  landingSectionAction: {
+    color: colors.text.secondary,
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  // Bleed the horizontal pill row to the screen edges while keeping the
+  // first pill aligned with the section title.
+  recentPillScroll: {
+    marginHorizontal: -20,
+  },
+  recentPillRow: {
+    gap: 8,
+    paddingHorizontal: 20,
+  },
+  recentPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    maxWidth: 220,
+    height: 38,
+    paddingHorizontal: 14,
+    borderRadius: 19,
+    backgroundColor: colors.background.off,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border.light,
+  },
+  recentPillText: {
+    flexShrink: 1,
+    color: colors.text.primary,
+    fontSize: 14,
     fontWeight: '500',
+  },
+  exploreChipWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+  },
+  exploreChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    height: 46,
+    paddingLeft: 5,
+    paddingRight: 16,
+    borderRadius: 23,
+    backgroundColor: colors.background.main,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border.light,
+    shadowColor: '#111827',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.06,
+    shadowRadius: 6,
+    elevation: 1,
+  },
+  exploreChipThumb: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    overflow: 'hidden',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.background.off,
+  },
+  exploreChipImage: {
+    width: '100%',
+    height: '100%',
+  },
+  exploreChipText: {
+    color: colors.text.primary,
+    fontSize: 15,
+    fontWeight: '600',
   },
   tipsList: {
     gap: 8,

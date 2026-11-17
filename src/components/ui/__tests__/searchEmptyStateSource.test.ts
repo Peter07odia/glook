@@ -1,51 +1,56 @@
-import fs from 'fs';
-import path from 'path';
+import React from 'react';
+import { Image, TouchableOpacity } from 'react-native';
+import { SearchEmptyState } from '../EmptyStates';
 
-describe('Search empty state discovery experience', () => {
-  const emptyStateSource = fs.readFileSync(
-    path.join(__dirname, '..', 'EmptyStates.tsx'),
-    'utf8',
-  );
-  const searchScreenSource = fs.readFileSync(
-    path.join(__dirname, '..', '..', 'screens', 'SearchScreen.tsx'),
-    'utf8',
-  );
+const { act, create } = require('react-test-renderer');
+jest.mock('lucide-react-native', () => ({
+  Search: 'SearchIcon', Heart: 'HeartIcon', Clock: 'ClockIcon',
+  Sparkles: 'SparklesIcon', RefreshCw: 'RefreshIcon',
+}));
 
-  it('promotes photo search with a visible Glook Finder entry point', () => {
-    expect(emptyStateSource).toContain('Search by photo');
-    expect(emptyStateSource).toContain('onPhotoSearch');
-    expect(searchScreenSource).toContain('onPhotoSearch={handleImageSearchPress}');
-    expect(searchScreenSource).toContain('searchActionLabel}>Photo');
+const labels = (tree: any) => tree.root.findAllByType(TouchableOpacity).map((node: any) => node.props.accessibilityLabel);
+
+describe('Search landing', () => {
+  let tree: any;
+  afterEach(() => { if (tree) act(() => tree.unmount()); });
+
+  it('shows explore chips and no Recents section when there is no history', () => {
+    const onSearch = jest.fn();
+    act(() => { tree = create(React.createElement(SearchEmptyState, { onTrendingSearch: onSearch })); });
+    expect(labels(tree)).toEqual([
+      'Search for Sneakers', 'Search for Jackets', 'Search for Jeans',
+      'Search for Knitwear', 'Search for Bags', 'Search for Sunglasses',
+    ]);
+    act(() => tree.root.findAllByType(TouchableOpacity)[0].props.onPress());
+    expect(onSearch).toHaveBeenCalledWith('Sneakers');
+    const output = JSON.stringify(tree.toJSON());
+    expect(output).toContain('Explore');
+    expect(output).not.toContain('Recents');
   });
 
-  it('uses discovery categories and removes the popular brands rail', () => {
-    expect(emptyStateSource).toContain('Explore');
-    expect(emptyStateSource).toContain('Summer dresses');
-    expect(emptyStateSource).toContain('Everyday sneakers');
-    expect(emptyStateSource).not.toContain('Popular Brands');
-    expect(emptyStateSource).not.toContain('popularBrands');
-    expect(emptyStateSource).not.toContain('discoveryGrid');
-    expect(emptyStateSource).not.toContain('backgroundColor: search.backgroundColor');
+  it('shows recents as pills with a Clear action and resubmits the selected query', () => {
+    const onSearch = jest.fn();
+    const onClear = jest.fn();
+    act(() => { tree = create(React.createElement(SearchEmptyState, {
+      recentSearches: ['Black loafers', 'Blue jeans'],
+      chips: [{ label: 'Bags', query: 'Bags', image: 'https://img.example/bag.jpg' }],
+      onTrendingSearch: onSearch,
+      onClearRecents: onClear,
+    })); });
+    expect(labels(tree)).toEqual([
+      'Clear recent searches', 'Search for Black loafers', 'Search for Blue jeans', 'Search for Bags',
+    ]);
+    const buttons = tree.root.findAllByType(TouchableOpacity);
+    act(() => buttons[1].props.onPress());
+    expect(onSearch).toHaveBeenCalledWith('Black loafers');
+    act(() => buttons[0].props.onPress());
+    expect(onClear).toHaveBeenCalled();
+    expect(JSON.stringify(tree.toJSON())).toContain('Recents');
+    expect(tree.root.findAllByType(Image)[0].props.source).toEqual({ uri: 'https://img.example/bag.jpg' });
   });
 
-  it('shows recent searches only after the search field is focused', () => {
-    const emptyStateStart = emptyStateSource.indexOf('function SearchEmptyState');
-    const historyDropdownStart = emptyStateSource.indexOf('function SearchHistoryDropdown');
-    const emptyStateSection = emptyStateSource.slice(emptyStateStart, historyDropdownStart);
-
-    expect(emptyStateSection).not.toContain('Recent searches');
-    expect(searchScreenSource).toContain('shouldShowRecentSearches(');
-    expect(searchScreenSource).toContain('<SearchHistoryDropdown');
-    expect(emptyStateSource).toContain('Recent searches');
-    expect(emptyStateSource).toContain("position: 'absolute'");
-    expect(searchScreenSource).toContain('safeAreaInsets.top + SEARCH_HEADER_HEIGHT');
-    expect(searchScreenSource).toContain('top={searchHistoryTop}');
-    expect(searchScreenSource).toContain('searchHistoryDismissLayer');
-    expect(searchScreenSource).toContain('setIsSearchInputFocused(false)');
-
-    const dropdownEnd = emptyStateSource.indexOf('function NoResultsEmptyState');
-    const dropdownSection = emptyStateSource.slice(historyDropdownStart, dropdownEnd);
-    expect(dropdownSection).not.toContain('<Search size=');
-    expect(dropdownSection).not.toContain('<ChevronRight');
+  it('keeps the landing free of camera hint copy', () => {
+    act(() => { tree = create(React.createElement(SearchEmptyState)); });
+    expect(JSON.stringify(tree.toJSON())).not.toContain('Tap the camera');
   });
 });

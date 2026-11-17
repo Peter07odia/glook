@@ -6,11 +6,10 @@
  * its templated rationale stand. The model call and image loading are
  * injected. Pure apart from them; no runtime services.
  */
-import { mapLimited } from '../../../lib/mapLimited';
 import { STYLIST_LEVEL_LABELS } from '../../wardrobe/wardrobeItemDetails';
 import type { DayRequirement } from '../types';
 import type { Candidate } from './candidates';
-import type { ChooserChoice } from './chooser';
+import { createWeekRotation, type ChooserChoice, type PreservedRotation } from './chooser';
 import type { EngineItem } from './engineItem';
 import { nounOf } from './styleRules';
 import type { WeekAssignment } from './weekAssign';
@@ -31,7 +30,7 @@ export interface PhotoJudge {
   loadImage: (url: string) => Promise<InlineImage | null>;
   /** Per call; default 15s. */
   timeoutMs?: number;
-  /** Calls in flight at once; default 3. */
+  /** Unused by the week plan, which judges days in order so each sees the days before it. */
   concurrency?: number;
 }
 
@@ -42,6 +41,8 @@ export interface JudgeContext {
   alreadyUsed?: { shoes: string[]; bags: string[] };
   /** Option batches per day: 2 for the week (one retry when all are rejected), 1 for a single day. */
   maxBatches?: number;
+  /** Called just before the judge starts on a day of the week plan. */
+  onDayStart?: (date: string) => void;
 }
 
 /** Options shown per call (A-E). */
@@ -126,7 +127,10 @@ export function judgePromptText(
   const usedBags = used(ctx.alreadyUsed?.bags ?? []);
   if (usedShoes || usedBags) {
     const parts = [usedShoes ? `shoes: ${usedShoes}` : '', usedBags ? `bags: ${usedBags}` : ''].filter(Boolean);
-    lines.push(`Already planned on other days this week (avoid repeating): ${parts.join('; ')}.`);
+    lines.push(
+      `Already planned on other days this week: ${parts.join('; ')}.`,
+      'Between options that work equally well, prefer fewer repeats of these, but never reject an option only because a piece repeats; the week already limits repeats.',
+    );
   }
   lines.push('', 'Options (each piece is tagged with its photo id; trust the photo over the text when they disagree):');
   options.forEach((c, n) => {
@@ -218,7 +222,7 @@ function cleanNote(raw: string): string {
 }
 
 type Verdict =
-  | { kind: 'chose'; index: number; note: string; name: string }
+  | { kind: 'chose'; index: number; note: string; name: string; rejected: number[] }
   | { kind: 'rejected'; rejected: number[] }
   | { kind: 'failed' };
 
@@ -235,16 +239,20 @@ async function judgeOnce(options: Candidate[], req: DayRequirement, ctx: JudgeCo
     const response = await withTimeout(run(), judge.timeoutMs ?? JUDGE_TIMEOUT_MS);
     if (!response || typeof response !== 'object' || Array.isArray(response)) return { kind: 'failed' };
     const { choice, note, name } = response as { choice?: unknown; note?: unknown; name?: unknown };
-    if (choice === null) {
-      const list = (response as { rejected?: unknown }).rejected;
-      const rejected = (Array.isArray(list) ? list : [])
-        .map(r => letterIndex((r as { option?: unknown } | null)?.option))
-        .filter(i => i >= 0 && i < options.length);
-      return { kind: 'rejected', rejected };
-    }
+    const list = (response as { rejected?: unknown }).rejected;
+    const rejected = (Array.isArray(list) ? list : [])
+      .map(r => letterIndex((r as { option?: unknown } | null)?.option))
+      .filter(i => i >= 0 && i < options.length);
+    if (choice === null) return { kind: 'rejected', rejected };
     const index = letterIndex(choice);
     if (index < 0 || index >= options.length) return { kind: 'failed' };
-    return { kind: 'chose', index, note: typeof note === 'string' ? cleanNote(note) : '', name: cleanName(name) };
+    return {
+      kind: 'chose',
+      index,
+      note: typeof note === 'string' ? cleanNote(note) : '',
+      name: cleanName(name),
+      rejected: rejected.filter(i => i !== index),
+    };
   } catch {
     return { kind: 'failed' };
   }
@@ -261,7 +269,7 @@ export async function judgeDay(
   req: DayRequirement,
   ctx: JudgeContext,
   judge: PhotoJudge,
-): Promise<{ index: number; note: string; name: string } | null> {
+): Promise<{ index: number; note: string; name: string; rejected: number[] } | null> {
   if (candidates.length < 2) return null;
   const batches = Math.max(1, ctx.maxBatches ?? JUDGE_ALTERNATIVES / JUDGE_OPTIONS);
   const rejections = new Map<number, number>();
@@ -269,28 +277,43 @@ export async function judgeDay(
   for (let offset = 0; offset < batches * JUDGE_OPTIONS && offset < candidates.length; offset += JUDGE_OPTIONS) {
     const options = candidates.slice(offset, offset + JUDGE_OPTIONS);
     const verdict = await judgeOnce(options, req, ctx, judge);
-    if (verdict.kind === 'chose') return { index: offset + verdict.index, note: verdict.note, name: verdict.name };
+    if (verdict.kind === 'chose') {
+      // Rejections from earlier batches carry over, so a fallback avoids them too.
+      const earlier = [...rejections.keys()];
+      return {
+        index: offset + verdict.index,
+        note: verdict.note,
+        name: verdict.name,
+        rejected: [...earlier, ...verdict.rejected.map(i => offset + i)],
+      };
+    }
     if (verdict.kind === 'failed') return null;
     for (const i of verdict.rejected) rejections.set(offset + i, (rejections.get(offset + i) ?? 0) + 1);
     shown = offset + options.length;
   }
   let best = 0;
   for (let i = 1; i < shown; i += 1) if ((rejections.get(i) ?? 0) < (rejections.get(best) ?? 0)) best = i;
-  return { index: best, note: '', name: '' };
+  return { index: best, note: '', name: '', rejected: [] };
 }
 
 /**
- * Judges every day that has a pick, at most three calls at once. Returns
- * chooser choices (1-based into each day's alternatives) for applyChoices,
- * which re-checks rotation. Days the judge leaves alone are absent.
+ * Judges every day that has a pick, in date order. Each day is shown only the
+ * options the week can still take given the days already chosen (rotation
+ * caps on items, shoes, bags and layers), so every choice the judge makes is
+ * kept. Returns chooser choices (1-based into each day's alternatives) for
+ * applyChoices. Days the judge leaves alone are absent.
  */
 export async function judgeWeek(
   assignments: WeekAssignment[],
   requirements: Record<string, DayRequirement>,
   ctx: JudgeContext,
   judge: PhotoJudge,
+  preserved?: PreservedRotation,
 ): Promise<Record<string, ChooserChoice>> {
-  const days = assignments.filter(a => a.pick && a.alternatives.length > 1);
+  const week = createWeekRotation(assignments, preserved);
+  const days = assignments
+    .filter(a => a.pick && a.alternatives.length > 1)
+    .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
   // Each photo is fetched once per plan, however many days show it.
   const cache = new Map<string, Promise<InlineImage | null>>();
   const cached: PhotoJudge = {
@@ -300,25 +323,34 @@ export async function judgeWeek(
       return cache.get(url)!;
     },
   };
-  /** Shoes and bags the other days' engine picks already use, plus saved days. */
+  /** Shoes and bags the other days hold now (chosen days, else engine picks), plus saved days. */
   const usedElsewhere = (date: string) => {
     const shoes = [...(ctx.alreadyUsed?.shoes ?? [])];
     const bags = [...(ctx.alreadyUsed?.bags ?? [])];
     for (const a of assignments) {
-      if (a.date === date || !a.pick) continue;
-      shoes.push(a.pick.footwear.name);
-      if (a.pick.bag) bags.push(a.pick.bag.name);
+      const pick = a.date === date ? null : week.pickOf(a.date);
+      if (!pick) continue;
+      shoes.push(pick.footwear.name);
+      if (pick.bag) bags.push(pick.bag.name);
     }
     return { shoes, bags };
   };
-  const verdicts = await mapLimited(days, judge.concurrency ?? JUDGE_CONCURRENCY, a =>
-    judgeDay(a.alternatives, requirements[a.date], { ...ctx, alreadyUsed: usedElsewhere(a.date) }, cached),
-  );
   const out: Record<string, ChooserChoice> = {};
-  days.forEach((a, n) => {
-    const v = verdicts[n];
-    if (v) out[a.date] = { date: a.date, choice: v.index + 1, name: v.name, rationale: v.note };
-  });
+  for (const a of days) {
+    const open = a.alternatives.map((c, i) => ({ c, i })).filter(({ c }) => week.valid(c, a.date));
+    if (open.length < 2) continue;
+    ctx.onDayStart?.(a.date);
+    const v = await judgeDay(open.map(o => o.c), requirements[a.date], { ...ctx, alreadyUsed: usedElsewhere(a.date) }, cached);
+    if (!v) continue;
+    week.set(a.date, open[v.index].c);
+    out[a.date] = {
+      date: a.date,
+      choice: open[v.index].i + 1,
+      name: v.name,
+      rationale: v.note,
+      rejected: v.rejected.map(k => open[k].i + 1),
+    };
+  }
   return out;
 }
 

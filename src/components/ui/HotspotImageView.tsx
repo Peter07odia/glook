@@ -7,7 +7,7 @@
  *
  * Hotspot bboxes are normalized (0..1) by the detector, so the dot
  * positions scale with whatever layout box the parent gives the image.
- * Dot center = (bbox.x + bbox.w/2, bbox.y + bbox.h/2).
+ * Markers start at item centers and spread within their boxes when close together.
  *
  * Tap a dot -> onHotspotPress(hotspot). Tap the image body (anywhere not
  * inside a dot's hit area) -> onImagePress, if provided. The parent
@@ -17,6 +17,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Animated,
+  AccessibilityInfo,
   Image,
   LayoutChangeEvent,
   StyleSheet,
@@ -25,7 +26,7 @@ import {
   ViewStyle,
 } from 'react-native';
 import type { Hotspot } from '../../services/hotspotService';
-import { buildFocusMaskRects } from './hotspotFocusGeometry';
+import { buildFocusMaskRects, hotspotAtPoint, layoutHotspotDots } from './hotspotFocusGeometry';
 
 interface HotspotImageViewProps {
   imageUrl?: string;
@@ -33,6 +34,7 @@ interface HotspotImageViewProps {
   selectedHotspot?: Hotspot | null;
   onHotspotPress?: (hotspot: Hotspot) => void;
   onImagePress?: () => void;
+  selectOnImageTap?: boolean;
   /** Optional style overrides for the outer wrapper (e.g. card sizing). */
   style?: ViewStyle;
   /** Optional aspect ratio override; defaults to 0.75 (4:3 portrait-ish). */
@@ -58,36 +60,46 @@ export default function HotspotImageView({
   selectedHotspot = null,
   onHotspotPress,
   onImagePress,
+  selectOnImageTap = false,
   style,
   aspectRatio = 0.75,
   onNaturalSizeResolved,
   hideImage = false,
 }: HotspotImageViewProps) {
-  const [imageReady, setImageReady] = useState(false);
+  const [loadedUri, setLoadedUri] = useState<string | null>(null);
   const [containerSize, setContainerSize] = useState<{ w: number; h: number } | null>(null);
   const [naturalSize, setNaturalSize] = useState<{ w: number; h: number } | null>(null);
   const dotsOpacity = useRef(new Animated.Value(0)).current;
+  const [reduceMotion, setReduceMotion] = useState(true);
+  useEffect(() => {
+    let active = true;
+    void AccessibilityInfo.isReduceMotionEnabled().then(value => { if (active) setReduceMotion(value); }).catch(() => {});
+    const subscription = AccessibilityInfo.addEventListener('reduceMotionChanged', setReduceMotion);
+    return () => { active = false; subscription.remove(); };
+  }, []);
 
   // Dots fade in once the image rect is computable AND we have hotspots.
   // When hideImage is true (overlay mode), imageReady doesn't reflect a
   // real onLoad — natural size resolution alone is sufficient.
-  const readyForDots = hideImage ? !!naturalSize : imageReady;
+  const readyForDots = hideImage ? !!naturalSize : loadedUri === imageUrl;
   useEffect(() => {
     if (readyForDots && hotspots.length > 0) {
       Animated.timing(dotsOpacity, {
         toValue: 1,
-        duration: 350,
+        duration: reduceMotion ? 0 : 350,
         useNativeDriver: true,
       }).start();
     } else {
       dotsOpacity.setValue(0);
     }
-  }, [readyForDots, hotspots.length, dotsOpacity]);
+    return () => dotsOpacity.stopAnimation();
+  }, [readyForDots, hotspots.length, dotsOpacity, reduceMotion]);
 
   // Resolve the source image's natural dimensions so we know how
   // `resizeMode="contain"` maps it inside the container.
   useEffect(() => {
     if (!imageUrl) return;
+    setNaturalSize(null);
     let cancelled = false;
     Image.getSize(
       imageUrl,
@@ -149,6 +161,7 @@ export default function HotspotImageView({
       h: selectedHotspot.bbox.h * imageRect.h,
     };
   }, [imageRect, selectedHotspot]);
+  const dotPositions = useMemo(() => imageRect ? layoutHotspotDots(hotspots, imageRect) : [], [hotspots, imageRect]);
   const focusMaskRects = useMemo(() => {
     if (!imageRect || !selectedRect) return [];
     return buildFocusMaskRects(imageRect, selectedRect);
@@ -162,15 +175,24 @@ export default function HotspotImageView({
       {!hideImage && (
         <TouchableOpacity
           activeOpacity={0.95}
-          onPress={onImagePress}
+          onPress={event => {
+            if (selectOnImageTap && imageRect) {
+              const x = (event.nativeEvent.locationX - imageRect.x) / imageRect.w;
+              const y = (event.nativeEvent.locationY - imageRect.y) / imageRect.h;
+              const hotspot = hotspotAtPoint(hotspots, x, y);
+              if (hotspot) { onHotspotPress?.(hotspot); return; }
+            }
+            onImagePress?.();
+          }}
           style={StyleSheet.absoluteFill}
         >
           {imageUrl ? (
             <Image
+              key={imageUrl}
               source={{ uri: imageUrl }}
               style={styles.image}
               resizeMode="contain"
-              onLoad={() => setImageReady(true)}
+              onLoad={() => setLoadedUri(imageUrl)}
             />
           ) : (
             <View style={[styles.image, styles.placeholder]} />
@@ -195,11 +217,9 @@ export default function HotspotImageView({
         {selectedRect && <SelectionFrame {...selectedRect} />}
         {imageRect &&
           hotspots.map((h, idx) => {
-            // Bbox is normalized 0..1 against the source image. Translate
-            // to the actual on-screen pixel position of the rendered image
-            // inside the container (accounting for contain letterboxing).
-            const centerX = imageRect.x + (h.bbox.x + h.bbox.w / 2) * imageRect.w;
-            const centerY = imageRect.y + (h.bbox.y + h.bbox.h / 2) * imageRect.h;
+            // Use the contained image rect and keep nearby markers apart.
+            const centerX = dotPositions[idx].x;
+            const centerY = dotPositions[idx].y;
             return (
               <Dot
                 key={`${h.label}-${idx}`}
@@ -227,22 +247,6 @@ interface DotProps {
 }
 
 function Dot({ leftPx, topPx, label, selected, muted, onPress }: DotProps) {
-  // Subtle pulse so dots are noticed without screaming for attention.
-  const pulse = useRef(new Animated.Value(0)).current;
-  useEffect(() => {
-    const loop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(pulse, { toValue: 1, duration: 1100, useNativeDriver: true }),
-        Animated.timing(pulse, { toValue: 0, duration: 1100, useNativeDriver: true }),
-      ]),
-    );
-    loop.start();
-    return () => loop.stop();
-  }, [pulse]);
-
-  const scale = pulse.interpolate({ inputRange: [0, 1], outputRange: [1, 1.12] });
-  const haloOpacity = pulse.interpolate({ inputRange: [0, 1], outputRange: [0.34, 0] });
-
   return (
     <TouchableOpacity
       onPress={onPress}
@@ -258,20 +262,18 @@ function Dot({ leftPx, topPx, label, selected, muted, onPress }: DotProps) {
           top: topPx - DOT_TOUCH_SIZE / 2,
         },
       ]}
-      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
     >
       <Animated.View
         style={[
           styles.dotHalo,
           selected && styles.dotHaloSelected,
-          { opacity: haloOpacity },
+          { opacity: selected ? .34 : .16 },
         ]}
       />
       <Animated.View
         style={[
           styles.dot,
           selected && styles.dotSelected,
-          { transform: [{ scale }] },
         ]}
       />
     </TouchableOpacity>

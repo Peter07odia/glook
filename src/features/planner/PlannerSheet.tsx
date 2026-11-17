@@ -78,7 +78,8 @@ const PlannerSheet = () => {
     goToToday,
     clearDay,
     setWornStatus,
-    refreshFromCloud
+    refreshFromCloud,
+    requestDayPlan
   } = usePlannerStore();
 
   const [hasSelectedDate, setHasSelectedDate] = useState(false);
@@ -603,7 +604,7 @@ const PlannerSheet = () => {
                 planning={isPlanningSelected}
                 busyElsewhere={planningElsewhere}
                 note={selectedPlanNote}
-                onPlan={() => { void planSelectedDay(null); }}
+                onPlan={() => requestDayPlan(selectedDate)}
               />
             )
           ) : (

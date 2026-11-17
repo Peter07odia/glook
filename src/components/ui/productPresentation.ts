@@ -13,6 +13,7 @@ export interface PresentedProduct {
   description?: string;
   enriched?: boolean;
   enrichedData?: ProductEnrichment;
+  finder?: SearchResult['finder'];
   catalog?: Partial<NonNullable<SearchResult['catalog']>>;
 }
 

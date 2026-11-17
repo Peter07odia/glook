@@ -3,7 +3,10 @@ import { SearchResult } from '../../services/search';
 import { VisionAnalysisResult } from '../../types/vision';
 import { PlannedOutfit, WeeklyPlanningContext } from '../planner/types';
 import type { AdviceAnswer } from './adviceAnswerParser';
+import type { DayContextSession } from './dayPlanningContext';
+import type { WeekWindowSession } from './weekWindow';
 import type { WeeklyContextSession } from './weeklyPlanningContext';
+import type { StylingJourney } from './journeys/model';
 
 /** Shopping detail slots Gem can clarify, in priority order. */
 export type ShoppingSlotId = 'fit' | 'occasion' | 'color' | 'budget';
@@ -38,6 +41,8 @@ export interface WeeklyPlanData {
 }
 
 export interface ChatMessage {
+  /** Versioned snapshot; the newest snapshot resumes guided styling after reopening chat. */
+  stylingJourney?: StylingJourney;
   id: string;
   text: string;
   isUser: boolean;
@@ -56,6 +61,12 @@ export interface ChatMessage {
   clarificationChips?: ClarificationChip[];
   /** Session-only, app-controlled weekly planning questions. */
   weeklyContextSession?: WeeklyContextSession;
+  /** Session-only question for one calendar day ("Plan this day"): what the day is for. */
+  dayContextSession?: DayContextSession;
+  /** Session-only "which days?" step of a week plan when some days are already planned. */
+  weekWindowSession?: WeekWindowSession;
+  /** The week a weekly intake plans: its 7 days and the ones chosen (a saved day chosen is replanned). */
+  weekPlan?: { dates: string[]; selected: string[] };
   /** Marks a search placeholder that should render skeleton cards while loading. */
   showsSearchSkeleton?: boolean;
   resultPresentation?: 'inline_list' | 'visual_grid';

@@ -8,7 +8,7 @@ describe('OutfitEditModal matching UX', () => {
   );
 
   it('labels results by stable outfit slot instead of the selected product title', () => {
-    expect(source).toContain('Recommended {categoryDisplay} for this look');
+    expect(source).toContain('Online picks');
     expect(source).not.toContain('Search results for "{item.name}"');
   });
 
@@ -24,7 +24,11 @@ describe('OutfitEditModal matching UX', () => {
   it('always exposes wardrobe and web matching controls with refresh', () => {
     expect(source).toContain('From your wardrobe');
     expect(source).toContain("slotSearchResults === undefined ? 'Search web' : 'Refresh'");
-    expect(source).toContain('searchForItemIndex(index, hasSearchedWeb)');
+    // The swap card: "Find similar online" runs the one search; "More" only reveals more of it.
+    expect(source).toContain('onPress={() => searchForItemIndex(index)}');
+    const moreTile = source.slice(source.indexOf('{/* "More" sits after the last pick'), source.indexOf("That's everything I found"));
+    expect(moreTile).toContain('showMoreWebPicks(index)');
+    expect(moreTile).not.toContain('searchForItemIndex');
     expect(source).toContain('Only strong matches are shown.');
   });
 
@@ -35,6 +39,8 @@ describe('OutfitEditModal matching UX', () => {
     );
     expect(handler).toContain('delete next[index]');
     expect(handler).not.toContain('await searchForItemIndex');
-    expect(source).toContain("{hasSearchedWeb ? 'Refresh' : 'Search web'}");
+    // The web search is a deliberate tap: shown as a row until the user asks for it.
+    expect(source).toContain('Find similar online');
+    expect(source).toContain('{!hasSearchedWeb && searchingIndex !== index ? (');
   });
 });

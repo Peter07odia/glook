@@ -45,6 +45,13 @@ afterEach(() => {
 });
 
 describe('StructuredWeeklyPlannerService', () => {
+  it('plans exactly the dates it is given (the chosen days of a later week)', async () => {
+    const service = new StructuredWeeklyPlannerService({ generate: jest.fn().mockResolvedValue({ days: [] }) });
+    const dates = [EXPECTED_DATES[0], EXPECTED_DATES[2], EXPECTED_DATES[3]];
+    const result = await service.plan({ ...baseInput(), dates });
+    expect(result.days.map(day => day.date)).toEqual(dates);
+  });
+
   it('returns the 7 days starting at startDate', async () => {
     const service = new StructuredWeeklyPlannerService({ generate: jest.fn().mockResolvedValue({ days: [] }) });
 
@@ -234,7 +241,7 @@ describe('StructuredWeeklyPlannerService photo judge', () => {
     expect(day.outfit.rationale).toBe('The knit keeps it calm.');
   });
 
-  it('the default judge calls gemini-2.5-flash as planner-vision with no thinking, and falls back silently', async () => {
+  it('the default judge calls gemini-2.5-flash as planner-vision with thinking, and falls back silently', async () => {
     jest.resetModules();
     const mockParts = jest.fn().mockRejectedValue(new Error('network'));
     const mockCtor = jest.fn(() => ({ generateStructuredWithParts: mockParts }));
@@ -245,8 +252,10 @@ describe('StructuredWeeklyPlannerService photo judge', () => {
     const judged = await new Fresh().plan(baseInput());
     const plain = await new Plain({ judge: null }).plan(baseInput());
     expect(mockCtor).toHaveBeenCalledWith('planner-vision');
-    const [, , , , config] = mockParts.mock.calls[0];
-    expect(config).toEqual({ thinkingConfig: { thinkingBudget: 0 } });
+    const [, , , maxOutputTokens, config] = mockParts.mock.calls[0];
+    expect(config).toEqual({ thinkingConfig: { thinkingBudget: 1024 } });
+    // Thinking counts against the output cap, so the answer keeps its own room.
+    expect(maxOutputTokens).toBeGreaterThanOrEqual(1024 + 600);
     expect(judged.days.map((d: any) => d.outfit.items.map((i: any) => i.id))).toEqual(
       plain.days.map((d: any) => d.outfit.items.map((i: any) => i.id)),
     );

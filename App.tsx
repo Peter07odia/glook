@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { StatusBar } from 'expo-status-bar';
 import * as NativeSplashScreen from 'expo-splash-screen';
 import { AppState as NativeAppState, Image, Linking, StyleSheet as RNStyleSheet, View } from 'react-native';
-import { LinkingOptions, NavigationContainer } from '@react-navigation/native';
+import { createNavigationContainerRef, LinkingOptions, NavigationContainer } from '@react-navigation/native';
 import * as Notifications from 'expo-notifications';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
@@ -38,6 +38,39 @@ Notifications.setNotificationHandler({
     shouldShowList: true,
   }),
 });
+
+// Price-drop notifications carry a watch id rather than a URL path: React
+// Navigation 6 allows one path per screen and Profile's is the try-on link.
+const navigationRef = createNavigationContainerRef<RootStackParamList>();
+let pendingPriceWatchId: string | null = null;
+const handledNotificationIds = new Set<string>();
+
+function openPriceWatch(priceWatchId: string) {
+  if (!navigationRef.isReady()) {
+    pendingPriceWatchId = priceWatchId;
+    return;
+  }
+  pendingPriceWatchId = null;
+  navigationRef.navigate('Main', {
+    screen: 'Profile',
+    params: { priceWatchId, priceWatchNonce: Date.now() },
+  });
+}
+
+function handleNotificationResponse(response: Notifications.NotificationResponse) {
+  const id = response.notification.request.identifier;
+  if (handledNotificationIds.has(id)) return;
+  handledNotificationIds.add(id);
+  const data = response.notification.request.content.data ?? {};
+  if (typeof data.priceWatchId === 'string') {
+    openPriceWatch(data.priceWatchId);
+    return;
+  }
+  const url = data.url;
+  if (typeof url === 'string' && url.startsWith('colorsoflife://')) {
+    void Linking.openURL(url);
+  }
+}
 
 const navigationLinking: LinkingOptions<RootStackParamList> = {
   prefixes: ['colorsoflife://'],
@@ -96,12 +129,15 @@ export default function App() {
   }, [clearPendingRoute, pendingRoute]);
 
   useEffect(() => {
-    const subscription = Notifications.addNotificationResponseReceivedListener((response) => {
-      const url = response.notification.request.content.data?.url;
-      if (typeof url === 'string' && url.startsWith('colorsoflife://')) {
-        void Linking.openURL(url);
-      }
-    });
+    const subscription = Notifications.addNotificationResponseReceivedListener(handleNotificationResponse);
+    // A tap that cold-launched the app may arrive before the listener exists.
+    void Notifications.getLastNotificationResponseAsync()
+      .then((response) => {
+        if (response && typeof response.notification.request.content.data?.priceWatchId === 'string') {
+          handleNotificationResponse(response);
+        }
+      })
+      .catch(() => {});
 
     return () => subscription.remove();
   }, []);
@@ -253,7 +289,13 @@ export default function App() {
         <ProtectedRoute>
           <WardrobeImportProvider>
             <TryOnProvider>
-              <NavigationContainer linking={navigationLinking}>
+              <NavigationContainer
+                ref={navigationRef}
+                linking={navigationLinking}
+                onReady={() => {
+                  if (pendingPriceWatchId) openPriceWatch(pendingPriceWatchId);
+                }}
+              >
                 <RootNavigator />
                 <StatusBar style="auto" />
               </NavigationContainer>

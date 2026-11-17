@@ -12,6 +12,7 @@ import { recentlyWornItemIds } from '../planner/wearPrompt';
 import type { PlannedDay } from '../planner/types';
 import { buildStylistPrefs } from './buildStylistPrefs';
 import type { PlanWeekInput } from './engine/planWeek';
+import { signatureStyleContext, type SignatureStyle } from '../chat/journeys/model';
 
 const PLANNER_PREFLIGHT_TIMEOUT_MS = 12_000;
 
@@ -47,11 +48,16 @@ export interface PlannerBaseDeps {
   getWardrobeItems: (userId: string) => Promise<SavedWardrobeItem[]>;
   getPlannerDays: () => Record<string, PlannedDay>;
   getTasteProfile: () => string | null;
+  getSignatureStyle?: (userId: string) => Promise<SignatureStyle | null>;
   now?: () => Date;
 }
 
 /** The app's services, required lazily so the module stays light under jest. */
 export const defaultPlannerBaseDeps: PlannerBaseDeps = {
+  getSignatureStyle: userId => {
+    const { signatureStyleService } = require('../../services/signatureStyleService') as typeof import('../../services/signatureStyleService');
+    return signatureStyleService.get(userId);
+  },
   getWeeklyForecast: () => {
     const { weatherService } = require('../../services/weatherService') as typeof import('../../services/weatherService');
     return weatherService.getWeeklyForecast();
@@ -81,9 +87,10 @@ export async function loadPlannerBase(
   profile: PlannerProfile | null | undefined,
   deps: PlannerBaseDeps = defaultPlannerBaseDeps,
 ): Promise<{ weeklyForecast: WeeklyForecast | null; plannerDays: Record<string, PlannedDay>; base: PlannerBase }> {
-  const [weeklyForecast, rawWardrobeItems] = await Promise.all([
+  const [weeklyForecast, rawWardrobeItems, signatureStyle] = await Promise.all([
     withPlannerTimeout(deps.getWeeklyForecast(), 'Weather lookup').catch(() => null),
     withPlannerTimeout(deps.getWardrobeItems(userId), 'Wardrobe loading'),
+    deps.getSignatureStyle ? withPlannerTimeout(deps.getSignatureStyle(userId), 'Style preferences').catch(() => null) : null,
   ]);
   const wardrobeItems = filterWardrobeForProfile(rawWardrobeItems, profile);
   const plannerDays = deps.getPlannerDays();
@@ -107,11 +114,11 @@ export async function loadPlannerBase(
       userGender,
       forecastByDate,
       prefs: buildStylistPrefs({
-        styles: profile?.styles,
+        styles: signatureStyle?.preferredStyles.length ? signatureStyle.preferredStyles : profile?.styles,
         favoriteColors: profile?.favoriteColors,
         recentlyWornIds: recentlyWornItemIds(plannerDays, today),
       }),
-      preferenceText: deps.getTasteProfile(),
+      preferenceText: [deps.getTasteProfile(), signatureStyleContext(signatureStyle)].filter(Boolean).join('\n\n') || null,
     },
   };
 }

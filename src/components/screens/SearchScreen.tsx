@@ -1,6 +1,7 @@
 // src/components/screens/SearchScreen.tsx
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { wardrobeSaveItemFrom } from '../../services/wardrobeSavePayload';
+import { usePhotoSearchEntry } from './usePhotoSearchEntry';
 import { haptics } from '../../lib/haptics';
 import {
   View,
@@ -15,17 +16,28 @@ import {
   Image,
   Keyboard,
   Pressable,
+  StatusBar,
+  ActivityIndicator,
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Search as SearchIcon, Camera, X, ArrowLeft, TrendingUp, Heart } from 'lucide-react-native';
+import { Search as SearchIcon, X, ArrowLeft, TrendingUp, Heart } from 'lucide-react-native';
 
 // UI Components
 import { Heading, AppText } from '../ui/Typography';
 import VisualResultCard from '../ui/VisualResultCard';
 import HotspotImageView from '../ui/HotspotImageView';
 import { withProductPhotos } from '../../lib/productImages';
+import { finderProductDetailsService } from '../../services/finderProductDetailsService';
 import ProductPreviewModal from '../ui/ProductPreviewModal';
+import PhotoSearchSheet, { type PhotoSearchSource } from '../ui/PhotoSearchSheet';
+import PulsingCameraButton from '../ui/PulsingCameraButton';
+import { catalogBrowseService } from '../../services/catalogBrowseService';
+import {
+  buildSearchLandingChips,
+  uniqueRecentSearches,
+  type SearchLandingChip,
+} from './searchLandingChips';
 import { shouldEnableHotspotInspection } from '../ui/inspectorState';
 import {
   SearchEmptyState,
@@ -44,8 +56,11 @@ import { searchHistoryService } from '../../services/searchHistoryService';
 import { searchItemToWardrobeService } from '../../services/searchItemToWardrobeService';
 import { buildFullImagePreparationRequest } from '../../services/garmentPreparationModel';
 import { trendingItemsService } from '../../services/trendingItemsService';
-import { reverseImageSearchService } from '../../services/reverseImageSearchService';
-import { hotspotService, type Hotspot } from '../../services/hotspotService';
+import { useFinderPhotoSearch } from './useFinderPhotoSearch';
+import { finderSelectionLabel } from './finderSelection';
+import FinderSearchFeedback from './FinderSearchFeedback';
+import FinderLoadingState from './FinderLoadingState';
+import { PhotoCropScreen } from '../tryOn/PhotoCropScreen';
 import { useAuth } from '../../contexts/AuthContext';
 import { useUserStore } from '../../lib/store/userStore';
 import { buildPersonalizationProfile } from '../../lib/personalization';
@@ -81,9 +96,8 @@ const SEARCH_RESULT_LIMIT = 60;
 // Glook Finder (photo search) layout, mirroring Google Lens: the query
 // photo sits full-bleed on a dark backdrop under a centered title bar (no
 // search bar), and results live in a white rounded-top sheet that slides
-// up OVER the photo as you scroll. The sheet effect is a transparent
-// ScrollView whose content starts FINDER_SHEET_TOP below the header; the
-// photo is absolutely positioned behind it. Results reuse the Discover
+// below the photo. Both share a scroll container so no transparent layer
+// can swallow touches intended for the item dots. Results reuse the Discover
 // two-column masonry geometry.
 const SCREEN_WIDTH = Dimensions.get('window').width;
 const SCREEN_HEIGHT = Dimensions.get('window').height;
@@ -108,12 +122,21 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
   const personalization = buildPersonalizationProfile(onboardingProfile);
   
   const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
-  const [queryImageUri, setQueryImageUri] = useState<string | null>(null);
-  const [queryImageHotspots, setQueryImageHotspots] = useState<Hotspot[]>([]);
+  const finder = useFinderPhotoSearch(user?.id ?? null);
+  const queryImageUri = finder.imageUri;
+  const finderScroll = useRef<ScrollView>(null);
+  const finderScrollOffset = useRef(0);
+  const finderSheetTop = useRef(0);
+  useEffect(() => { finderScrollOffset.current = 0; finderSheetTop.current = 0; }, [queryImageUri]);
+  useEffect(() => {
+    // A new request must not start halfway down the previous results, with
+    // the loading status already hidden behind the fixed Finder header.
+    if (finder.searching && finderScrollOffset.current > finderSheetTop.current) {
+      finderScroll.current?.scrollTo({ y: finderSheetTop.current, animated: false });
+    }
+  }, [finder.searching, finder.selected]);
   const [finderImageSize, setFinderImageSize] = useState<{ width: number; height: number } | null>(null);
-  // Invalidates in-flight hotspot detection when the photo search is cleared
-  // or replaced, so a stale detection can't paint dots on the wrong photo.
-  const photoSearchToken = useRef(0);
+  const [showFinderCrop, setShowFinderCrop] = useState(false);
   const [isSearching, setIsSearching] = useState(false);
   const [hasSearched, setHasSearched] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -122,8 +145,14 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
   const [nextStartIndex, setNextStartIndex] = useState<number | undefined>();
   
   const [selectedProduct, setSelectedProduct] = useState<any | null>(null);
+  const [openingFinderId, setOpeningFinderId] = useState<string | null>(null);
+  const finderOpenRequest = useRef(0);
+  useEffect(() => { finderOpenRequest.current++; setOpeningFinderId(null); }, [queryImageUri, finder.selected]);
+  useEffect(() => () => { finderOpenRequest.current++; }, []);
   const [showProductModal, setShowProductModal] = useState(false);
-  
+  const [photoSheetVisible, setPhotoSheetVisible] = useState(false);
+  const [landingChips, setLandingChips] = useState<SearchLandingChip[] | undefined>(undefined);
+
   const [savedItemIds, setSavedItemIds] = useState<Set<string>>(new Set());
   const [isSearchInputFocused, setIsSearchInputFocused] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -160,6 +189,28 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
       }
     };
     initializeServices();
+  }, []);
+
+  // Landing chip photos come from the curated catalog index (already cached
+  // on device for Discover) — no paid search calls. Chips render text-only
+  // until it resolves or if it fails.
+  const shopperGender = onboardingProfile?.gender ?? null;
+  useEffect(() => {
+    if (isTrending) return;
+    let cancelled = false;
+    catalogBrowseService
+      .loadIndex()
+      .then(items => {
+        if (!cancelled) setLandingChips(buildSearchLandingChips(items, shopperGender));
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [isTrending, shopperGender]);
+
+  const handleClearRecents = useCallback(() => {
+    haptics.tap();
+    setRecentSearches([]);
+    void searchHistoryService.clearAllHistory();
   }, []);
 
   useEffect(() => {
@@ -236,74 +287,62 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
   };
 
 
-  /** Clears all photo-search state and invalidates in-flight detection. */
   const resetPhotoSearch = () => {
-    photoSearchToken.current += 1;
-    setQueryImageUri(null);
-    setQueryImageHotspots([]);
+    finder.reset();
     setFinderImageSize(null);
+    setShowFinderCrop(false);
   };
 
-  const runImageSearch = async (source: 'camera' | 'library') => {
+  /** Opens the camera/library; resolves to the picked URI or null if cancelled/denied. */
+  const pickSearchImage = async (source: PhotoSearchSource): Promise<string | null> => {
     try {
       if (source === 'camera') {
         const permission = await ImagePicker.requestCameraPermissionsAsync();
         if (!permission.granted) {
           Alert.alert('Permission needed', 'We need camera access to search by photo.');
-          return;
+          return null;
         }
       }
       const picker = source === 'camera'
         ? await ImagePicker.launchCameraAsync({ mediaTypes: 'images', quality: 0.7 })
         : await ImagePicker.launchImageLibraryAsync({ mediaTypes: 'images', quality: 0.7 });
-      if (picker.canceled || !picker.assets?.[0]?.uri) return;
-
-      const imageUri = picker.assets[0].uri;
-      photoSearchToken.current += 1;
-      const token = photoSearchToken.current;
-      setIsSearching(true);
-      setHasSearched(true);
-      setSearchResults([]);
-      setSearchQuery('');
-      setHasMoreResults(false);
-      setNextStartIndex(undefined);
-      setQueryImageUri(imageUri);
-      setQueryImageHotspots([]);
-      setFinderImageSize(null);
-
-      const { results, uploadedImageUrl } = await reverseImageSearchService.searchByImageUri(
-        imageUri,
-        user?.id ?? null,
-      );
-      setSearchResults(results);
-
-      // Lens-style hotspot dots on the query photo. Fire-and-forget against
-      // the uploaded copy (detection needs a public URL); the bboxes are
-      // normalized, so they land correctly on the local photo we display.
-      hotspotService
-        .getHotspotsForImage(uploadedImageUrl)
-        .then((hotspots) => {
-          if (photoSearchToken.current === token) setQueryImageHotspots(hotspots);
-        })
-        .catch(() => {});
-    } catch (error) {
-      console.error('❌ Reverse image search error:', error);
-      resetPhotoSearch();
-      Alert.alert('Image search', error instanceof Error ? error.message : 'Please try again.');
-    } finally {
-      setIsSearching(false);
+      if (picker.canceled || !picker.assets?.[0]?.uri) return null;
+      return picker.assets[0].uri;
+    } catch {
+      Alert.alert('Image search', 'The photo could not be opened. Please try again.');
+      return null;
     }
+  };
+
+  const searchByImage = (imageUri: string) => {
+    setHasSearched(true);
+    setSearchResults([]);
+    setSearchQuery('');
+    setHasMoreResults(false);
+    setNextStartIndex(undefined);
+    setFinderImageSize(null);
+    finder.start(imageUri);
   };
 
   const handleImageSearchPress = () => {
     Keyboard.dismiss();
     setIsSearchInputFocused(false);
-    Alert.alert('Search by photo', 'Find products that match a photo.', [
-      { text: 'Take Photo', onPress: () => runImageSearch('camera') },
-      { text: 'Choose from Library', onPress: () => runImageSearch('library') },
-      { text: 'Cancel', style: 'cancel' },
-    ]);
+    haptics.tap();
+    setPhotoSheetVisible(true);
   };
+
+  // Like the wardrobe add flow, the picker opens while the sheet is still
+  // up; the sheet closes after selection so iOS never presents the picker
+  // mid-dismissal.
+  const handlePhotoSourceSelect = async (source: PhotoSearchSource) => {
+    const imageUri = await pickSearchImage(source);
+    setPhotoSheetVisible(false);
+    if (imageUri) void searchByImage(imageUri);
+  };
+
+  usePhotoSearchEntry(route.params?.photoSearchRequestId, handleImageSearchPress, () => {
+    navigation.setParams({ photoSearchRequestId: undefined } as never);
+  });
 
   const clearImageSearch = () => {
     resetPhotoSearch();
@@ -363,7 +402,19 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
     }
   };
 
-  const handleItemPress = (item: SearchResult) => {
+  const handleItemPress = async (candidate: SearchResult) => {
+    let item = candidate;
+    if (candidate.source === 'google_lens') {
+      const request = ++finderOpenRequest.current;
+      setOpeningFinderId(candidate.id);
+      try {
+        item = await finderProductDetailsService.enrich(candidate);
+        if (request !== finderOpenRequest.current) return;
+      } catch (error) {
+        if (request === finderOpenRequest.current) Alert.alert('Shopping details unavailable', error instanceof Error ? error.message : 'Please try another match.');
+        return;
+      } finally { if (request === finderOpenRequest.current) setOpeningFinderId(null); }
+    }
     // Map FashionSearchResult to ProductPreviewModal format
     const mappedProduct = {
       id: item.id,
@@ -374,6 +425,8 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
       catalog: item.catalog,
       enriched: item.enriched,
       enrichedData: item.enrichedData,
+      finder: item.finder,
+      finderMatchType: item.finderMatchType,
       image: item.image,
       hotspotImage: item.hotspotImage,
       hotspotSource: item.hotspotSource,
@@ -386,12 +439,13 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
     setShowProductModal(true);
   };
 
-  const handleItemSave = async (item: SearchResult) => {
+  const handleItemSave = async (candidate: SearchResult) => {
     if (!isAuthenticated) {
       return;
     }
 
     try {
+      const item = candidate.source === 'google_lens' && !savedItemIds.has(candidate.id) ? await finderProductDetailsService.enrich(candidate) : candidate;
       const savedItem = {
         id: item.id,
         title: item.title,
@@ -400,6 +454,8 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
         currency: item.catalog?.currency || item.currency,
         catalog: item.catalog,
         productSource: item.source,
+        finder: item.finder,
+        finderMatchType: item.finderMatchType,
         description: item.description,
         enriched: item.enriched,
         enrichedData: item.enrichedData,
@@ -418,6 +474,7 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
       }
     } catch (error) {
       console.error('❌ Failed to save item:', error);
+      if (candidate.source === 'google_lens') showToast(error instanceof Error ? error.message : 'Shopping details could not load.', 'error');
     }
   };
 
@@ -439,7 +496,7 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
         console.log('✅ Item added to wardrobe successfully:', result.message);
         // Save in place — stay on the trending/search results so the user
         // keeps their scroll position. The toast confirms the save.
-        showToast(`✨ "${item.title}" added to wardrobe!`, 'success');
+        showToast('✓ added to wardrobe.', 'success');
       } else {
         if (result.message.includes('already in wardrobe')) {
           console.log('ℹ️ Item already in wardrobe:', item.title);
@@ -468,6 +525,8 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
         price: mappedProduct.price,
         currency: mappedProduct.currency,
         productSource: mappedProduct.source,
+        finder: mappedProduct.finder,
+        finderMatchType: mappedProduct.finderMatchType,
         description: mappedProduct.description,
         enriched: mappedProduct.enriched,
         enrichedData: mappedProduct.enrichedData,
@@ -510,7 +569,7 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
         console.log('✅ Item added to wardrobe successfully:', result.message);
         // Save in place — close the product modal back to the trending/search
         // results instead of switching to the Wardrobe tab. The toast confirms.
-        showToast(`✨ "${mappedProduct.title}" added to wardrobe!`, 'success');
+        showToast('✓ added to wardrobe.', 'success');
         setShowProductModal(false);
       } else {
         if (result.message.includes('already in wardrobe')) {
@@ -599,8 +658,8 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
   // and pull-to-refresh (which would spend 2 more SerpAPI credits) are off.
   const isPhotoSearch = queryImageUri != null;
   const masonryColumns = useMemo(
-    () => splitMasonryColumns(isPhotoSearch ? searchResults : []),
-    [isPhotoSearch, searchResults],
+    () => splitMasonryColumns(isPhotoSearch ? finder.results : []),
+    [isPhotoSearch, finder.results],
   );
   const finderSize =
     finderImageSize ??
@@ -619,6 +678,7 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
 
   return (
     <SafeAreaView style={[styles.container, isPhotoSearch && styles.containerDark]}>
+      {isPhotoSearch && <StatusBar barStyle="light-content" />}
       {/* Header — photo mode mirrors Google Lens: centered title, no search bar */}
       {isPhotoSearch ? (
         <View style={styles.finderHeaderBar}>
@@ -635,7 +695,7 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
         </View>
       ) : (
       <View style={styles.header}>
-        <TouchableOpacity style={styles.backButton} onPress={() => onClose ? onClose() : navigation.goBack()}>
+        <TouchableOpacity style={styles.backButton} onPress={() => onClose ? onClose() : navigation.goBack()} accessibilityRole="button" accessibilityLabel="Go back">
           <ArrowLeft size={24} color={colors.primary} />
         </TouchableOpacity>
         {isTrending ? (
@@ -648,8 +708,9 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
             <SearchIcon color={colors.text.secondary} size={20} style={styles.searchIcon} />
             <TextInput
               style={styles.searchInput}
-              placeholder="Search styles, brands, or items"
-              placeholderTextColor={colors.text.tertiary}
+              placeholder="Search pieces or brands"
+              placeholderTextColor={colors.text.secondary}
+              accessibilityLabel="Search pieces or brands"
               value={searchQuery}
               onChangeText={setSearchQuery}
               onSubmitEditing={() => {
@@ -662,22 +723,20 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
               returnKeyType="search"
             />
             <View style={styles.searchActionsContainer}>
-              <TouchableOpacity
-                style={styles.searchActionButton}
+              <PulsingCameraButton
                 onPress={handleImageSearchPress}
-                accessibilityRole="button"
-                accessibilityLabel="Search by photo"
-              >
-                <Camera size={17} color={colors.primary} />
-                <AppText style={styles.searchActionLabel}>Photo</AppText>
-              </TouchableOpacity>
+                color={colors.primary}
+                pulsing={!searchQuery && !isSearchInputFocused}
+                accessibilityLabel="Find it by photo"
+                accessibilityHint="Choose a social media screenshot from your library or take a photo to find similar pieces"
+              />
             </View>
           </View>
         )}
       </View>
       )}
 
-      {!isPhotoSearch && !isTrending && showRecentSearches && (
+      {!isPhotoSearch && !isTrending && hasSearched && showRecentSearches && (
         <>
           <Pressable
             style={[styles.searchHistoryDismissLayer, { top: searchHistoryTop }]}
@@ -701,44 +760,36 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
         </>
       )}
 
-      {/* Glook Finder body — photo behind, results sheet scrolls over it */}
+      {/* Finder photo and results share scrolling; item dots remain interactive. */}
       {isPhotoSearch ? (
         <View style={styles.finderBody}>
-          <View style={styles.finderPhotoArea} pointerEvents="none">
-            <HotspotImageView
-              imageUrl={queryImageUri ?? undefined}
-              hotspots={queryImageHotspots}
-              aspectRatio={finderSize.width / finderSize.height}
-              onNaturalSizeResolved={handleFinderNaturalSize}
-              style={{ width: finderSize.width }}
-            />
-          </View>
-          <ScrollView
-            style={styles.finderScroll}
-            contentContainerStyle={styles.finderScrollContent}
-            showsVerticalScrollIndicator={false}
-          >
-            <View style={styles.finderSheet}>
-              <View style={styles.finderSheetHandle} />
-              <View style={styles.finderQueryPill}>
-                {queryImageUri ? (
-                  <Image source={{ uri: queryImageUri }} style={styles.finderQueryThumb} />
-                ) : null}
-                <AppText style={styles.finderQueryPillLabel} numberOfLines={1}>
-                  Matches for your photo
-                </AppText>
+          <ScrollView key={queryImageUri} ref={finderScroll} style={styles.finderScroll} contentContainerStyle={styles.finderScrollContent}
+            onScroll={event => { finderScrollOffset.current = event.nativeEvent.contentOffset.y; }} scrollEventThrottle={32}
+            showsVerticalScrollIndicator={false}>
+            <View style={styles.finderPhotoArea}>
+              <HotspotImageView imageUrl={queryImageUri ?? undefined} hotspots={finder.hotspots}
+                selectedHotspot={finder.selected} selectOnImageTap aspectRatio={finderSize.width / finderSize.height}
+                onNaturalSizeResolved={handleFinderNaturalSize} style={{ width: finderSize.width }}
+                onHotspotPress={hotspot => { haptics.tap(); finder.select(hotspot); }} />
+              <View style={styles.finderPhotoTools} accessibilityLiveRegion="polite">
+                {finder.detecting ? <AppText style={styles.finderHint}>Finding the pieces…</AppText> : <View style={{ flex: 1 }} />}
+                <TouchableOpacity onPress={() => setShowFinderCrop(true)} accessibilityRole="button" accessibilityLabel="Select or adjust an area of the photo" style={styles.finderTextAction}>
+                  <AppText style={styles.finderCropLabel}>{finder.selected ? 'Adjust area' : 'Select area'}</AppText>
+                </TouchableOpacity>
               </View>
-              {isSearching ? (
-                <LoadingStateBlock message="Finding matches for your photo...">
-                  <ProductGridSkeleton />
-                </LoadingStateBlock>
-              ) : hasSearched && searchResults.length === 0 ? (
-                <View style={styles.searchLoadingContainer}>
-                  <AppText style={styles.searchLoadingText}>
-                    We couldn't find matches for this photo. Try a clearer shot of the garment.
-                  </AppText>
-                </View>
-              ) : (
+            </View>
+            <View style={styles.finderSheet} onLayout={event => { finderSheetTop.current = event.nativeEvent.layout.y; }}>
+              <View style={styles.finderSheetHandle} />
+              <FinderSearchFeedback results={finder.results} thumbnail={finder.thumbnail}
+                selectionLabel={finderSelectionLabel(finder.selected)} selected={Boolean(finder.selected)}
+                searching={finder.searching} hasHotspots={finder.hotspots.length > 0} error={Boolean(finder.error)}
+                onWholeLook={() => { haptics.tap(); finder.select(null); }} onOpen={handleItemPress} />
+              {finder.error ? <View style={styles.searchLoadingContainer} accessibilityLiveRegion="polite">
+                <AppText style={styles.searchLoadingText}>{finder.error}</AppText>
+                <TouchableOpacity accessibilityRole="button" onPress={finder.retry} style={styles.finderTextAction}><AppText>Try again</AppText></TouchableOpacity>
+              </View> : finder.searching ? (
+                <FinderLoadingState message={finder.selected ? 'Finding matches for your selection…' : 'Finding matches for your photo…'} />
+              ) : finder.results.length > 0 ? (
                 <View style={styles.finderMasonryRow}>
                   {masonryColumns.map((column, columnIndex) => (
                     <View key={`finder-column-${columnIndex}`} style={styles.finderMasonryColumn}>
@@ -749,12 +800,13 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
                           onPress={handleItemPress}
                           onLike={handleItemSave}
                           isLiked={savedItemIds.has(item.id)}
+                          opening={openingFinderId === item.id}
                         />
                       ))}
                     </View>
                   ))}
                 </View>
-              )}
+              ) : null}
             </View>
           </ScrollView>
         </View>
@@ -819,8 +871,12 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
         />
       ) : (
         <SearchEmptyState
-          onPhotoSearch={handleImageSearchPress}
+          recentSearches={uniqueRecentSearches(recentSearches)}
+          chips={landingChips}
+          onClearRecents={handleClearRecents}
           onTrendingSearch={(query) => {
+            Keyboard.dismiss();
+            setIsSearchInputFocused(false);
             setSearchQuery(query);
             handleSearch(query);
           }}
@@ -828,9 +884,21 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
       )}
       
       {/* Modals */}
+      {showFinderCrop && queryImageUri && <PhotoCropScreen visible imageUri={queryImageUri}
+        initialSelection={finder.selected?.bbox} title="Select an item" confirmLabel="Find similar" requireCrop
+        onCancel={() => setShowFinderCrop(false)}
+        onConfirm={(uri, bbox) => {
+          setShowFinderCrop(false);
+          if (bbox) finder.select({ label: 'item', description: 'Selected area', bbox, confidence: 1, kind: 'piece', detectionVersion: 4 }, uri);
+        }} />}
+      <PhotoSearchSheet
+        visible={photoSheetVisible}
+        onClose={() => setPhotoSheetVisible(false)}
+        onSelect={(source) => void handlePhotoSourceSelect(source)}
+      />
       {selectedProduct && (
         <ProductPreviewModal
-          onSelectSimilar={handleItemPress}
+          onSelectSimilar={selectedProduct?.source === 'google_lens' ? undefined : handleItemPress}
           visible={showProductModal}
           onClose={() => setShowProductModal(false)}
           product={selectedProduct}
@@ -882,11 +950,13 @@ function PhotoMatchCard({
   onPress,
   onLike,
   isLiked,
+  opening,
 }: {
   item: SearchResult;
   onPress: (item: SearchResult) => void;
   onLike: (item: SearchResult) => void;
   isLiked: boolean;
+  opening?: boolean;
 }) {
   const [aspectRatio, setAspectRatio] = useState(DEFAULT_MASONRY_ASPECT_RATIO);
   const handleNaturalSizeResolved = useCallback((width: number, height: number) => {
@@ -903,6 +973,10 @@ function PhotoMatchCard({
         aspectRatio={aspectRatio}
         style={{ width: MASONRY_CARD_WIDTH }}
       />
+      {opening ? <View pointerEvents="none" style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.78)', borderRadius: 16 }]}>
+        <ActivityIndicator color="#111827" />
+        <AppText style={{ fontSize: 12, marginTop: 8, color: '#111827' }}>Checking store details…</AppText>
+      </View> : null}
       <TouchableOpacity
         accessibilityRole="button"
         accessibilityLabel={`${isLiked ? 'Unlike' : 'Like'} ${item.title}`}
@@ -934,11 +1008,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingHorizontal: 16,
     paddingVertical: 8,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border.light,
   },
   backButton: {
-    padding: 8,
+    width: 44,
+    minHeight: 48,
+    justifyContent: 'center',
   },
   trendingHeaderContent: {
     flex: 1,
@@ -956,16 +1030,25 @@ const styles = StyleSheet.create({
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: colors.background.off,
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    height: 48,
+    backgroundColor: colors.background.main,
+    borderRadius: 16,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border.light,
+    paddingLeft: 14,
+    paddingRight: 2,
+    height: 50,
+    shadowColor: '#111827',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.08,
+    shadowRadius: 12,
+    elevation: 3,
   },
   searchIcon: {
     marginRight: 8,
   },
   searchInput: {
     flex: 1,
+    minWidth: 0,
     fontSize: 16,
     color: colors.text.primary,
   },
@@ -973,22 +1056,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-  },
-  searchActionButton: {
-    minHeight: 36,
-    paddingLeft: 11,
-    paddingRight: 4,
-    borderLeftWidth: 1,
-    borderLeftColor: colors.border.light,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 5,
-  },
-  searchActionLabel: {
-    color: colors.primary,
-    fontSize: 13,
-    fontWeight: '600',
   },
   searchHistoryDismissLayer: {
     position: 'absolute',
@@ -1025,11 +1092,7 @@ const styles = StyleSheet.create({
     backgroundColor: FINDER_BACKDROP,
   },
   finderPhotoArea: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    height: FINDER_SHEET_TOP + 32,
+    minHeight: FINDER_SHEET_TOP + 32,
     alignItems: 'center',
     justifyContent: 'flex-start',
     paddingTop: 4,
@@ -1039,7 +1102,6 @@ const styles = StyleSheet.create({
     backgroundColor: 'transparent',
   },
   finderScrollContent: {
-    paddingTop: FINDER_SHEET_TOP,
   },
   finderSheet: {
     minHeight: SCREEN_HEIGHT,
@@ -1058,28 +1120,10 @@ const styles = StyleSheet.create({
     marginBottom: 10,
     backgroundColor: 'rgba(17,24,39,0.18)',
   },
-  finderQueryPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    alignSelf: 'stretch',
-    paddingVertical: 6,
-    paddingHorizontal: 8,
-    borderRadius: 28,
-    backgroundColor: colors.background.off,
-    marginBottom: 14,
-  },
-  finderQueryThumb: {
-    width: 40,
-    height: 40,
-    borderRadius: 12,
-    backgroundColor: FINDER_BACKDROP,
-  },
-  finderQueryPillLabel: {
-    flex: 1,
-    fontSize: 15,
-    color: colors.text.secondary,
-  },
+  finderPhotoTools: { width: '100%', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, minHeight: 44, gap: 8 },
+  finderHint: { color: 'rgba(255,255,255,.7)', fontSize: 12, flex: 1 },
+  finderTextAction: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 4 },
+  finderCropLabel: { color: '#FFFFFF', fontSize: 13, fontWeight: '600' },
   finderMasonryRow: {
     flexDirection: 'row',
     gap: MASONRY_GAP,

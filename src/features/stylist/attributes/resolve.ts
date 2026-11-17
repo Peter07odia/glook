@@ -216,10 +216,20 @@ export function resolveStylistAttributes(item: SavedWardrobeItem): StylistAttrib
   return resolved;
 }
 
+/** Open-toe shoes, from the photo's sub-type or the name. */
+const OPEN_TOE = /\b(sandals?|slides?|flip[- ]?flops?|thongs?|espadrilles?)\b/i;
+
 export function toStylistItem(item: SavedWardrobeItem): StylistItem | null {
   const category = wardrobeItemCategory(item);
   if (!category) return null;
   const attrs = resolveStylistAttributes(item);
   if (category !== 'outfit_set') delete attrs.setContents;
+  // An open-toe shoe is hot-weather footwear whatever warmth its photo got
+  // (a plaid sandal reads as autumn), unless the user set its warmth.
+  const subCategory = item.style_attributes?.categorization?.detectedSubCategory;
+  const userWarmth = isLevel((item.attribute_overrides as Record<string, unknown> | null | undefined)?.warmth);
+  if (category === 'footwear' && !userWarmth && OPEN_TOE.test(`${item.name} ${typeof subCategory === 'string' ? subCategory : ''}`)) {
+    attrs.warmth = 1;
+  }
   return { id: item.id, name: item.name, category, attrs };
 }

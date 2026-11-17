@@ -1509,14 +1509,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </AppText>
                   </View>
 
-                  {/* Full Name */}
+                  {/* Name */}
                   <View style={styles.inputSection}>
-                    <AppText style={styles.inputLabel}>Full Name</AppText>
+                    <AppText style={styles.inputLabel}>Name</AppText>
                     <TextInput
                       style={styles.textInput}
                       value={profileData.full_name || ''}
                       onChangeText={(text) => setProfileData(prev => ({ ...prev, full_name: text }))}
-                      placeholder="Enter your full name"
+                      placeholder="Enter your name"
                       placeholderTextColor={colors.text.tertiary}
                     />
                   </View>

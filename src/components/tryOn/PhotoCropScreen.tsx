@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   BackHandler,
   Dimensions,
   Image,
@@ -9,7 +10,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated, {
   type SharedValue,
   useAnimatedStyle,
@@ -18,6 +19,7 @@ import Animated, {
 import { manipulateAsync, SaveFormat } from 'expo-image-manipulator';
 
 import { colors } from '../../constants/colors';
+import type { HotspotBbox } from '../../services/hotspotModel';
 import {
   clampTranslation,
   computeSelectionCropRect,
@@ -71,7 +73,11 @@ interface PhotoCropScreenProps {
   visible: boolean;
   imageUri: string | null;
   onCancel: () => void;
-  onConfirm: (croppedUri: string) => void;
+  onConfirm: (croppedUri: string, selection?: HotspotBbox) => void;
+  initialSelection?: HotspotBbox;
+  title?: string;
+  confirmLabel?: string;
+  requireCrop?: boolean;
 }
 
 interface CropHandleProps {
@@ -109,22 +115,24 @@ function CropHandle({ handle, crop, stage }: CropHandleProps) {
     .onUpdate((event) => {
       const originalRight = startX.value + startWidth.value;
       const originalBottom = startY.value + startHeight.value;
+      const minWidth = Math.min(MIN_CROP_SIZE, startWidth.value);
+      const minHeight = Math.min(MIN_CROP_SIZE, startHeight.value);
       let left = startX.value;
       let top = startY.value;
       let right = originalRight;
       let bottom = originalBottom;
 
       if (movesLeft) {
-        left = clamp(startX.value + event.translationX, 0, originalRight - MIN_CROP_SIZE);
+        left = clamp(startX.value + event.translationX, 0, originalRight - minWidth);
       }
       if (movesRight) {
-        right = clamp(originalRight + event.translationX, startX.value + MIN_CROP_SIZE, stage.width);
+        right = clamp(originalRight + event.translationX, startX.value + minWidth, stage.width);
       }
       if (movesTop) {
-        top = clamp(startY.value + event.translationY, 0, originalBottom - MIN_CROP_SIZE);
+        top = clamp(startY.value + event.translationY, 0, originalBottom - minHeight);
       }
       if (movesBottom) {
-        bottom = clamp(originalBottom + event.translationY, startY.value + MIN_CROP_SIZE, stage.height);
+        bottom = clamp(originalBottom + event.translationY, startY.value + minHeight, stage.height);
       }
 
       crop.x.value = left;
@@ -204,7 +212,8 @@ function CropShade({ crop, stage }: { crop: CropValues; stage: Size }) {
 }
 
 /** Free-form avatar crop with independent edges plus photo pan and pinch. */
-export function PhotoCropScreen({ visible, imageUri, onCancel, onConfirm }: PhotoCropScreenProps) {
+export function PhotoCropScreen({ visible, imageUri, onCancel, onConfirm, initialSelection,
+  title = 'Crop Your Photo', confirmLabel = 'Use Photo', requireCrop = false }: PhotoCropScreenProps) {
   const [imageSize, setImageSize] = useState<Size | null>(null);
   const [isCropping, setIsCropping] = useState(false);
 
@@ -255,13 +264,13 @@ export function PhotoCropScreen({ visible, imageUri, onCancel, onConfirm }: Phot
     savedTranslateX.value = 0;
     savedTranslateY.value = 0;
 
-    cropX.value = 0;
-    cropY.value = 0;
-    cropWidth.value = stageSize.width;
-    cropHeight.value = stageSize.height;
+    cropX.value = (initialSelection?.x ?? 0) * stageSize.width;
+    cropY.value = (initialSelection?.y ?? 0) * stageSize.height;
+    cropWidth.value = (initialSelection?.w ?? 1) * stageSize.width;
+    cropHeight.value = (initialSelection?.h ?? 1) * stageSize.height;
     // Shared values are stable refs; stage dimensions drive the reset.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [imageUri, stageSize.height, stageSize.width]);
+  }, [imageUri, stageSize.height, stageSize.width, initialSelection]);
 
   useEffect(() => {
     if (!visible) {
@@ -340,6 +349,7 @@ export function PhotoCropScreen({ visible, imageUri, onCancel, onConfirm }: Phot
       return;
     }
     if (!imageSize) {
+      if (requireCrop) { Alert.alert('Photo unavailable', 'Please reopen the photo and try again.'); return; }
       onConfirm(imageUri);
       return;
     }
@@ -365,10 +375,12 @@ export function PhotoCropScreen({ visible, imageUri, onCancel, onConfirm }: Phot
         compress: 0.9,
         format: SaveFormat.JPEG,
       });
-      onConfirm(result.uri);
+      if (requireCrop) onConfirm(result.uri, { x: rect.originX / imageSize.width, y: rect.originY / imageSize.height,
+        w: rect.width / imageSize.width, h: rect.height / imageSize.height });
+      else onConfirm(result.uri);
     } catch (error) {
-      console.warn('Photo crop failed, using original image:', error);
-      onConfirm(imageUri);
+      if (requireCrop) Alert.alert('Couldn’t select that area', 'Please adjust the selection and try again.');
+      else { console.warn('Photo crop failed, using original image:', error); onConfirm(imageUri); }
     } finally {
       setIsCropping(false);
     }
@@ -379,14 +391,14 @@ export function PhotoCropScreen({ visible, imageUri, onCancel, onConfirm }: Phot
   }
 
   return (
-    <View
+    <GestureHandlerRootView
       testID="photo-crop-modal"
       style={styles.container}
       accessibilityViewIsModal
       importantForAccessibility="yes"
     >
       <View style={styles.headingRow}>
-        <Text style={styles.title}>Crop Your Photo</Text>
+        <Text style={styles.title}>{title}</Text>
         <View style={styles.freeCropBadge}>
           <Text style={styles.freeCropBadgeText}>FREE CROP</Text>
         </View>
@@ -433,7 +445,7 @@ export function PhotoCropScreen({ visible, imageUri, onCancel, onConfirm }: Phot
 
         <TouchableOpacity
           accessibilityRole="button"
-          accessibilityLabel="Use this photo"
+          accessibilityLabel={requireCrop ? confirmLabel : 'Use this photo'}
           style={[styles.confirmButton, isCropping && styles.confirmButtonBusy]}
           activeOpacity={0.85}
           onPress={handleConfirm}
@@ -442,11 +454,11 @@ export function PhotoCropScreen({ visible, imageUri, onCancel, onConfirm }: Phot
           {isCropping ? (
             <ActivityIndicator size="small" color="#fff" />
           ) : (
-            <Text style={styles.confirmButtonText}>Use Photo</Text>
+            <Text style={styles.confirmButtonText}>{confirmLabel}</Text>
           )}
         </TouchableOpacity>
       </View>
-    </View>
+    </GestureHandlerRootView>
   );
 }
 

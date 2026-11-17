@@ -45,6 +45,7 @@ Active tabs and screens:
 - `gemini-chat` (authenticated Gemini proxy for Gem chat + vision; per-user daily cap; SSE streaming mode)
 - `lens-image-search` (reverse image search via SerpAPI Google Lens)
 - `widget-daily-look`, `widget-register-device`, `widget-tryon-scheduler` (Daily Fit home-screen widget)
+- `price-watch` (start a price-drop watch on a liked catalog product; baseline read server-side) and `price-watch-check` (hourly pg_cron job; reads retailer JSON-LD / Shopify `.js`, sends `priceDrops` push)
 
 Historical functions or generated schema fields may remain for compatibility. Do not infer active behavior from legacy names alone.
 

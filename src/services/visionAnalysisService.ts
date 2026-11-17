@@ -309,12 +309,32 @@ export const FASHION_ITEM_RESPONSE_SCHEMA: Record<string, unknown> = {
   ],
 };
 
+function stripCodeFence(text: string): string {
+  const trimmed = text.trim();
+  if (trimmed.startsWith('```')) {
+    return trimmed.replace(/```json\n?/g, '').replace(/```\n?/g, '');
+  }
+  return trimmed;
+}
+
+function isCompleteJson(text: string): boolean {
+  try {
+    JSON.parse(stripCodeFence(text));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 class VisionAnalysisService {
   private static readonly GENERATION_CONFIG = {
     temperature: VISION_CONFIG.TEMPERATURE,
     topP: 0.95,
     topK: 40,
-    maxOutputTokens: 2048,
+    // gemini-3-pro-image-preview spends ~2000 tokens on hidden thinking, and
+    // thinking counts against this cap. At 2048 the answer got zero or a few
+    // dozen tokens ("no text" / truncated JSON). 8192 is the proxy maximum.
+    maxOutputTokens: 8192,
   };
 
   private static readonly FASHION_ITEM_GENERATION_CONFIG = {
@@ -362,7 +382,16 @@ class VisionAnalysisService {
     const parts: Array<{ text?: string }> = data?.candidates?.[0]?.content?.parts ?? [];
     const text = parts.map(part => part?.text ?? '').join('');
     if (!text) throw new Error('Vision model returned no text');
+    if (generationConfig.responseMimeType === 'application/json' && !isCompleteJson(text)) {
+      throw new Error('Vision model returned incomplete JSON');
+    }
     return text;
+  }
+
+  /** Empty or cut-off output: retrying the same model rarely helps, the next model usually does. */
+  private isUnusableOutputError(error: any): boolean {
+    const message = error?.message || '';
+    return message === 'Vision model returned no text' || message === 'Vision model returned incomplete JSON';
   }
 
   private isTemporaryCapacityError(error: any): boolean {
@@ -468,6 +497,15 @@ class VisionAnalysisService {
           return text;
         } catch (error: any) {
           lastError = error;
+          if (this.isUnusableOutputError(error) && !isLastModel) {
+            logger.warn('Gemini model returned unusable output, switching model', {
+              analysisType,
+              failedModel: modelName,
+              nextModel: modelNames[modelIndex + 1],
+              reason: error.message,
+            }, 'vision');
+            break;
+          }
           const requestTimeoutError = this.isRequestTimeoutError(error);
           const temporaryCapacityError = this.isTemporaryCapacityError(error) || requestTimeoutError;
           const canRetry = attempt < VISION_CONFIG.MAX_RETRIES && !requestTimeoutError;
@@ -546,15 +584,7 @@ class VisionAnalysisService {
    */
   private parseAIResponse<T>(responseText: string, context: string): T {
     try {
-      // Remove markdown code blocks if present
-      let cleanedText = responseText.trim();
-      if (cleanedText.startsWith('```json')) {
-        cleanedText = cleanedText.replace(/```json\n?/g, '').replace(/```\n?/g, '');
-      } else if (cleanedText.startsWith('```')) {
-        cleanedText = cleanedText.replace(/```\n?/g, '');
-      }
-
-      const parsed = JSON.parse(cleanedText);
+      const parsed = JSON.parse(stripCodeFence(responseText));
       logger.info(`Successfully parsed ${context} response`, { hasData: !!parsed }, 'vision');
       return parsed as T;
     } catch (error) {

@@ -14,6 +14,8 @@ interface SavedItem {
   description?: string;
   enriched?: boolean;
   enrichedData?: ProductEnrichment;
+  finder?: SearchResult['finder'];
+  finderMatchType?: SearchResult['finderMatchType'];
   originalPrice?: string;
   image?: string;
   source?: 'web' | 'database';

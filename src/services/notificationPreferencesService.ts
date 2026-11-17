@@ -3,7 +3,8 @@ import { supabase } from '../lib/supabase';
 export type NotificationPreferenceKey =
   | 'dailyLookReady'
   | 'tryOnNeedsAction'
-  | 'videoCompleted';
+  | 'videoCompleted'
+  | 'priceDrops';
 
 export type NotificationPreferences = Record<NotificationPreferenceKey, boolean>;
 
@@ -11,6 +12,7 @@ export const DEFAULT_NOTIFICATION_PREFERENCES: NotificationPreferences = {
   dailyLookReady: true,
   tryOnNeedsAction: true,
   videoCompleted: true,
+  priceDrops: true,
 };
 
 const profilesTable = () => supabase.from('profiles') as any;
@@ -64,6 +66,7 @@ function normalizePreferences(value: unknown): NotificationPreferences {
     dailyLookReady: raw.dailyLookReady !== false,
     tryOnNeedsAction: raw.tryOnNeedsAction !== false,
     videoCompleted: raw.videoCompleted !== false,
+    priceDrops: raw.priceDrops !== false,
   };
 }
 

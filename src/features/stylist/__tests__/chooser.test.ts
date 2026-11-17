@@ -63,6 +63,16 @@ describe('buildChooserPrompt', () => {
     expect(prompt).toContain('blue');
   });
 
+  it('includes each item\'s details so the model can coordinate pieces', () => {
+    const dress = { ...item('dress', 'Viola Dress', 'dresses'), details: 'Black vegan leather shirt dress with a plunging collar' } as EngineItem;
+    const prompt = buildChooserPrompt({
+      assignments: [asg('d1', [{ ...cand([]), core: [dress] }])],
+      requirements: { d1: req('d1') },
+      userGender: null,
+    });
+    expect(prompt).toContain('Black vegan leather shirt dress with a plunging collar');
+  });
+
   it('skips days without a pick or alternatives', () => {
     const prompt = buildChooserPrompt({
       assignments: [asg('d1', []), asg('d2', [cand(['e'])])],
@@ -172,6 +182,18 @@ describe('applyChoices', () => {
     ];
     const out = applyChoices(a, { d3: choice('d3', 2) });
     expect(ids(out[2].pick)).toEqual(['y', 'p3']);
+    expect(out[2].name).toBeUndefined();
+  });
+
+  it('when a choice breaks rotation, falls back to an option the judge did not reject', () => {
+    const a = [
+      asg('d1', [cand(['x', 'p1'])]),
+      asg('d2', [cand(['x', 'p2'])]),
+      asg('d3', [cand(['y', 'p3']), cand(['x', 'p4']), cand(['w', 'p5']), cand(['z', 'p6'])]),
+    ];
+    // The judge chose option 2 (a third use of x) and rejected options 1 and 3 as clashes.
+    const out = applyChoices(a, { d3: choice('d3', 2, { rejected: [1, 3] }) });
+    expect(ids(out[2].pick)).toEqual(['z', 'p6']);
     expect(out[2].name).toBeUndefined();
   });
 

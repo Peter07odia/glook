@@ -1,126 +1,103 @@
 import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { Modal, StyleSheet, Text } from 'react-native';
+import { Image, Modal, StyleSheet } from 'react-native';
 import { TryOnLoadingOverlay, type TryOnLoadingOverlayProps } from '../TryOnLoadingOverlay';
-import { TRY_ON_LOADING_STILL_FRAME } from '../tryOnLoadingModel';
 
-const mockPlay = jest.fn();
-const mockPause = jest.fn();
-jest.mock('lottie-react-native', () => {
-  const React = require('react');
-  return { __esModule: true, default: React.forwardRef((props: any, ref: any) => {
-    React.useImperativeHandle(ref, () => ({ play: mockPlay, pause: mockPause }));
-    return React.createElement('MockLottie', props);
-  }) };
+jest.mock('react-native-reanimated', () => {
+  const React = require('react'); const RN = require('react-native');
+  return {
+    __esModule: true,
+    default: { View: RN.View },
+    useSharedValue: (value: number) => React.useRef({ value }).current,
+    useAnimatedStyle: (f: Function) => f(),
+    withTiming: (value: number) => value,
+    withDelay: (_delay: number, value: unknown) => value,
+    cancelAnimation: jest.fn(), runOnJS: (f: Function) => f,
+    Easing: { cubic: (x: number) => x, inOut: (f: Function) => f, out: (f: Function) => f },
+  };
 });
-jest.mock('lucide-react-native', () => ({ X: 'IconX', Shirt: 'IconShirt' }));
+jest.mock('../frostedLoaderNative', () => ({ frostedLoaderNative: { SkiaTryOnLoadingSurface: 'NativeFrost' } }));
+jest.mock('../TryOnLoadingStatus', () => ({ TryOnLoadingStatus: 'LoadingRow' }));
+jest.mock('lucide-react-native', () => ({ X: 'IconX' }));
+jest.mock('expo-linear-gradient', () => ({ LinearGradient: 'Gradient' }));
 
-describe('TryOnLoadingOverlay', () => {
+const base = { uri: 'https://example.com/base.jpg' }, result = { uri: 'https://example.com/result.jpg' };
+describe('frosted try-on presentation lifecycle', () => {
   let tree: ReactTestRenderer;
-  const props = (): TryOnLoadingOverlayProps => ({
-    visible: true, progress: 0.4, state: 'creating', message: 'Fitting your jacket…',
-    reduceMotion: false, onMinimize: jest.fn(), onFinish: jest.fn(),
-  });
-  const lottie = () => tree.root.findByType('MockLottie' as any);
-  beforeEach(() => { jest.useFakeTimers(); jest.clearAllMocks(); });
-  afterEach(() => { if (tree) act(() => tree.unmount()); jest.useRealTimers(); });
-
-  it('uses intro, seamless looping and finish segments without completing on an estimated bar value', () => {
-    const value = props();
+  const props = (): TryOnLoadingOverlayProps => ({ source: base, visible: true, progress: .4, state: 'creating', message: 'Fitting your jacket…', reduceMotion: false, onMinimize: jest.fn(), onFinish: jest.fn() });
+  const surface = () => tree.root.findByType('NativeFrost' as any);
+  const row = () => tree.root.findByType('LoadingRow' as any);
+  function render(value: TryOnLoadingOverlayProps) {
     act(() => { tree = create(<TryOnLoadingOverlay {...value} />); });
-    expect(mockPlay).toHaveBeenLastCalledWith(0, 30);
-    act(() => lottie().props.onAnimationFinish(false));
-    expect(lottie().props.loop).toBe(true);
-    expect(mockPlay).toHaveBeenLastCalledWith(30, 150);
-    act(() => tree.update(<TryOnLoadingOverlay {...value} progress={0.97} />));
+    act(() => tree.root.findByProps({ testID: 'tryon-canvas-loading' }).props.onLayout({ nativeEvent: { layout: { width: 360, height: 600 } } }));
+  }
+  beforeEach(() => { jest.useFakeTimers(); jest.spyOn(Image, 'resolveAssetSource').mockImplementation((source: any) => source); });
+  afterEach(() => { act(() => tree?.unmount()); jest.restoreAllMocks(); jest.useRealTimers(); });
+
+  it('freezes the starting photo and waits for the matching result texture before finishing', () => {
+    const value = props(); render(value);
+    act(() => surface().props.onReady(base.uri));
+    act(() => tree.update(<TryOnLoadingOverlay {...value} source={result} resultSource={result} state="done" progress={1} />));
+    expect(surface().props.source).toBe(base.uri);
+    expect(row().props.done).toBe(false);
+    expect(row().props.progress).toBe(.99);
+    act(() => jest.advanceTimersByTime(3000));
     expect(value.onFinish).not.toHaveBeenCalled();
-    act(() => tree.update(<TryOnLoadingOverlay {...value} state="done" progress={1} />));
-    expect(lottie().props.loop).toBe(false);
-    expect(mockPlay).toHaveBeenLastCalledWith(330, 351);
-    act(() => { lottie().props.onAnimationFinish(false); lottie().props.onAnimationFinish(false); });
+    act(() => surface().props.onReady(result.uri));
+    expect(row().props.done).toBe(true);
+    expect(row().props.message).toBe('Your look is ready');
+    act(() => jest.advanceTimersByTime(2800));
     expect(value.onFinish).toHaveBeenCalledTimes(1);
   });
 
-  it.each([{ state: 'slow' as const, frames: [150, 330] }, { state: 'saving' as const, frames: [150, 330] }])('uses the calmer segment during $state', ({ state, frames }) => {
-    act(() => { tree = create(<TryOnLoadingOverlay {...props()} state={state} />); });
-    expect(mockPlay).toHaveBeenLastCalledWith(...frames);
-  });
-
-  it('hands over an already-ready photo even if the native finish callback is missing', () => {
-    const value = props();
-    act(() => { tree = create(<TryOnLoadingOverlay {...value} />); });
-    act(() => jest.advanceTimersByTime(2000));
+  it('never completes an estimated percentage and keeps minimize separate from cancellation', () => {
+    const value = { ...props(), progress: .999 }; render(value);
+    act(() => surface().props.onReady(base.uri));
+    act(() => jest.advanceTimersByTime(15000));
     expect(value.onFinish).not.toHaveBeenCalled();
-    act(() => tree.update(<TryOnLoadingOverlay {...value} state="done" progress={1} />));
-    act(() => jest.advanceTimersByTime(750));
-    expect(value.onFinish).toHaveBeenCalledTimes(1);
-  });
-
-  it('suspends playback when minimized and restarts the intro when restored', () => {
-    const value = props();
-    act(() => { tree = create(<TryOnLoadingOverlay {...value} />); });
-    act(() => lottie().props.onAnimationFinish(false));
-    const playsBeforeMinimizing = mockPlay.mock.calls.length;
-    act(() => tree.update(<TryOnLoadingOverlay {...value} visible={false} />));
-    expect(mockPlay).toHaveBeenCalledTimes(playsBeforeMinimizing);
-    expect(value.onFinish).not.toHaveBeenCalled();
-    act(() => tree.update(<TryOnLoadingOverlay {...value} />));
-    expect(mockPlay).toHaveBeenLastCalledWith(0, 30);
-  });
-
-  it('falls back to a still frame if the animation fails and can still reveal a ready photo', () => {
-    const value = props();
-    act(() => { tree = create(<TryOnLoadingOverlay {...value} />); });
-    act(() => lottie().props.onAnimationFailure());
-    expect(lottie().props.progress).toBe(TRY_ON_LOADING_STILL_FRAME);
-    expect(lottie().props.loop).toBe(false);
-    expect(value.onFinish).not.toHaveBeenCalled();
-    act(() => tree.update(<TryOnLoadingOverlay {...value} state="done" progress={1} />));
-    expect(value.onFinish).toHaveBeenCalledTimes(1);
-  });
-
-  it.each(['reduced motion', 'background'] as const)('holds a still frame for %s', mode => {
-    const value = { ...props(), reduceMotion: mode === 'reduced motion', state: mode === 'background' ? 'background' as const : 'creating' as const };
-    act(() => { tree = create(<TryOnLoadingOverlay {...value} />); });
-    expect(lottie().props.progress).toBe(TRY_ON_LOADING_STILL_FRAME);
-    expect(lottie().props.loop).toBe(false);
-    expect(mockPlay).not.toHaveBeenCalled();
-    expect(mockPause).toHaveBeenCalled();
-  });
-
-  it('finishes immediately with reduced motion and keeps minimizing separate from cancellation', () => {
-    const value = { ...props(), reduceMotion: true };
-    act(() => { tree = create(<TryOnLoadingOverlay {...value} />); });
+    expect(row().props.done).toBe(false);
     act(() => tree.root.findByProps({ accessibilityLabel: 'Minimize try-on progress' }).props.onPress());
     expect(value.onMinimize).toHaveBeenCalledTimes(1);
     expect(value.onFinish).not.toHaveBeenCalled();
-    act(() => tree.update(<TryOnLoadingOverlay {...value} state="done" progress={1} />));
+  });
+
+  it('uses a short fade for Reduce Motion and stops its fallback callback on unmount', () => {
+    const value = { ...props(), state: 'done' as const, progress: 1, reduceMotion: true }; render(value);
+    act(() => surface().props.onReady(base.uri));
+    expect(surface().props.still).toBe(true);
+    act(() => jest.advanceTimersByTime(380));
     expect(value.onFinish).toHaveBeenCalledTimes(1);
-    expect(mockPlay).not.toHaveBeenCalled();
+    act(() => tree.unmount());
+    act(() => jest.advanceTimersByTime(5000));
+    expect(value.onFinish).toHaveBeenCalledTimes(1);
   });
 
-  it('shows the timed percentage and message in the canvas without a modal or extra screen content', () => {
-    const value = props();
-    act(() => { tree = create(<TryOnLoadingOverlay {...value} />); });
-    const visibleText = tree.root.findAllByType(Text).map(node => node.props.children).join(' ');
-    expect(tree.root.findAllByType(Modal)).toHaveLength(0);
-    expect(tree.root.findByProps({ testID: 'tryon-percentage' }).props.children.join('')).toBe('40%');
-    expect(visibleText).toContain('Fitting your jacket…');
-    expect(visibleText).not.toMatch(/seconds|GLOOK|YOUR SELECTION|Keep browsing|A LOOK/);
-    expect(lottie().props.resizeMode).toBe('cover');
-    expect(lottie().props.speed).toBe(1);
-  });
-
-  it('shares the caller image frame and displays zero, pending progress, and real completion', () => {
-    const value = props();
-    const frameStyle = { width: '90%' as const, height: '85%' as const, left: '5%' as const, borderRadius: 28 };
-    act(() => { tree = create(<TryOnLoadingOverlay {...value} progress={0} frameStyle={frameStyle} />); });
-    expect(StyleSheet.flatten(tree.root.findByProps({ testID: 'tryon-canvas-loading' }).props.style)).toMatchObject({ ...frameStyle, position: 'absolute', overflow: 'hidden' });
-    expect(tree.root.findByProps({ testID: 'tryon-percentage' }).props.children.join('')).toBe('0%');
-    act(() => tree.update(<TryOnLoadingOverlay {...value} progress={0.9999} />));
-    expect(tree.root.findByProps({ testID: 'tryon-percentage' }).props.children.join('')).toBe('99%');
+  it('pauses motion when minimized and does not leave a delayed completion behind', () => {
+    const value = props(); render(value);
+    act(() => surface().props.onReady(base.uri));
+    act(() => tree.update(<TryOnLoadingOverlay {...value} visible={false} />));
+    expect(tree.root.findAllByType('NativeFrost' as any)).toHaveLength(0);
+    act(() => jest.advanceTimersByTime(10000));
     expect(value.onFinish).not.toHaveBeenCalled();
+  });
+
+  it('falls back if the result texture cannot decode, allowing the ready native image to show', () => {
+    const value = { ...props(), state: 'done' as const, resultSource: result, progress: 1 }; render(value);
+    act(() => jest.advanceTimersByTime(5000));
+    expect(tree.root.findAllByType('NativeFrost' as any)).toHaveLength(0);
+    act(() => jest.advanceTimersByTime(380));
+    expect(value.onFinish).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses the same canvas frame for video and reveals it only after the caller marks it ready', () => {
+    const value = { ...props(), isVideo: true, frameStyle: { width: '90%' as const, height: '100%' as const, left: '5%' as const, borderRadius: 28 } }; render(value);
+    expect(tree.root.findAllByType(Modal)).toHaveLength(0);
+    expect(StyleSheet.flatten(tree.root.findByProps({ testID: 'tryon-canvas-loading' }).props.style)).toMatchObject({ ...value.frameStyle, overflow: 'hidden' });
+    act(() => surface().props.onReady(base.uri));
+    expect(row().props.done).toBe(false);
     act(() => tree.update(<TryOnLoadingOverlay {...value} state="done" progress={1} />));
-    expect(tree.root.findByProps({ testID: 'tryon-percentage' }).props.children.join('')).toBe('100%');
+    expect(row().props.message).toBe('Your video is ready');
+    act(() => jest.advanceTimersByTime(2800));
+    expect(value.onFinish).toHaveBeenCalledTimes(1);
   });
 });

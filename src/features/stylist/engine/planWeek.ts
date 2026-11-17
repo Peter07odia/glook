@@ -55,6 +55,8 @@ export interface PlanWeekInput {
   generate?: ChooserGenerate;
   /** Photo judge: looks at the item photos of each day's top candidates and chooses among them. */
   judge?: PhotoJudge;
+  /** Progress for the waiting copy: the day the judge is choosing now. */
+  onProgress?: (event: { kind: 'day'; date: string }) => void;
 }
 
 const fallbackName = (req: DayRequirement) => `${req.label.split(',')[0]} look`;
@@ -385,8 +387,10 @@ async function planDates(
           ...chooserInput,
           alreadyUsed: { shoes: savedNames('shoes'), bags: savedNames('bags') },
           maxBatches: mode.kind === 'day' ? 1 : JUDGE_ALTERNATIVES / JUDGE_OPTIONS,
+          ...(input.onProgress ? { onDayStart: (date: string) => input.onProgress!({ kind: 'day', date }) } : {}),
         },
         input.judge,
+        rotation,
       )
     : input.generate
       ? await chooseAndExplain(chooserInput, input.generate)

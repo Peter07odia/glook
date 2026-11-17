@@ -1,0 +1,46 @@
+import { answerJourney, blueprintFromJourney, createJourney, journeyBudget, journeyQuestion, parseSignatureStyle, signatureStyleContext } from '../model';
+
+const answer = (s: ReturnType<typeof createJourney>, ...values: string[]) => values.reduce(answerJourney, s);
+describe('guided styling intake', () => {
+  it('asks one question at a time and waits for an optional budget decision', () => {
+    let s = createJourney('shopping');
+    expect(journeyQuestion(s).text).toContain('add to your wardrobe');
+    s = answer(s, 'Nike Air Force 1', 'Weekends', 'Roomy fits');
+    expect(s.step).toBe('budgetMode');
+    expect(journeyBudget(s)).toBeNull();
+    s = answer(s, 'Explore all price levels');
+    expect(s.step).toBe('review');
+    expect(s.answers.goal).toBe('Nike Air Force 1');
+    expect(journeyBudget(s)).toBeNull();
+  });
+  it('does not invent currency or interpret an ambiguous budget', () => {
+    let s = answer(createJourney('shopping'), 'Shoes', 'Work', 'Comfort');
+    expect(answerJourney(s, '150').step).toBe('budgetMode');
+    s = answer(s, 'A limit per piece');
+    expect(answerJourney(s, 'EUR').error).toBeTruthy();
+    s = answer(s, 'CAD');
+    expect(s.step).toBe('amount');
+    for (const value of ['-5', '0', '100 and 200', 'NaN', 'Infinity']) expect(answerJourney(s, value).error).toBeTruthy();
+    s = answer(s, '150');
+    expect(journeyBudget(s)).toEqual({ currency: 'CAD', ceiling: 150 });
+  });
+  it('allocates a total without exceeding it, and can explore all price levels', () => {
+    const s = answer(createJourney('shopping'), 'Useful additions', 'Work', 'Relaxed', 'A total for this trip', 'USD', '100');
+    expect(journeyBudget(s, 3)).toEqual({ currency: 'USD', ceiling: 33.33 });
+    expect(journeyBudget({ ...s, answers: { ...s.answers, budgetMode: 'Explore all price levels' } }, 3)).toBeNull();
+  });
+  it('retains editable user words and distinguishes visual feedback from wear', () => {
+    const s = answer(createJourney('signature'), 'Polished without feeling formal', 'Office and weekends', 'No tight tops', 'Earth tones');
+    const profile = blueprintFromJourney({ ...s, selectedStyles: ['minimalist'], feedback: [
+      { id: 'a', styleId: 'minimalist', verdict: 'like', reason: 'The colors', itemIds: ['shirt'], at: '2026-11-16' },
+      { id: 'b', styleId: 'minimalist', verdict: 'worn', reason: 'The trousers felt uncomfortable', itemIds: ['trousers'], at: '2026-11-16' },
+    ] });
+    expect(s.step).toBe('review');
+    expect(parseSignatureStyle(profile)).toEqual(profile);
+    expect(signatureStyleContext(profile)).toContain('Visually liked minimalist');
+    expect(signatureStyleContext(profile)).toContain('User reported wearing minimalist: The trousers felt uncomfortable');
+    expect(signatureStyleContext(profile)).toContain('current request can override');
+    expect(profile.comfort).toBe('No tight tops');
+    expect(parseSignatureStyle({ version: 999 })).toBeNull();
+  });
+});

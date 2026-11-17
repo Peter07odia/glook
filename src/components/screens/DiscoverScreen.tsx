@@ -206,7 +206,7 @@ export default function DiscoverScreen() {
         // Close only the preview. Discover itself stays mounted, preserving
         // the active category and the user's exact feed position.
         setPreviewProduct(null);
-        showToast(`“${item.title}” added to Wardrobe`, 'success');
+        showToast('✓ added to wardrobe.', 'success');
         return;
       }
 

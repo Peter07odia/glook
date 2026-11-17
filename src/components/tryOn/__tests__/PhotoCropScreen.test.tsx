@@ -1,5 +1,5 @@
 import React from 'react';
-import { Image, Modal } from 'react-native';
+import { Alert, Image, Modal } from 'react-native';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 
 const mockManipulateAsync = jest.fn();
@@ -19,6 +19,7 @@ jest.mock('react-native-gesture-handler', () => {
       }
     );
   return {
+    GestureHandlerRootView: require('react-native').View,
     GestureDetector: ({ children }: { children: React.ReactNode }) => children,
     Gesture: {
       Pinch: chainable,
@@ -141,5 +142,13 @@ describe('PhotoCropScreen', () => {
     });
 
     expect(onConfirm).toHaveBeenCalledWith('file://picked.jpg');
+  });
+
+  it('keeps Finder selection open on crop failure instead of searching the original outfit', async () => {
+    const onConfirm = jest.fn(); jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    mockManipulateAsync.mockRejectedValueOnce(new Error('crop failed'));
+    const renderer = render({ requireCrop: true, confirmLabel: 'Find similar', onConfirm });
+    await act(async () => { await renderer.root.find(node => node.props.accessibilityLabel === 'Find similar').props.onPress(); });
+    expect(Alert.alert).toHaveBeenCalled(); expect(onConfirm).not.toHaveBeenCalled();
   });
 });

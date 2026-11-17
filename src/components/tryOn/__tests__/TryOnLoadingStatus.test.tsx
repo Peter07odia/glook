@@ -1,64 +1,55 @@
 import React from 'react';
-import { Animated, Image, Text } from 'react-native';
+import { Image, TextInput } from 'react-native';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { TryOnLoadingStatus } from '../TryOnLoadingStatus';
 
-jest.mock('lucide-react-native', () => ({ Shirt: 'IconShirt' }));
+jest.mock('../frostedLoaderNative', () => ({ frostedLoaderNative: null }));
+jest.mock('lucide-react-native', () => ({ Shirt: 'IconShirt', Check: 'IconCheck' }));
+jest.mock('react-native-reanimated', () => {
+  const React = require('react'); const RN = require('react-native');
+  return { __esModule: true,
+    default: { View: RN.View, Text: RN.Text, createAnimatedComponent: (c: unknown) => c },
+    useSharedValue: (value: number) => React.useRef({ value }).current,
+    useAnimatedStyle: (f: Function) => f(), useAnimatedProps: (f: Function) => f(),
+    withTiming: (v: unknown) => v, withDelay: (_d: number, v: unknown) => v, cancelAnimation: jest.fn(),
+    Easing: { cubic: (x: number) => x, in: (f: Function) => f, out: (f: Function) => f, back: () => (x: number) => x },
+  };
+});
 
-describe('loading photo and phrase carousel', () => {
+const dress = { name: 'Dress', imageUrl: 'dress.jpg' }, shoes = { name: 'Shoes', imageUrl: 'shoes.jpg' };
+describe('compact frosted loading row', () => {
   let tree: ReactTestRenderer;
-  const completions: Array<(result: { finished: boolean }) => void> = [];
-  const stops: jest.Mock[] = [];
-  const dress = { imageUrl: 'dress.jpg', name: 'Midi dress' };
-  const shoes = { imageUrl: 'shoes.jpg', name: 'Slingback pumps' };
-  const text = () => tree.root.findAllByType(Text).map(node => node.props.children).join(' ');
-  const image = () => tree.root.findByType(Image).props.source.uri;
-  beforeEach(() => {
-    completions.length = 0;
-    stops.length = 0;
-    jest.spyOn(Animated, 'parallel').mockImplementation(() => {
-      const stop = jest.fn();
-      stops.push(stop);
-      return { start: callback => { if (callback) completions.push(callback); }, stop, reset: jest.fn() };
-    });
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => { act(() => tree?.unmount()); jest.useRealTimers(); });
+  it('retains both matched image/message pairs during a transition and removes the old pair afterward', () => {
+    act(() => { tree = create(<TryOnLoadingStatus message="Fitting your dress…" activeItem={dress} visible reduceMotion={false} />); });
+    act(() => tree.update(<TryOnLoadingStatus message="Matching your shoes…" activeItem={shoes} visible reduceMotion={false} />));
+    expect(tree.root.findAllByType(Image).map(image => image.props.source.uri)).toEqual(['shoes.jpg', 'dress.jpg']);
+    expect(JSON.stringify(tree.toJSON())).toContain('Fitting your dress…');
+    expect(JSON.stringify(tree.toJSON())).toContain('Matching your shoes…');
+    act(() => jest.advanceTimersByTime(680));
+    expect(tree.root.findAllByType(Image).map(image => image.props.source.uri)).toEqual(['shoes.jpg']);
+    expect(JSON.stringify(tree.toJSON())).not.toContain('Fitting your dress…');
   });
-  afterEach(() => { act(() => tree?.unmount()); jest.restoreAllMocks(); });
-
-  it('swipes the old photo and old phrase out together before showing the new matching pair', () => {
-    act(() => { tree = create(<TryOnLoadingStatus message="Fitting your midi dress…" activeItem={dress} visible reduceMotion={false} />); });
-    act(() => tree.update(<TryOnLoadingStatus message="Matching your pumps…" activeItem={shoes} visible reduceMotion={false} />));
-    expect(image()).toBe('dress.jpg');
-    expect(text()).toBe('Fitting your midi dress…');
-    act(() => completions[0]({ finished: true }));
-    expect(image()).toBe('shoes.jpg');
-    expect(text()).toBe('Matching your pumps…');
-    expect(Animated.parallel).toHaveBeenCalledTimes(2);
+  it('uses the success check and a single-line fixed-width percentage at 100', () => {
+    act(() => { tree = create(<TryOnLoadingStatus message="Your look is ready" progress={1} done visible reduceMotion />); });
+    expect(tree.root.findByType('IconCheck' as any)).toBeTruthy();
+    const number = tree.root.findByType(TextInput);
+    expect(number.props.defaultValue).toBe('100');
+    expect(number.props.editable).toBe(false);
+    expect(tree.root.findByProps({ accessibilityRole: 'progressbar' }).props.accessibilityValue.now).toBe(100);
   });
-
-  it('changes the pair immediately for reduced motion without starting a swipe', () => {
-    act(() => { tree = create(<TryOnLoadingStatus message="Fitting your dress…" activeItem={dress} visible reduceMotion />); });
-    act(() => tree.update(<TryOnLoadingStatus message="Matching your pumps…" activeItem={shoes} visible reduceMotion />));
-    expect(image()).toBe('shoes.jpg');
-    expect(text()).toBe('Matching your pumps…');
-    expect(completions).toHaveLength(0);
-  });
-
-  it('keeps the message readable if a selected clothing photo fails to load', () => {
+  it('falls back to a clothing icon if a thumbnail fails', () => {
     act(() => { tree = create(<TryOnLoadingStatus message="Fitting your dress…" activeItem={dress} visible reduceMotion />); });
     act(() => tree.root.findByType(Image).props.onError());
     expect(tree.root.findAllByType(Image)).toHaveLength(0);
     expect(tree.root.findByType('IconShirt' as any)).toBeTruthy();
-    expect(text()).toBe('Fitting your dress…');
   });
-
-  it('cancels a pending swipe when hidden and restores the latest matching pair', () => {
-    act(() => { tree = create(<TryOnLoadingStatus message="Fitting your dress…" activeItem={dress} visible reduceMotion={false} />); });
-    act(() => tree.update(<TryOnLoadingStatus message="Matching your pumps…" activeItem={shoes} visible reduceMotion={false} />));
-    act(() => tree.update(<TryOnLoadingStatus message="Matching your pumps…" activeItem={shoes} visible={false} reduceMotion={false} />));
-    expect(stops[0]).toHaveBeenCalled();
-    expect(image()).toBe('shoes.jpg');
-    expect(text()).toBe('Matching your pumps…');
-    act(() => completions[0]({ finished: true }));
-    expect(completions).toHaveLength(1);
+  it('settles a hidden or reduced-motion transition without leaving the outgoing image behind', () => {
+    act(() => { tree = create(<TryOnLoadingStatus message="Dress" activeItem={dress} visible reduceMotion={false} />); });
+    act(() => tree.update(<TryOnLoadingStatus message="Shoes" activeItem={shoes} visible reduceMotion={false} />));
+    act(() => tree.update(<TryOnLoadingStatus message="Shoes" activeItem={shoes} visible={false} reduceMotion />));
+    expect(tree.root.findAllByType(Image).map(image => image.props.source.uri)).toEqual(['shoes.jpg']);
+    expect(jest.getTimerCount()).toBe(0);
   });
 });

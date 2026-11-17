@@ -42,6 +42,10 @@ export interface SearchResult {
   description?: string;
   enriched?: boolean;
   enrichedData?: ProductEnrichment;
+  /** Finder-only retailer verification; never widens the USD/CAD catalog model. */
+  finder?: { status: 'verified' | 'unavailable'; retailer?: string; verifiedAt?: string; shippingToUser?: 'unknown'; detailsSource?: 'catalog' | 'retailer' };
+  /** Exact image on a source page is distinct from proof of the garment's SKU. */
+  finderMatchType?: 'exact_image' | 'visual';
   catalog?: {
     adult: true;
     department: 'men' | 'women';

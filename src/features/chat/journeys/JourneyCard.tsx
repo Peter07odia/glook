@@ -57,12 +57,12 @@ export default function JourneyCard({ state: s, text, active, busy, onAnswer, on
       {s.plan && s.kind === 'shopping' && s.step === 'review' ? (
         <>
           <Text style={styles.note}>Possible additions to confirm—not a claim that you don’t already own them.</Text>
-          {budget ? <Text style={styles.note}>{s.answers.budgetMode === 'A total for this trip' ? `${s.answers.currency} ${s.answers.amount} total, split across ${priorities.length} additions: up to ${budget.ceiling.toFixed(2)} per group, choosing one piece per group.` : `Up to ${budget.currency} ${budget.ceiling.toFixed(2)} per piece.`} Options use this currency; other currencies aren’t silently converted.</Text> : <Text style={styles.note}>All price levels are eligible. Each shop’s actual currency is shown.</Text>}
+          {budget ? <Text style={styles.note}>{s.answers.budgetMode === 'A total for this trip' ? `${s.answers.currency} ${s.answers.amount} total, split across ${priorities.length} additions: up to ${budget.ceiling.toFixed(2)} per group, choosing one piece per group.` : `Up to ${budget.currency} ${budget.ceiling.toFixed(2)} per piece.`} Shops in other currencies are compared approximately; each shop shows its own price.</Text> : <Text style={styles.note}>All price levels are eligible. Each shop’s actual currency is shown.</Text>}
           {priorities.map(p => <View key={p.id} style={styles.card}>
             <View style={styles.headingRow}><Text style={styles.title}>{p.title}</Text>{canReview ? <TouchableOpacity onPress={() => onAction(`dismiss:${p.id}`)} accessibilityRole="button" accessibilityLabel={`Skip ${p.title}`} style={styles.skip}><Text style={styles.muted}>Skip</Text></TouchableOpacity> : null}</View>
             <Text style={styles.body}>{p.reason}</Text>
             {p.products?.length ? products(p.products) : null}
-            {p.searchStatus === 'empty' ? <Text style={styles.note}>No matching catalog options in this budget and currency. Refine your brief or explore all price levels.</Text> : null}
+            {p.searchStatus === 'empty' ? <Text style={styles.note}>No good match in this budget yet. Tell me what to change, or explore all price levels.</Text> : null}
           </View>)}
           <View style={styles.buttons}>{button('Show options', () => onAction('shop'), true, !canReview || !priorities.length)}{button('Refine my answers', () => onAction('edit'))}{button('Keep chatting', () => onAction('finish'))}</View>
           {budget ? button('Explore all price levels', () => onAction('all-prices')) : null}

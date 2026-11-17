@@ -56,8 +56,13 @@ export interface StylingJourney {
   previousBlueprint?: SignatureStyle;
   saved?: boolean;
   dismissedPriorityIds?: string[];
+  /** Free-text reactions to a shopping plan, newest last (kept out of `answers.goal`). */
+  refinements?: string[];
+  /** What the shopper was looking at when they refined, so the next plan adjusts it instead of starting over. */
+  refineFrom?: RefineSnapshot[];
   error?: string;
 }
+export interface RefineSnapshot { title: string; query: string; category: WardrobeCategory; shown: string[] }
 
 const clean = (s: string) => s.replace(/\s+/g, ' ').trim().slice(0, 800);
 export const JOURNEY_TITLES = { shopping: 'Let’s go shopping', signature: 'Build my signature style' };

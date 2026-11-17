@@ -11,10 +11,12 @@ describe('real catalog options and grounded plans', () => {
     const s = { ...createJourney('shopping'), answers: { budgetMode: 'Explore all price levels' } };
     expect(pickCatalogOptions([product('a', 80), product('b', 2200)], priority, s, 'male', 1).map(x => x.id)).toEqual(['a', 'b']);
   });
-  it('enforces explicit money and category without relabeling a CAD price as USD', () => {
+  it('enforces money and category, comparing other currencies approximately without relabeling them', () => {
     const s = { ...createJourney('shopping'), answers: { budgetMode: 'A limit per piece', amount: '100', currency: 'USD' } };
     const options = pickCatalogOptions([product('cheap', 80), product('cad', 60, 'CAD'), product('high', 101), product('female', 50, 'USD', { department: 'women' }), { ...product('brown', 70), title: 'Brown leather loafers', catalog: { ...product('brown', 70).catalog!, currentColor: 'Brown' } }], priority, s, 'male', 1);
-    expect(options.map(x => x.id)).toEqual(['cheap']);
+    // 60 CAD is roughly 43 USD, so a CAD shop is no longer a blocker; its own CAD label is kept.
+    expect(options.map(x => x.id)).toEqual(['cad', 'cheap']);
+    expect(options[0].currency).toBe('CAD');
   });
   it('never fills a requested shoe type with another type that shares its color and material', () => {
     const s = createJourney('shopping');
@@ -34,5 +36,49 @@ describe('real catalog options and grounded plans', () => {
     const prompt = journeyPrompt(createJourney('shopping'), [], null);
     expect(prompt).toContain('absent item is not proof');
     expect(prompt).toContain('Do not invent stock, prices, URLs');
+  });
+
+  // Regression cases from the 2026-11-17 live shopping session.
+  const dress = (id: string, color: string, price = 80, currency = 'CAD', extra: any = {}): SearchResult => ({ ...product(id, price, currency), title: `${extra.title ?? 'Satin maxi dress'} - ${color}`, catalog: { category: 'dresses', kind: 'clothing', department: 'women', country: currency === 'CAD' ? 'CA' : 'US', currentColor: color, adult: true, styleTags: extra.styleTags ?? [] } } as any);
+  const cadTrip = { ...createJourney('shopping'), answers: { budgetMode: 'A total for this trip', amount: '300', currency: 'CAD', lifestyle: 'Social plans and occasions', comfort: 'Fitted pieces' } };
+  it('treats "red or pink" as either colour, and a gown as a dress', () => {
+    const p = { ...priority, query: 'red or pink glamorous gown', category: 'dresses' as const };
+    const ids = pickCatalogOptions([dress('pink', 'Soft Pink'), dress('red', 'Red'), dress('black', 'Black')], p, cadTrip, 'female', 3).map(x => x.id).sort();
+    expect(ids).toEqual(['pink', 'red']);
+  });
+  it('keeps a product that exists in both markets when the budget is in CAD', () => {
+    const p = { ...priority, query: 'satin maxi dress', category: 'dresses' as const };
+    const us = { ...dress('us', 'Plum', 56, 'USD'), brand: 'MESHKI' }; const ca = { ...dress('ca', 'Plum', 74, 'CAD'), brand: 'MESHKI' };
+    const options = pickCatalogOptions([us, ca], p, cadTrip, 'female', 3);
+    expect(options.map(x => x.id)).toEqual(['ca']);
+  });
+  it('mixes colours when the shopper did not ask for one', () => {
+    const p = { ...priority, query: 'satin maxi dress', category: 'dresses' as const };
+    const items = [dress('b1', 'Black', 40), dress('b2', 'Black', 41), dress('b3', 'Black', 42), dress('pink', 'Soft Pink', 90), dress('green', 'Olive', 95)];
+    const colors = pickCatalogOptions(items, p, cadTrip, 'female', 3).map(x => x.catalog?.currentColor);
+    expect(new Set(colors).size).toBeGreaterThanOrEqual(3);
+  });
+  it('ranks gym pieces after occasion pieces unless the brief is about sport', () => {
+    const p = { ...priority, query: 'long sleeve top', category: 'tops' as const };
+    const top = (id: string, title: string, price: number, tags: string[]) => ({ ...dress(id, 'Black', price, 'CAD', { title, styleTags: tags }), catalog: { ...dress(id, 'Black').catalog!, category: 'tops', styleTags: tags } } as any);
+    const items = [top('sport', 'ProStretch Long Sleeve Sports Top', 30, ['Sport']), top('mesh', 'Mesh Corset Long Sleeve Top', 45, ['Fitted', 'Occasion'])];
+    expect(pickCatalogOptions(items, p, cadTrip, 'female', 3).map(x => x.id)).toEqual(['mesh', 'sport']);
+    const gym = { ...cadTrip, answers: { ...cadTrip.answers, lifestyle: 'Gym and workouts' } };
+    expect(pickCatalogOptions(items, p, gym, 'female', 3).map(x => x.id)).toEqual(['sport', 'mesh']);
+  });
+  it('does not force a colour into searches and grounds refinements in the previous plan', () => {
+    const base = journeyPrompt(createJourney('shopping'), [], null);
+    expect(base).not.toContain('with color/type/style');
+    expect(base).toContain('Only include a colour');
+    const refined = { ...cadTrip, refinements: ['I like the options, but all the gowns are black, why?'], refineFrom: [{ title: 'Fitted Dress', query: 'fitted black midi dress', category: 'dresses' as const, shown: ['Midi Dress (Black)'] }] };
+    const prompt = journeyPrompt(refined, [], null);
+    expect(prompt).toContain('fitted black midi dress');
+    expect(prompt).toContain('all the gowns are black');
+    expect(prompt).toContain('answer');
+    expect(prompt).toMatch(/Keep every addition/);
+  });
+  it('puts the answer to the shopper\'s question ahead of the plan intro', () => {
+    const plan = validateJourneyPlan({ answer: 'I searched for black to match your heels.', intro: 'Here are colourful picks.', priorities: [priority], directions: [] }, []);
+    expect(plan.intro).toBe('I searched for black to match your heels.\n\nHere are colourful picks.');
   });
 });

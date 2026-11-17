@@ -15,6 +15,7 @@ import { matchesComfort } from './comfort';
 const CATEGORIES = ['tops', 'bottoms', 'dresses', 'outfit_set', 'outerwear', 'footwear', 'accessories'] as const;
 const SCHEMA = {
   type: 'OBJECT', properties: {
+    answer: { type: 'STRING' },
     intro: { type: 'STRING' },
     priorities: { type: 'ARRAY', items: { type: 'OBJECT', properties: { title: { type: 'STRING' }, reason: { type: 'STRING' }, query: { type: 'STRING' }, category: { type: 'STRING', enum: [...CATEGORIES] }, wardrobeIds: { type: 'ARRAY', items: { type: 'STRING' } } }, required: ['title', 'reason', 'query', 'category', 'wardrobeIds'] } },
     directions: { type: 'ARRAY', items: { type: 'OBJECT', properties: { styleId: { type: 'STRING', enum: STYLE_ONTOLOGY.map(s => s.id) }, title: { type: 'STRING' }, reason: { type: 'STRING' } }, required: ['styleId', 'title', 'reason'] } },
@@ -39,7 +40,8 @@ export function validateJourneyPlan(raw: unknown, wardrobe: SavedWardrobeItem[])
     seen.add(d.styleId);
     return [{ id: `direction-${d.styleId}`, styleId: d.styleId as string, title: string(d.title, 80), reason: string(d.reason), products: [] }];
   });
-  return { intro: string(data.intro, 650), priorities, directions };
+  const answer = string(data.answer, 400);
+  return { intro: answer ? `${answer}\n\n${string(data.intro, 650)}` : string(data.intro, 650), priorities, directions };
 }
 export function journeyPrompt(s: StylingJourney, wardrobe: SavedWardrobeItem[], profile: SignatureStyle | null): string {
   const known = toEngineItems(wardrobe, null);
@@ -50,7 +52,17 @@ export function journeyPrompt(s: StylingJourney, wardrobe: SavedWardrobeItem[], 
     signatureStyleContext(profile),
     `Saved wardrobe context (category counts plus a bounded sample, not proof of complete ownership): ${JSON.stringify({ totalSaved: wardrobe.length, categoryCounts, sample: known.slice(0, 120).map(i => ({ id: i.id, name: i.name, category: i.category, styles: i.styles, color: i.attrs.colorKnown === false ? null : i.attrs.colorFamily })) })}`,
     s.kind === 'shopping'
-      ? 'Propose one to three worthwhile additions. When the user names specific items, return only those items; expand into gaps only when the user asks for additions or help finding gaps. Explain each in one short sentence, using item names in the reason and only supplied IDs in wardrobeIds. An absent item is not proof the user lacks it: phrase gaps as possibilities to confirm. Do not infer ownership or require purchases. Do not invent stock, prices, URLs, fit measurements or wardrobe items. Each query is a specific searchable item with color/type/style, not a long sentence. Output priorities and an empty directions list. Write a warm 1-2 sentence intro inviting confirmation before shopping.'
+      ? [
+        'Propose one to three worthwhile additions. When the user names specific items, return only those items; expand into gaps only when the user asks for additions or help finding gaps. Explain each in one short sentence, using item names in the reason and only supplied IDs in wardrobeIds. An absent item is not proof the user lacks it: phrase gaps as possibilities to confirm. Do not infer ownership or require purchases. Do not invent stock, prices, URLs, fit measurements or wardrobe items.',
+        'Each query is a short searchable item: garment type plus style, fit or fabric (e.g. "fitted satin midi dress"), not a sentence. Use plain shop words: "dress" not "gown", "heels" not "stilettos". Only include a colour when the user asked for one; otherwise leave colour out so they see a mix. Never copy the main colour of their wardrobe into a query. Use at most one colour per query.',
+        s.refinements?.length ? [
+          `The user is reacting to the plan you already showed them. Their messages, newest last: ${JSON.stringify(s.refinements)}`,
+          s.refineFrom?.length ? `That plan (with the products they saw): ${JSON.stringify(s.refineFrom)}` : '',
+          'If their newest message asks a question (why, what, how), put an honest 1-2 sentence reply in "answer", referring to the plan above (for example, that you searched for a colour they never asked for). Otherwise leave "answer" empty.',
+          'Keep every addition they liked or did not criticise: same title, query and category. Change only what they pushed back on, and keep its garment type (a dress stays a dress). Do not add new categories unless they ask. For a colour complaint, use one specific colour per changed query.',
+        ].filter(Boolean).join(' ') : '',
+        'Output priorities and an empty directions list. Write a warm 1-2 sentence intro inviting confirmation before shopping.',
+      ].filter(Boolean).join(' ')
       : `Propose three genuinely distinct, appropriate style directions using these canonical style IDs: ${STYLE_ONTOLOGY.map(i => i.id).join(', ')}. Respect comfort and coverage preferences. Each reason is ONE short sentence of at most 25 words explaining the difference and relating to the user answers, without body judgments or a numerical rating. Treat it as an exploration, not a fixed identity. Output directions and an empty priorities list; intro asks which direction feels like them. No invented products, prices or claims of actual wear.`,
   ].filter(Boolean).join('\n\n');
 }
@@ -59,28 +71,50 @@ const categoryMatches = (p: SearchResult, wanted: WardrobeCategory) => {
   const cat = p.catalog?.category ?? '';
   return wanted === 'outfit_set' ? ['sets', 'jumpsuits'].includes(cat) : wanted === 'bottoms' ? ['trousers', 'jeans', 'skirts'].includes(cat) : wanted === 'tops' ? ['tops', 'shirts', 'hoodies'].includes(cat) : wanted === 'outerwear' ? ['outerwear', 'jackets', 'coats'].includes(cat) : cat === wanted;
 };
-const stem = (word: string) => ({ pants: 'trouser', trousers: 'trouser', chinos: 'trouser', tees: 'shirt', tshirt: 'shirt', trainers: 'sneaker' }[word] ?? word.replace(/s$/, ''));
-const STOP = new Set(['a', 'an', 'the', 'for', 'with', 'and', 'in', 'of', 'to', 'versatile', 'comfortable', 'classic', 'everyday', 'style', 'pair', 'women', 'men', 'womens', 'mens']);
+const stem = (word: string) => ({ pants: 'trouser', trousers: 'trouser', chinos: 'trouser', tees: 'shirt', tshirt: 'shirt', trainers: 'sneaker', gown: 'dress', gowns: 'dress', dress: 'dress', dresses: 'dress', heeled: 'heel', stilettos: 'heel' }[word] ?? word.replace(/s$/, ''));
+const STOP = new Set(['a', 'an', 'the', 'or', 'for', 'with', 'and', 'in', 'of', 'to', 'versatile', 'comfortable', 'classic', 'everyday', 'style', 'pair', 'women', 'men', 'womens', 'mens']);
 const PRODUCT_NOUNS = new Set(['loafer', 'sneaker', 'boot', 'sandal', 'pump', 'heel', 'flat', 'wedge', 'slipper', 'shirt', 'top', 'blouse', 'hoodie', 'sweater', 'jumper', 'cardigan', 'jean', 'trouser', 'short', 'skirt', 'blazer', 'jacket', 'coat', 'vest', 'dress', 'jumpsuit', 'romper', 'set', 'bag', 'belt', 'hat', 'cap', 'sunglasse']);
+const COLOR_WORDS = ['black', 'white', 'grey', 'gray', 'brown', 'blue', 'green', 'red', 'pink', 'purple', 'yellow', 'orange', 'beige', 'navy'];
+// Rough rates to USD. Shops show their own price at checkout, so this only keeps budgets sensible across currencies.
+const USD_PER: Record<string, number> = { USD: 1, CAD: 0.72, GBP: 1.27, EUR: 1.08, AUD: 0.65 };
+const COUNTRY_FOR: Record<string, string> = { USD: 'US', CAD: 'CA' };
+export function convertPrice(amount: number, from: string | undefined, to: string): number | null {
+  if (!from || from === to) return amount;
+  const a = USD_PER[from.toUpperCase()], b = USD_PER[to.toUpperCase()];
+  return a && b ? amount * a / b : null;
+}
+const SPORT = /\b(sports?|gym|workout|training|yoga|running|athletic|activewear|leggings?)\b/i;
 export function pickCatalogOptions(index: SearchResult[], p: JourneyPriority, s: StylingJourney, gender: 'male' | 'female' | null, priorityCount: number): SearchResult[] {
   const department = gender === 'female' ? 'women' : gender === 'male' ? 'men' : 'all';
   const category = p.category === 'footwear' ? 'shoes' : p.category === 'accessories' ? 'accessories' : 'for you';
-  const pool = filterCatalog(index, category, { ...EMPTY_CATALOG_FILTERS, department });
-  const tokens = [...new Set(p.query.toLowerCase().replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter(t => t.length > 1 && !STOP.has(t)).map(stem))];
   const budget = journeyBudget(s, priorityCount);
+  const pool = filterCatalog(index, category, { ...EMPTY_CATALOG_FILTERS, department }, budget ? COUNTRY_FOR[budget.currency] : undefined);
+  const tokens = [...new Set(p.query.toLowerCase().replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter(t => t.length > 1 && !STOP.has(t)).map(stem))];
   const nouns = tokens.filter(t => PRODUCT_NOUNS.has(t));
-  return pool.filter(item => categoryMatches(item, p.category) && matchesComfort(item.title, p.category, s.answers.comfort ?? '') && (!budget || (item.currency === budget.currency && Number.isFinite(Number(item.price)) && Number(item.price) <= budget.ceiling)))
+  const colors = tokens.filter(t => COLOR_WORDS.includes(t));
+  const sportBrief = SPORT.test(`${s.answers.goal ?? ''} ${s.answers.lifestyle ?? ''} ${p.query} ${(s.refinements ?? []).join(' ')}`);
+  // A budget compares prices approximately across currencies; an unknown currency is never a blocker.
+  const priceIn = (item: SearchResult) => { const n = Number(item.price); if (!Number.isFinite(n)) return null; return budget ? convertPrice(n, item.currency, budget.currency) ?? n : n; };
+  const ranked = pool.filter(item => categoryMatches(item, p.category) && matchesComfort(item.title, p.category, s.answers.comfort ?? '') && (!budget || (priceIn(item) ?? Infinity) <= budget.ceiling))
     .map(item => {
       const name = `${item.title} ${item.catalog?.currentColor ?? ''}`.toLowerCase().split(/[^a-z0-9]+/).map(stem);
+      const families = productColors(item).map(c => c.toLowerCase());
       const description = `${item.description ?? ''} ${(item.catalog?.styleTags ?? []).join(' ')}`.toLowerCase();
       const hits = tokens.filter(t => name.includes(t) || description.includes(t));
-      const colors = tokens.filter(t => ['black', 'white', 'grey', 'gray', 'brown', 'blue', 'green', 'red', 'pink', 'purple', 'yellow', 'orange', 'beige', 'navy'].includes(t));
+      // Colours in a query are alternatives ("red or pink"), matched on the title or the colour family.
+      const colorOK = !colors.length || colors.some(t => name.includes(t) || families.includes(t) || (t === 'gray' && families.includes('grey')));
       const typeOK = !nouns.length || nouns.some(t => name.includes(t) || item.catalog?.footwearType === t);
       const buttonDownOK = !/button[- ]down|oxford/i.test(p.query) || /button[- ](?:down|up|through)|oxford|dress shirt/i.test(item.title);
-      return { item, score: hits.length, colorOK: colors.every(t => name.includes(t)), typeOK: typeOK && buttonDownOK };
+      const offBrief = !sportBrief && (SPORT.test(item.title) || (item.catalog?.styleTags ?? []).some(t => /sport/i.test(t)));
+      return { item, score: hits.length, colorOK, typeOK: typeOK && buttonDownOK, offBrief, price: priceIn(item) ?? Infinity };
     }).filter(x => x.colorOK && x.typeOK && x.score >= 1)
-    .sort((a, b) => b.score - a.score || Number(a.item.price) - Number(b.item.price))
-    .slice(0, 4).map(x => x.item);
+    .sort((a, b) => Number(a.offBrief) - Number(b.offBrief) || b.score - a.score || a.price - b.price);
+  if (colors.length) return ranked.slice(0, 4).map(x => x.item);
+  // No colour asked for: show a mix instead of four of the cheapest colourway.
+  const picked: typeof ranked = [], seen = new Set<string>();
+  for (const x of ranked) { const c = (x.item.catalog?.currentColor ?? productColors(x.item)[0] ?? '').toLowerCase(); if (!seen.has(c)) { seen.add(c); picked.push(x); } if (picked.length === 4) break; }
+  for (const x of ranked) { if (picked.length === 4) break; if (!picked.includes(x)) picked.push(x); }
+  return picked.map(x => x.item);
 }
 
 export async function proposeJourney(s: StylingJourney, wardrobe: SavedWardrobeItem[], gender: 'male' | 'female' | null): Promise<JourneyPlan> {

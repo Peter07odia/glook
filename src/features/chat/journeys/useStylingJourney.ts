@@ -14,6 +14,16 @@ export interface JourneyDeps {
   persistMessage: (message: ChatMessage) => Promise<unknown>;
   loadWardrobe: () => Promise<SavedWardrobeItem[]>;
 }
+const listNames = (names: string[]) => names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+/** Say exactly which additions found products, so an empty group is never presented as "real options". */
+export function shopSummary(priorities: Array<{ title: string; searchStatus?: string }>): string {
+  if (!priorities.length) return 'You’ve set every addition aside. Refine your answers to explore another direction.';
+  const found = priorities.filter(p => p.searchStatus === 'loaded').map(p => p.title);
+  const missing = priorities.filter(p => p.searchStatus !== 'loaded').map(p => p.title);
+  if (!missing.length) return 'Here are real options for each addition. Tap a piece for its photos, Shop or Try On.';
+  if (!found.length) return `I couldn’t find good matches for ${listNames(missing)} in your budget. Tell me what to change—another colour, a different style—or explore all price levels.`;
+  return `Here are real options for ${listNames(found)}. I couldn’t find a good match for ${listNames(missing)} in your budget—tell me what to change, like another colour or style, or explore all price levels.`;
+}
 export function useStylingJourney(deps: JourneyDeps) {
   const depsRef = useRef(deps); depsRef.current = deps;
   const [busy, setBusy] = useState(false);
@@ -41,10 +51,10 @@ export function useStylingJourney(deps: JourneyDeps) {
     try { await work(current); }
     finally { if (current()) { busyRef.current = false; setBusy(false); } }
   }, []);
-  const prepare = useCallback(async (s: StylingJourney, current: () => boolean) => {
+  const prepare = useCallback(async (s: StylingJourney, current: () => boolean, pendingText?: string) => {
     const pending = { ...s, plan: undefined };
     try {
-      await emit(pending, s.kind === 'shopping' ? 'I’m checking how a few additions could work with your saved wardrobe.' : 'I’m putting together a few directions for you to explore.');
+      await emit(pending, pendingText ?? (s.kind === 'shopping' ? 'I’m checking how a few additions could work with your saved wardrobe.' : 'I’m putting together a few directions for you to explore.'));
       if (!current()) return;
       const wardrobe = await depsRef.current.loadWardrobe();
       if (!current()) return;
@@ -75,9 +85,11 @@ export function useStylingJourney(deps: JourneyDeps) {
     if (/^(stop|cancel|exit|leave|never ?mind)[.!]?$/i.test(text.trim())) { await emit({ ...s, step: 'done', saved: false }, 'We can pick this up another time.'); return; }
     if (s.error && !s.plan && s.step === 'goal') return;
     if (s.step === 'review') {
-      // A free-text refinement changes the brief before regenerating, never creates a hidden search.
-      const revised = { ...s, answers: { ...s.answers, goal: `${s.answers.goal ?? ''}\nRefinement: ${text}`.slice(-1600) }, error: undefined };
-      await prepare(revised, current); return;
+      // A free-text reaction adjusts the plan the shopper is looking at (never a hidden search):
+      // the next plan sees what was shown, answers any question, and keeps what they liked.
+      const refineFrom = s.plan?.priorities.length ? s.plan.priorities.map(p => ({ title: p.title, query: p.query, category: p.category, shown: (p.products ?? []).map(x => `${x.title}${x.catalog?.currentColor ? ` (${x.catalog.currentColor})` : ''}`).slice(0, 4) })) : s.refineFrom;
+      const revised = { ...s, refinements: [...(s.refinements ?? []), text.trim().slice(0, 600)].slice(-5), refineFrom, error: undefined };
+      await prepare(revised, current, s.kind === 'shopping' ? 'Let me adjust those picks.' : undefined); return;
     }
     if (s.step === 'feedback' && s.feedbackStyleId && s.feedbackVerdict) {
       const feedback = { id: `${Date.now()}-${s.feedbackStyleId}`, styleId: s.feedbackStyleId, verdict: s.feedbackVerdict, reason: text.trim().slice(0, 800), itemIds: s.plan?.directions.find(d => d.styleId === s.feedbackStyleId)?.outfit?.items.map(i => i.id) ?? s.plan?.directions.find(d => d.styleId === s.feedbackStyleId)?.products.map(p => p.id) ?? [], at: new Date().toISOString() };
@@ -135,7 +147,7 @@ export function useStylingJourney(deps: JourneyDeps) {
           const products = pickCatalogOptions(index, p, s, depsRef.current.gender, priorities.length);
           return { ...p, products, searchStatus: products.length ? 'loaded' as const : 'empty' as const };
         }) }, error: undefined };
-        await emit(next, priorities.length ? 'Here are real options for the additions you chose. Tap a piece for its photos, Shop or Try On.' : 'You’ve set every addition aside. Refine your answers to explore another direction.');
+        await emit(next, shopSummary(next.plan.priorities));
       } catch { if (current()) await emit({ ...s, error: 'Product options couldn’t load. Please try Show options again.' }, 'I couldn’t load product options. Your shopping plan is still here.'); }
     }
   }), [emit, prepare, run]);

@@ -1,4 +1,5 @@
 import {
+  buildWidgetTryOnOffReminder,
   buildWidgetTryOnRequest,
   classifyTryOnStartFailure,
   getActionRequiredNotificationBody,
@@ -226,5 +227,14 @@ describe('widget try-on scheduler model', () => {
       { ...job, notificationSentAt: '2026-06-26T11:00:01.000Z' },
       new Date('2026-06-26T11:05:00.000Z'),
     )).toBe(false);
+  });
+
+  it('words the off-switch reminder for tomorrow and for today, linking to the planner day', () => {
+    expect(buildWidgetTryOnOffReminder({ date: '2026-11-19', isToday: false })).toEqual({
+      title: "Thursday's Daily Fit is off",
+      body: "Widget try-on is off for Thursday's planned look, so your widget won't show it. Tap to turn it on.",
+      url: 'colorsoflife://planner?plannerDate=2026-11-19&from=widget',
+    });
+    expect(buildWidgetTryOnOffReminder({ date: '2026-11-18', isToday: true }).title).toBe("Today's Daily Fit is off");
   });
 });

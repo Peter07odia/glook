@@ -2,6 +2,7 @@ import { serve } from 'https://deno.land/std@0.177.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { sendExpoPushToUser } from '../_shared/push.ts';
 import {
+  buildWidgetTryOnOffReminder,
   buildWidgetTryOnRequest,
   classifyTryOnStartFailure,
   getActionRequiredNotificationBody,
@@ -42,6 +43,7 @@ serve(async (req) => {
     const batchSize = Math.max(1, Math.min(Number(body.batchSize || Deno.env.get('WIDGET_TRYON_BATCH_SIZE') || 5), 20));
     const nowIso = new Date().toISOString();
     const notifications = await sendDueReadyNotifications(serviceClient, nowIso, batchSize);
+    const offReminders = await sendWidgetTryOnOffReminders(serviceClient);
 
     const { data: dueJobs, error: dueError } = await serviceClient
       .from('widget_tryon_jobs')
@@ -71,6 +73,7 @@ serve(async (req) => {
         claimed: results.filter((result) => result.claimed).length,
         processed: results,
         notifications,
+        offReminders,
       },
     });
   } catch (error) {
@@ -249,6 +252,32 @@ async function markJob(serviceClient: any, jobId: string, status: string, option
     .from('widget_tryon_jobs')
     .update(patch)
     .eq('id', jobId);
+}
+
+// A day with "Widget try-on" off never gets a job, so nothing else would tell
+// the user their widget will be empty. The RPC claims each reminder once.
+async function sendWidgetTryOnOffReminders(serviceClient: any) {
+  const { data, error } = await serviceClient.rpc('claim_widget_tryon_off_reminders', { batch_size: 20 });
+  if (error) {
+    console.error('widget try-on off reminders unavailable:', error.message);
+    return 0;
+  }
+  let sent = 0;
+  for (const row of data || []) {
+    const reminder = buildWidgetTryOnOffReminder({ date: row.day, isToday: Boolean(row.is_today) });
+    try {
+      await sendExpoPushToUser(serviceClient, row.owner_id, {
+        title: reminder.title,
+        body: reminder.body,
+        data: { source: 'daily_widget', errorCode: 'WIDGET_TRYON_DISABLED', url: reminder.url },
+        preferenceKey: 'tryOnNeedsAction',
+      });
+      sent += 1;
+    } catch (pushError) {
+      console.error('widget try-on off reminder failed:', pushError);
+    }
+  }
+  return sent;
 }
 
 async function sendActionRequiredPush(serviceClient: any, userId: string, errorCode: string, date: string) {

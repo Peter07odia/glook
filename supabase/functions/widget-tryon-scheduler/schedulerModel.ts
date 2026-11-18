@@ -283,3 +283,16 @@ function normalizeTryOnCategory(raw: string): 'outfit_set' | 'top' | 'bottom' | 
   if (value.includes('top') || value.includes('shirt') || value.includes('blouse') || value.includes('sweater') || value.includes('tank')) return 'top';
   return null;
 }
+
+/** Push sent when a planned day has "Widget try-on" switched off. */
+export function buildWidgetTryOnOffReminder(input: { date: string; isToday: boolean }) {
+  const [year, month, day] = input.date.split('-').map(Number);
+  const weekday = new Date(Date.UTC(year, month - 1, day))
+    .toLocaleDateString('en-US', { weekday: 'long', timeZone: 'UTC' });
+  const when = input.isToday ? "today's" : `${weekday}'s`;
+  return {
+    title: input.isToday ? "Today's Daily Fit is off" : `${weekday}'s Daily Fit is off`,
+    body: `Widget try-on is off for ${when} planned look, so your widget won't show it. Tap to turn it on.`,
+    url: `colorsoflife://planner?plannerDate=${input.date}&from=widget`,
+  };
+}

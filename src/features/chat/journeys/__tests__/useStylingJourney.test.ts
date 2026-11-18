@@ -70,7 +70,7 @@ describe('styling journey conversations', () => {
   });
   it('refines the plan the shopper saw instead of starting over', async () => {
     await act(async () => { await controller.start('shopping'); });
-    for (const answer of ['Shoes', 'Work', 'Relaxed', 'Explore all price levels']) await say(answer);
+    await say('Shoes'); // a typed request goes straight to suggestions
     await say('I like these, but why are they all black?');
     const sent = mockPropose.mock.calls[mockPropose.mock.calls.length - 1][0];
     expect(sent.refinements).toEqual(['I like these, but why are they all black?']);
@@ -85,7 +85,7 @@ describe('styling journey conversations', () => {
   });
   it('does not leave the previous proposal active after a failed refinement', async () => {
     await act(async () => { await controller.start('shopping'); });
-    for (const answer of ['Shoes', 'Work', 'Relaxed', 'Explore all price levels']) await say(answer);
+    await say('Shoes'); // a typed request goes straight to suggestions
     mockPropose.mockRejectedValue(new Error('offline'));
     await say('Actually, I only want white sneakers');
     expect(final().stylingJourney?.plan).toBeUndefined();

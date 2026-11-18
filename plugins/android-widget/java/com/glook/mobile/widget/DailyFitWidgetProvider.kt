@@ -111,8 +111,12 @@ class DailyFitWidgetProvider : AppWidgetProvider() {
     private fun buildDeepLinkIntent(context: Context, snapshot: JSONObject?): PendingIntent {
         val tryonResultId = snapshot?.optString("tryonResultId").orEmptyIfNull()
         val planDate = snapshot?.optString("date").orEmptyIfNull()
-        val uri = if (tryonResultId.isNotEmpty()) {
+        val status = snapshot?.optString("status").orEmptyIfNull()
+        val uri = if (tryonResultId.isNotEmpty() && status == "ready") {
             "colorsoflife://tryon-result/$tryonResultId?date=$planDate"
+        } else if (planDate.isNotEmpty()) {
+            // No finished try-on yet: the planner explains what is blocking it.
+            "colorsoflife://planner?plannerDate=$planDate&from=widget"
         } else {
             "colorsoflife://try-on"
         }
@@ -145,8 +149,7 @@ class DailyFitWidgetProvider : AppWidgetProvider() {
         "scheduled" -> "Scheduled"
         "processing" -> "Processing"
         "ready" -> "Ready"
-        "needs_action" -> "Needs action"
-        "failed" -> "Failed"
+        "needs_action", "failed" -> "Tap to fix"
         else -> "No plan"
     }
 

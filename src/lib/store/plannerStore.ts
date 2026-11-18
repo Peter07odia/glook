@@ -64,8 +64,10 @@ interface PlannerState {
   setActiveUser: (userId: string | null) => Promise<void>;
   /** Re-pull cloud planned outfits and merge them (cloud wins) into the active user's calendar. */
   refreshFromCloud: () => Promise<void>;
-  openPlanner: (date?: Date) => void;
+  openPlanner: (date?: Date, options?: { fromWidget?: boolean }) => void;
   closePlanner: () => void;
+  /** The day (YYYY-MM-DD) whose Daily Fit widget the user tapped to open the planner. */
+  widgetFixDate: string | null;
   /** A calendar day the user asked to plan in chat (YYYY-MM-DD); chat asks what the day is for. */
   dayPlanRequest: string | null;
   /** Closes the planner and asks chat to plan this day. */
@@ -97,6 +99,7 @@ const emptyPlannerState = (activeUserId: string | null) => ({
   activeUserId,
   isHydrating: false,
   isOpen: false,
+  widgetFixDate: null,
   ...getDateDefaults(),
   days: {},
   summaries: {}
@@ -169,6 +172,7 @@ export const usePlannerStore = create<PlannerState>()((set, get) => ({
   activeUserId: null,
   isHydrating: false,
   isOpen: false,
+  widgetFixDate: null,
   dayPlanRequest: null,
   ...getDateDefaults(),
   days: {},
@@ -225,19 +229,20 @@ export const usePlannerStore = create<PlannerState>()((set, get) => ({
       // Refresh is best-effort; keep whatever is already loaded.
     }
   },
-  openPlanner: (date = new Date()) => {
+  openPlanner: (date = new Date(), options) => {
     const dateKey = formatDateKey(date);
     const monthKey = formatMonthKey(date);
     set(state => ({
       isOpen: true,
+      widgetFixDate: options?.fromWidget ? dateKey : null,
       selectedDate: dateKey,
       visibleMonth: monthKey,
       days: state.days,
       summaries: state.summaries
     }));
   },
-  closePlanner: () => set({ isOpen: false }),
-  requestDayPlan: (date: string) => set({ isOpen: false, dayPlanRequest: date }),
+  closePlanner: () => set({ isOpen: false, widgetFixDate: null }),
+  requestDayPlan: (date: string) => set({ isOpen: false, widgetFixDate: null, dayPlanRequest: date }),
   clearDayPlanRequest: () => set({ dayPlanRequest: null }),
   setSelectedDate: (dateKey: string) => {
     set({ selectedDate: dateKey });

@@ -139,3 +139,51 @@ function formatReadableList(values: string[]): string {
   if (values.length === 2) return `${values[0]} and ${values[1]}`;
   return `${values.slice(0, -1).join(', ')}, and ${values[values.length - 1]}`;
 }
+
+/** What the planner offers as the next step for a widget try-on problem. */
+export type WidgetTryOnFixAction = 'enable' | 'edit' | 'avatar' | 'update';
+
+export interface WidgetTryOnGuidance extends WidgetTryOnIssue {
+  action?: WidgetTryOnFixAction;
+}
+
+const EDIT_FIX_CODES = new Set([
+  'INCOMPLETE_CORE_OUTFIT',
+  'MISSING_ITEM_IMAGE',
+  'SOURCE_IMAGE_FETCH_FAILED',
+  'SOURCE_IMAGE_UNAVAILABLE',
+  'SOURCE_IMAGE_NOT_AN_IMAGE',
+  'SOURCE_IMAGE_EMPTY',
+  'INVALID_OUTFIT_SNAPSHOT',
+  'PLANNED_OUTFIT_NOT_FOUND',
+  'GEMINI_CONTENT_BLOCKED',
+]);
+
+/**
+ * The single message the planner shows for a day's widget try-on, plus the
+ * button that fixes it. When the user arrived by tapping the widget, a day
+ * whose "Widget try-on" switch is off is the most common reason nothing was
+ * generated, so it is explained even though the server records no error.
+ */
+export function resolveWidgetTryOnGuidance(input: {
+  state: WidgetTryOnStateLike;
+  toggleOn: boolean;
+  selectionIssue: WidgetTryOnIssue | null;
+  openedFromWidget: boolean;
+}): WidgetTryOnGuidance | null {
+  if (input.openedFromWidget && !input.toggleOn) {
+    if (input.selectionIssue) return { ...input.selectionIssue, action: 'edit' };
+    return {
+      title: 'Widget try-on is off for this day',
+      message: 'Your Daily Fit widget only creates a try-on for days with Widget try-on turned on. Turn it on to generate this look.',
+      action: 'enable',
+    };
+  }
+  const issue = describeWidgetTryOnState(input.state);
+  if (!issue) return null;
+  const code = input.state.errorCode || '';
+  if (EDIT_FIX_CODES.has(code)) return { ...issue, action: 'edit' };
+  if (code === 'MISSING_PRIMARY_CUSTOM_AVATAR') return { ...issue, action: 'avatar' };
+  if (code === 'OUTFIT_CHANGED_AFTER_GENERATION' || code === 'STALE_OUTFIT_VERSION') return { ...issue, action: 'update' };
+  return issue;
+}

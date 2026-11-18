@@ -47,3 +47,35 @@ describe('widget try-on user messages', () => {
     expect(issue?.title).toBe('Planned try-on could not finish');
   });
 });
+
+describe('resolveWidgetTryOnGuidance', () => {
+  const { resolveWidgetTryOnGuidance } = require('../widgetTryOnMessages');
+  const noJob = { status: null, errorCode: null, errorMessage: null };
+
+  it('explains the off switch when the user arrives from the widget', () => {
+    expect(resolveWidgetTryOnGuidance({ state: noJob, toggleOn: false, selectionIssue: null, openedFromWidget: true }))
+      .toMatchObject({ title: 'Widget try-on is off for this day', action: 'enable' });
+  });
+
+  it('asks for an outfit fix first when the switch is off because the look is incomplete', () => {
+    const selectionIssue = { title: 'Complete the outfit first', message: 'Needs shoes.' };
+    expect(resolveWidgetTryOnGuidance({ state: noJob, toggleOn: false, selectionIssue, openedFromWidget: true }))
+      .toEqual({ ...selectionIssue, action: 'edit' });
+  });
+
+  it('stays quiet about an off switch the user chose inside the planner', () => {
+    expect(resolveWidgetTryOnGuidance({ state: noJob, toggleOn: false, selectionIssue: null, openedFromWidget: false })).toBeNull();
+  });
+
+  it('routes each failure to the place that fixes it', () => {
+    const guide = (errorCode: string) => resolveWidgetTryOnGuidance({
+      state: { status: 'needs_action', errorCode, errorMessage: null }, toggleOn: true, selectionIssue: null, openedFromWidget: true,
+    });
+    expect(guide('MISSING_ITEM_IMAGE')?.action).toBe('edit');
+    expect(guide('INCOMPLETE_CORE_OUTFIT')?.action).toBe('edit');
+    expect(guide('MISSING_PRIMARY_CUSTOM_AVATAR')?.action).toBe('avatar');
+    expect(guide('OUTFIT_CHANGED_AFTER_GENERATION')?.action).toBe('update');
+    expect(guide('TRYON_DAILY_RATE_LIMIT')).toMatchObject({ title: 'Daily try-on limit reached' });
+    expect(guide('TRYON_DAILY_RATE_LIMIT')?.action).toBeUndefined();
+  });
+});

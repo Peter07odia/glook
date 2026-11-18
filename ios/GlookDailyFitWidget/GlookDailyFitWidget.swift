@@ -652,8 +652,7 @@ struct DailyFitWidgetView: View {
     case "scheduled": return "Scheduled"
     case "processing": return "Processing"
     case "ready": return "Ready"
-    case "needs_action": return "Needs action"
-    case "failed": return "Failed"
+    case "needs_action", "failed": return "Tap to fix"
     default: return "No plan"
     }
   }
@@ -672,10 +671,12 @@ struct DailyFitWidgetView: View {
   }
 
   private var deepLinkURL: URL? {
-    if let tryonResultId = entry.tryonResultId {
+    if let tryonResultId = entry.tryonResultId, entry.status == "ready" {
       return URL(string: "colorsoflife://tryon-result/\(tryonResultId)?date=\(entry.planDate)")
     }
-    return URL(string: "colorsoflife://try-on")
+    // No finished try-on yet: open the planner on this day. It explains what
+    // is blocking the look (switch off, missing image, avatar…) and how to fix it.
+    return URL(string: "colorsoflife://planner?plannerDate=\(entry.planDate)&from=widget")
   }
 }
 

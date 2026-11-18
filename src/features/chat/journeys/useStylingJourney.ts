@@ -72,7 +72,7 @@ export function useStylingJourney(deps: JourneyDeps) {
       const [previous, wardrobe] = await Promise.all([signatureStyleService.get(depsRef.current.userId), depsRef.current.loadWardrobe()]);
       if (!current()) return;
       const s = createJourney(kind, previous ?? undefined);
-      await emit(s, `${wardrobe.length ? `I’ll use the ${wardrobe.length} pieces saved in your wardrobe as a starting point. ` : 'We can explore your style even before you add wardrobe pieces. '}${journeyQuestion(s).text}`);
+      await emit(s, `${wardrobe.length ? 'I’ll use your wardrobe as a starting point. ' : 'We can explore your style even before you add wardrobe pieces. '}${journeyQuestion(s).text}`);
     } catch {
       if (current()) await emit({ ...createJourney(kind), error: 'Your saved style could not load. Try again before we continue.' }, 'I couldn’t load your saved preferences. Tap Retry to try again.');
     }

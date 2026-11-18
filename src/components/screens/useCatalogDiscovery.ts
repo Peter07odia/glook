@@ -8,6 +8,9 @@ import type { SearchResult } from '../../services/search/GoogleSearchService';
 
 const PAGE_SIZE = 20;
 const AUTO_REFRESH_AFTER = 2 * 60 * 1000;
+// Automatic refreshes wait until the tab switch has finished, so catalog work
+// never competes with the user's taps.
+const SETTLE_MS = 1200;
 type RefreshOrder = ForYouRefreshOrder & { scope: string };
 interface Options { active?: boolean; userKey?: string }
 
@@ -37,7 +40,7 @@ export function useCatalogDiscovery(category: string, filters: CatalogFilters, p
   const available = useRef<SearchResult[]>([]);
   const refreshFlight = useRef<{ scope: string; promise: Promise<void> } | null>(null);
 
-  const load = useCallback(async (force = false, order?: RefreshOrder) => {
+  const load = useCallback(async (force = false, order?: RefreshOrder, onlyIfChanged = false) => {
     const request = ++requestId.current;
     setError(null);
     setLoading(true);
@@ -53,6 +56,16 @@ export function useCatalogDiscovery(category: string, filters: CatalogFilters, p
     try {
       const next = await catalogBrowseService.loadIndex(force, receive);
       if (!mounted.current || request !== requestId.current) return;
+      if (next === available.current) {
+        // Same catalog: nothing to re-sort. Only an explicit pull-to-refresh
+        // reshuffles it; an automatic check leaves the feed untouched.
+        if (!onlyIfChanged && order && order.scope === currentScope.current) {
+          setPinned(null);
+          setRefreshOrder(order);
+          setCount(PAGE_SIZE);
+        }
+        return;
+      }
       // Keep the visible prefix in place as a cold download/background update
       // completes, so cards do not move underneath a user's finger.
       if((!order || order.scope !== currentScope.current) && available.current.length && visible.current.length) {
@@ -115,22 +128,30 @@ export function useCatalogDiscovery(category: string, filters: CatalogFilters, p
 
   const refresh = useCallback((automatic = false) => {
     if (refreshFlight.current?.scope === scope) return refreshFlight.current.promise;
-    if(automatic && (!['new arrivals','for you'].includes(category) || filters.sort !== 'recommended'))return load(true);
+    if(automatic && (!['new arrivals','for you'].includes(category) || filters.sort !== 'recommended'))return load(true, undefined, true);
     const previous = new Set(items.map(canonicalProduct));
     const order: RefreshOrder = {scope, generation:++refreshGeneration.current, known:new Set(allItems.map(canonicalProduct)), shown:new Map(shown.current), previous};
-    if(automatic) { setPinned(null); setRefreshOrder(order); setCount(PAGE_SIZE); }
-    const promise = load(true, order).finally(() => {
+    // Automatic: reshuffle only when a new catalog actually arrived.
+    const promise = load(true, order, automatic).finally(() => {
       if (refreshFlight.current?.promise === promise) refreshFlight.current = null;
     });
     refreshFlight.current = { scope, promise };
     return promise;
   }, [allItems, items, scope, load, category, filters.sort]);
   const autoRefresh = useRef(() => {});
+  const settleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cancelSettle = () => { if(settleTimer.current){ clearTimeout(settleTimer.current); settleTimer.current = null; } };
   autoRefresh.current = () => {
-    if(ready.current && activeRef.current && foreground.current && Date.now()-lastRefresh.current>=AUTO_REFRESH_AFTER)void refresh(true);
+    if(!ready.current || !activeRef.current || !foreground.current || Date.now()-lastRefresh.current<AUTO_REFRESH_AFTER)return;
+    cancelSettle();
+    settleTimer.current = setTimeout(() => {
+      settleTimer.current = null;
+      if(ready.current && activeRef.current && foreground.current)void refresh(true);
+    }, SETTLE_MS);
   };
+  useEffect(() => cancelSettle, []);
   useEffect(() => {
-    if(!active)tabAwaySince.current = Date.now();
+    if(!active){ cancelSettle(); tabAwaySince.current = Date.now(); }
     else {
       if(tabAwaySince.current !== null && Date.now()-tabAwaySince.current>=AUTO_REFRESH_AFTER)autoRefresh.current();
       tabAwaySince.current = null;

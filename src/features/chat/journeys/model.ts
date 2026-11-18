@@ -31,6 +31,7 @@ export interface JourneyPriority {
   wardrobeIds: string[];
   products?: SearchResult[];
   searchStatus?: 'empty' | 'loaded' | 'error';
+  budgetCeiling?: number;
 }
 export interface StyleDirection {
   id: string;
@@ -62,6 +63,11 @@ export interface StylingJourney {
   refineFrom?: RefineSnapshot[];
   /** The shopper typed their own request: ask only what it leaves out. */
   typedBrief?: boolean;
+  /** Retain the shopper's intent to see products across edits, retries and reopening. */
+  optionsRequested?: boolean;
+  optionsLoading?: boolean;
+  editingBudget?: boolean;
+  skippedAdditions?: Array<Pick<JourneyPriority, 'title' | 'query' | 'category'>>;
   error?: string;
 }
 export interface RefineSnapshot { title: string; query: string; category: WardrobeCategory; shown: string[] }
@@ -98,15 +104,22 @@ function nextTypedBriefStep(a: BriefAnswers): JourneyStep {
   if (!a.lifestyle) return 'lifestyle';
   if (!a.budgetMode) return 'budgetMode';
   if (a.budgetMode === 'Explore all price levels') return 'review';
-  if (!a.currency) return 'currency';
   if (!a.amount) return 'amount';
   return 'review';
 }
 
 const clean = (s: string) => s.replace(/\s+/g, ' ').trim().slice(0, 800);
 export const JOURNEY_TITLES = { shopping: 'Let’s go shopping', signature: 'Build my signature style' };
-export function createJourney(kind: JourneyKind, previousBlueprint?: SignatureStyle): StylingJourney {
-  return { version: 1, id: `journey-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, kind, step: 'goal', answers: {}, selectedStyles: previousBlueprint?.preferredStyles ?? [], feedback: [], previousBlueprint };
+export function defaultShoppingCurrency(locale = Intl.DateTimeFormat().resolvedOptions().locale): 'USD' | 'CAD' {
+  return /(?:-|_)CA\b/i.test(locale) ? 'CAD' : 'USD';
+}
+export function createJourney(kind: JourneyKind, previousBlueprint?: SignatureStyle, currency = defaultShoppingCurrency()): StylingJourney {
+  return { version: 1, id: `journey-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, kind, step: 'goal', answers: kind === 'shopping' ? { currency } : {}, selectedStyles: previousBlueprint?.preferredStyles ?? [], feedback: [], previousBlueprint };
+}
+/** Resume an older saved intake without bringing back the removed currency question. */
+export function normalizeShoppingIntake(s: StylingJourney): StylingJourney {
+  if (s.kind !== 'shopping') return s;
+  return { ...s, answers: { ...s.answers, currency: s.answers.currency ?? defaultShoppingCurrency() }, step: s.step === 'currency' ? 'amount' : s.step };
 }
 export function journeyQuestion(s: StylingJourney): { text: string; choices: JourneyChoice[] } {
   const choices = (...labels: string[]) => labels.map(label => ({ id: label, label }));
@@ -130,10 +143,14 @@ export function journeyQuestion(s: StylingJourney): { text: string; choices: Jou
   }
 }
 export function answerJourney(s: StylingJourney, value: string): StylingJourney {
+  s = normalizeShoppingIntake(s);
   const answer = clean(value);
   if (!answer) return s;
   if (s.step === 'review' || s.step === 'done') return s;
-  if (s.step === 'amount' && (!/^\d+(?:\.\d{1,2})?$/.test(answer.replace(/,/g, '')) || Number(answer.replace(/,/g, '')) <= 0)) {
+  const money = s.step === 'amount' ? readShoppingBrief(answer) : {};
+  const amount = money.amount ?? answer.replace(/,/g, '');
+  const validMoneyInput = /^(?:(?:USD|CAD|US\$|CA\$|C\$|\$)\s*)?\d[\d,]*(?:\.\d{1,2})?(?:\s*(?:USD|CAD|dollars?|bucks))?$/i.test(answer);
+  if (s.step === 'amount' && (!validMoneyInput || !/^\d+(?:\.\d{1,2})?$/.test(amount) || Number(amount) <= 0)) {
     return { ...s, error: 'Please enter a positive amount, such as 150. You can also go back and explore all price levels.' };
   }
   // "Or tell Gem in your own words": a typed shopping request (not a chip) is
@@ -149,9 +166,9 @@ export function answerJourney(s: StylingJourney, value: string): StylingJourney 
     };
     return { ...s, typedBrief: true, answers, step: nextTypedBriefStep(answers), error: undefined };
   }
-  const answers = { ...s.answers, [s.step]: answer === 'Keep my comfort preferences' ? s.previousBlueprint?.comfort ?? answer : answer };
+  const answers = { ...s.answers, [s.step]: s.step === 'amount' ? amount : answer === 'Keep my comfort preferences' ? s.previousBlueprint?.comfort ?? answer : answer, ...(s.step === 'amount' && money.currency ? { currency: money.currency } : {}) };
   const next: Partial<Record<JourneyStep, JourneyStep>> = { goal: 'lifestyle', lifestyle: 'comfort', comfort: s.kind === 'shopping' ? 'budgetMode' : 'palette', palette: 'review', currency: 'amount', amount: 'review' };
-  let step = s.step === 'budgetMode' ? answer === 'Explore all price levels' ? 'review' : 'currency' : next[s.step] ?? s.step;
+  let step = s.step === 'budgetMode' ? answer === 'Explore all price levels' ? 'review' : s.kind === 'shopping' ? 'amount' : 'currency' : next[s.step] ?? s.step;
   if (s.kind === 'shopping' && s.step === 'lifestyle' && s.previousBlueprint?.comfort) {
     answers.comfort = s.previousBlueprint.comfort;
     step = 'budgetMode';
@@ -162,8 +179,8 @@ export function answerJourney(s: StylingJourney, value: string): StylingJourney 
   const finalAnswers = { ...answers, ...(s.step === 'currency' ? { currency: answer.toUpperCase() } : {}) };
   if (s.typedBrief) {
     if (s.step === 'budgetMode' && answer !== 'Explore all price levels') {
-      // A newly chosen limit type must get its own currency and amount.
-      delete finalAnswers.currency; delete finalAnswers.amount;
+      // Keep the session currency; only the amount needs answering.
+      delete finalAnswers.amount;
       finalAnswers.budgetMode = answer;
     }
     step = nextTypedBriefStep(finalAnswers);
@@ -175,6 +192,41 @@ export function journeyBudget(s: StylingJourney, priorityCount = 1): { currency:
   const amount = Number(s.answers.amount.replace(/,/g, ''));
   if (!Number.isFinite(amount) || amount <= 0) return null;
   return { currency: s.answers.currency, ceiling: s.answers.budgetMode === 'A total for this trip' ? Math.floor(amount / Math.max(1, priorityCount) * 100) / 100 : amount };
+}
+
+/** Update money before generating prose. Bare numbers are accepted only by the amount question. */
+export function refineShoppingBudget(s: StylingJourney, text: string): StylingJourney | null {
+  if (s.kind !== 'shopping' || !/\bbudget\b|\b(?:spend|spending)\b/i.test(text)) return null;
+  if (/\b(?:do not|don['’]t)\b/i.test(text)) return { ...s, error: 'Your budget is unchanged. Tell me the new amount if you want to change it.' };
+  if (NO_BUDGET.test(text)) return { ...s, answers: { ...s.answers, budgetMode: 'Explore all price levels', amount: undefined }, error: undefined };
+  const numbers = text.match(/\d[\d,]*(?:\.\d+)?/g) ?? [];
+  // Multiple numbers, negations and ranges need clarification, never an optimistic acknowledgement.
+  if (numbers.length !== 1 || /\b(?:not|don['’]t|between|or)\b|[-–]\s*\d/i.test(text)) {
+    return { ...s, error: 'What should the new budget be? For example, “Set my budget to 400”.' };
+  }
+  let amount = Number(numbers[0].replace(/,/g, ''));
+  if (/\bby\b/i.test(text)) {
+    const previous = Number(s.answers.amount?.replace(/,/g, ''));
+    const increase = /\b(increase|raise|add|up)\b/i.test(text);
+    const decrease = /\b(decrease|reduce|lower|cut|down)\b/i.test(text);
+    if (!Number.isFinite(previous) || increase === decrease || s.answers.budgetMode === 'Explore all price levels') {
+      return { ...s, error: 'Please tell me the new budget amount, such as “Set my budget to 400”.' };
+    }
+    amount = previous + (increase ? amount : -amount);
+  }
+  if (!Number.isFinite(amount) || amount <= 0 || !/^\d[\d,]*(?:\.\d{1,2})?$/.test(numbers[0])) {
+    return { ...s, error: 'Please enter a positive budget with no more than two decimal places.' };
+  }
+  const explicit = readShoppingBrief(text);
+  const perPiece = /\b(per (?:piece|item)|each|apiece)\b/i.test(text);
+  const total = /\b(total|overall|altogether)\b/i.test(text);
+  const budgetMode = perPiece ? 'A limit per piece' : total ? 'A total for this trip' : s.answers.budgetMode;
+  if (!budgetMode || budgetMode === 'Explore all price levels') {
+    return { ...s, error: 'Is that a total budget or a limit per piece? Tell me, for example, “Total budget 400”.' };
+  }
+  const currency = explicit.currency ?? s.answers.currency;
+  if (!currency) return { ...s, error: 'Please include USD or CAD with the new budget.' };
+  return { ...s, answers: { ...s.answers, budgetMode, currency, amount: String(Math.round(amount * 100) / 100) }, error: undefined };
 }
 export function blueprintFromJourney(s: StylingJourney): SignatureStyle {
   return { version: 1, goal: s.answers.goal ?? '', lifestyle: s.answers.lifestyle ?? '', comfort: s.answers.comfort ?? '', palette: s.answers.palette ?? '', preferredStyles: [...new Set(s.selectedStyles)], feedback: [...(s.previousBlueprint?.feedback ?? []), ...s.feedback].slice(-80), updatedAt: new Date().toISOString() };

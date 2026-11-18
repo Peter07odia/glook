@@ -1,7 +1,7 @@
 jest.mock('../../../../services/ai/base/GeminiService', () => ({ GeminiService: jest.fn() }));
 jest.mock('../../../../services/catalogBrowseService', () => ({ catalogBrowseService: { loadIndex: jest.fn() } }));
 import { createJourney } from '../model';
-import { journeyPrompt, pickCatalogOptions, validateJourneyPlan } from '../journeyService';
+import { allocateShoppingBudgets, convertPrice, journeyPrompt, pickCatalogOptions, validateJourneyPlan } from '../journeyService';
 import type { SearchResult } from '../../../../services/search';
 
 const product = (id: string, price: number, currency = 'USD', extra: any = {}): SearchResult => ({ id, title: 'Black leather loafers', brand: 'Brand '+id, image: 'https://img.example/'+id, url: 'https://shop.example/'+id, price: String(price), priceNumeric: price, currency, enriched: true, enrichedData: { images: [] }, catalog: { category: 'footwear', kind: 'footwear', department: 'men', country: currency === 'USD' ? 'US' : 'CA', currentColor: 'Black', adult: true, ...extra } } as any);
@@ -80,5 +80,52 @@ describe('real catalog options and grounded plans', () => {
   it('puts the answer to the shopper\'s question ahead of the plan intro', () => {
     const plan = validateJourneyPlan({ answer: 'I searched for black to match your heels.', intro: 'Here are colourful picks.', priorities: [priority], directions: [] }, []);
     expect(plan.intro).toBe('I searched for black to match your heels.\n\nHere are colourful picks.');
+  });
+});
+
+
+describe('shopping relevance and shared totals', () => {
+  it('makes room for a pricier addition when the other piece is inexpensive', () => {
+    const s = { ...createJourney('shopping'), answers: { budgetMode: 'A total for this trip', amount: '200', currency: 'CAD' } };
+    const dress = { id: 'dress', title: 'Maxi dress', query: 'maxi dress', category: 'dresses' as const, reason: 'An evening option', wardrobeIds: [] };
+    const index = [product('shoe', 130, 'CAD'), { ...product('dress', 40, 'CAD', { category: 'dresses', kind: 'clothing' }), title: 'Cotton maxi dress' }, product('usd', 120, 'USD')];
+    const allocation = allocateShoppingBudgets(index, [priority, dress], s, 'male')!;
+    expect(allocation).toEqual({ p: 145, dress: 55 });
+    expect(Object.values(allocation).reduce((sum, value) => sum + value, 0)).toBeLessThanOrEqual(200);
+    expect(pickCatalogOptions(index, priority, { ...s, answers: { ...s.answers, budgetMode: 'A limit per piece', amount: String(allocation.p) } }, 'male', 2).map(p => p.id)).toEqual(['shoe']);
+  });
+  it('counts a cheaper shop in another currency at its converted price instead of hiding it', () => {
+    const s = { ...createJourney('shopping'), answers: { budgetMode: 'A total for this trip', amount: '200', currency: 'CAD' } };
+    const dress = { id: 'dress', title: 'Maxi dress', query: 'maxi dress', category: 'dresses' as const, reason: 'An evening option', wardrobeIds: [] };
+    const index = [product('shoe', 130, 'CAD'), { ...product('dress', 40, 'CAD', { category: 'dresses', kind: 'clothing' }), title: 'Cotton maxi dress' }, product('usd', 50, 'USD')];
+    const allocation = allocateShoppingBudgets(index, [priority, dress], s, 'male')!;
+    expect(Object.values(allocation).reduce((sum, value) => sum + value, 0)).toBeLessThanOrEqual(200);
+    expect(allocation.p).toBeGreaterThan(convertPrice(50, 'USD', 'CAD')!);
+    expect(pickCatalogOptions(index, priority, { ...s, answers: { ...s.answers, budgetMode: 'A limit per piece', amount: String(allocation.p) } }, 'male', 2).map(p => p.id)).toContain('usd');
+  });
+  it('keeps the original safe caps when the cheapest full selection exceeds the total', () => {
+    const s = { ...createJourney('shopping'), answers: { budgetMode: 'A total for this trip', amount: '100', currency: 'CAD' } };
+    expect(allocateShoppingBudgets([product('shoe', 130, 'CAD')], [priority], s, 'male')).toBeUndefined();
+    expect(pickCatalogOptions([product('shoe', 130, 'CAD')], priority, s, 'male', 1)).toEqual([]);
+  });
+  it('does not recommend wedges as comfortable walking sandals', () => {
+    const sandal = { ...priority, title: 'Sandals', query: 'comfortable sandals', reason: 'For exploring on foot' };
+    const index = [{ ...product('wedge', 20), title: 'Leather wedge sandals' }, { ...product('flat', 35), title: 'Leather flat sandals' }];
+    expect(pickCatalogOptions(index, sandal, createJourney('shopping'), 'male', 1).map(p => p.id)).toEqual(['flat']);
+  });
+  it('requires source support for requested dress length and lightweight construction', () => {
+    const dress = { ...priority, query: 'lightweight maxi dress', category: 'dresses' as const };
+    const index = [
+      { ...product('mini', 10, 'USD', { category: 'dresses', kind: 'clothing' }), title: 'Lightweight mini dress' },
+      { ...product('unknown', 20, 'USD', { category: 'dresses', kind: 'clothing' }), title: 'Long sleeve maxi dress' },
+      { ...product('match', 40, 'USD', { category: 'dresses', kind: 'clothing' }), title: 'Maxi dress', description: 'A lightweight cotton dress.' },
+    ];
+    expect(pickCatalogOptions(index, dress, createJourney('shopping'), 'male', 1).map(p => p.id)).toEqual(['match']);
+  });
+  it('a larger budget actually admits newly eligible products', () => {
+    const s = { ...createJourney('shopping'), answers: { budgetMode: 'A total for this trip', amount: '200', currency: 'CAD' } };
+    const index = [product('a', 60, 'CAD'), product('b', 100, 'CAD')];
+    expect(pickCatalogOptions(index, priority, s, 'male', 3).map(p => p.id)).toEqual(['a']);
+    expect(pickCatalogOptions(index, priority, { ...s, answers: { ...s.answers, amount: '400' } }, 'male', 3).map(p => p.id)).toEqual(['a', 'b']);
   });
 });

@@ -20,8 +20,8 @@ describe('guided styling intake', () => {
     expect(journeyQuestion(s).text).toBe('Got it. Is there a budget I should keep to?');
     expect(s.answers.goal).toBe(bali);
     s = answerJourney(s, 'A limit per piece');
-    expect(s.step).toBe('currency');
-    s = answer(s, 'CAD', '90');
+    expect(s.step).toBe('amount');
+    s = answer(s, '90 CAD');
     expect(s.step).toBe('review');
     expect(journeyBudget(s)).toEqual({ currency: 'CAD', ceiling: 90 });
 
@@ -32,14 +32,12 @@ describe('guided styling intake', () => {
     const total = answerJourney(createJourney('shopping'), 'Office outfits, total budget 300 USD');
     expect(total.answers).toMatchObject({ budgetMode: 'A total for this trip', currency: 'USD', amount: '300' });
   });
-  it('never guesses the currency of a typed amount and skips comfort for typed requests', () => {
+  it('uses the session currency without asking a separate question and skips comfort for typed requests', () => {
     let s = answerJourney(createJourney('shopping', { comfort: 'No tight tops' } as any), 'Jeans under $100');
     expect(s.step).toBe('lifestyle'); // nothing says what they are for
     expect(s.answers.comfort).toBe('No tight tops');
     s = answerJourney(s, 'Weekends and downtime');
-    expect(s.step).toBe('currency');
-    expect(journeyQuestion(s).text).toContain('Is that 100 in USD or CAD?');
-    s = answerJourney(s, 'USD');
+    expect(s.answers.currency).toBe('USD');
     expect(s.step).toBe('review');
     expect(journeyBudget(s)).toEqual({ currency: 'USD', ceiling: 100 });
     expect(answerJourney(createJourney('signature'), 'Polished but relaxed').step).toBe('lifestyle');
@@ -49,14 +47,14 @@ describe('guided styling intake', () => {
     expect(answerJourney(s, '150').step).toBe('budgetMode');
     s = answer(s, 'A limit per piece');
     expect(answerJourney(s, 'EUR').error).toBeTruthy();
-    s = answer(s, 'CAD');
+    s = { ...s, answers: { ...s.answers, currency: 'CAD' } };
     expect(s.step).toBe('amount');
-    for (const value of ['-5', '0', '100 and 200', 'NaN', 'Infinity']) expect(answerJourney(s, value).error).toBeTruthy();
+    for (const value of ['-5', '-5 CAD', '0', '100 and 200', '200 CAD and 400', 'NaN', 'Infinity']) expect(answerJourney(s, value).error).toBeTruthy();
     s = answer(s, '150');
     expect(journeyBudget(s)).toEqual({ currency: 'CAD', ceiling: 150 });
   });
   it('allocates a total without exceeding it, and can explore all price levels', () => {
-    const s = answer(createJourney('shopping'), 'Help me find useful additions', 'Work', 'Relaxed', 'A total for this trip', 'USD', '100');
+    const s = answer(createJourney('shopping'), 'Help me find useful additions', 'Work', 'Relaxed', 'A total for this trip', '100 USD');
     expect(journeyBudget(s, 3)).toEqual({ currency: 'USD', ceiling: 33.33 });
     expect(journeyBudget({ ...s, answers: { ...s.answers, budgetMode: 'Explore all price levels' } }, 3)).toBeNull();
   });
@@ -73,5 +71,38 @@ describe('guided styling intake', () => {
     expect(signatureStyleContext(profile)).toContain('current request can override');
     expect(profile.comfort).toBe('No tight tops');
     expect(parseSignatureStyle({ version: 999 })).toBeNull();
+  });
+});
+
+
+describe('budget refinements', () => {
+  const { refineShoppingBudget } = require('../model');
+  const state = { ...createJourney('shopping'), step: 'review' as const, answers: { goal: 'Bali for three days', amount: '200', currency: 'CAD', budgetMode: 'A total for this trip' } };
+  it.each([['Increase my budget to 400', '400'], ['Set my budget to 1,200.50', '1200.5'], ['Increase my budget by 50', '250'], ['Reduce my budget by 50', '150']])('parses %s', (text, amount) => {
+    expect(refineShoppingBudget(state, text).answers).toMatchObject({ amount, currency: 'CAD', goal: state.answers.goal, budgetMode: state.answers.budgetMode });
+  });
+  it.each(['Budget -400', 'Budget 0', 'Budget 200 or 400', 'Do not increase my budget to 400', 'Budget 400.555', 'Increase my budget'])('clarifies %s without changing the amount', text => {
+    const result = refineShoppingBudget(state, text);
+    expect(result.error).toBeTruthy(); expect(result.answers.amount).toBe('200');
+  });
+  it('does not mistake a trip duration or a size for money', () => {
+    expect(refineShoppingBudget(state, 'Make it a 4 day trip')).toBeNull();
+    expect(refineShoppingBudget(state, 'Size 8 sandals')).toBeNull();
+  });
+});
+
+
+describe('currency question removal', () => {
+  it('preserves CAD while proceeding directly from budget type to amount', () => {
+    const s = answer(createJourney('shopping', undefined, 'CAD'), 'A three day Bali vacation', 'A total for this trip');
+    expect(s.step).toBe('amount');
+    expect(journeyQuestion(s).text).toBe('What is your total budget in CAD?');
+    expect(answerJourney(s, '200').answers.currency).toBe('CAD');
+  });
+  it('resumes a legacy currency question as an amount question', () => {
+    const legacy = { ...createJourney('shopping'), step: 'currency' as const, typedBrief: true, answers: { goal: 'Bali vacation', lifestyle: 'Trip', budgetMode: 'A total for this trip', currency: 'CAD' } };
+    const next = answerJourney(legacy, '200');
+    expect(next.step).toBe('review');
+    expect(next.answers).toMatchObject({ currency: 'CAD', amount: '200' });
   });
 });

@@ -3,10 +3,10 @@ import { shopSummary, useStylingJourney } from '../useStylingJourney';
 import { blueprintFromJourney, createJourney } from '../model';
 import type { ChatMessage } from '../../types';
 const { create, act } = require('react-test-renderer');
-const mockGet = jest.fn(), mockSave = jest.fn(), mockPropose = jest.fn(), mockCatalog = jest.fn();
+const mockGet = jest.fn(), mockSave = jest.fn(), mockPropose = jest.fn(), mockCatalog = jest.fn(), mockPick = jest.fn();
 jest.mock('../../../../services/signatureStyleService', () => ({ signatureStyleService: { get: (...args: unknown[]) => mockGet(...args), save: (...args: unknown[]) => mockSave(...args) } }));
 jest.mock('../../../../services/catalogBrowseService', () => ({ catalogBrowseService: { loadIndex: () => mockCatalog() } }));
-jest.mock('../journeyService', () => ({ proposeJourney: (...args: unknown[]) => mockPropose(...args), pickCatalogOptions: () => [] }));
+jest.mock('../journeyService', () => ({ proposeJourney: (...args: unknown[]) => mockPropose(...args), allocateShoppingBudgets: () => undefined, pickCatalogOptions: (...args: unknown[]) => mockPick(...args) }));
 let controller: ReturnType<typeof useStylingJourney>;
 let messages: ChatMessage[] = [];
 let clear: () => void;
@@ -23,7 +23,7 @@ function Harness({ initial = [] as ChatMessage[], userId = 'user-a' }) {
 const doAction = (id: string) => act(async () => { await controller.action(final(), id); });
 const say = (text: string) => act(async () => { await controller.reply(text); });
 beforeEach(async () => {
-  jest.clearAllMocks(); messages = [];
+  jest.clearAllMocks(); messages = []; mockPick.mockReturnValue([]);
   mockGet.mockResolvedValue(null); mockSave.mockResolvedValue({}); mockCatalog.mockResolvedValue([]);
   mockPropose.mockImplementation(async (s: any) => ({ intro: 'Choose your direction', priorities: s.kind === 'shopping' ? [{ id: 'p', title: 'Loafers', reason: 'An option to confirm', query: 'black loafers', category: 'footwear', wardrobeIds: [] }] : [], directions: s.kind === 'signature' ? [{ id: 'd', styleId: 'minimalist', title: 'Clean lines', reason: 'Simple colors', products: [] }] : [] }));
   await act(async () => { root = create(React.createElement(Harness)); });
@@ -125,5 +125,91 @@ describe('styling journey conversations', () => {
     await say('cancel');
     expect(controller.active).toBeNull();
     expect(mockPropose).not.toHaveBeenCalled();
+  });
+});
+
+
+describe('shopping refinements', () => {
+  const startBali = async () => {
+    await act(async () => { await controller.start('shopping'); });
+    for (const answer of ['Items for a three day vacation to Bali', 'A total for this trip', '200 CAD']) await say(answer);
+    await doAction('shop');
+  };
+  it('applies 200 -> 400 to the actual product filter without regenerating the trip', async () => {
+    await startBali();
+    const plan = final().stylingJourney!.plan;
+    mockPropose.mockClear(); mockCatalog.mockClear(); mockPick.mockClear();
+    await say('Increase my budget to 400');
+    expect(final().stylingJourney!.answers).toMatchObject({ amount: '400', currency: 'CAD', budgetMode: 'A total for this trip', goal: 'Items for a three day vacation to Bali' });
+    expect(final().stylingJourney!.plan!.priorities[0].query).toBe(plan!.priorities[0].query);
+    expect(mockPropose).not.toHaveBeenCalled();
+    expect(mockCatalog).toHaveBeenCalledTimes(1);
+    expect(mockPick).toHaveBeenCalledWith([], expect.anything(), expect.objectContaining({ answers: expect.objectContaining({ amount: '400', currency: 'CAD' }) }), 'male', 1);
+    expect(final().text).toContain('total budget is now CAD 400');
+  });
+  it('retains the new budget on a failed refresh and retries without another AI proposal', async () => {
+    await startBali();
+    mockCatalog.mockRejectedValueOnce(new Error('offline'));
+    await say('Increase my budget to 400');
+    expect(final().stylingJourney!.answers.amount).toBe('400');
+    expect(final().stylingJourney!.plan!.priorities[0].products).toBeUndefined();
+    expect(final().stylingJourney!.error).toContain('Retry options');
+    await doAction('shop');
+    expect(final().stylingJourney!.error).toBeUndefined();
+    expect(final().stylingJourney!.answers.amount).toBe('400');
+  });
+  it('edits only the budget and preserves it on reopening', async () => {
+    await startBali();
+    await doAction('budget'); await say('400');
+    const restored = [...messages];
+    await act(async () => { root.unmount(); root = create(React.createElement(Harness, { initial: restored })); });
+    expect(controller.active!.answers).toMatchObject({ amount: '400', currency: 'CAD', goal: 'Items for a three day vacation to Bali' });
+    await say('Reduce my budget by 50');
+    expect(final().stylingJourney!.answers.amount).toBe('350');
+  });
+  it('keeps skipped additions skipped when changing the budget', async () => {
+    await startBali();
+    await doAction('dismiss:p');
+    mockPick.mockClear();
+    await say('Increase my budget to 400');
+    expect(final().stylingJourney!.dismissedPriorityIds).toContain('p');
+    expect(mockPick).not.toHaveBeenCalled();
+  });
+  it('changes preferences without restarting and automatically loads revised options', async () => {
+    await startBali();
+    await doAction('edit');
+    expect(controller.active!.step).toBe('review');
+    expect(controller.active!.answers.amount).toBe('200');
+    mockCatalog.mockClear();
+    await say('No heels, only flat sandals');
+    expect(mockCatalog).toHaveBeenCalledTimes(1);
+    expect(final().stylingJourney!.answers.comfort).toContain('No heels');
+    expect(final().stylingJourney!.answers.amount).toBe('200');
+  });
+  it('never applies a skipped positional ID to a different regenerated addition', async () => {
+    await startBali();
+    await doAction('dismiss:p');
+    mockPropose.mockResolvedValueOnce({ intro: 'Updated', priorities: [{ id: 'p', title: 'Shirt', query: 'linen shirt', category: 'tops', reason: 'An option', wardrobeIds: [] }], directions: [] });
+    await say('Find a linen shirt instead');
+    expect(final().stylingJourney!.dismissedPriorityIds).toEqual([]);
+    expect(final().stylingJourney!.skippedAdditions).toEqual([expect.objectContaining({ title: 'Loafers' })]);
+    expect(final().stylingJourney!.plan!.priorities[0].searchStatus).toBe('empty');
+  });
+  it('handles a combined budget and preference change', async () => {
+    await startBali();
+    await say('Increase my budget to 400 and no heels');
+    expect(final().stylingJourney!.answers).toMatchObject({ amount: '400', currency: 'CAD' });
+    expect(final().stylingJourney!.answers.comfort).toContain('no heels');
+    expect(final().stylingJourney!.plan!.priorities[0].searchStatus).toBe('empty');
+  });
+  it('does not publish a late product refresh after the conversation is cleared', async () => {
+    await startBali();
+    let resolve!: (value: unknown[]) => void;
+    mockCatalog.mockImplementationOnce(() => new Promise(r => { resolve = r; }));
+    let pending!: Promise<void>;
+    await act(async () => { pending = controller.reply('Increase my budget to 400'); });
+    await act(async () => { controller.reset(); clear(); });
+    await act(async () => { resolve([]); await pending; });
+    expect(messages).toEqual([]);
   });
 });

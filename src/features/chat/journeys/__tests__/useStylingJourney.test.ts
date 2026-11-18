@@ -42,9 +42,12 @@ describe('styling journey conversations', () => {
     expect(final().stylingJourney?.plan?.priorities[0].searchStatus).toBe('empty');
     expect(persist).toHaveBeenCalled();
   });
-  it('goes straight to suggestions for a shopping request typed in the user’s own words', async () => {
+  it('answers a typed shopping request, asking only what it leaves out', async () => {
     await act(async () => { await controller.start('shopping'); });
     await say('Items for a 3 day vacation to Bali');
+    expect(mockPropose).not.toHaveBeenCalled();
+    expect(final().text).toBe('Got it. Is there a budget I should keep to?');
+    await say('Explore all price levels');
     expect(mockPropose).toHaveBeenCalledTimes(1);
     expect(mockPropose).toHaveBeenCalledWith(expect.objectContaining({ step: 'review', answers: expect.objectContaining({ goal: 'Items for a 3 day vacation to Bali' }) }), [], 'male');
     expect(final().text).toBe('Choose your direction');

@@ -1,6 +1,7 @@
 import React, { useCallback, useMemo, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Modal, View, StyleSheet, ScrollView, Text, TouchableOpacity, Switch } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useNavigation } from '@react-navigation/native';
 import { AlertTriangle, RefreshCw, Trash2 } from 'lucide-react-native';
 
 import { usePlannerStore, plannerDateUtils } from '../../lib/store/plannerStore';
@@ -36,7 +37,8 @@ import { haptics } from '../../lib/haptics';
 import { buildPersonalizationProfile } from '../../lib/personalization';
 import {
   describeWidgetTryOnSelectionIssue,
-  describeWidgetTryOnState,
+  resolveWidgetTryOnGuidance,
+  type WidgetTryOnFixAction,
 } from '../../services/widgetTryOnMessages';
 
 const formatReadableDate = (dateKey: string) => {
@@ -53,6 +55,12 @@ const WEAR_OPTIONS: { status: WornStatus; label: string }[] = [
   { status: 'changed', label: 'Wore something else' },
   { status: 'skipped', label: 'Skipped' },
 ];
+
+const WIDGET_FIX_LABELS: Record<Exclude<WidgetTryOnFixAction, 'update'>, string> = {
+  enable: 'Turn on widget try-on',
+  edit: 'Edit outfit',
+  avatar: 'Open Try On',
+};
 
 const PlannerSheet = () => {
   const insets = useSafeAreaInsets();
@@ -79,8 +87,10 @@ const PlannerSheet = () => {
     clearDay,
     setWornStatus,
     refreshFromCloud,
-    requestDayPlan
+    requestDayPlan,
+    widgetFixDate
   } = usePlannerStore();
+  const navigation = useNavigation<any>();
 
   const [hasSelectedDate, setHasSelectedDate] = useState(false);
   const [wardrobeItems, setWardrobeItems] = useState<SavedWardrobeItem[]>([]);
@@ -204,8 +214,15 @@ const PlannerSheet = () => {
   }, [selectedOutfit, widgetAutomationEnabled]);
 
   const widgetTryOnIssue = useMemo(
-    () => describeWidgetTryOnState(widgetTryOnState),
-    [widgetTryOnState],
+    () => resolveWidgetTryOnGuidance({
+      state: widgetTryOnState,
+      toggleOn: selectedWidgetTryOnEnabled,
+      selectionIssue: selectedOutfit
+        ? describeWidgetTryOnSelectionIssue(selectWidgetTryOnItems(selectedOutfit))
+        : null,
+      openedFromWidget: widgetFixDate === selectedDate && Boolean(selectedOutfit),
+    }),
+    [widgetTryOnState, selectedWidgetTryOnEnabled, selectedOutfit, widgetFixDate, selectedDate],
   );
 
   const handleSelectDate = useCallback((dateKey: string, meta: CalendarDayEntry) => {
@@ -331,6 +348,15 @@ const PlannerSheet = () => {
       ],
     );
   }, [requestUpdatedTryOn]);
+
+  const handleWidgetTryOnFix = useCallback((action: WidgetTryOnFixAction) => {
+    if (action === 'enable') void handleWidgetTryOnToggle(true);
+    else if (action === 'edit') setIsEditingOutfit(true);
+    else if (action === 'avatar') {
+      closePlanner();
+      navigation.navigate('TryOn');
+    } else handleRequestUpdatedTryOn();
+  }, [handleWidgetTryOnToggle, closePlanner, navigation, handleRequestUpdatedTryOn]);
 
   const handleEditItem = useCallback((itemIndex: number, newItem: OutfitItem) => {
     if (!selectedOutfit) return;
@@ -559,10 +585,22 @@ const PlannerSheet = () => {
                     <View style={styles.widgetTryOnIssueCopy}>
                       <Text style={styles.widgetTryOnIssueTitle}>{widgetTryOnIssue.title}</Text>
                       <Text style={styles.widgetTryOnIssueMessage}>{widgetTryOnIssue.message}</Text>
+                      {widgetTryOnIssue.action && widgetTryOnIssue.action !== 'update' ? (
+                        <TouchableOpacity
+                          style={styles.widgetTryOnFixButton}
+                          onPress={() => handleWidgetTryOnFix(widgetTryOnIssue.action)}
+                          disabled={widgetToggleBusy}
+                          accessibilityRole="button"
+                        >
+                          <Text style={styles.widgetTryOnFixButtonText}>
+                            {WIDGET_FIX_LABELS[widgetTryOnIssue.action]}
+                          </Text>
+                        </TouchableOpacity>
+                      ) : null}
                     </View>
                   </View>
                 ) : null}
-                {widgetTryOnState.errorCode === 'OUTFIT_CHANGED_AFTER_GENERATION' ? (
+                {widgetTryOnIssue?.action === 'update' ? (
                   <TouchableOpacity
                     style={styles.updateTryOnButton}
                     onPress={handleRequestUpdatedTryOn}
@@ -741,6 +779,19 @@ const styles = StyleSheet.create({
     fontSize: 12,
     lineHeight: 17,
     color: '#6B4E00',
+  },
+  widgetTryOnFixButton: {
+    alignSelf: 'flex-start',
+    marginTop: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 999,
+    backgroundColor: '#6B4E00',
+  },
+  widgetTryOnFixButtonText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#fff',
   },
   wearPrompt: {
     marginHorizontal: 16,

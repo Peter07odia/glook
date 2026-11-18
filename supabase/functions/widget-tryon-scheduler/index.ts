@@ -140,7 +140,7 @@ async function processJob({ serviceClient, supabaseUrl, internalSecret, job }: {
       errorCode,
       errorMessage: 'Create a primary custom avatar to use daily widget try-on.',
     });
-    await sendActionRequiredPush(serviceClient, claimed.user_id, errorCode);
+    await sendActionRequiredPush(serviceClient, claimed.user_id, errorCode, planned.date);
     return { jobId: claimed.id, claimed: true, status: 'needs_action', errorCode };
   }
 
@@ -151,7 +151,7 @@ async function processJob({ serviceClient, supabaseUrl, internalSecret, job }: {
       errorCode,
       errorMessage: itemValidation.errorMessage || errorCode,
     });
-    await sendActionRequiredPush(serviceClient, claimed.user_id, errorCode);
+    await sendActionRequiredPush(serviceClient, claimed.user_id, errorCode, planned.date);
     return { jobId: claimed.id, claimed: true, status: 'needs_action', errorCode };
   }
 
@@ -190,7 +190,7 @@ async function processJob({ serviceClient, supabaseUrl, internalSecret, job }: {
     });
 
     if (classification.status === 'needs_action') {
-      await sendActionRequiredPush(serviceClient, claimed.user_id, classification.errorCode);
+      await sendActionRequiredPush(serviceClient, claimed.user_id, classification.errorCode, planned.date);
     }
 
     return {
@@ -251,11 +251,12 @@ async function markJob(serviceClient: any, jobId: string, status: string, option
     .eq('id', jobId);
 }
 
-async function sendActionRequiredPush(serviceClient: any, userId: string, errorCode: string) {
+async function sendActionRequiredPush(serviceClient: any, userId: string, errorCode: string, date: string) {
   await sendExpoPushToUser(serviceClient, userId, {
     title: 'Daily try-on needs attention',
     body: getActionRequiredNotificationBody(errorCode),
-    data: { source: 'daily_widget', errorCode },
+    // Tapping opens the planner on that day, where the fix is explained.
+    data: { source: 'daily_widget', errorCode, url: `colorsoflife://planner?plannerDate=${date}&from=widget` },
     preferenceKey: 'tryOnNeedsAction',
   });
 }

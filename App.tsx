@@ -80,6 +80,7 @@ const navigationLinking: LinkingOptions<RootStackParamList> = {
         screens: {
           Profile: 'tryon-result/:tryOnResultId',
           TryOn: 'try-on',
+          Search: 'planner',
         },
       },
     },

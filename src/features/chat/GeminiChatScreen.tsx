@@ -2459,6 +2459,23 @@ const GeminiChatScreen: React.FC = () => {
     navigation.setParams?.({ productContext: undefined, tryOnContext: undefined });
   }, [route.params?.productContext, route.params?.tryOnContext, navigation, appendMessage]);
 
+  // Daily Fit widget / try-on push → open the planner on that day so the user
+  // sees why the try-on didn't run and how to fix it. Wait for the planner
+  // store to finish loading this user: hydration closes the planner, which
+  // would otherwise undo the open on a cold launch from the widget.
+  const plannerLinkDate = route.params?.plannerDate;
+  const plannerLinkFrom = route.params?.from;
+  const plannerReadyForUser = usePlannerStore(state => (
+    !state.isHydrating && Boolean(user?.id) && state.activeUserId === user?.id
+  ));
+  useEffect(() => {
+    if (!plannerLinkDate || !plannerReadyForUser) return;
+    navigation.setParams?.({ plannerDate: undefined, from: undefined });
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(plannerLinkDate)) return;
+    Keyboard.dismiss();
+    openPlanner(plannerDateUtils.parseDateKey(plannerLinkDate), { fromWidget: plannerLinkFrom === 'widget' });
+  }, [plannerLinkDate, plannerLinkFrom, plannerReadyForUser, navigation, openPlanner]);
+
   // ---- Gem agent (Phase 4, behind GEM_AGENT_V2_ENABLED) ----
   // Per-turn bookkeeping keyed by the assistant message id: the user's text
   // (for memory and the fallback), the user message and its persist promise.

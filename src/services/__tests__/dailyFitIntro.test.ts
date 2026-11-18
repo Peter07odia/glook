@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Alert, Platform } from 'react-native';
 
+jest.mock('@react-native-async-storage/async-storage', () => require('@react-native-async-storage/async-storage/jest/async-storage-mock'));
 const mockMaybeSingle = jest.fn();
 const mockEnableForUser = jest.fn();
 jest.mock('../../lib/supabase', () => {
@@ -10,7 +11,8 @@ jest.mock('../../lib/supabase', () => {
   return { supabase: chain };
 });
 jest.mock('../widgetAutomationService', () => {
-  const store = jest.requireActual('@react-native-async-storage/async-storage').default;
+  const storage = require('@react-native-async-storage/async-storage');
+  const store = storage.default ?? storage;
   return {
     widgetAutomationService: {
       getWidgetTryOnEnabledDefault: async () => (await store.getItem('daily-fit-tryon-default')) !== 'off',
@@ -26,9 +28,9 @@ import { buildDailyFitIntroMessage, confirmDailyFitDefault, resolveWidgetTryOnFo
 const completeLook = {
   name: 'Thursday',
   items: [
-    { id: 't', name: 'Tee', category: 'tops', source: 'wardrobe', image: 't.png' },
-    { id: 'b', name: 'Jeans', category: 'bottoms', source: 'wardrobe', image: 'b.png' },
-    { id: 's', name: 'Boots', category: 'footwear', source: 'wardrobe', image: 's.png' },
+    { id: 't', name: 'Tee', category: 'tops', source: 'wardrobe', wardrobeItemId: 't', image: 't.png' },
+    { id: 'b', name: 'Jeans', category: 'bottoms', source: 'wardrobe', wardrobeItemId: 'b', image: 'b.png' },
+    { id: 's', name: 'Boots', category: 'footwear', source: 'wardrobe', wardrobeItemId: 's', image: 's.png' },
   ],
 } as any;
 

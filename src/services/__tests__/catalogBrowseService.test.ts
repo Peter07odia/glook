@@ -1,10 +1,16 @@
 const mockJson=jest.fn(),mockManifest=jest.fn(),mockWrite=jest.fn().mockResolvedValue(undefined),mockRead=jest.fn();
 jest.mock('../newArrivalsService',()=>({getCatalogJson:(...args:any[])=>mockJson(...args),getCatalogManifest:(...args:any[])=>mockManifest(...args),isValidCatalogProduct:(p:any,c:string)=>p.catalog?.country===c&&p.catalog?.adult===true}));
-jest.mock('expo-file-system/legacy',()=>({cacheDirectory:'file:///cache/',writeAsStringAsync:(...args:any[])=>mockWrite(...args),readAsStringAsync:(...args:any[])=>mockRead(...args)}));
+const mockFiles=new Map<string,string>();
+jest.mock('expo-file-system/legacy',()=>({cacheDirectory:'file:///cache/',
+ writeAsStringAsync:(...args:any[])=>{mockFiles.set(args[0],args[1]);return mockWrite(...args);},
+ readAsStringAsync:(...args:any[])=>mockRead(...args),
+ makeDirectoryAsync:async()=>{},readDirectoryAsync:async()=>[],deleteAsync:async()=>{}}));
+const flush=async()=>{for(let i=0;i<40;i++)await new Promise(done=>setTimeout(done,0));};
 const snapshot='20261115142957181',file=`new-arrivals/${snapshot}/browse.json`,detail=`new-arrivals/${snapshot}/US-all/1.json`;
 const item={id:'apify_1',title:'Hoodie',image:'https://img/front',catalog:{adult:true,country:'US',detailPage:detail},enrichedData:{images:['https://img/front']}};
 describe('catalog index and full gallery hydration',()=>{
- beforeEach(()=>{jest.resetModules();jest.clearAllMocks();mockRead.mockReset();mockManifest.mockResolvedValue({snapshot,browseIndex:{file}});});
+ afterEach(async()=>{await flush();});
+ beforeEach(()=>{jest.resetModules();jest.clearAllMocks();mockFiles.clear();mockRead.mockReset();mockManifest.mockResolvedValue({snapshot,browseIndex:{file}});});
  it('loads and caches one complete index, then hydrates the actual source gallery',async()=>{
   const full={...item,description:'Source description',enrichedData:{images:['https://img/front','https://img/back']}};
   mockJson.mockImplementation(async path=>path===file?{version:1,items:[item]}:{version:1,items:[full]});
@@ -71,7 +77,7 @@ describe('catalog index and full gallery hydration',()=>{
   mockJson.mockResolvedValue({version:1,items:[item,{...item,id:'apify_new'}]});
   const ready=jest.fn(),{catalogBrowseService:s}=require('../catalogBrowseService');
   const pending=s.loadIndex(false,ready);
-  await new Promise(done=>setImmediate(done));
+  await flush();
   expect(ready).toHaveBeenCalledWith([item]);
   expect(mockJson).not.toHaveBeenCalled();
   resolve({snapshot,browseIndex:{file}});
@@ -82,7 +88,11 @@ describe('catalog index and full gallery hydration',()=>{
   mockRead.mockResolvedValue(saved);mockManifest.mockRejectedValue(new Error('Offline'));
   const ready=jest.fn(),{catalogBrowseService:s}=require('../catalogBrowseService');
   await expect(s.loadIndex(false,ready)).rejects.toThrow('Offline');
-  expect(ready).toHaveBeenCalledWith([item]);expect(mockWrite).not.toHaveBeenCalled();
+  expect(ready).toHaveBeenCalledWith([item]);
+  await flush();
+  // Only the one-time move of the same saved catalog into pieces; nothing partial.
+  const index=mockFiles.get('file:///cache/discover-browse-v2/index.json');
+  expect(index&&JSON.parse(index)).toEqual({version:2,file,count:1,chunks:1});
  });
  it('delivers first-install cards before the remaining index parts finish, caching only the complete index',async()=>{
   const parts=Array.from({length:5},(_,i)=>`new-arrivals/${snapshot}/browse-${i+1}.json`);
@@ -91,10 +101,36 @@ describe('catalog index and full gallery hydration',()=>{
   mockJson.mockImplementation(async(path:string)=>path===file?{version:1,count:5,parts}:path===parts[4]?final:{version:1,items:[{...item,id:path}]});
   const ready=jest.fn(),{catalogBrowseService:s}=require('../catalogBrowseService');
   const pending=s.loadIndex(false,ready);
-  await new Promise(done=>setImmediate(done));
+  await flush();
   expect(ready.mock.calls[0][0]).toHaveLength(4);expect(mockWrite).not.toHaveBeenCalled();
   resolve({version:1,items:[{...item,id:'apify_last'}]});
-  await expect(pending).resolves.toHaveLength(5);expect(mockWrite).toHaveBeenCalledTimes(1);
+  await expect(pending).resolves.toHaveLength(5);
+  await flush();
+  // Saved in small pieces, with the pointer written last.
+  const writes=mockWrite.mock.calls.map(([path])=>path);
+  expect(writes.at(-1)).toBe('file:///cache/discover-browse-v2/index.json');
+  expect(JSON.parse(mockFiles.get('file:///cache/discover-browse-v2/index.json')!)).toEqual({version:2,file,count:5,chunks:1});
+ });
+
+ it('restores the catalog saved in pieces without the network and checks every piece',async()=>{
+  const items=Array.from({length:1200},(_,i)=>({...item,id:`apify_${i}`}));
+  const dir=`file:///cache/discover-browse-v2/${snapshot}/`;
+  const files:Record<string,string>={'file:///cache/discover-browse-v2/index.json':JSON.stringify({version:2,file,count:1200,chunks:3})};
+  for(let i=0;i<3;i++)files[`${dir}${i}.json`]=JSON.stringify(items.slice(i*500,(i+1)*500));
+  mockRead.mockImplementation(async(path:string)=>{if(!(path in files))throw new Error('missing');return files[path];});
+  mockJson.mockRejectedValue(new Error('offline'));
+  const {catalogBrowseService:s}=require('../catalogBrowseService');
+  await expect(s.loadIndex()).resolves.toHaveLength(1200);
+  expect(mockJson).not.toHaveBeenCalled();
+ });
+
+ it('ignores a piece-saved catalog whose pieces do not add up',async()=>{
+  const dir=`file:///cache/discover-browse-v2/${snapshot}/`;
+  const files:Record<string,string>={'file:///cache/discover-browse-v2/index.json':JSON.stringify({version:2,file,count:9,chunks:1}),[`${dir}0.json`]:JSON.stringify([item])};
+  mockRead.mockImplementation(async(path:string)=>{if(!(path in files))throw new Error('missing');return files[path];});
+  mockJson.mockResolvedValue({version:1,items:[item,{...item,id:'apify_2'}]});
+  const {catalogBrowseService:s}=require('../catalogBrowseService');
+  await expect(s.loadIndex()).resolves.toHaveLength(2);
  });
 
  const mixedSnapshot = '20261117064515255';

@@ -221,38 +221,73 @@ describe('Discover refresh selection', () => {
     expect(feed.total).toBe(81);
   });
 
-  it('refreshes on a later tab visit while preserving the feed on a quick round trip', async () => {
+  const settle = () => act(async () => { jest.advanceTimersByTime(1300); });
+  const withTimers = async (run: () => Promise<void>) => {
+    jest.useFakeTimers({doNotFake:['Date','nextTick','setImmediate','queueMicrotask']});
+    try { await run(); } finally { jest.useRealTimers(); }
+  };
+
+  it('checks for a new catalog only after a later tab visit has settled, and keeps the feed when nothing changed', () => withTimers(async () => {
     const clock=jest.spyOn(Date,'now');
     clock.mockReturnValue(1000000);
     try {
-      await render();const before=keys();
+      await render();const before=ids();
       await act(async()=>{tree.update(<Harness active={false}/>);});
       clock.mockReturnValue(1001000);
       await act(async()=>{tree.update(<Harness active/>);});
+      await settle();
       expect(mockLoad).toHaveBeenCalledTimes(1);
       await act(async()=>{tree.update(<Harness active={false}/>);});
       clock.mockReturnValue(1200000);
       await act(async()=>{tree.update(<Harness active/>);});
+      expect(mockLoad).toHaveBeenCalledTimes(1); // nothing runs while the tab is opening
+      await settle();
       expect(mockLoad).toHaveBeenCalledTimes(2);
-      expect(feed.items.every(item=>!before.has(canonicalProduct(item)))).toBe(true);
+      expect(ids()).toEqual(before); // same catalog: no reshuffle
     } finally {clock.mockRestore();}
-  });
+  }));
 
-  it('refreshes once when the app resumes after being away, without a blank loading screen', async () => {
+  it('brings a newly published catalog forward after an automatic check', () => withTimers(async () => {
+    const clock=jest.spyOn(Date,'now').mockReturnValue(1000000);
+    try {
+      await render();const before=keys();
+      await act(async()=>{tree.update(<Harness active={false}/>);});
+      clock.mockReturnValue(1200000);
+      const added=product(999,{brand:'New brand'});
+      mockLoad.mockResolvedValue([...catalog,added]);
+      await act(async()=>{tree.update(<Harness active/>);});
+      await settle();
+      expect(feed.items[0]).toBe(added);
+      expect(feed.items.slice(1).every(item=>!before.has(canonicalProduct(item)))).toBe(true);
+    } finally {clock.mockRestore();}
+  }));
+
+  it('does not run a pending automatic check if the user leaves the tab before it settles', () => withTimers(async () => {
+    const clock=jest.spyOn(Date,'now').mockReturnValue(1000000);
+    try {
+      await render();
+      await act(async()=>{tree.update(<Harness active={false}/>);});
+      clock.mockReturnValue(1200000);
+      await act(async()=>{tree.update(<Harness active/>);});
+      await act(async()=>{tree.update(<Harness active={false}/>);});
+      await settle();
+      expect(mockLoad).toHaveBeenCalledTimes(1);
+    } finally {clock.mockRestore();}
+  }));
+
+  it('checks once after the app resumes, without blocking or reshuffling while it opens', () => withTimers(async () => {
     let listener!: (state:string)=>void;
     const subscription=jest.spyOn(AppState,'addEventListener').mockImplementation((_event,callback)=>{listener=callback as any;return {remove:jest.fn()};});
     const clock=jest.spyOn(Date,'now').mockReturnValue(1000000);
     try {
-      await render();const before=keys();
+      await render();const before=ids();
       act(()=>listener('background'));clock.mockReturnValue(1200000);
-      const next=deferred<SearchResult[]>();mockLoad.mockReturnValueOnce(next.promise);
-      act(()=>listener('active'));
-      expect(feed.loading).toBe(true);expect(feed.items).toHaveLength(20);
-      expect(feed.items.every(item=>!before.has(canonicalProduct(item)))).toBe(true);
-      act(()=>listener('active'));expect(mockLoad).toHaveBeenCalledTimes(2);
-      await act(async()=>{next.resolve(catalog);await next.promise;});
+      act(()=>listener('active'));act(()=>listener('active'));
+      expect(mockLoad).toHaveBeenCalledTimes(1);expect(ids()).toEqual(before);
+      await settle();
+      expect(mockLoad).toHaveBeenCalledTimes(2);expect(ids()).toEqual(before);
     } finally {clock.mockRestore();subscription.mockRestore();}
-  });
+  }));
 
   it('keeps the same picks after a brief tab switch even following a long browsing session',async()=>{
     const clock=jest.spyOn(Date,'now').mockReturnValue(1000000);
@@ -276,15 +311,16 @@ describe('Discover refresh selection', () => {
     expect(feed.items).toHaveLength(20);expect(feed.loading).toBe(false);
   });
 
-  it('preserves other-category pagination on an automatic refresh',async()=>{
+  it('preserves other-category pagination on an automatic refresh',()=>withTimers(async()=>{
     const clock=jest.spyOn(Date,'now').mockReturnValue(1000000);
     try {
       await render({category:'dresses'});act(()=>feed.loadMore());const before=ids();
       await act(async()=>{tree.update(<Harness category="dresses" active={false}/>);});
       clock.mockReturnValue(1200000);
       await act(async()=>{tree.update(<Harness category="dresses" active/>);});
+      await settle();
       expect(ids()).toEqual(before);expect(feed.items).toHaveLength(40);expect(mockLoad).toHaveBeenCalledTimes(2);
     } finally {clock.mockRestore();}
-  });
+  }));
 
 });

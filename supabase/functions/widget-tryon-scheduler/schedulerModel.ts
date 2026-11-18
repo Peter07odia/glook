@@ -81,7 +81,7 @@ export function validateWidgetOutfitItems(outfitSnapshot: OutfitSnapshot | null 
     };
   }
 
-  const categories = new Set(items.map(item => normalizeTryOnCategory(item.categoryType || item.category || item.name || '')).filter(Boolean));
+  const categories = new Set<string>(items.map(item => normalizeTryOnCategory(item.categoryType || item.category || item.name || '')).filter((category): category is NonNullable<typeof category> => Boolean(category)));
   const hasOnePieceCore = categories.has('dress') || categories.has('outfit_set');
   const hasSeparateCore = categories.has('top') && categories.has('bottom');
   const hasCore = (hasOnePieceCore || hasSeparateCore) && categories.has('shoes');
@@ -132,13 +132,17 @@ export function buildWidgetTryOnRequest(input: {
   avatar: AvatarRow;
   outfitSnapshot: OutfitSnapshot;
 }) {
-  const clothingItems = selectWidgetTryOnSnapshotItems(input.outfitSnapshot).map((item) => ({
-    itemId: item.wardrobeItemId || item.id || null,
-    imageUrl: getItemImageUrl(item),
-    category: normalizeTryOnCategory(item.categoryType || item.category || item.name || '')!,
-    name: item.name || 'Outfit item',
-    inputSource: 'original',
-  }));
+  const clothingItems = selectWidgetTryOnSnapshotItems(input.outfitSnapshot).map((item) => {
+    const category = normalizeTryOnCategory(item.categoryType || item.category || item.name || '')!;
+    return {
+      itemId: item.wardrobeItemId || item.id || null,
+      imageUrl: getItemImageUrl(item),
+      category,
+      name: item.name || 'Outfit item',
+      inputSource: 'original',
+      ...(category === 'bag' ? { accessoryType: widgetAccessoryType(item) } : {}),
+    };
+  });
 
   return {
     operation: 'virtual_tryon',
@@ -163,14 +167,45 @@ export function buildWidgetTryOnRequest(input: {
   };
 }
 
+// Matches the in-app Try On (src/components/tryOn/accessorySlots.ts).
+const MAX_WIDGET_ACCESSORIES = 3;
+
 export function selectWidgetTryOnSnapshotItems(outfitSnapshot: OutfitSnapshot | null | undefined): OutfitItem[] {
   const items = Array.isArray(outfitSnapshot?.items) ? outfitSnapshot!.items! : [];
-  return items.filter(item => {
+  const usable = items.filter(item => {
     const category = normalizeTryOnCategory(item.categoryType || item.category || item.name || '');
-    if (!category || category === 'bag') return false;
+    if (!category) return false;
     if (item.source === 'suggestion') return item.acceptedSuggestion === true;
     return item.source === 'wardrobe' || item.ownershipSource === 'owned' || Boolean(item.wardrobeItemId);
   });
+  const isAccessory = (item: OutfitItem) => normalizeTryOnCategory(item.categoryType || item.category || item.name || '') === 'bag';
+  // Accessories are optional finishing pieces: one without a usable image is
+  // skipped instead of blocking the whole planned look's try-on.
+  const accessories = usable.filter(item => isAccessory(item) && getItemImageUrl(item)).slice(0, MAX_WIDGET_ACCESSORIES);
+  return [...usable.filter(item => !isAccessory(item)), ...accessories];
+}
+
+// The try-on engine places each accessory by type (bag, glasses, watch...).
+const ACCESSORY_TYPE_PATTERNS: Array<[string, RegExp]> = [
+  ['bag', /\b(bags?|handbags?|clutch(es)?|purses?|totes?|crossbody|satchels?|backpacks?|bolsos?|carteras?)\b/],
+  ['glasses', /\b(sunglasses|glasses|eyewear|spectacles|gafas|lentes|anteojos)\b/],
+  ['watch', /\b(watch(es)?|timepieces?|reloj(es)?)\b/],
+  ['earrings', /\b(earrings?|hoops?|studs?|aretes?|pendientes)\b/],
+  ['necklace', /\b(necklaces?|chains?|pendants?|chokers?|collares|cadenas?)\b/],
+  ['bracelet', /\b(bracelets?|bangles?|pulseras?)\b/],
+  ['ring', /\b(rings?|anillos?)\b/],
+  ['hat', /\b(hats?|caps?|beanies?|fedoras?|berets?|visors?|sombreros?|gorras?)\b/],
+  ['belt', /\b(belts?|cinturon(es)?)\b/],
+  ['scarf', /\b(scarf|scarves|shawls?|pashminas?|bufandas?)\b/],
+];
+
+export function widgetAccessoryType(item: OutfitItem): string {
+  for (const source of [item.name, item.categoryType, item.category]) {
+    const text = typeof source === 'string' ? source.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase() : '';
+    const match = text && ACCESSORY_TYPE_PATTERNS.find(([, pattern]) => pattern.test(text));
+    if (match) return match[0];
+  }
+  return 'other';
 }
 
 export function getActionRequiredNotificationBody(errorCode: string): string {
@@ -244,7 +279,7 @@ function normalizeTryOnCategory(raw: string): 'outfit_set' | 'top' | 'bottom' | 
   if (value.includes('bottom') || value.includes('pant') || value.includes('jean') || value.includes('skirt') || value.includes('short')) return 'bottom';
   if (value.includes('outerwear') || value.includes('jacket') || value.includes('coat') || value.includes('blazer')) return 'outerwear';
   if (value.includes('shoe') || value.includes('footwear') || value.includes('sneaker') || value.includes('boot') || value.includes('loafer')) return 'shoes';
-  if (value.includes('bag') || value.includes('accessor')) return 'bag';
+  if (value.includes('bag') || value.includes('accessor') || value.includes('jewel')) return 'bag';
   if (value.includes('top') || value.includes('shirt') || value.includes('blouse') || value.includes('sweater') || value.includes('tank')) return 'top';
   return null;
 }

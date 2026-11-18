@@ -247,7 +247,8 @@ struct DailyFitProvider: TimelineProvider {
   }
 
   private func tryOnDisplayItems(_ items: [WidgetOutfitItem]) -> [WidgetOutfitItem] {
-    let tryOnCategories = Set(["tops", "bottoms", "dresses", "outerwear", "footwear"])
+    // Keep tiles in sync with what the try-on photo shows, accessories included.
+    let tryOnCategories = Set(["tops", "bottoms", "dresses", "outerwear", "footwear", "accessories", "bags", "jewelry"])
     let categorized = items.filter { item in
       guard let category = item.category?.lowercased() else { return false }
       return tryOnCategories.contains(category)

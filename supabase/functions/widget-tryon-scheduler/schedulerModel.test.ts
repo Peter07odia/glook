@@ -5,7 +5,9 @@ import {
   hasValidInternalSecret,
   isEligibleWidgetAvatar,
   isReadyNotificationDue,
+  selectWidgetTryOnSnapshotItems,
   validateWidgetOutfitItems,
+  widgetAccessoryType,
 } from './schedulerModel';
 
 describe('widget try-on scheduler model', () => {
@@ -135,8 +137,42 @@ describe('widget try-on scheduler model', () => {
           name: 'Shoe',
           inputSource: 'original',
         },
+        {
+          imageUrl: 'https://example.com/bag.png',
+          category: 'bag',
+          accessoryType: 'bag',
+          name: 'Bag',
+          inputSource: 'original',
+        },
       ],
     });
+  });
+
+  it('adds planned accessories after the clothing, typed for placement and capped at three', () => {
+    const core = [
+      { id: 'top', name: 'Tee', category: 'tops', source: 'wardrobe', wardrobeItemId: 'top', image: 'top.png' },
+      { id: 'bottom', name: 'Flare jeans', category: 'bottoms', source: 'wardrobe', wardrobeItemId: 'bottom', image: 'bottom.png' },
+      { id: 'shoe', name: 'Raffia sandal', category: 'footwear', source: 'wardrobe', wardrobeItemId: 'shoe', image: 'shoe.png' },
+    ];
+    const items = selectWidgetTryOnSnapshotItems({ items: [
+      { id: 'bag', name: 'Maria Faux Suede Shoulder Bag', category: 'accessories', source: 'wardrobe', wardrobeItemId: 'bag', image: 'bag.png' },
+      ...core,
+      { id: 'noimg', name: 'Gold hoops', category: 'accessories', source: 'wardrobe', wardrobeItemId: 'noimg' },
+      { id: 'neck', name: 'Layered chain', category: 'jewelry', source: 'wardrobe', wardrobeItemId: 'neck', image: 'neck.png' },
+      { id: 'sun', name: 'Cat-eye sunglasses', category: 'accessories', source: 'wardrobe', wardrobeItemId: 'sun', image: 'sun.png' },
+      { id: 'watch', name: 'Steel watch', category: 'accessories', source: 'wardrobe', wardrobeItemId: 'watch', image: 'watch.png' },
+    ] });
+    expect(items.map(item => item.id)).toEqual(['top', 'bottom', 'shoe', 'bag', 'neck', 'sun']);
+    expect(items.slice(3).map(widgetAccessoryType)).toEqual(['bag', 'necklace', 'glasses']);
+  });
+
+  it('does not block the try-on when an accessory has no usable image', () => {
+    expect(validateWidgetOutfitItems({ items: [
+      { id: 'top', name: 'Top', category: 'tops', source: 'wardrobe', wardrobeItemId: 'top', image: 'top.png' },
+      { id: 'bottom', name: 'Jeans', category: 'bottoms', source: 'wardrobe', wardrobeItemId: 'bottom', image: 'bottom.png' },
+      { id: 'shoe', name: 'Boot', category: 'footwear', source: 'wardrobe', wardrobeItemId: 'shoe', image: 'shoe.png' },
+      { id: 'bag', name: 'Tote', category: 'accessories', source: 'wardrobe', wardrobeItemId: 'bag' },
+    ] })).toEqual({ valid: true });
   });
 
   it('rejects an incomplete core outfit before starting try-on', () => {

@@ -36,6 +36,8 @@ export const EMPTY_OUTFIT: OutfitState = {
 
 type OutfitSlot = 'outfit_set' | 'tops' | 'bottoms' | 'dress' | 'outerwear' | 'shoes';
 
+const ACCESSORY_CATEGORIES = new Set(['bag', 'bags', 'accessory', 'accessories', 'jewelry', 'jewellery']);
+
 /** Map a persisted clothing-item category to a canvas outfit slot. */
 export function categoryToOutfitSlot(category: string | null | undefined): OutfitSlot | null {
   const c = (category || '').toLowerCase().trim();
@@ -91,6 +93,17 @@ export function rebuildOutfitFromClothingData(clothingData: any): OutfitState {
 
   for (const raw of items) {
     if (!raw) continue;
+    // Accessories (glasses, bags, jewelry) are on the photo too: keep them so
+    // the editor knows they are already worn and a re-render doesn't drop them.
+    if (ACCESSORY_CATEGORIES.has(String(raw.category || '').toLowerCase().trim())) {
+      const key = raw.itemId ?? raw.id ?? raw.name;
+      if (outfit.accessories.some(entry => (entry.itemId ?? entry.id ?? entry.name) === key)) continue;
+      outfit.accessories = [
+        ...outfit.accessories,
+        { ...raw, image: raw.image ?? raw.imageUrl ?? null, category: 'accessories' },
+      ].slice(-3);
+      continue;
+    }
     const slot = categoryToOutfitSlot(raw.category);
     if (!slot) continue;
 
@@ -110,12 +123,44 @@ export function rebuildOutfitFromClothingData(clothingData: any): OutfitState {
     }
     if (slot === 'dress') {
       outfit.dress = stagedItem;
+      outfit.outfit_set = null;
       outfit.tops = null;
       outfit.bottoms = null;
       continue;
+    }
+    // A later step's top or bottoms replaced an earlier dress or set
+    // (session items run oldest to newest), matching applyItemToOutfit.
+    if (slot === 'tops' || slot === 'bottoms') {
+      outfit.dress = null;
+      outfit.outfit_set = null;
     }
     outfit[slot] = stagedItem;
   }
 
   return outfit;
+}
+
+const BODY_REGIONS: Record<OutfitSlot, string[]> = {
+  outfit_set: ['upper', 'lower'],
+  dress: ['upper', 'lower'],
+  tops: ['upper'],
+  bottoms: ['lower'],
+  outerwear: ['outer'],
+  shoes: ['feet'],
+};
+const SLOTS = Object.keys(BODY_REGIONS) as OutfitSlot[];
+
+/**
+ * True when the draft takes a garment off the photo without putting anything
+ * in its place (e.g. removing a jacket). Only then must the look be redrawn
+ * from the avatar. Swaps — including across types, like a dress for a top and
+ * bottoms — are edits of the photo: the try-on replaces whatever covers the
+ * same part of the body.
+ */
+export function hasUncoveredRemoval(committed: Partial<OutfitState>, draft: Partial<OutfitState>): boolean {
+  return SLOTS.some(slot => {
+    if (!committed[slot] || draft[slot]) return false;
+    return !BODY_REGIONS[slot].every(region =>
+      SLOTS.some(other => other !== slot && draft[other] && BODY_REGIONS[other].includes(region)));
+  });
 }

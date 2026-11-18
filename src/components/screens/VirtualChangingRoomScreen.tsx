@@ -121,7 +121,7 @@ import {
   removeAccessoryFromList,
 } from '../tryOn/accessorySlots';
 import { markImageLoadFinished, markImageLoadStarted } from '../tryOn/wardrobeImageLoading';
-import { rebuildOutfitFromClothingData } from '../tryOn/rebuildOutfitFromResult';
+import { hasUncoveredRemoval, rebuildOutfitFromClothingData } from '../tryOn/rebuildOutfitFromResult';
 import { shouldResumePendingVeoResult } from '../../services/videoGenerationRequest';
 import SceneSelector from '../tryOn/SceneSelector';
 import ColorPicker, { COLOR_SWATCHES, type LayerInfo } from '../tryOn/ColorPicker';
@@ -414,6 +414,10 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
   const [showAvatarPrompt, setShowAvatarPrompt] = useState(false);
   const [showPhotoUpload, setShowPhotoUpload] = useState(false);
   const [showOutfitFloatingCard, setShowOutfitFloatingCard] = useState(false);
+  // A finished look opened from Profile: changes edit that photo (swap, add)
+  // instead of starting again from the avatar, and its pieces stay off the
+  // canvas until the user changes something.
+  const [editingSavedResult, setEditingSavedResult] = useState(false);
   const [avatarCreationStep, setAvatarCreationStep] = useState<'prompt' | 'capture' | 'processing' | 'complete'>('prompt');
   const [canvasTryOnResult, setCanvasTryOnResult] = useState<TryOnResult | null>(null);
   const [failedCanvasVideoUrl, setFailedCanvasVideoUrl] = useState<string | null>(null);
@@ -881,6 +885,9 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
     );
     setCommittedOutfit(rebuiltOutfit);
     setDraftOutfit(rebuiltOutfit);
+    setPendingItem(null);
+    setShowOutfitFloatingCard(false);
+    setEditingSavedResult(true);
     // Clear so a re-focus doesn't re-trigger.
     (tryOnNavigation as any).setParams({ editResult: undefined, editNonce: undefined });
   }, [tryOnRoute.params?.editNonce]);
@@ -1698,6 +1705,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
     // Clear committed outfit
     setCommittedOutfit(initialOutfitState);
     setDraftOutfit(initialOutfitState);
+    setEditingSavedResult(false);
 
     // Clear pending item
     setPendingItem(null);
@@ -2354,22 +2362,20 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
     applyAttemptRef.current += 1;
     const attemptNumber = applyAttemptRef.current;
 
-    // Composite try-on: reuse previous result as base when only adding new items
-    const hasRemovals = Object.keys(committedOutfit).some(cat => {
-      if (cat === 'accessories') {
-        return hasRemovedCommittedAccessory(
-          Array.isArray(committedOutfit.accessories) ? committedOutfit.accessories : [],
-          draftSnapshot.accessories,
-          getItemKey,
-        );
-      }
-      const was = (committedOutfit as any)[cat];
-      const now = (draftSnapshot as any)[cat];
-      return !!was && !now;
-    });
+    // Composite try-on: edit the photo on the canvas (adds and swaps, including
+    // a dress for separates). Only taking a piece off with nothing in its place
+    // needs a fresh render from the avatar.
+    const hasRemovals = hasUncoveredRemoval(committedOutfit, draftSnapshot)
+      || hasRemovedCommittedAccessory(
+        Array.isArray(committedOutfit.accessories) ? committedOutfit.accessories : [],
+        draftSnapshot.accessories,
+        getItemKey,
+      );
 
+    // A saved look opened from Profile is always the base for its edits, even
+    // if its piece list could not be rebuilt: never fall back to the avatar.
     let isComposite = !!canvasTryOnResult?.result_image_url
-      && hasAnyOutfitItems(committedOutfit)
+      && (hasAnyOutfitItems(committedOutfit) || editingSavedResult)
       && !hasRemovals;
 
     debugLog('🚀 Applying outfit:', {
@@ -3382,7 +3388,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
           </View>
 
           {/* Floating cards for all staged draft items */}
-          {isRightSidebarCollapsed && !isCanvasBusy && hasAnyOutfitItems(draftOutfit) && (
+          {isRightSidebarCollapsed && !isCanvasBusy && hasAnyOutfitItems(draftOutfit) && (!editingSavedResult || hasDraftChanges) && (
             <View style={styles.selectedItemsContainer}>
               <ScrollView
                 horizontal

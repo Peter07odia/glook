@@ -32,15 +32,22 @@ afterEach(async () => { await act(async () => root.unmount()); });
 describe('styling journey conversations', () => {
   it('keeps shopping inside chat, waits for the brief, and searches only after confirmation', async () => {
     await act(async () => { await controller.start('shopping'); });
-    await say('Nike shoes'); await say('Weekends'); await say('Relaxed');
+    await say('Shop for work'); await say('Weekends'); await say('Relaxed');
     expect(mockPropose).not.toHaveBeenCalled();
     await say('Explore all price levels');
-    expect(mockPropose).toHaveBeenCalledWith(expect.objectContaining({ answers: expect.objectContaining({ goal: 'Nike shoes' }) }), [], 'male');
+    expect(mockPropose).toHaveBeenCalledWith(expect.objectContaining({ answers: expect.objectContaining({ goal: 'Shop for work' }) }), [], 'male');
     expect(mockCatalog).not.toHaveBeenCalled();
     await doAction('shop');
     expect(mockCatalog).toHaveBeenCalledTimes(1);
     expect(final().stylingJourney?.plan?.priorities[0].searchStatus).toBe('empty');
     expect(persist).toHaveBeenCalled();
+  });
+  it('goes straight to suggestions for a shopping request typed in the user’s own words', async () => {
+    await act(async () => { await controller.start('shopping'); });
+    await say('Items for a 3 day vacation to Bali');
+    expect(mockPropose).toHaveBeenCalledTimes(1);
+    expect(mockPropose).toHaveBeenCalledWith(expect.objectContaining({ step: 'review', answers: expect.objectContaining({ goal: 'Items for a 3 day vacation to Bali' }) }), [], 'male');
+    expect(final().text).toBe('Choose your direction');
   });
   it('saves only after choosing a direction, giving a reason and explicitly confirming', async () => {
     await act(async () => { await controller.start('signature'); });
@@ -100,7 +107,7 @@ describe('styling journey conversations', () => {
     let resolve: (v: unknown) => void = () => {};
     mockPropose.mockImplementation(() => new Promise(r => { resolve = r; }));
     await act(async () => { await controller.start('shopping'); });
-    for (const answer of ['Shoes', 'Work', 'Relaxed']) await say(answer);
+    for (const answer of ['Shop for work', 'Work', 'Relaxed']) await say(answer);
     let pending: Promise<void>;
     await act(async () => { pending = controller.reply('Explore all price levels'); await Promise.resolve(); });
     await act(async () => { controller.reset(); clear(); });

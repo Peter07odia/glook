@@ -5,16 +5,26 @@ describe('guided styling intake', () => {
   it('asks one question at a time and waits for an optional budget decision', () => {
     let s = createJourney('shopping');
     expect(journeyQuestion(s).text).toContain('add to your wardrobe');
-    s = answer(s, 'Nike Air Force 1', 'Weekends', 'Roomy fits');
+    s = answer(s, 'Refresh my everyday wardrobe', 'Weekends', 'Roomy fits');
     expect(s.step).toBe('budgetMode');
     expect(journeyBudget(s)).toBeNull();
     s = answer(s, 'Explore all price levels');
     expect(s.step).toBe('review');
-    expect(s.answers.goal).toBe('Nike Air Force 1');
+    expect(s.answers.goal).toBe('Refresh my everyday wardrobe');
     expect(journeyBudget(s)).toBeNull();
   });
+  it('answers a request typed in the user’s own words instead of asking the generic questions', () => {
+    const brief = 'I want some items for a 3 days vacation to Bali. It should be a good selection for the location';
+    const s = answerJourney(createJourney('shopping'), brief);
+    expect(s.step).toBe('review');
+    expect(s.answers).toEqual({ goal: brief, budgetMode: 'Explore all price levels' });
+    expect(journeyBudget(s)).toBeNull();
+    const withProfile = answerJourney(createJourney('shopping', { comfort: 'No tight tops' } as any), brief);
+    expect(withProfile.answers.comfort).toBe('No tight tops');
+    expect(answerJourney(createJourney('signature'), 'Polished but relaxed').step).toBe('lifestyle');
+  });
   it('does not invent currency or interpret an ambiguous budget', () => {
-    let s = answer(createJourney('shopping'), 'Shoes', 'Work', 'Comfort');
+    let s = answer(createJourney('shopping'), 'Shop for work', 'Work', 'Comfort');
     expect(answerJourney(s, '150').step).toBe('budgetMode');
     s = answer(s, 'A limit per piece');
     expect(answerJourney(s, 'EUR').error).toBeTruthy();
@@ -25,7 +35,7 @@ describe('guided styling intake', () => {
     expect(journeyBudget(s)).toEqual({ currency: 'CAD', ceiling: 150 });
   });
   it('allocates a total without exceeding it, and can explore all price levels', () => {
-    const s = answer(createJourney('shopping'), 'Useful additions', 'Work', 'Relaxed', 'A total for this trip', 'USD', '100');
+    const s = answer(createJourney('shopping'), 'Help me find useful additions', 'Work', 'Relaxed', 'A total for this trip', 'USD', '100');
     expect(journeyBudget(s, 3)).toEqual({ currency: 'USD', ceiling: 33.33 });
     expect(journeyBudget({ ...s, answers: { ...s.answers, budgetMode: 'Explore all price levels' } }, 3)).toBeNull();
   });

@@ -95,6 +95,18 @@ export function answerJourney(s: StylingJourney, value: string): StylingJourney 
   if (s.step === 'amount' && (!/^\d+(?:\.\d{1,2})?$/.test(answer.replace(/,/g, '')) || Number(answer.replace(/,/g, '')) <= 0)) {
     return { ...s, error: 'Please enter a positive amount, such as 150. You can also go back and explore all price levels.' };
   }
+  // "Or tell Gem in your own words": a typed shopping request (not a chip) is
+  // the brief itself — go straight to suggestions for it instead of walking the
+  // generic questions it may already answer (a Bali trip is not "work or
+  // weekends"). Prices stay open; the user can refine in chat at review.
+  if (s.kind === 'shopping' && s.step === 'goal' && !journeyQuestion(s).choices.some(c => c.label === answer)) {
+    return {
+      ...s,
+      answers: { ...s.answers, goal: answer, ...(s.previousBlueprint?.comfort ? { comfort: s.previousBlueprint.comfort } : {}), budgetMode: 'Explore all price levels' },
+      step: 'review',
+      error: undefined,
+    };
+  }
   const answers = { ...s.answers, [s.step]: answer === 'Keep my comfort preferences' ? s.previousBlueprint?.comfort ?? answer : answer };
   const next: Partial<Record<JourneyStep, JourneyStep>> = { goal: 'lifestyle', lifestyle: 'comfort', comfort: s.kind === 'shopping' ? 'budgetMode' : 'palette', palette: 'review', currency: 'amount', amount: 'review' };
   let step = s.step === 'budgetMode' ? answer === 'Explore all price levels' ? 'review' : 'currency' : next[s.step] ?? s.step;

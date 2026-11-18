@@ -48,6 +48,7 @@ describe('catalog index and full gallery hydration',()=>{
   mockJson.mockImplementation(async path=>({version:1,items:path===file?[item]:[item,added]}));
   const {catalogBrowseService:s}=require('../catalogBrowseService');
   const initial=s.loadIndex(),first=s.loadIndex(true),second=s.loadIndex(true);
+  await new Promise(resolve=>setImmediate(resolve));
   expect(mockManifest).toHaveBeenCalledTimes(1);
   release({snapshot,browseIndex:{file}});
   await expect(initial).resolves.toEqual([item]);
@@ -62,4 +63,85 @@ describe('catalog index and full gallery hydration',()=>{
   expect(mockManifest.mock.calls).toEqual([[false],[true]]);
   expect(mockJson).toHaveBeenCalledTimes(1);
  });
+ it('shows a previous validated disk snapshot before a slow manifest request finishes',async()=>{
+  const olderFile='new-arrivals/20261114000000000/browse.json';
+  mockRead.mockResolvedValue(JSON.stringify({file:olderFile,data:{version:1,items:[item]}}));
+  let resolve!: (value:unknown)=>void;
+  mockManifest.mockReturnValue(new Promise(done=>{resolve=done;}));
+  mockJson.mockResolvedValue({version:1,items:[item,{...item,id:'apify_new'}]});
+  const ready=jest.fn(),{catalogBrowseService:s}=require('../catalogBrowseService');
+  const pending=s.loadIndex(false,ready);
+  await new Promise(done=>setImmediate(done));
+  expect(ready).toHaveBeenCalledWith([item]);
+  expect(mockJson).not.toHaveBeenCalled();
+  resolve({snapshot,browseIndex:{file}});
+  await expect(pending).resolves.toHaveLength(2);
+ });
+ it('keeps saved cards available when the network is offline and never overwrites the cache with partial data',async()=>{
+  const saved=JSON.stringify({file,data:{version:1,items:[item]}});
+  mockRead.mockResolvedValue(saved);mockManifest.mockRejectedValue(new Error('Offline'));
+  const ready=jest.fn(),{catalogBrowseService:s}=require('../catalogBrowseService');
+  await expect(s.loadIndex(false,ready)).rejects.toThrow('Offline');
+  expect(ready).toHaveBeenCalledWith([item]);expect(mockWrite).not.toHaveBeenCalled();
+ });
+ it('delivers first-install cards before the remaining index parts finish, caching only the complete index',async()=>{
+  const parts=Array.from({length:5},(_,i)=>`new-arrivals/${snapshot}/browse-${i+1}.json`);
+  let resolve!: (value:unknown)=>void;
+  const final=new Promise(done=>{resolve=done;});
+  mockJson.mockImplementation(async(path:string)=>path===file?{version:1,count:5,parts}:path===parts[4]?final:{version:1,items:[{...item,id:path}]});
+  const ready=jest.fn(),{catalogBrowseService:s}=require('../catalogBrowseService');
+  const pending=s.loadIndex(false,ready);
+  await new Promise(done=>setImmediate(done));
+  expect(ready.mock.calls[0][0]).toHaveLength(4);expect(mockWrite).not.toHaveBeenCalled();
+  resolve({version:1,items:[{...item,id:'apify_last'}]});
+  await expect(pending).resolves.toHaveLength(5);expect(mockWrite).toHaveBeenCalledTimes(1);
+ });
+
+ const mixedSnapshot = '20261117064515255';
+ const staleDetail = `new-arrivals/${mixedSnapshot}/US-all/22.json`;
+ const staleShirt = {
+  ...item, id: 'apify_slim_fit_shirt', title: 'SLIM FIT SHIRT',
+  catalog: {...item.catalog, retailer: 'zara', department: 'men', detailPage: staleDetail},
+  enrichedData: {images: ['https://img/front', 'https://img/dark-brown']},
+ };
+ const fixedSnapshot = '20261118015832464';
+ const fixedFile = `new-arrivals/${fixedSnapshot}/browse.json`;
+ const fixedShirt = {
+  ...staleShirt, catalog: {...staleShirt.catalog, detailPage: `new-arrivals/${fixedSnapshot}/US-all/23.json`, colorFamilyId: 'color_slim_fit_shirt'},
+  enrichedData: {images: ['https://img/front', 'https://img/back']},
+ };
+
+ it('opens the corrected gallery when a card still carries the old Zara snapshot path',async()=>{
+  mockManifest.mockResolvedValue({snapshot:fixedSnapshot,browseIndex:{file:fixedFile}});
+  mockJson.mockResolvedValueOnce({version:1,items:[fixedShirt]}).mockResolvedValueOnce({
+   version:1,items:[{...fixedShirt,catalog:{...fixedShirt.catalog,detailPage:undefined}}],
+  });
+  const {catalogBrowseService:s}=require('../catalogBrowseService');
+  await expect(s.getFullProduct(staleShirt)).resolves.toEqual(fixedShirt);
+  expect(mockJson.mock.calls.map(([path])=>path)).toEqual([fixedFile,fixedShirt.catalog.detailPage]);
+ });
+
+ it('keeps only the selected hero when the corrected Zara listing cannot load',async()=>{
+  mockManifest.mockRejectedValue(new Error('Offline'));
+  const {catalogBrowseService:s}=require('../catalogBrowseService');
+  const fallback=await s.getFullProduct(staleShirt);
+  expect(fallback.enrichedData.images).toEqual([staleShirt.image]);
+  expect(mockJson).not.toHaveBeenCalled();
+ });
+
+ it('waits for an in-flight catalog check before opening a stale Zara card',async()=>{
+  let resolve!: (value:unknown)=>void;
+  mockManifest.mockReturnValue(new Promise(done=>{resolve=done;}));
+  mockJson.mockResolvedValue({version:1,items:[fixedShirt]});
+  const {catalogBrowseService:s}=require('../catalogBrowseService');
+  const refreshing=s.loadIndex();
+  const opened=s.getFullProduct(staleShirt);
+  expect(mockJson).not.toHaveBeenCalled();
+  resolve({snapshot:fixedSnapshot,browseIndex:{file:fixedFile}});
+  await refreshing;
+  await expect(opened).resolves.toEqual(fixedShirt);
+  expect(mockManifest).toHaveBeenCalledTimes(1);
+  expect(mockJson).not.toHaveBeenCalledWith(staleDetail);
+ });
+
 });

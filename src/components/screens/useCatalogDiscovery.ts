@@ -1,45 +1,73 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AppState } from 'react-native';
 import { catalogBrowseService } from '../../services/catalogBrowseService';
+import { readDiscoverHistory, saveDiscoverHistory } from '../../services/discoverVisitHistory';
 import { canonicalProduct, catalogFacets, filterCatalog, sortCatalog, type CatalogFilters } from '../../lib/catalogDiscovery';
 import { freshForYouItems, type ForYouRefreshOrder } from '../../lib/forYouRefresh';
 import type { SearchResult } from '../../services/search/GoogleSearchService';
 
 const PAGE_SIZE = 20;
+const AUTO_REFRESH_AFTER = 2 * 60 * 1000;
 type RefreshOrder = ForYouRefreshOrder & { scope: string };
+interface Options { active?: boolean; userKey?: string }
 
-export function useCatalogDiscovery(category: string, filters: CatalogFilters, preferredBrands: string[] = []) {
+export function useCatalogDiscovery(category: string, filters: CatalogFilters, preferredBrands: string[] = [], {active = true, userKey = 'guest'}: Options = {}) {
   const [allItems, setAllItems] = useState<SearchResult[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [count, setCount] = useState(PAGE_SIZE);
   const [refreshOrder, setRefreshOrder] = useState<RefreshOrder | null>(null);
-  // Compare query values rather than array/object identities supplied by callers.
+  const [pinned, setPinned] = useState<{scope: string; keys: string[]} | null>(null);
   const scope = JSON.stringify([category, filters, preferredBrands]);
   const currentScope = useRef(scope);
   currentScope.current = scope;
   const mounted = useRef(false);
   const requestId = useRef(0);
   const refreshGeneration = useRef(0);
-  const exposure = useRef(0);
   const shown = useRef(new Map<string, number>());
+  const visitOrder = useRef<ForYouRefreshOrder>({generation:0, known:new Set(), shown:new Map(), previous:new Set()});
+  const ready = useRef(false);
+  const lastRefresh = useRef(0);
+  const tabAwaySince = useRef<number | null>(null);
+  const appAwaySince = useRef<number | null>(null);
+  const activeRef = useRef(active);
+  activeRef.current = active;
+  const foreground = useRef(AppState.currentState !== 'background' && AppState.currentState !== 'inactive');
+  const visible = useRef<SearchResult[]>([]);
+  const available = useRef<SearchResult[]>([]);
   const refreshFlight = useRef<{ scope: string; promise: Promise<void> } | null>(null);
 
   const load = useCallback(async (force = false, order?: RefreshOrder) => {
     const request = ++requestId.current;
     setError(null);
     setLoading(true);
-    try {
-      const next = await catalogBrowseService.loadIndex(force);
+    lastRefresh.current = Date.now();
+    const receive = (next: SearchResult[]) => {
       if (!mounted.current || request !== requestId.current) return;
+      if(!available.current.length) {
+        visitOrder.current.known = new Set(next.map(canonicalProduct));
+        available.current = next;
+        setAllItems(next);
+      }
+    };
+    try {
+      const next = await catalogBrowseService.loadIndex(force, receive);
+      if (!mounted.current || request !== requestId.current) return;
+      // Keep the visible prefix in place as a cold download/background update
+      // completes, so cards do not move underneath a user's finger.
+      if((!order || order.scope !== currentScope.current) && available.current.length && visible.current.length) {
+        setPinned({scope:currentScope.current, keys:visible.current.map(canonicalProduct)});
+      }
+      if(!available.current.length)visitOrder.current.known = new Set(next.map(canonicalProduct));
+      available.current = next;
       setAllItems(next);
       if (order && order.scope === currentScope.current) {
+        setPinned(null);
         setRefreshOrder(order);
         setCount(PAGE_SIZE);
       }
     } catch (e) {
-      if (mounted.current && request === requestId.current) {
-        setError(e instanceof Error ? e.message : 'Unable to load the collection.');
-      }
+      if (mounted.current && request === requestId.current) setError(e instanceof Error ? e.message : 'Unable to load the collection.');
     } finally {
       if (mounted.current && request === requestId.current) setLoading(false);
     }
@@ -47,52 +75,82 @@ export function useCatalogDiscovery(category: string, filters: CatalogFilters, p
 
   useEffect(() => {
     mounted.current = true;
-    void load();
-    return () => { mounted.current = false; requestId.current++; };
-  }, [load]);
+    ready.current = false;
+    let cancelled = false;
+    void (async () => {
+      const history = await readDiscoverHistory(userKey);
+      if(cancelled)return;
+      shown.current = new Map(history.shown);
+      refreshGeneration.current = history.generation + 1;
+      visitOrder.current = {generation:refreshGeneration.current, known:new Set(available.current.map(canonicalProduct)), shown:new Map(shown.current), previous:new Set()};
+      setRefreshOrder(null);
+      setPinned(null);
+      setCount(PAGE_SIZE);
+      if(available.current.length)setAllItems([...available.current]);
+      ready.current = true;
+      await load();
+    })();
+    return () => { cancelled = true; ready.current = false; mounted.current = false; requestId.current++; };
+  }, [load, userKey]);
 
-  useEffect(() => {
-    setCount(PAGE_SIZE);
-    setRefreshOrder(null);
-  }, [scope]);
+  useEffect(() => { setCount(PAGE_SIZE); setRefreshOrder(null); setPinned(null); }, [scope]);
 
   const matching = useMemo(() => {
     const sorted = sortCatalog(filterCatalog(allItems, category, filters), category, filters, preferredBrands);
     const forYou = category === 'new arrivals' || category === 'for you';
-    return forYou && filters.sort === 'recommended' && refreshOrder?.scope === scope
-      ? freshForYouItems(sorted, refreshOrder)
-      : sorted;
-  }, [allItems, scope, refreshOrder]);
+    if(!forYou || filters.sort !== 'recommended')return sorted;
+    const ordered = freshForYouItems(sorted, refreshOrder?.scope === scope ? refreshOrder : visitOrder.current);
+    if(pinned?.scope !== scope)return ordered;
+    const ranks = new Map(pinned.keys.map((key,i)=>[key,i]));
+    return ordered.sort((a,b)=>(ranks.get(canonicalProduct(a)) ?? Number.MAX_SAFE_INTEGER)-(ranks.get(canonicalProduct(b)) ?? Number.MAX_SAFE_INTEGER));
+  }, [allItems, scope, refreshOrder, pinned]);
   const items = useMemo(() => matching.slice(0, count), [matching, count]);
+  visible.current = items;
   const facets = useMemo(() => catalogFacets(allItems, category, filters), [allItems, scope]);
 
   useEffect(() => {
-    const visit = ++exposure.current;
-    for (const item of items) shown.current.set(canonicalProduct(item), visit);
-  }, [items]);
+    if(!ready.current || !active || !foreground.current || !items.length || !['new arrivals','for you'].includes(category) || filters.sort !== 'recommended')return;
+    const exposure = Date.now();
+    for (const item of items) shown.current.set(canonicalProduct(item), exposure);
+    saveDiscoverHistory(userKey, refreshGeneration.current, shown.current);
+  }, [items, active, category, filters.sort, userKey]);
 
-  const refresh = useCallback(() => {
+  const refresh = useCallback((automatic = false) => {
     if (refreshFlight.current?.scope === scope) return refreshFlight.current.promise;
+    if(automatic && (!['new arrivals','for you'].includes(category) || filters.sort !== 'recommended'))return load(true);
     const previous = new Set(items.map(canonicalProduct));
-    const history = new Map(shown.current);
-    for (const key of previous) if (!history.has(key)) history.set(key, exposure.current);
-    const order: RefreshOrder = {
-      scope,
-      generation: ++refreshGeneration.current,
-      known: new Set(allItems.map(canonicalProduct)),
-      shown: history,
-      previous,
-    };
+    const order: RefreshOrder = {scope, generation:++refreshGeneration.current, known:new Set(allItems.map(canonicalProduct)), shown:new Map(shown.current), previous};
+    if(automatic) { setPinned(null); setRefreshOrder(order); setCount(PAGE_SIZE); }
     const promise = load(true, order).finally(() => {
       if (refreshFlight.current?.promise === promise) refreshFlight.current = null;
     });
     refreshFlight.current = { scope, promise };
     return promise;
-  }, [allItems, items, scope, load]);
+  }, [allItems, items, scope, load, category, filters.sort]);
+  const autoRefresh = useRef(() => {});
+  autoRefresh.current = () => {
+    if(ready.current && activeRef.current && foreground.current && Date.now()-lastRefresh.current>=AUTO_REFRESH_AFTER)void refresh(true);
+  };
+  useEffect(() => {
+    if(!active)tabAwaySince.current = Date.now();
+    else {
+      if(tabAwaySince.current !== null && Date.now()-tabAwaySince.current>=AUTO_REFRESH_AFTER)autoRefresh.current();
+      tabAwaySince.current = null;
+    }
+  }, [active]);
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', state => {
+      const wasForeground = foreground.current;
+      foreground.current = state === 'active';
+      if(!foreground.current && wasForeground)appAwaySince.current = Date.now();
+      if(foreground.current && !wasForeground) {
+        if(appAwaySince.current !== null && Date.now()-appAwaySince.current>=AUTO_REFRESH_AFTER)autoRefresh.current();
+        appAwaySince.current = null;
+      }
+    });
+    return () => subscription.remove();
+  }, []);
 
-  const loadMore = useCallback(() => {
-    if (!loading) setCount(value => value + PAGE_SIZE);
-  }, [loading]);
-
-  return { items, total: matching.length, facets, loading, error, hasMore: count < matching.length, loadingMore: false, loadMore, refresh };
+  const loadMore = useCallback(() => { if (!loading || visible.current.length) setCount(value => value + PAGE_SIZE); }, [loading]);
+  return { items, total: matching.length, facets, loading, error, hasMore: count < matching.length, loadingMore: false, loadMore, refresh: useCallback(() => refresh(false), [refresh]) };
 }

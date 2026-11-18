@@ -36,7 +36,9 @@ export async function getCatalogManifest(force: boolean): Promise<Manifest> {
   if (manifestFlight) return manifestFlight;
   manifestFlight = (async () => {
     try {
-      const value = await getCatalogJson('new-arrivals/manifest.json', force);
+      // The manifest can change independently of the immutable cached files.
+      // Every network check bypasses the device's HTTP cache; TTL still limits checks.
+      const value = await getCatalogJson('new-arrivals/manifest.json', true);
       if (!validManifest(value)) throw new Error('New Arrivals catalog is invalid');
       cachedManifest = { value, fetchedAt: Date.now() };
       await AsyncStorage.setItem(CACHE_KEY, JSON.stringify(cachedManifest)).catch(() => {});

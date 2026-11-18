@@ -1,10 +1,14 @@
 import React from 'react';
+import { AppState } from 'react-native';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { useCatalogDiscovery } from '../useCatalogDiscovery';
 import { canonicalProduct, EMPTY_CATALOG_FILTERS, type CatalogFilters } from '../../../lib/catalogDiscovery';
 import type { SearchResult } from '../../../services/search/GoogleSearchService';
 
 const mockLoad = jest.fn();
+const mockHistory = jest.fn();
+const mockSaveHistory = jest.fn();
+jest.mock('../../../services/discoverVisitHistory', () => ({readDiscoverHistory: (...args: unknown[]) => mockHistory(...args), saveDiscoverHistory: (...args: unknown[]) => mockSaveHistory(...args)}));
 jest.mock('../../../services/catalogBrowseService', () => ({ catalogBrowseService: { loadIndex: (...args: unknown[]) => mockLoad(...args) } }));
 
 const product = (i: number, overrides: Partial<SearchResult> = {}, catalog: Partial<NonNullable<SearchResult['catalog']>> = {}): SearchResult => ({
@@ -24,8 +28,8 @@ describe('Discover refresh selection', () => {
   let feed: ReturnType<typeof useCatalogDiscovery>;
   const ids = () => feed.items.map(item => item.id);
   const keys = () => new Set(feed.items.map(canonicalProduct));
-  function Harness({ category = 'new arrivals', filters = EMPTY_CATALOG_FILTERS, brands = [] }: { category?: string; filters?: CatalogFilters; brands?: string[] }) {
-    feed = useCatalogDiscovery(category, filters, brands);
+  function Harness({ category = 'new arrivals', filters = EMPTY_CATALOG_FILTERS, brands = [], active = true }: { category?: string; filters?: CatalogFilters; brands?: string[]; active?: boolean }) {
+    feed = useCatalogDiscovery(category, filters, brands, {active});
     return null;
   }
   async function render(props: React.ComponentProps<typeof Harness> = {}) {
@@ -34,9 +38,12 @@ describe('Discover refresh selection', () => {
   const refresh = () => act(async () => { await feed.refresh(); });
   beforeEach(() => {
     (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    jest.spyOn(AppState,'addEventListener').mockReturnValue({remove:jest.fn()});
     mockLoad.mockReset().mockResolvedValue(catalog);
+    mockHistory.mockReset().mockResolvedValue({generation:0,shown:[]});
+    mockSaveHistory.mockReset();
   });
-  afterEach(() => { act(() => tree?.unmount()); });
+  afterEach(() => { act(() => tree?.unmount()); jest.restoreAllMocks(); });
 
   it.each(['new arrivals', 'for you'])('brings 20 different recommendations forward for %s even with an unchanged catalog', async category => {
     await render({ category });
@@ -48,7 +55,7 @@ describe('Discover refresh selection', () => {
     await refresh();
     expect(feed.items.every(item => !first.has(canonicalProduct(item)) && !second.has(canonicalProduct(item)))).toBe(true);
     expect(feed.total).toBe(80);
-    expect(mockLoad).toHaveBeenLastCalledWith(true);
+    expect(mockLoad).toHaveBeenLastCalledWith(true, expect.any(Function));
   });
 
   it('prioritizes newly published products and preserves their real source data', async () => {
@@ -191,4 +198,93 @@ describe('Discover refresh selection', () => {
     expect(ids()).toEqual(before);
     expect(feed.total).toBe(81);
   });
+  it('restores earlier exposure history so reopening does not repeat the same first page', async () => {
+    await render();
+    const first=keys();
+    const saved=mockSaveHistory.mock.calls.at(-1)!;
+    const history={generation:saved[1],shown:[...saved[2]]};
+    act(()=>tree.unmount());
+    mockHistory.mockResolvedValue(history);
+    await render();
+    expect(feed.items.every(item=>!first.has(canonicalProduct(item)))).toBe(true);
+  });
+
+  it('shows cached cards while the manifest is pending and keeps their prefix when the update completes', async () => {
+    const next=deferred<SearchResult[]>();
+    mockLoad.mockImplementation((_force:boolean,onReady:(items:SearchResult[])=>void)=>{onReady(catalog);return next.promise;});
+    await render();
+    expect(feed.loading).toBe(true); // Background request is pending; cards render because items are present.
+    expect(feed.items).toHaveLength(20);
+    const before=ids();
+    await act(async()=>{next.resolve([...catalog,product(999,{brand:'New brand'})]);await next.promise;});
+    expect(ids()).toEqual(before);
+    expect(feed.total).toBe(81);
+  });
+
+  it('refreshes on a later tab visit while preserving the feed on a quick round trip', async () => {
+    const clock=jest.spyOn(Date,'now');
+    clock.mockReturnValue(1000000);
+    try {
+      await render();const before=keys();
+      await act(async()=>{tree.update(<Harness active={false}/>);});
+      clock.mockReturnValue(1001000);
+      await act(async()=>{tree.update(<Harness active/>);});
+      expect(mockLoad).toHaveBeenCalledTimes(1);
+      await act(async()=>{tree.update(<Harness active={false}/>);});
+      clock.mockReturnValue(1200000);
+      await act(async()=>{tree.update(<Harness active/>);});
+      expect(mockLoad).toHaveBeenCalledTimes(2);
+      expect(feed.items.every(item=>!before.has(canonicalProduct(item)))).toBe(true);
+    } finally {clock.mockRestore();}
+  });
+
+  it('refreshes once when the app resumes after being away, without a blank loading screen', async () => {
+    let listener!: (state:string)=>void;
+    const subscription=jest.spyOn(AppState,'addEventListener').mockImplementation((_event,callback)=>{listener=callback as any;return {remove:jest.fn()};});
+    const clock=jest.spyOn(Date,'now').mockReturnValue(1000000);
+    try {
+      await render();const before=keys();
+      act(()=>listener('background'));clock.mockReturnValue(1200000);
+      const next=deferred<SearchResult[]>();mockLoad.mockReturnValueOnce(next.promise);
+      act(()=>listener('active'));
+      expect(feed.loading).toBe(true);expect(feed.items).toHaveLength(20);
+      expect(feed.items.every(item=>!before.has(canonicalProduct(item)))).toBe(true);
+      act(()=>listener('active'));expect(mockLoad).toHaveBeenCalledTimes(2);
+      await act(async()=>{next.resolve(catalog);await next.promise;});
+    } finally {clock.mockRestore();subscription.mockRestore();}
+  });
+
+  it('keeps the same picks after a brief tab switch even following a long browsing session',async()=>{
+    const clock=jest.spyOn(Date,'now').mockReturnValue(1000000);
+    try {
+      await render();const before=ids();
+      clock.mockReturnValue(1500000);
+      await act(async()=>{tree.update(<Harness active={false}/>);});
+      clock.mockReturnValue(1501000);
+      await act(async()=>{tree.update(<Harness active/>);});
+      expect(ids()).toEqual(before);expect(mockLoad).toHaveBeenCalledTimes(1);
+    } finally {clock.mockRestore();}
+  });
+
+  it('does not mistake a partial index with no matching department for a completed empty search',async()=>{
+    const next=deferred<SearchResult[]>();
+    const men=catalog.map(p=>({...p,catalog:{...p.catalog!,department:'men' as const}}));
+    mockLoad.mockImplementation((_force:boolean,onReady:(items:SearchResult[])=>void)=>{onReady(men);return next.promise;});
+    await render({filters:{...EMPTY_CATALOG_FILTERS,department:'women'}});
+    expect(feed.items).toEqual([]);expect(feed.loading).toBe(true);
+    await act(async()=>{next.resolve([...men,...catalog]);await next.promise;});
+    expect(feed.items).toHaveLength(20);expect(feed.loading).toBe(false);
+  });
+
+  it('preserves other-category pagination on an automatic refresh',async()=>{
+    const clock=jest.spyOn(Date,'now').mockReturnValue(1000000);
+    try {
+      await render({category:'dresses'});act(()=>feed.loadMore());const before=ids();
+      await act(async()=>{tree.update(<Harness category="dresses" active={false}/>);});
+      clock.mockReturnValue(1200000);
+      await act(async()=>{tree.update(<Harness category="dresses" active/>);});
+      expect(ids()).toEqual(before);expect(feed.items).toHaveLength(40);expect(mockLoad).toHaveBeenCalledTimes(2);
+    } finally {clock.mockRestore();}
+  });
+
 });

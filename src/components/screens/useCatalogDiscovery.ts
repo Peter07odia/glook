@@ -3,7 +3,7 @@ import { AppState } from 'react-native';
 import { catalogBrowseService } from '../../services/catalogBrowseService';
 import { readDiscoverHistory, saveDiscoverHistory } from '../../services/discoverVisitHistory';
 import { canonicalProduct, catalogFacets, filterCatalog, sortCatalog, type CatalogFilters } from '../../lib/catalogDiscovery';
-import { freshForYouItems, type ForYouRefreshOrder } from '../../lib/forYouRefresh';
+import { freshForYouItems, pinVisibleFirst, type ForYouRefreshOrder } from '../../lib/forYouRefresh';
 import type { SearchResult } from '../../services/search/GoogleSearchService';
 
 const PAGE_SIZE = 20;
@@ -100,9 +100,7 @@ export function useCatalogDiscovery(category: string, filters: CatalogFilters, p
     const forYou = category === 'new arrivals' || category === 'for you';
     if(!forYou || filters.sort !== 'recommended')return sorted;
     const ordered = freshForYouItems(sorted, refreshOrder?.scope === scope ? refreshOrder : visitOrder.current);
-    if(pinned?.scope !== scope)return ordered;
-    const ranks = new Map(pinned.keys.map((key,i)=>[key,i]));
-    return ordered.sort((a,b)=>(ranks.get(canonicalProduct(a)) ?? Number.MAX_SAFE_INTEGER)-(ranks.get(canonicalProduct(b)) ?? Number.MAX_SAFE_INTEGER));
+    return pinned?.scope === scope ? pinVisibleFirst(ordered, pinned.keys) : ordered;
   }, [allItems, scope, refreshOrder, pinned]);
   const items = useMemo(() => matching.slice(0, count), [matching, count]);
   visible.current = items;

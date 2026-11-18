@@ -83,9 +83,16 @@ export function trendScore(p: Partial<SearchResult>): number {
  return Math.max(0,...(p.catalog?.trendSignals || []).map(signal => /best[\s_-]?seller/i.test(signal) ? 3 : /\b(trending|viral|popular)\b/i.test(signal) ? 2 : 0));
 }
 const brandKey = (brand?: string) => (brand || '').toLowerCase().replace(/[^a-z0-9]/g,'');
+// Discover sorts and compares thousands of catalog items on the JS thread.
+// Products are not mutated after loading, so remember each object's key.
+const canonicalKeys = new WeakMap<object, string>();
 export function canonicalProduct(p: Partial<SearchResult>): string {
+ const saved = canonicalKeys.get(p);
+ if (saved !== undefined) return saved;
  // Retailer and title are stable across market-specific IDs/URLs.
- return `${brandKey(p.brand)}|${(p.title || '').toLowerCase().replace(/[^a-z0-9]/g,'')}|${(p.catalog?.currentColor || '').toLowerCase()}`;
+ const key = `${brandKey(p.brand)}|${(p.title || '').toLowerCase().replace(/[^a-z0-9]/g,'')}|${(p.catalog?.currentColor || '').toLowerCase()}`;
+ canonicalKeys.set(p, key);
+ return key;
 }
 /** One listing per product. US wins by default; `preferCountry` keeps a specific market's listing (e.g. CA for a CAD budget). */
 export function dedupeMarkets(items: CatalogItem[], preferCountry?: string): CatalogItem[] {
@@ -115,14 +122,25 @@ export function catalogFacets(items: CatalogItem[], category: string, f: Catalog
 }
 const PRIORITY=['fashionnova','hm','gap','boohoo','prettylittlething','dynamite','riverisland','meshki','ohpolly','houseofcb'];
 export function sortCatalog(items: CatalogItem[], category: string, f: CatalogFilters, preferredBrands: string[] = []): CatalogItem[] {
- const rank=(p: CatalogItem) => { const key=brandKey(p.brand); return preferredBrands.some(b=>brandKey(b)===key) ? -1 : PRIORITY.includes(key) ? PRIORITY.indexOf(key) : 100; };
  const arr=[...items];
- if(f.sort==='newest')return arr.sort((a,b)=>Date.parse(b.catalog?.collectedAt||'')-Date.parse(a.catalog?.collectedAt||''));
+ if(f.sort==='newest'){
+  const time=new Map(arr.map(p=>[p,Date.parse(p.catalog?.collectedAt||'')]));
+  return arr.sort((a,b)=>time.get(b)!-time.get(a)!);
+ }
+ // Score each item once; comparators run ~n log n times on the JS thread.
+ const preferred=new Set(preferredBrands.map(brandKey));
  const footwear=category==='shoes'||category==='footwear';
- const shoeRank=(p:CatalogItem)=>Object.keys(FOOTWEAR_TYPES).indexOf(productSubtype(p));
- arr.sort((a,b)=>(footwear ? (shoeRank(a)<0?99:shoeRank(a))-(shoeRank(b)<0?99:shoeRank(b)) : category==='trending'?trendScore(b)-trendScore(a):0)||rank(a)-rank(b));
+ const shoeTypes=Object.keys(FOOTWEAR_TYPES);
+ const keys=new Map<CatalogItem,string>(), primary=new Map<CatalogItem,number>(), rank=new Map<CatalogItem,number>();
+ for(const p of arr){
+  const key=brandKey(p.brand); keys.set(p,key);
+  rank.set(p, preferred.has(key) ? -1 : PRIORITY.includes(key) ? PRIORITY.indexOf(key) : 100);
+  if(footwear){const shoe=shoeTypes.indexOf(productSubtype(p));primary.set(p,shoe<0?99:shoe);}
+  else primary.set(p, category==='trending' ? -trendScore(p) : 0);
+ }
+ arr.sort((a,b)=>(primary.get(a)!-primary.get(b)!)||rank.get(a)!-rank.get(b)!);
  const groups = new Map<string,CatalogItem[]>();
- for(const p of arr){const key=brandKey(p.brand);if(!groups.has(key))groups.set(key,[]);groups.get(key)!.push(p);}
+ for(const p of arr){const key=keys.get(p)!;if(!groups.has(key))groups.set(key,[]);groups.get(key)!.push(p);}
  const result:CatalogItem[]=[];
  let offset=0;while(result.length<arr.length){for(const group of groups.values())if(group[offset])result.push(group[offset]);offset++;}
  return result;

@@ -25,6 +25,7 @@ import { enrichOutfitItems } from '../chat/enrichPlanItems';
 import { searchItemToWardrobeService, SavedWardrobeItem } from '../../services/searchItemToWardrobeService';
 import { plannedOutfitService, type WidgetTryOnJobState } from '../../services/plannedOutfitService';
 import { widgetAutomationService } from '../../services/widgetAutomationService';
+import { resolveWidgetTryOnForSave } from '../../services/dailyFitIntro';
 import OutfitEditModal from '../chat/components/OutfitEditModal';
 import EdgeSwipeBack from '../../components/navigation/EdgeSwipeBack';
 import { confirmDiscardChanges } from '../../components/navigation/confirmDiscardChanges';
@@ -137,7 +138,7 @@ const PlannerSheet = () => {
 
   useEffect(() => {
     if (!isOpen) return;
-    widgetAutomationService.isAutomationEnabled()
+    widgetAutomationService.getWidgetTryOnEnabledDefault()
       .then(setWidgetAutomationEnabled)
       .catch(() => setWidgetAutomationEnabled(false));
   }, [isOpen]);
@@ -267,9 +268,8 @@ const PlannerSheet = () => {
     setSelectedWidgetTryOnEnabled(enabled);
 
     try {
-      if (enabled && !widgetAutomationEnabled) {
+      if (enabled && !(await widgetAutomationService.isAutomationEnabled())) {
         await widgetAutomationService.enableForUser();
-        setWidgetAutomationEnabled(true);
       }
 
       const updatedOutfit = { ...selectedOutfit, widgetTryOnEnabled: enabled };
@@ -297,7 +297,6 @@ const PlannerSheet = () => {
     setOutfitForDate,
     refreshWidgetTryOnState,
     user?.id,
-    widgetAutomationEnabled,
   ]);
 
   const saveEditedOutfit = useCallback((edited: PlannedOutfit) => {
@@ -305,13 +304,23 @@ const PlannerSheet = () => {
     const outfit = withoutWearAnswer(edited);
     setOutfitForDate(selectedDate, outfit);
     if (user?.id) {
-      void plannedOutfitService.upsertApprovedOutfit({
-        userId: user.id,
-        dateKey: selectedDate,
-        outfit,
-        widgetTryOnEnabled: Boolean(outfit.widgetTryOnEnabled),
-        resetWear: true,
-      })
+      const userId = user.id;
+      const dateKey = selectedDate;
+      // A newly approved draft has no switch value yet: use the Daily Fit
+      // default (explained once) instead of silently saving it off.
+      void resolveWidgetTryOnForSave(outfit, userId)
+        .then(widgetTryOnEnabled => {
+          if (outfit.widgetTryOnEnabled !== widgetTryOnEnabled) {
+            setOutfitForDate(dateKey, { ...outfit, widgetTryOnEnabled });
+          }
+          return plannedOutfitService.upsertApprovedOutfit({
+            userId,
+            dateKey,
+            outfit: { ...outfit, widgetTryOnEnabled },
+            widgetTryOnEnabled,
+            resetWear: true,
+          });
+        })
         .then(() => refreshWidgetTryOnState())
         .catch(error => {
           console.warn('Failed to sync edited planner outfit:', error);

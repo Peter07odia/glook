@@ -59,6 +59,7 @@ import { FashionSuggestion } from '../../services/fashionSuggestionsService';
 import { VisionAnalysisResult, OutfitAnalysis } from '../../types/vision';
 import { useUserStore } from '../../lib/store/userStore';
 import { usePlannerStore, plannerDateUtils } from '../../lib/store/plannerStore';
+import { resolveWidgetTryOnForSave } from '../../services/dailyFitIntro';
 import { chatSessionService, ChatSessionMessage } from '../../services/chatSessionService';
 import { RootStackParamList, RootTabParamList } from '../../types/navigation';
 
@@ -149,8 +150,6 @@ import { savedItemsService } from '../../services/savedItemsService';
 import { useFeedbackStore } from '../../lib/store/feedbackStore';
 import { haptics } from '../../lib/haptics';
 import { plannedOutfitService } from '../../services/plannedOutfitService';
-import { widgetAutomationService } from '../../services/widgetAutomationService';
-import { selectWidgetTryOnItems } from '../../services/widgetTryOnSelection';
 import { structuredWeeklyPlannerService } from '../../services/structuredWeeklyPlannerService';
 import { buildRegenerateInput } from '../stylist/buildRegenerateInput';
 import { buildDayRequirement } from '../stylist/dayRequirements';
@@ -1656,8 +1655,7 @@ const GeminiChatScreen: React.FC = () => {
     if (!user?.id) return;
 
     void (async () => {
-      const requestedWidgetTryOn = outfit.widgetTryOnEnabled ?? await widgetAutomationService.getWidgetTryOnEnabledDefault();
-      const widgetTryOnEnabled = requestedWidgetTryOn && selectWidgetTryOnItems(outfit).canGenerate;
+      const widgetTryOnEnabled = await resolveWidgetTryOnForSave(outfit, user.id);
       const outfitForSync = outfit.widgetTryOnEnabled === widgetTryOnEnabled
         ? outfit
         : { ...outfit, widgetTryOnEnabled };

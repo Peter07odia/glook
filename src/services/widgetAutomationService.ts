@@ -15,6 +15,7 @@ import { weatherService } from './weatherService';
 import { buildDailyWeatherSnapshot } from './widgetWeather';
 
 const WIDGET_AUTOMATION_ENABLED_KEY = 'daily-widget-automation-enabled';
+const WIDGET_TRYON_DEFAULT_KEY = 'daily-fit-tryon-default';
 const WIDGET_TOKEN_KEY = 'daily-widget-token';
 const WIDGET_ENDPOINT_KEY = 'daily-widget-endpoint';
 const WIDGET_USER_ID_KEY = 'daily-widget-user-id';
@@ -36,8 +37,18 @@ class WidgetAutomationService {
     return value === 'true';
   }
 
+  /**
+   * Widget try-on is on for newly planned days unless the user turned the
+   * default off (Daily Fit explainer). Each generated day uses a try-on credit,
+   * which the explainer tells them before the first one is spent.
+   */
   async getWidgetTryOnEnabledDefault(): Promise<boolean> {
-    return isWidgetSupportedPlatform() && await this.isAutomationEnabled();
+    if (!isWidgetSupportedPlatform()) return false;
+    return (await AsyncStorage.getItem(WIDGET_TRYON_DEFAULT_KEY)) !== 'off';
+  }
+
+  async setWidgetTryOnDefault(enabled: boolean): Promise<void> {
+    await AsyncStorage.setItem(WIDGET_TRYON_DEFAULT_KEY, enabled ? 'on' : 'off');
   }
 
   async enableForUser(userId?: string): Promise<WidgetRegistrationResult> {

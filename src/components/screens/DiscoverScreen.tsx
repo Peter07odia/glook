@@ -12,8 +12,8 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { useNavigation } from '@react-navigation/native';
+import { initialWindowMetrics, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useIsFocused, useNavigation } from '@react-navigation/native';
 import { useBottomTabBarHeight } from '@react-navigation/bottom-tabs';
 import { Heart, Search as SearchIcon, Sparkles, SlidersHorizontal } from 'lucide-react-native';
 
@@ -55,6 +55,9 @@ type DiscoverTab = DiscoverCategory | 'new arrivals' | 'accessories';
 
 export default function DiscoverScreen() {
   const navigation = useNavigation();
+  const insets = useSafeAreaInsets();
+  const topInset = insets.top || initialWindowMetrics?.insets.top || 0;
+  const isFocused = useIsFocused();
   const tabBarHeight = useBottomTabBarHeight();
 
   const [activeCategory, setActiveCategory] = useState<DiscoverTab>('new arrivals');
@@ -72,7 +75,7 @@ export default function DiscoverScreen() {
     setFilters(next);
   }, [filters.department]);
   const categories = useMemo<DiscoverTab[]>(() => getVisibleDiscoverTabs(getDiscoverCategories(null)), []);
-  const arrivals = useCatalogDiscovery(activeCategory, filters, profile?.brands);
+  const arrivals = useCatalogDiscovery(activeCategory, filters, profile?.brands, {active:isFocused, userKey:profile?.id || 'guest'});
 
   // Keep navigation on a supported catalog category if the rail changes.
   useEffect(() => {
@@ -228,7 +231,7 @@ export default function DiscoverScreen() {
   }, [navigation]);
 
   return (
-    <SafeAreaView style={styles.container} edges={['top']}>
+    <View style={[styles.container, { paddingTop: topInset }]}>
       {/* "Search styles and pieces" bar */}
       <View style={styles.headerRow}>
         <View style={styles.searchBar}>
@@ -362,7 +365,7 @@ export default function DiscoverScreen() {
         type={toastType}
         onHide={() => setToastVisible(false)}
       />
-    </SafeAreaView>
+    </View>
   );
 }
 
@@ -454,7 +457,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   // flexGrow: 0 prevents the horizontal ScrollView from claiming all the
-  // remaining vertical space in the SafeAreaView's flex column.
+  // remaining vertical space in the screen's flex column.
   chipScroll: {
     flexGrow: 0,
     marginBottom: 14,

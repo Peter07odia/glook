@@ -1880,8 +1880,15 @@ const GeminiChatScreen: React.FC = () => {
   // Persist the outfit to the chosen day
   const handleSaveOutfitToDate = useCallback((dateKey: string) => {
     const messageId = savingOutfitMessageId;
-    setSavingOutfitMessageId(null);
     if (!messageId) return;
+    const planner = usePlannerStore.getState();
+    if (planner.isHydrating || !planner.activeUserId) return;
+    if (dateKey < plannerDateUtils.formatDateKey(new Date())) return;
+    if (planner.days[dateKey]?.outfit?.items.length) {
+      Alert.alert('Already planned', 'This day already has an outfit. Please choose another date.');
+      return;
+    }
+    setSavingOutfitMessageId(null);
     const outfitData = messagesRef.current.find(m => m.id === messageId)?.outfitData;
     if (outfitData) {
       syncApprovedPlannerOutfit(dateKey, outfitData);

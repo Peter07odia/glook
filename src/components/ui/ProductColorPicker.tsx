@@ -31,7 +31,7 @@ export default function ProductColorPicker({ product, maxWidth, onSelect }: Prop
       if (generation.current === current) setOptions(colorOptions(product, items));
     }).catch(() => { if (generation.current === current) setOptions([]); });
     return () => { generation.current++; };
-  }, [product.id]);
+  }, [product.id, product.catalog?.detailPage]);
   const isSelected = (option: SearchResult) => option.id === product.id || option.url === product.url;
   const choose = async (option: SearchResult) => {
     if (opening) return;

@@ -5,11 +5,12 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createClient } from '@supabase/supabase-js';
 import normalizer from './lib/new-arrivals-normalizer.cjs';
+import apifyCredentials from './lib/apify-key-pool.cjs';
 dotenv.config({ path: '.env', quiet: true });
 const { normalizeNewArrival, buildCatalogStreams } = normalizer;
 const folder = path.resolve('output/new-arrivals-release-2026-11-14');
 await fs.mkdir(folder, { recursive: true });
-const token = process.env.APIFY_API_KEY || process.env.APIFY_API_TOKEN;
+let token;
 const ledgerPath = path.join(folder, 'ledger.json');
 const budget = 3.8; // Leave headroom inside the user's authorized $4 for reads/overhead.
 const delay = ms => new Promise(r => setTimeout(r, ms));
@@ -37,16 +38,23 @@ for (const country of ['CA','US']) for (const department of ['men','women']) job
 for (const department of ['men','women']) jobs.push({key:`asos-US-${department}`,retailer:'asos',country:'US',department,adultCollection:true,sourceUrl:`https://www.asos.com/us/${department}/new-in/cat/?cid=${department==='men'?'27110':'27108'}`,actor:'epctex~asos-scraper',cap:0.55,input:{startUrls:[`https://www.asos.com/us/${department}/new-in/cat/?cid=${department==='men'?'27110':'27108'}`],maxItems:200,endPage:5,proxy:{useApifyProxy:true}}});
 
 if (process.argv.includes('--collect')) {
-  if (!token) throw new Error('APIFY_API_KEY is required server-side');
-  if (!ledger.baselineUsageUsd) { const limits=await api('users/me/limits'); ledger.baselineUsageUsd=limits.current.monthlyUsageUsd; await writeJson(ledgerPath,ledger); }
+  let selectedCredential;
   for (const job of jobs) {
     let entry=ledger.runs.find(r=>r.key===job.key);
     if (entry?.complete) continue;
     if (entry && !entry.runId) throw new Error(`Unconfirmed start for ${job.key}; recover its run ID before restarting`);
     const spent=ledger.runs.reduce((n,r)=>n+(r.complete ? r.chargeUsd : r.cap),0);
     if (!entry && spent+job.cap>budget) { console.log(JSON.stringify({skipped:job.key,reason:'budget_cap',spent})); continue; }
+    selectedCredential = await apifyCredentials.selectApifyCredentials({
+      minimumCreditUsd: job.cap + 0.001,
+      credentialRef: entry?.credentialRef,
+      runId: entry?.runId,
+    });
+    token = selectedCredential.token;
+    if (entry && !entry.credentialRef) { entry.credentialRef=selectedCredential.credentialRef; await writeJson(ledgerPath,ledger); }
+    console.log(JSON.stringify({job:job.key,apifyKeyIndex:selectedCredential.keyIndex}));
     if (!entry) {
-      entry={key:job.key,cap:job.cap,startedAt:new Date().toISOString(),input:job.input};ledger.runs.push(entry);await writeJson(ledgerPath,ledger);
+      entry={key:job.key,cap:job.cap,startedAt:new Date().toISOString(),input:job.input,credentialRef:selectedCredential.credentialRef};ledger.runs.push(entry);await writeJson(ledgerPath,ledger);
       const run=await api(`acts/${job.actor}/runs?maxTotalChargeUsd=${job.cap}&timeout=180&restartOnError=false`,{method:'POST',body:JSON.stringify(job.input)});
       entry.runId=run.id;entry.datasetId=run.defaultDatasetId;await writeJson(ledgerPath,ledger);
       if (run.options?.maxTotalChargeUsd!==job.cap) {await api(`actor-runs/${run.id}/abort`,{method:'POST'});throw new Error('Server did not honor the spending cap');}
@@ -59,7 +67,7 @@ if (process.argv.includes('--collect')) {
     entry.complete=true;entry.status=run.status;entry.chargeUsd=run.usageTotalUsd ?? job.cap;entry.count=items.length;await writeJson(ledgerPath,ledger);
     console.log(JSON.stringify({key:job.key,status:entry.status,products:items.length,chargeUsd:entry.chargeUsd,totalUsd:ledger.runs.reduce((n,r)=>n+(r.chargeUsd??r.cap),0)}));
   }
-  const limits=await api('users/me/limits');ledger.accountUsageAfterUsd=limits.current.monthlyUsageUsd;await writeJson(ledgerPath,ledger);
+  if (selectedCredential) { const limits=await api('users/me/limits');ledger.accountUsageAfterUsd=limits.current.monthlyUsageUsd;ledger.accountUsageAfterCredentialRef=selectedCredential.credentialRef;await writeJson(ledgerPath,ledger); }
 }
 
 const collectedAt=new Date().toISOString();

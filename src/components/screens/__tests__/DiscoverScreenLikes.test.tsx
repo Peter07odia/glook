@@ -1,5 +1,5 @@
 import React from 'react';
-import { TouchableOpacity } from 'react-native';
+import { StyleSheet, TouchableOpacity, View } from 'react-native';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import DiscoverScreen from '../DiscoverScreen';
 import { savedItemsService } from '../../../services/savedItemsService';
@@ -7,8 +7,12 @@ import { DISCOVER_CATEGORIES, discoverFeedService } from '../../../services/disc
 import { ensureSearchResultIds } from '../../../services/search/searchResultIdentity';
 
 const mockNavigate=jest.fn();
-jest.mock('@react-navigation/native', () => ({ useNavigation: () => ({ navigate: mockNavigate }) }));
+jest.mock('@react-navigation/native', () => ({ useIsFocused: () => true, useNavigation: () => ({ navigate: mockNavigate }) }));
 jest.mock('@react-navigation/bottom-tabs', () => ({ useBottomTabBarHeight: () => 60 }));
+jest.mock('react-native-safe-area-context', () => ({
+  useSafeAreaInsets: () => ({ top: 0, left: 0, right: 0, bottom: 0 }),
+  initialWindowMetrics: { insets: { top: 62 } },
+}));
 let mockProfile:any=null;
 jest.mock('../../../lib/store/userStore', () => ({ useUserStore: () => mockProfile }));
 jest.mock('../../../services/discoverFeedService', () => ({
@@ -61,6 +65,11 @@ describe('Discover For You hearts', () => {
   });
 
   afterEach(async () => { await act(async () => { renderer.unmount(); }); });
+
+  it('preserves status bar clearance when the native tab reports a zero top inset', () => {
+    const screen = renderer.root.findAllByType(View)[0];
+    expect(StyleSheet.flatten(screen.props.style).paddingTop).toBe(62);
+  });
 
   it('uses the women’s department after profile hydration and preserves an explicit department choice', async () => {
     mockProfile={gender:'female'};

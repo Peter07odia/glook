@@ -5,6 +5,7 @@ import { PlannerDaySummary } from '../types';
 import { colors } from '../../../constants/colors';
 
 interface MonthCalendarProps {
+  disablePlannedDates?: boolean;
   visibleMonth: string;
   selectedDate: string;
   summaries: Record<string, PlannerDaySummary>;
@@ -21,6 +22,7 @@ const getToday = () => {
 };
 
 export const MonthCalendar: React.FC<MonthCalendarProps> = ({
+  disablePlannedDates = false,
   visibleMonth,
   selectedDate,
   summaries,
@@ -54,7 +56,7 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
             const isPast = day.date < today && !day.isToday;
             const hasPlannedOutfit = summaries[day.dateKey]?.status === 'planned';
             // Past dates without a planned outfit are faded and non-interactive
-            const isFaded = isPast && !hasPlannedOutfit;
+            const isFaded = disablePlannedDates ? isPast || hasPlannedOutfit : isPast && !hasPlannedOutfit;
 
             const dayStyles = [
               styles.dayButton,
@@ -67,7 +69,10 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
               <TouchableOpacity
                 key={day.dateKey}
                 style={dayStyles}
-                onPress={() => onSelectDate(day.dateKey as string, day)}
+                accessibilityRole="button"
+                accessibilityLabel={`${day.dateKey}${hasPlannedOutfit ? ", already planned" : ""}`}
+                accessibilityState={{ disabled: isFaded, selected: isSelected }}
+                onPress={() => { if (!isFaded) onSelectDate(day.dateKey as string, day); }}
                 disabled={isFaded}
                 activeOpacity={isFaded ? 1 : 0.7}
               >

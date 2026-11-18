@@ -1,11 +1,18 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 jest.mock('@react-native-async-storage/async-storage',()=>require('@react-native-async-storage/async-storage/jest/async-storage-mock'));
 jest.mock('../../lib/supabase',()=>({supabase:{storage:{from:()=>({getPublicUrl:(file:string)=>({data:{publicUrl:`https://catalog.example/${file}`}})})}}}));
-import { newArrivalsService, isValidCatalogProduct } from '../newArrivalsService';
+import { getCatalogManifest, newArrivalsService, isValidCatalogProduct } from '../newArrivalsService';
 const manifest={version:1,snapshot:'20261114000000000',collectedAt:'2026-11-14T00:00:00Z',streams:{'US:men':{count:22,pages:2},'CA:men':{count:0,pages:0}}};
 const product=(id:string)=>({id:`apify_${id}`,title:'Coat',image:'https://image.hm.com/coat.jpg',url:'https://www2.hm.com/en_us/productpage.1.html',catalog:{adult:true,country:'US',department:'men',currency:'USD'},enrichedData:{images:['https://image.hm.com/coat.jpg']}});
 describe('New Arrivals catalog paging',()=>{
  beforeEach(async()=>{await AsyncStorage.clear();global.fetch=jest.fn() as any;});
+ it('bypasses the HTTP cache on app launch while sharing the in-memory manifest within its TTL',async()=>{
+  (fetch as jest.Mock).mockResolvedValue({ok:true,json:async()=>manifest});
+  await expect(getCatalogManifest(false)).resolves.toEqual(manifest);
+  await expect(getCatalogManifest(false)).resolves.toEqual(manifest);
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect((fetch as jest.Mock).mock.calls[0][0]).toMatch(/manifest\.json\?refresh=\d+$/);
+ });
  it('fetches immutable successive pages without calling a search provider',async()=>{
   (fetch as jest.Mock).mockResolvedValueOnce({ok:true,json:async()=>manifest}).mockResolvedValueOnce({ok:true,json:async()=>({version:1,items:[product('1')]})}).mockResolvedValueOnce({ok:true,json:async()=>({version:1,items:[product('2')]})});
   const first=await newArrivalsService.getPage({country:'US',department:'men',forceRefresh:true});

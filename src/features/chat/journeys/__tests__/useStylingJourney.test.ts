@@ -42,9 +42,12 @@ describe('styling journey conversations', () => {
     expect(final().stylingJourney?.plan?.priorities[0].searchStatus).toBe('empty');
     expect(persist).toHaveBeenCalled();
   });
-  it('goes straight to suggestions for a shopping request typed in the user’s own words', async () => {
+  it('answers a typed shopping request, asking only what it leaves out', async () => {
     await act(async () => { await controller.start('shopping'); });
     await say('Items for a 3 day vacation to Bali');
+    expect(mockPropose).not.toHaveBeenCalled();
+    expect(final().text).toBe('Got it. Is there a budget I should keep to?');
+    await say('Explore all price levels');
     expect(mockPropose).toHaveBeenCalledTimes(1);
     expect(mockPropose).toHaveBeenCalledWith(expect.objectContaining({ step: 'review', answers: expect.objectContaining({ goal: 'Items for a 3 day vacation to Bali' }) }), [], 'male');
     expect(final().text).toBe('Choose your direction');
@@ -70,12 +73,12 @@ describe('styling journey conversations', () => {
   });
   it('refines the plan the shopper saw instead of starting over', async () => {
     await act(async () => { await controller.start('shopping'); });
-    await say('Shoes'); // a typed request goes straight to suggestions
+    await say('Shoes for the weekend, any price'); // answers where and budget, so straight to suggestions
     await say('I like these, but why are they all black?');
     const sent = mockPropose.mock.calls[mockPropose.mock.calls.length - 1][0];
     expect(sent.refinements).toEqual(['I like these, but why are they all black?']);
     expect(sent.refineFrom).toEqual([expect.objectContaining({ title: 'Loafers', query: 'black loafers', category: 'footwear' })]);
-    expect(sent.answers.goal).toBe('Shoes');
+    expect(sent.answers.goal).toBe('Shoes for the weekend, any price');
     expect(messages.map(m => m.text)).toContain('Let me adjust those picks.');
   });
   it('names the additions that came back empty instead of calling them real options', () => {
@@ -85,12 +88,12 @@ describe('styling journey conversations', () => {
   });
   it('does not leave the previous proposal active after a failed refinement', async () => {
     await act(async () => { await controller.start('shopping'); });
-    await say('Shoes'); // a typed request goes straight to suggestions
+    await say('Shoes for the weekend, any price'); // answers where and budget, so straight to suggestions
     mockPropose.mockRejectedValue(new Error('offline'));
     await say('Actually, I only want white sneakers');
     expect(final().stylingJourney?.plan).toBeUndefined();
     expect(final().stylingJourney?.refinements).toEqual(['Actually, I only want white sneakers']);
-    expect(final().stylingJourney?.answers.goal).toBe('Shoes');
+    expect(final().stylingJourney?.answers.goal).toBe('Shoes for the weekend, any price');
   });
   it('retains choices and offers retry if a profile write fails', async () => {
     mockSave.mockRejectedValue(new Error('offline'));

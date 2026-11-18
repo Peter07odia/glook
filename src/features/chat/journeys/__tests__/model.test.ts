@@ -13,14 +13,35 @@ describe('guided styling intake', () => {
     expect(s.answers.goal).toBe('Refresh my everyday wardrobe');
     expect(journeyBudget(s)).toBeNull();
   });
-  it('answers a request typed in the user’s own words instead of asking the generic questions', () => {
-    const brief = 'I want some items for a 3 days vacation to Bali. It should be a good selection for the location';
-    const s = answerJourney(createJourney('shopping'), brief);
+  it('asks only what a typed request leaves out', () => {
+    const bali = 'I want some items for a 3 days vacation to Bali. It should be a good selection for the location';
+    let s = answerJourney(createJourney('shopping'), bali);
+    expect(s.step).toBe('budgetMode'); // the trip answers "where"; the budget is still open
+    expect(journeyQuestion(s).text).toBe('Got it. Is there a budget I should keep to?');
+    expect(s.answers.goal).toBe(bali);
+    s = answerJourney(s, 'A limit per piece');
+    expect(s.step).toBe('currency');
+    s = answer(s, 'CAD', '90');
     expect(s.step).toBe('review');
-    expect(s.answers).toEqual({ goal: brief, budgetMode: 'Explore all price levels' });
-    expect(journeyBudget(s)).toBeNull();
-    const withProfile = answerJourney(createJourney('shopping', { comfort: 'No tight tops' } as any), brief);
-    expect(withProfile.answers.comfort).toBe('No tight tops');
+    expect(journeyBudget(s)).toEqual({ currency: 'CAD', ceiling: 90 });
+
+    expect(answerJourney(createJourney('shopping'), 'Linen shirts for a beach wedding, any price').step).toBe('review');
+    const full = answerJourney(createJourney('shopping'), 'Sandals for my Bali trip, under 80 CAD each');
+    expect(full.step).toBe('review');
+    expect(journeyBudget(full)).toEqual({ currency: 'CAD', ceiling: 80 });
+    const total = answerJourney(createJourney('shopping'), 'Office outfits, total budget 300 USD');
+    expect(total.answers).toMatchObject({ budgetMode: 'A total for this trip', currency: 'USD', amount: '300' });
+  });
+  it('never guesses the currency of a typed amount and skips comfort for typed requests', () => {
+    let s = answerJourney(createJourney('shopping', { comfort: 'No tight tops' } as any), 'Jeans under $100');
+    expect(s.step).toBe('lifestyle'); // nothing says what they are for
+    expect(s.answers.comfort).toBe('No tight tops');
+    s = answerJourney(s, 'Weekends and downtime');
+    expect(s.step).toBe('currency');
+    expect(journeyQuestion(s).text).toContain('Is that 100 in USD or CAD?');
+    s = answerJourney(s, 'USD');
+    expect(s.step).toBe('review');
+    expect(journeyBudget(s)).toEqual({ currency: 'USD', ceiling: 100 });
     expect(answerJourney(createJourney('signature'), 'Polished but relaxed').step).toBe('lifestyle');
   });
   it('does not invent currency or interpret an ambiguous budget', () => {

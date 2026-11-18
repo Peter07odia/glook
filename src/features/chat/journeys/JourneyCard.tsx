@@ -5,7 +5,7 @@ import type { SearchResult } from '../../../services/search';
 import type { PlannedOutfit } from '../../planner/types';
 import { OutfitCollage } from '../../planner/components/OutfitCollage';
 import { formatProductPrice } from '../../../components/ui/productPresentation';
-import { journeyBudget, journeyQuestion, JOURNEY_TITLES, type StylingJourney } from './model';
+import { journeyBudget, journeyQuestion, normalizeShoppingIntake, JOURNEY_TITLES, type StylingJourney } from './model';
 
 interface Props {
   state: StylingJourney;
@@ -17,7 +17,8 @@ interface Props {
   onProduct: (product: SearchResult) => void;
   onTryOn: (outfit: PlannedOutfit) => void;
 }
-export default function JourneyCard({ state: s, text, active, busy, onAnswer, onAction, onProduct, onTryOn }: Props) {
+export default function JourneyCard({ state, text, active, busy, onAnswer, onAction, onProduct, onTryOn }: Props) {
+  const s = active ? normalizeShoppingIntake(state) : state;
   const view = journeyQuestion(s);
   const enabled = active && !busy;
   const canReview = enabled && s.step === 'review';
@@ -38,6 +39,7 @@ export default function JourneyCard({ state: s, text, active, busy, onAnswer, on
   );
   const priorities = s.plan?.priorities.filter(p => !s.dismissedPriorityIds?.includes(p.id)) ?? [];
   const budget = journeyBudget(s, priorities.length);
+  const hasOptions = priorities.some(p => p.searchStatus);
   const isQuestion = !['review', 'done'].includes(s.step);
   return (
     <View style={styles.container}>
@@ -45,7 +47,7 @@ export default function JourneyCard({ state: s, text, active, busy, onAnswer, on
         {s.kind === 'shopping' ? <ShoppingBag size={15} color="#111111" /> : <Sparkles size={15} color="#111111" />}
         <Text style={styles.eyebrow}>{JOURNEY_TITLES[s.kind]}</Text>
       </View>
-      <Text style={styles.message}>{text}</Text>
+      <Text style={styles.message}>{active && state.kind === 'shopping' && state.step === 'currency' ? view.text : text}</Text>
       {s.error ? <Text style={styles.error} accessibilityRole="alert">{s.error}</Text> : null}
       {active && busy ? <View style={styles.loading}><ActivityIndicator size="small" color="#111111" /><Text style={styles.muted}>Working on your direction…</Text></View> : null}
       {s.error && s.step === 'goal' ? button('Retry', () => onAction('retry-start')) : isQuestion ? (
@@ -54,18 +56,19 @@ export default function JourneyCard({ state: s, text, active, busy, onAnswer, on
       {isQuestion && active && !busy && !s.error ? <Text style={styles.hint}>Or tell Gem in your own words below.</Text> : null}
       {s.step === 'amount' && active ? button('Explore all price levels instead', () => onAction('all-prices')) : null}
       {s.step === 'review' && !s.plan && !busy && active ? button('Try again', () => onAction('retry'), true) : null}
-      {s.plan && s.kind === 'shopping' && s.step === 'review' ? (
+      {s.optionsLoading && active && !busy ? button('Resume options', () => onAction('shop'), true) : null}
+      {s.plan && !s.optionsLoading && s.kind === 'shopping' && s.step === 'review' ? (
         <>
-          <Text style={styles.note}>Possible additions to confirm—not a claim that you don’t already own them.</Text>
-          {budget ? <Text style={styles.note}>{s.answers.budgetMode === 'A total for this trip' ? `${s.answers.currency} ${s.answers.amount} total, split across ${priorities.length} additions: up to ${budget.ceiling.toFixed(2)} per group, choosing one piece per group.` : `Up to ${budget.currency} ${budget.ceiling.toFixed(2)} per piece.`} Options use this currency; other currencies aren’t silently converted.</Text> : <Text style={styles.note}>All price levels are eligible. Each shop’s actual currency is shown.</Text>}
+          {!hasOptions ? <Text style={styles.note}>Suggested additions—skip anything you already have.</Text> : null}
+          {budget ? <Text style={styles.note}>{s.answers.budgetMode === 'A total for this trip' ? `${s.answers.currency} ${s.answers.amount} total · Choose one piece per addition. Item prices only; shipping and taxes are extra.` : `Up to ${budget.currency} ${budget.ceiling.toFixed(2)} per piece.`}</Text> : <Text style={styles.note}>All price levels are eligible. Each shop’s actual currency is shown.</Text>}
           {priorities.map(p => <View key={p.id} style={styles.card}>
             <View style={styles.headingRow}><Text style={styles.title}>{p.title}</Text>{canReview ? <TouchableOpacity onPress={() => onAction(`dismiss:${p.id}`)} accessibilityRole="button" accessibilityLabel={`Skip ${p.title}`} style={styles.skip}><Text style={styles.muted}>Skip</Text></TouchableOpacity> : null}</View>
             <Text style={styles.body}>{p.reason}</Text>
             {p.products?.length ? products(p.products) : null}
-            {p.searchStatus === 'empty' ? <Text style={styles.note}>No matching catalog options in this budget and currency. Refine your brief or explore all price levels.</Text> : null}
+            {p.searchStatus === 'empty' ? <Text style={styles.note}>No suitable catalog match with these preferences. Try another style or skip this addition; a higher budget may not help.</Text> : null}
           </View>)}
-          <View style={styles.buttons}>{button('Show options', () => onAction('shop'), true, !canReview || !priorities.length)}{button('Refine my answers', () => onAction('edit'))}{button('Keep chatting', () => onAction('finish'))}</View>
-          {budget ? button('Explore all price levels', () => onAction('all-prices')) : null}
+          {active ? <View style={styles.buttons}>{!hasOptions || s.error ? button(s.optionsRequested ? 'Retry options' : 'Show options', () => onAction('shop'), true, !canReview || !priorities.length) : null}{button('Change budget', () => onAction('budget'))}{button('Change preferences', () => onAction('edit'))}{button('Finish shopping', () => onAction('finish'))}</View> : null}
+          {active && budget ? button('Explore all price levels', () => onAction('all-prices')) : null}
         </>
       ) : null}
       {s.plan && s.kind === 'signature' && s.step === 'review' ? (

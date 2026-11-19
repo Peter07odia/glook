@@ -4,6 +4,7 @@ import {
   normalizeVideoAnalysis,
   SAFE_VIDEO_ANALYSIS,
   selectVideoPreset,
+  VIDEO_DIRECTOR_VERSION,
   type VideoImageAnalysis,
   type VideoPresetId,
 } from './video-director';
@@ -17,60 +18,30 @@ const balancedAnalysis: VideoImageAnalysis = {
   hands_risk: 'low',
   motion_risk: 'low',
   confidence: 0.92,
+  outfit: [],
 };
 
-const expectedPresetText: Record<VideoPresetId, { motion: string; camera: string }> = {
-  pose_hold_push_in: {
-    motion: 'Preserve the starting stance; add one subtle weight/shoulder shift, natural blink, slight chin turn, then settle.',
-    camera: 'Stable eye-level full-body frame with one extremely slow push-in; head and both feet remain visible.',
-  },
-  subtle_shift_locked: {
-    motion: 'Make one restrained weight shift, allow shoulders and free hand to settle, then hold.',
-    camera: 'Locked stabilized composition preserving the source framing.',
-  },
-  three_quarter_pivot: {
-    motion: 'Make one balanced 20-to-30-degree pivot into a three-quarter pose, then hold with grounded feet.',
-    camera: 'Locked eye-level full-body framing.',
-  },
-  single_step_track: {
-    motion: 'Take one controlled natural step, transfer weight, then settle.',
-    camera: 'One slow backward tracking move maintaining full-body framing.',
-  },
-  fabric_response_locked: {
-    motion: 'Make one small torso turn with subtle realistic fabric response, then hold.',
-    camera: 'Locked full-body framing without orbit, pan, or zoom.',
-  },
-  seated_upper_body: {
-    motion: 'Keep lower body fixed; make one slight shoulder/chin turn, then settle.',
-    camera: 'One minimal push-in preserving the seated composition.',
-  },
-};
+const ALL_PRESETS: VideoPresetId[] = [
+  'editorial_three_beat',
+  'crane_down_hero',
+  'orbit_reveal',
+  'runway_walk_track',
+  'fabric_breeze_arc',
+  'detail_cut_sequence',
+  'portrait_editorial',
+  'seated_editorial',
+];
 
-const fidelity = 'Preserve the exact identity, face, expression, body proportions, hairstyle, skin tone, garment construction, fit, length, colors, patterns, footwear, scene, and lighting from the source image.';
-const avoid = 'Avoid: walking unless explicitly directed, spinning, 360-degree rotation, warped limbs or hands, extra fingers, sliding or floating feet, face morphing, body deformation, garment changes, camera shake, rapid zoom, cuts, shot changes, reframing, cropped head, or cropped feet.';
+const PLANTED_FEET: VideoPresetId[] = ['detail_cut_sequence', 'crane_down_hero'];
 
-describe('image-aware fashion video director', () => {
-  it('keeps crossed legs in heels pose-safe and never selects walking or pivot motion', () => {
-    const analysis: VideoImageAnalysis = {
-      ...balancedAnalysis,
-      stance: 'crossed_legs',
-      footwear: 'heels',
-    };
-
-    expect(selectVideoPreset(analysis, 'a').id).toBe('pose_hold_push_in');
-
-    const selectedIds = Array.from({ length: 20 }, (_, index) =>
-      selectVideoPreset(analysis, `crossed-heels-${index}`).id,
-    );
-    expect(selectedIds).not.toContain('single_step_track');
-    expect(selectedIds).not.toContain('three_quarter_pivot');
+describe('image-aware fashion video director (v2 editorial)', () => {
+  it('is versioned v2 so generated rows can be compared with v1', () => {
+    expect(VIDEO_DIRECTOR_VERSION).toBe('fashion-video-v2');
   });
 
-  it('uses only the safest pose hold when image-analysis confidence is low', () => {
-    const analysis = { ...balancedAnalysis, confidence: 0.64 };
-
-    expect(getCompatibleVideoPresetIds(analysis)).toEqual(['pose_hold_push_in']);
-    expect(selectVideoPreset(analysis, 'any-seed').id).toBe('pose_hold_push_in');
+  it('gives low-confidence images the camera-driven cut sequence only', () => {
+    expect(getCompatibleVideoPresetIds({ ...balancedAnalysis, confidence: 0.64 })).toEqual(['detail_cut_sequence']);
+    expect(getCompatibleVideoPresetIds(SAFE_VIDEO_ANALYSIS)).toEqual(['detail_cut_sequence']);
   });
 
   it('normalizes unknown enum values to safe defaults and clamps confidence', () => {
@@ -92,6 +63,7 @@ describe('image-aware fashion video director', () => {
       hands_risk: 'high',
       motion_risk: 'high',
       confidence: 1,
+      outfit: [],
     });
 
     expect(SAFE_VIDEO_ANALYSIS).toEqual({
@@ -103,140 +75,130 @@ describe('image-aware fashion video director', () => {
       hands_risk: 'high',
       motion_risk: 'high',
       confidence: 0,
+      outfit: [],
     });
     expect(normalizeVideoAnalysis({ confidence: -2 }).confidence).toBe(0);
     expect(normalizeVideoAnalysis({ confidence: Number.NaN }).confidence).toBe(0);
   });
 
-  it('allows a balanced full-body stable stance to use only compatible safe options', () => {
-    const compatible = getCompatibleVideoPresetIds(balancedAnalysis);
-
-    expect(compatible).toEqual([
-      'pose_hold_push_in',
-      'subtle_shift_locked',
-      'three_quarter_pivot',
-    ]);
-
-    const selected = Array.from({ length: 50 }, (_, index) =>
-      selectVideoPreset(balancedAnalysis, `balanced-${index}`).id,
-    );
-    expect(selected).toContain('three_quarter_pivot');
-    expect(selected.every((id) => compatible.includes(id))).toBe(true);
-  });
-
-  it('returns the same compatible preset for the same seed', () => {
-    expect(selectVideoPreset(balancedAnalysis, 'stable-seed')).toEqual(
-      selectVideoPreset(balancedAnalysis, 'stable-seed'),
-    );
-  });
-
   it('uses the seated preset for seated stance or framing', () => {
-    expect(getCompatibleVideoPresetIds({ ...balancedAnalysis, stance: 'seated' })).toEqual([
-      'seated_upper_body',
-    ]);
-    expect(getCompatibleVideoPresetIds({ ...balancedAnalysis, framing: 'seated' })).toEqual([
-      'seated_upper_body',
-    ]);
+    expect(getCompatibleVideoPresetIds({ ...balancedAnalysis, stance: 'seated' })).toEqual(['seated_editorial']);
+    expect(getCompatibleVideoPresetIds({ ...balancedAnalysis, framing: 'seated' })).toEqual(['seated_editorial']);
   });
 
-  it('locks non-full-body images to a subtle shift', () => {
+  it('uses portrait-friendly presets for non-full-body framing', () => {
     expect(getCompatibleVideoPresetIds({ ...balancedAnalysis, framing: 'portrait' })).toEqual([
-      'subtle_shift_locked',
+      'portrait_editorial',
+      'detail_cut_sequence',
     ]);
   });
 
-  it('allows a single tracked step only for walking with ample space and low motion risk', () => {
-    expect(getCompatibleVideoPresetIds({ ...balancedAnalysis, stance: 'walking' })).toEqual([
-      'pose_hold_push_in',
-      'subtle_shift_locked',
-      'single_step_track',
-    ]);
-    expect(getCompatibleVideoPresetIds({
-      ...balancedAnalysis,
-      stance: 'walking',
-      movement_space: 'limited',
-    })).not.toContain('single_step_track');
-    expect(getCompatibleVideoPresetIds({
-      ...balancedAnalysis,
-      stance: 'walking',
-      motion_risk: 'medium',
-    })).not.toContain('single_step_track');
+  it.each([
+    ['heels', { footwear: 'heels' as const }],
+    ['unknown footwear', { footwear: 'unknown' as const }],
+    ['crossed legs', { stance: 'crossed_legs' as const }],
+    ['limited space', { movement_space: 'limited' as const }],
+    ['walking in heels', { stance: 'walking' as const, footwear: 'heels' as const }],
+  ])('keeps feet planted for %s', (_label, override) => {
+    const analysis = { ...balancedAnalysis, ...override };
+    expect(getCompatibleVideoPresetIds(analysis)).toEqual(PLANTED_FEET);
+    const selected = Array.from({ length: 40 }, (_, i) => selectVideoPreset(analysis, `planted-${i}`).id);
+    expect(selected).not.toContain('runway_walk_track');
+    expect(selected).not.toContain('orbit_reveal');
   });
 
-  it('restricts unknown footwear to pose-safe options across stances and seeds', () => {
-    const analyses = [
-      { ...balancedAnalysis, footwear: 'unknown' as const },
-      { ...balancedAnalysis, footwear: 'unknown' as const, stance: 'walking' as const },
-    ];
+  it('offers the full editorial range for a balanced full-body stance', () => {
+    const compatible = getCompatibleVideoPresetIds(balancedAnalysis);
+    expect(compatible).toEqual(['editorial_three_beat', 'crane_down_hero', 'orbit_reveal']);
+    const selected = new Set(Array.from({ length: 60 }, (_, i) => selectVideoPreset(balancedAnalysis, `bal-${i}`).id));
+    expect(selected.size).toBe(3);
+  });
 
-    for (const analysis of analyses) {
-      expect(getCompatibleVideoPresetIds(analysis)).toEqual([
-        'pose_hold_push_in',
-        'subtle_shift_locked',
-      ]);
-      const selected = Array.from({ length: 40 }, (_, index) =>
-        selectVideoPreset(analysis, `unknown-feet-${analysis.stance}-${index}`).id,
-      );
-      expect(selected).not.toContain('three_quarter_pivot');
-      expect(selected).not.toContain('single_step_track');
+  it('drops the orbit when motion risk is high', () => {
+    expect(getCompatibleVideoPresetIds({ ...balancedAnalysis, motion_risk: 'high' })).not.toContain('orbit_reveal');
+  });
+
+  it('allows the runway walk only when walking with ample space and safe footwear', () => {
+    expect(getCompatibleVideoPresetIds({ ...balancedAnalysis, stance: 'walking' })).toContain('runway_walk_track');
+    expect(getCompatibleVideoPresetIds({ ...balancedAnalysis, stance: 'walking', footwear: 'athletic' })).toContain('runway_walk_track');
+    expect(getCompatibleVideoPresetIds({ ...balancedAnalysis, stance: 'walking', motion_risk: 'high' })).not.toContain('runway_walk_track');
+    expect(getCompatibleVideoPresetIds({ ...balancedAnalysis, stance: 'walking', movement_space: 'limited' })).not.toContain('runway_walk_track');
+  });
+
+  it.each(['flowy', 'layered'] as const)('adds the fabric breeze for stable %s garments but not while walking', (garment_motion) => {
+    expect(getCompatibleVideoPresetIds({ ...balancedAnalysis, garment_motion })).toContain('fabric_breeze_arc');
+    expect(getCompatibleVideoPresetIds({ ...balancedAnalysis, garment_motion, stance: 'walking' })).not.toContain('fabric_breeze_arc');
+  });
+
+  it('returns the same preset for the same seed', () => {
+    expect(selectVideoPreset(balancedAnalysis, 'seed')).toEqual(selectVideoPreset(balancedAnalysis, 'seed'));
+  });
+
+  it('never repeats the previous style when another safe style exists', () => {
+    for (const previous of getCompatibleVideoPresetIds(balancedAnalysis)) {
+      const picks = Array.from({ length: 30 }, (_, i) => selectVideoPreset(balancedAnalysis, `regen-${i}`, previous).id);
+      expect(picks).not.toContain(previous);
+      expect(picks.every(id => getCompatibleVideoPresetIds(balancedAnalysis).includes(id))).toBe(true);
     }
   });
 
-  it('does not use fabric response while walking in a flowy garment', () => {
-    expect(getCompatibleVideoPresetIds({
-      ...balancedAnalysis,
-      stance: 'walking',
-      garment_motion: 'flowy',
-    })).not.toContain('fabric_response_locked');
+  it('reuses the only safe style when nothing else is compatible', () => {
+    expect(selectVideoPreset(SAFE_VIDEO_ANALYSIS, 'x', 'detail_cut_sequence').id).toBe('detail_cut_sequence');
   });
 
-  it.each(['flowy', 'layered'] as const)('allows locked fabric response for stable %s garments', (garment_motion) => {
-    expect(getCompatibleVideoPresetIds({ ...balancedAnalysis, garment_motion })).toContain(
-      'fabric_response_locked',
+  it('ignores unknown or legacy v1 previous presets', () => {
+    expect(getCompatibleVideoPresetIds(balancedAnalysis)).toContain(
+      selectVideoPreset(balancedAnalysis, 'legacy', 'pose_hold_push_in').id,
     );
+    expect(selectVideoPreset(balancedAnalysis, 'n', null).id).toBe(selectVideoPreset(balancedAnalysis, 'n').id);
   });
 
-  it.each<VideoPresetId>([
-    'pose_hold_push_in',
-    'subtle_shift_locked',
-    'three_quarter_pivot',
-    'single_step_track',
-    'fabric_response_locked',
-    'seated_upper_body',
-  ])('builds one continuous, source-faithful prompt for %s', (presetId) => {
+  it('names every outfit layer in the prompt so close-ups cannot invent garments', () => {
+    const prompt = buildFashionVideoPrompt('fabric_breeze_arc', [
+      'blue varsity jacket, white leather sleeves, cherub patches',
+      '  hoodie under the jacket:   white hood, navy body ',
+      '',
+    ]);
+    const blocks = prompt.split('\n\n');
+    expect(blocks).toHaveLength(8);
+    expect(blocks[1]).toBe(
+      'Outfit, identical in every shot including close-ups (outermost layer first):\n'
+      + '- blue varsity jacket, white leather sleeves, cherub patches\n'
+      + '- hoodie under the jacket: white hood, navy body',
+    );
+    expect(prompt).toMatch(/add, remove or recolour any layer/);
+  });
+
+  it('caps and cleans the outfit list from analysis', () => {
+    const outfit = normalizeVideoAnalysis({ outfit: [...Array(15)].map((_, i) => `item ${i}`).concat([42 as unknown as string]) }).outfit;
+    expect(outfit).toHaveLength(10);
+    expect(normalizeVideoAnalysis({ outfit: 'jacket' }).outfit).toEqual([]);
+  });
+
+  it('isolates the preset table from caller mutation', () => {
+    const first = selectVideoPreset(SAFE_VIDEO_ANALYSIS, 'm');
+    const before = buildFashionVideoPrompt(first.id);
+    (first.shots as string[]).push('corrupted');
+    expect(selectVideoPreset(SAFE_VIDEO_ANALYSIS, 'm').shots).not.toContain('corrupted');
+    expect(buildFashionVideoPrompt(first.id)).toBe(before);
+  });
+
+  it.each(ALL_PRESETS)('builds an Omni-style multi-shot prompt for %s', (presetId) => {
     const prompt = buildFashionVideoPrompt(presetId);
     const blocks = prompt.split('\n\n');
 
-    expect(blocks).toHaveLength(6);
-    expect(blocks[5]).toBe('Audio: Completely silent video with no audio. No music, no dialogue, no speech, no sound effects, no ambient sound.');
-    expect(blocks[0]).toBe('Shot contract: Single continuous 8-second luxury fashion lookbook shot.');
-    expect(blocks[1]).toBe(`Subject motion: ${expectedPresetText[presetId].motion}`);
-    expect(blocks[2]).toBe(`Camera: ${expectedPresetText[presetId].camera}`);
-    expect(blocks[3]).toBe(`Fidelity: ${fidelity}`);
-    expect(blocks[4]).toBe(avoid);
-    expect(prompt.match(/^Subject motion:/gm)).toHaveLength(1);
-    expect(prompt.match(/^Camera:/gm)).toHaveLength(1);
-    expect(prompt).not.toMatch(/macro insert|crane sweep|cutaway/i);
-  });
-
-  it('isolates later selections and prompts from caller mutation', () => {
-    const presetId: VideoPresetId = 'pose_hold_push_in';
-    const selected = selectVideoPreset({ ...balancedAnalysis, confidence: 0.1 }, 'mutation-seed');
-    const expectedPrompt = buildFashionVideoPrompt(presetId);
-
-    try {
-      selected.subjectMotion = 'corrupted motion';
-      selected.camera = 'corrupted camera';
-
-      expect(selectVideoPreset({ ...balancedAnalysis, confidence: 0.1 }, 'mutation-seed')).toEqual({
-        id: presetId,
-        subjectMotion: expectedPresetText[presetId].motion,
-        camera: expectedPresetText[presetId].camera,
-      });
-      expect(buildFashionVideoPrompt(presetId)).toBe(expectedPrompt);
-    } finally {
-      selected.subjectMotion = expectedPresetText[presetId].motion;
-      selected.camera = expectedPresetText[presetId].camera;
-    }
+    expect(blocks).toHaveLength(7); // no outfit block without an outfit
+    expect(blocks[0]).toBe('Use this image as the first frame. It shows the person and the outfit for every shot.');
+    const shotLines = blocks[2].split('\n');
+    expect(shotLines).toHaveLength(3);
+    expect(shotLines[0]).toMatch(/^\[0-\d+s\] /);
+    expect(shotLines[2]).toMatch(/^\[\d+-8s\] /);
+    expect(shotLines.slice(1).some(line => /\bCut\b/.test(line))).toBe(true);
+    expect(prompt).toMatch(/Keep the person's face, body, hairstyle and skin tone identical in every shot/);
+    expect(prompt).toMatch(/Keep the exact backdrop and lighting from the image in every shot/);
+    expect(prompt).toMatch(/^Do not change the backdrop/m);
+    expect(prompt).not.toMatch(/lighting may be refined|cinematic lighting/i);
+    expect(blocks[6]).toBe('Silent video: no music, no dialogue, no sound effects, no ambient sound.');
+    expect(prompt).not.toMatch(/single continuous|no scene cuts|Avoid:/i);
   });
 });

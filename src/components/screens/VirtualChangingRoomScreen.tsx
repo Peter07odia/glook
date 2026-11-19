@@ -3713,7 +3713,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
                       <PlayCircle size={18} color="#fff" />
                     )}
                     <Text style={styles.bringToLifeButtonText}>
-                      {isCanvasVideoLoading ? 'Bringing to life...' : 'Bring to life'}
+                      {isCanvasVideoLoading ? 'Bringing to life...' : canvasVideoUrl ? 'New video' : 'Bring to life'}
                     </Text>
                   </TouchableOpacity>
                 </View>

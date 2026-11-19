@@ -10,7 +10,13 @@ describe('veo video completion notification source', () => {
     expect(source).toContain("preferenceKey: 'videoCompleted'");
     expect(source).toContain("source: 'video_generation'");
     expect(source).toContain('url: `colorsoflife://tryon-result/${tryOnResultId}`');
-    expect(source).toContain('}, true);\n\n  await sendExpoPushToUser');
+    // The push follows both saves, so tapping it opens a look whose variation
+    // already has its video.
+    expect(source.indexOf("from('virtual_tryon_variations')\n      .update({\n        video_url: publicUrl"))
+      .toBeGreaterThan(source.indexOf('result_video_url: publicUrl'));
+    expect(source.indexOf("from('virtual_tryon_variations')\n      .update({\n        video_url: publicUrl"))
+      .toBeLessThan(source.indexOf('await sendExpoPushToUser'));
+    expect(source.match(/await sendExpoPushToUser/g)).toHaveLength(1);
     expect(source.indexOf('result_video_url: publicUrl'))
       .toBeLessThan(source.indexOf("title: 'Your style video is ready'"));
   });

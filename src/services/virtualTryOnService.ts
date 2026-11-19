@@ -12,7 +12,9 @@ import type { GarmentPreparationRequest, PreparedGarmentAsset } from './garmentP
 import {
   buildVideoCheckRequest,
   buildVideoStartRequest,
+  getSourceVideoUrl,
   hasPendingVeoOperation,
+  isPendingVideoForOtherVariation,
   parseVideoGenerationStartMetadata,
   type VideoGenerationRecovery,
   type VideoGenerationStartMetadata,
@@ -155,6 +157,11 @@ export interface TryOnVariation {
   image_url: string;
   metadata?: Record<string, any> | null;
   created_at: string;
+  /** This variation's own video (each variation can have one). */
+  video_url?: string | null;
+  video_storage_path?: string | null;
+  video_preset_id?: string | null;
+  video_completed_at?: string | null;
 }
 
 export interface TryOnResult {
@@ -199,6 +206,8 @@ interface VideoGenerationOptions {
   variationValue?: string | null;
   variationLabel?: string | null;
   imageUrl?: string | null;
+  /** Make a new video even though this look already has one. */
+  forceNew?: boolean;
 }
 
 export interface VideoGenerationStartResult extends VideoGenerationStartMetadata {
@@ -2435,10 +2444,22 @@ class VirtualTryOnService {
         throw new Error('No image available for video generation');
       }
 
-      if (tryOnResult.result_video_url) {
+      // Each variation (original, scene, colour, pose) has its own video, so
+      // only this look's video blocks a new one, and only until the user
+      // asks for a new video.
+      const requestedVariationId = options.variationId ?? null;
+      if (isPendingVideoForOtherVariation(tryOnResult, requestedVariationId)) {
         return {
           success: false,
-          message: 'Video already exists for this try-on result',
+          message: 'Another video for this look is still being made',
+          error: 'VIDEO_IN_PROGRESS',
+        };
+      }
+
+      if (!options.forceNew && getSourceVideoUrl(tryOnResult, requestedVariationId)) {
+        return {
+          success: false,
+          message: 'Video already exists for this look',
           error: 'VIDEO_ALREADY_EXISTS'
         };
       }

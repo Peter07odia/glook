@@ -204,3 +204,53 @@ describe('shouldResumePendingVeoResult', () => {
     expect(shouldResumePendingVeoResult(result, resumedIds)).toBe(false);
   });
 });
+
+describe('per-variation videos', () => {
+  const { getVariationVideoUrl, getSourceVideoUrl, isPendingVideoForOtherVariation } =
+    jest.requireActual('../videoGenerationRequest') as typeof import('../videoGenerationRequest');
+
+  const base = { id: 'base-1', variation_type: 'base', image_url: 'https://i/base.png', video_url: 'https://v/base.mp4' };
+  const scene = { id: 'scene-1', variation_type: 'scene', image_url: 'https://i/scene.png', video_url: null };
+  const color = { id: 'color-1', variation_type: 'color', image_url: 'https://i/red.png', video_url: 'https://v/red.mp4' };
+
+  it('gives each variation its own video', () => {
+    const result = { result_video_url: 'https://v/red.mp4', processing_metadata: { video_variation_id: 'color-1' }, variations: [base, scene, color] };
+    expect(getVariationVideoUrl(result, base)).toBe('https://v/base.mp4');
+    expect(getVariationVideoUrl(result, color)).toBe('https://v/red.mp4');
+    expect(getVariationVideoUrl(result, scene)).toBeNull();
+  });
+
+  it('lets a variation without a video get one even when another variation has a video', () => {
+    const result = { result_video_url: 'https://v/base.mp4', processing_metadata: {}, variations: [base, scene] };
+    expect(getSourceVideoUrl(result, 'scene-1')).toBeNull();
+    expect(getSourceVideoUrl(result, null)).toBe('https://v/base.mp4');
+  });
+
+  it('matches an older shared video to the variation it was made from', () => {
+    const legacy = (metadata: Record<string, unknown>) => ({
+      result_video_url: 'https://v/old.mp4',
+      processing_metadata: metadata,
+      variations: [{ ...base, video_url: null }, scene],
+    });
+    expect(getSourceVideoUrl(legacy({ video_variation_id: 'scene-1' }), 'scene-1')).toBe('https://v/old.mp4');
+    expect(getSourceVideoUrl(legacy({ video_variation_id: 'scene-1' }), null)).toBeNull();
+    expect(getSourceVideoUrl(legacy({}), null)).toBe('https://v/old.mp4');
+    expect(getSourceVideoUrl(legacy({}), 'scene-1')).toBeNull();
+    expect(getVariationVideoUrl(legacy({ video_variation_id: 'scene-1' }), { id: 'copy', metadata: { sourceVariationId: 'scene-1' } })).toBe('https://v/old.mp4');
+  });
+
+  it('falls back to the try-on image as the original look when no base row exists', () => {
+    expect(getSourceVideoUrl({ result_video_url: 'https://v/old.mp4', processing_metadata: {}, variations: [] }, null)).toBe('https://v/old.mp4');
+  });
+
+  it('spots a running job for a different variation only', () => {
+    const pending = (variationId: string | null) => ({
+      processing_metadata: { video_generation_status: 'processing', veo_operation_name: 'v1_abc', video_variation_id: variationId },
+    });
+    expect(isPendingVideoForOtherVariation(pending('scene-1'), 'color-1')).toBe(true);
+    expect(isPendingVideoForOtherVariation(pending('scene-1'), null)).toBe(true);
+    expect(isPendingVideoForOtherVariation(pending('scene-1'), 'scene-1')).toBe(false);
+    expect(isPendingVideoForOtherVariation(pending(null), null)).toBe(false);
+    expect(isPendingVideoForOtherVariation({ processing_metadata: { video_generation_status: 'completed' } }, 'x')).toBe(false);
+  });
+});

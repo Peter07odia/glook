@@ -39,6 +39,7 @@ import { colors } from '../../constants/colors';
 import { getPoseLabel } from '../../constants/poses';
 import { toThumbnailUrl } from '../../lib/imageThumbnail';
 import { TryOnResult, TryOnVariation, virtualTryOnService } from '../../services/virtualTryOnService';
+import { getVariationVideoUrl } from '../../services/videoGenerationRequest';
 import EdgeSwipeBack from '../navigation/EdgeSwipeBack';
 import { AppText } from './Typography';
 import ZoomableImage from './ZoomableImage';
@@ -53,6 +54,8 @@ type GalleryItem = {
   metadata?: Record<string, any> | null;
   createdAt: string;
   isVideoSource?: boolean;
+  /** This variation's own video, if it has one. */
+  videoUrl?: string | null;
 };
 
 interface TryOnResultModalProps {
@@ -121,10 +124,6 @@ export default function TryOnResultModal({
     const items: GalleryItem[] = [];
     const variationsToUse = [...sortedVariations];
     const hasBase = variationsToUse.some(variation => variation.variation_type === 'base');
-    const baseMetadata = (tryOnResult.processing_metadata ?? {}) as Record<string, any>;
-    const videoVariationId = baseMetadata?.video_variation_id ?? null;
-    const videoImageUrl = baseMetadata?.video_variation_image_url ?? null;
-    const hasVideo = Boolean(tryOnResult.result_video_url);
 
     if (!hasBase && tryOnResult.result_image_url) {
       variationsToUse.unshift({
@@ -157,12 +156,7 @@ export default function TryOnResultModal({
         return;
       }
 
-      const matchesVideoId = Boolean(videoVariationId) && (
-        variation.id === videoVariationId ||
-        (variation.metadata as Record<string, unknown>)?.sourceVariationId === videoVariationId
-      );
-      const matchesVideoImage = !videoVariationId && Boolean(videoImageUrl) && variation.image_url === videoImageUrl;
-      const isDefaultBase = !videoVariationId && !videoImageUrl && variation.variation_type === 'base';
+      const videoUrl = getVariationVideoUrl(tryOnResult, variation);
 
       items.push({
         key: variation.id,
@@ -171,7 +165,8 @@ export default function TryOnResultModal({
         variationValue: variation.variation_value ?? null,
         metadata: variation.metadata ?? null,
         createdAt: variation.created_at,
-        isVideoSource: hasVideo && (matchesVideoId || matchesVideoImage || isDefaultBase),
+        isVideoSource: Boolean(videoUrl),
+        videoUrl,
       });
     });
 
@@ -187,38 +182,9 @@ export default function TryOnResultModal({
   const activeColorHex = activeItem?.variationType === 'color'
     ? (activeItem.metadata?.colorHex ?? activeItem.variationValue ?? undefined)
     : undefined;
-  const activeVariationId = useMemo(() => {
-    if (!tryOnResult || !activeItem) {
-      return null;
-    }
 
-    const sourceVariationId = activeItem.metadata?.sourceVariationId;
-    if (typeof sourceVariationId === 'string' && sourceVariationId.length > 0) {
-      return sourceVariationId;
-    }
-
-    const directMatch = tryOnResult.variations?.find(variation => variation.id === activeItem.key);
-    if (directMatch) {
-      return directMatch.id;
-    }
-
-    if (activeItem.variationType === 'base') {
-      return tryOnResult.variations?.find(variation => variation.variation_type === 'base')?.id ?? null;
-    }
-
-    return null;
-  }, [activeItem, tryOnResult?.variations]);
-
-  const videoMetadata = useMemo(() => {
-    const metadata = (tryOnResult?.processing_metadata ?? {}) as Record<string, any>;
-    return {
-      variationId: metadata?.video_variation_id ?? null,
-      variationType: metadata?.video_variation_type ?? null,
-    };
-  }, [tryOnResult?.processing_metadata]);
-
-  const videoVariationId = videoMetadata.variationId;
-  const canShowVideo = Boolean(tryOnResult?.result_video_url) && (!videoVariationId || activeVariationId === videoVariationId);
+  const activeVideoUrl = activeItem?.videoUrl ?? null;
+  const canShowVideo = Boolean(activeVideoUrl);
 
   // Vertical drag offset for the whole page. The current look tracks the
   // finger while the neighbor preview slides in; on release it either
@@ -353,7 +319,7 @@ export default function TryOnResultModal({
   const saveToDevice = async () => {
     // Determine if we're saving video or image based on current view
     const isVideoView = showVideo && canShowVideo;
-    const mediaUrl = isVideoView ? tryOnResult?.result_video_url : activeImageUrl;
+    const mediaUrl = isVideoView ? activeVideoUrl : activeImageUrl;
     const mediaType = isVideoView ? 'video' : 'image';
     const fileExtension = isVideoView ? 'mp4' : 'jpg';
 
@@ -392,7 +358,7 @@ export default function TryOnResultModal({
 
   const shareImage = async () => {
     const isVideoView = showVideo && canShowVideo;
-    const mediaUrl = isVideoView ? tryOnResult?.result_video_url : activeImageUrl;
+    const mediaUrl = isVideoView ? activeVideoUrl : activeImageUrl;
     const mediaType = isVideoView ? 'video' : 'image';
 
     if (!mediaUrl) {
@@ -523,7 +489,7 @@ export default function TryOnResultModal({
           // back to the video's slide plays it again.
           extraData={`${showVideo}-${controlsHidden}-${activeItem?.key ?? ''}`}
           renderItem={({ item }) => {
-            const playsVideo = showVideo && Boolean(tryOnResult?.result_video_url) && item.isVideoSource;
+            const playsVideo = showVideo && Boolean(item.videoUrl);
             const isActiveSlide = item.key === activeItem?.key;
             return (
               <View style={styles.fullScreenImageWrapper}>
@@ -536,7 +502,7 @@ export default function TryOnResultModal({
                     testID="result-video-surface"
                   >
                     <AVVideo
-                      source={{ uri: tryOnResult?.result_video_url as string }}
+                      source={{ uri: item.videoUrl as string }}
                       style={styles.fullScreenVideo}
                       useNativeControls={false}
                       resizeMode={ResizeMode.CONTAIN}

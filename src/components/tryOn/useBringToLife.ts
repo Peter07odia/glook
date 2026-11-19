@@ -18,8 +18,29 @@ export interface BringToLifeInput {
   variationValue?: string | null;
   variationLabel?: string | null;
   resumeOnly?: boolean;
+  /** Make a new video even though this look already has one. */
+  forceNew?: boolean;
   signal?: AbortSignal;
 }
+
+const VIDEO_IN_PROGRESS_TITLE = 'A video is already on the way';
+const VIDEO_IN_PROGRESS_MESSAGE = 'Another video for this look is still being made. You can start this one when it is ready.';
+
+const isVideoInProgressError = (error?: string, message?: string): boolean =>
+  error === 'VIDEO_IN_PROGRESS' || /still being made/i.test(message ?? '') || /still being made/i.test(error ?? '');
+
+/** Asks before spending a credit on a second video for the same look. */
+const confirmNewVideo = (): Promise<boolean> => new Promise(resolve => {
+  Alert.alert(
+    'This look already has a video',
+    'Make a new one? It will use a different style and 1 video credit.',
+    [
+      { text: 'Cancel', style: 'cancel', onPress: () => resolve(false) },
+      { text: 'Make a new video', onPress: () => resolve(true) },
+    ],
+    { cancelable: true, onDismiss: () => resolve(false) },
+  );
+});
 
 export type BringToLifeOutcome = 'completed' | 'processing' | 'failed' | 'cancelled';
 
@@ -74,14 +95,20 @@ export async function runBringToLife(
         variationValue: input.variationValue ?? null,
         variationLabel: input.variationLabel ?? null,
         imageUrl: input.imageUrl,
+        ...(input.forceNew ? { forceNew: true } : {}),
         ...(input.signal ? { signal: input.signal } : {}),
       });
       if (input.signal?.aborted) return 'cancelled';
 
       if (!result.success) {
         if (result.error === 'VIDEO_ALREADY_EXISTS') {
-          Alert.alert('Video Already Exists', 'This try-on result already has a video!');
-          return 'completed';
+          const makeNew = await confirmNewVideo();
+          if (input.signal?.aborted || !makeNew) return 'cancelled';
+          return runBringToLife({ ...input, forceNew: true }, deps);
+        }
+        if (isVideoInProgressError(result.error, result.message)) {
+          Alert.alert(VIDEO_IN_PROGRESS_TITLE, VIDEO_IN_PROGRESS_MESSAGE);
+          return 'cancelled';
         }
         throw new Error(result.message);
       }

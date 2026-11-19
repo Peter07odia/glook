@@ -60,6 +60,8 @@ const ANALYSIS_INSTRUCTION = [
   'Do not identify or recognize the person, and do not infer who they are.',
   'Report only the visible framing, stance, footwear category, garment motion, available movement space, hand risk, motion risk, and confidence.',
   'Classify footwear as unknown whenever feet or footwear are cropped, occluded, obscured, or not clearly visible.',
+  'Also list the outfit: every visible garment and accessory, outermost layer first, one short entry each with its exact colours, colour blocks, patterns, graphics and fastenings.',
+  'Include layers that are only partly visible and describe exactly the parts that show (for example "hoodie under the jacket: white hood, navy body with a royal-blue band at the hem"). Do not guess hidden parts.',
 ].join(' ');
 
 const RESPONSE_SCHEMA = {
@@ -98,6 +100,10 @@ const RESPONSE_SCHEMA = {
       minimum: 0,
       maximum: 1,
     },
+    outfit: {
+      type: 'array',
+      items: { type: 'string' },
+    },
   },
   required: [
     'framing',
@@ -108,6 +114,7 @@ const RESPONSE_SCHEMA = {
     'hands_risk',
     'motion_risk',
     'confidence',
+    'outfit',
   ],
 };
 

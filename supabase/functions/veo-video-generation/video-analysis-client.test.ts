@@ -36,6 +36,7 @@ const validAnalysis = {
   hands_risk: 'low',
   motion_risk: 'medium',
   confidence: 0.91,
+  outfit: ['blue varsity jacket with white sleeves', 'hoodie under the jacket: white hood, navy body'],
 };
 
 describe('analyzeVideoSource', () => {
@@ -72,6 +73,8 @@ describe('analyzeVideoSource', () => {
     expect(instruction).toMatch(
       /classify footwear as unknown whenever (?:the )?feet or footwear are cropped, occluded, obscured, or not clearly visible/i,
     );
+    expect(instruction).toMatch(/outermost layer first/i);
+    expect(instruction).toMatch(/only partly visible/i);
 
     expect(body.generationConfig).toEqual({
       responseMimeType: 'application/json',
@@ -88,6 +91,7 @@ describe('analyzeVideoSource', () => {
           hands_risk: { type: 'string', enum: ['low', 'medium', 'high'] },
           motion_risk: { type: 'string', enum: ['low', 'medium', 'high'] },
           confidence: { type: 'number', minimum: 0, maximum: 1 },
+          outfit: { type: 'array', items: { type: 'string' } },
         },
         required: [
           'framing',
@@ -98,6 +102,7 @@ describe('analyzeVideoSource', () => {
           'hands_risk',
           'motion_risk',
           'confidence',
+          'outfit',
         ],
       },
     });

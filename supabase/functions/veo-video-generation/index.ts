@@ -193,7 +193,7 @@ const handleStart = async (
 
   const { data: row, error: rowError } = await supabaseAdmin
     .from('virtual_tryon_results')
-    .select('id, result_image_url')
+    .select('id, result_image_url, processing_metadata')
     .eq('id', tryOnResultId)
     .eq('user_id', userId)
     .single();
@@ -332,8 +332,10 @@ const handleStart = async (
       analysisFallbackReason = error instanceof Error ? error.message : 'analysis_failed';
     }
     const analysisDurationMs = Date.now() - analysisStartedAt;
-    const preset = selectVideoPreset(analysis, tryOnResultId + ':' + imageUrl);
-    const prompt = buildFashionVideoPrompt(preset.id);
+    // Regenerating rotates to a different safe style than the last video.
+    const previousPresetId = (row.processing_metadata as Record<string, unknown> | null)?.video_preset_id;
+    const preset = selectVideoPreset(analysis, `${tryOnResultId}:${imageUrl}:${requestedAt}`, previousPresetId);
+    const prompt = buildFashionVideoPrompt(preset.id, analysis.outfit);
     const omniPayload = buildOmniInteractionPayload({ prompt, image: imageData, config });
 
     await patchMetadata(supabaseAdmin, tryOnResultId, userId, {

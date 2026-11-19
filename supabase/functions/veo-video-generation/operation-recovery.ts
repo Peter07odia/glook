@@ -84,3 +84,20 @@ export async function verifyOperationRecoveryToken(
     return false;
   }
 }
+
+/** A job that never finished is treated as abandoned after this long. */
+export const VIDEO_JOB_STALE_MS = 20 * 60 * 1000;
+
+/**
+ * True while a video job for this try-on is still running. The try-on row
+ * holds one job at a time, so a second start must wait for it.
+ */
+export const isVideoJobInFlight = (
+  metadata: Record<string, unknown>,
+  nowMs: number,
+): boolean => {
+  if (metadata.video_generation_status !== 'processing') return false;
+  const requestedAt = Date.parse(String(metadata.video_requested_at ?? ''));
+  if (!Number.isFinite(requestedAt)) return false;
+  return nowMs - requestedAt < VIDEO_JOB_STALE_MS;
+};

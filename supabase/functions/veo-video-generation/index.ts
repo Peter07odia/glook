@@ -37,6 +37,7 @@ import {
 } from './video-source.ts';
 import {
   isValidVideoOperationName,
+  isVideoJobInFlight,
   signOperationRecoveryToken,
   verifyOperationRecoveryToken,
 } from './operation-recovery.ts';
@@ -193,7 +194,7 @@ const handleStart = async (
 
   const { data: row, error: rowError } = await supabaseAdmin
     .from('virtual_tryon_results')
-    .select('id, result_image_url, processing_metadata')
+    .select('id, result_image_url, result_video_url, processing_metadata')
     .eq('id', tryOnResultId)
     .eq('user_id', userId)
     .single();
@@ -219,7 +220,7 @@ const handleStart = async (
 
   const { data: baseVariationRow, error: baseVariationError } = await supabaseAdmin
     .from('virtual_tryon_variations')
-    .select('image_url, created_at')
+    .select('id, image_url, created_at')
     .eq('tryon_result_id', tryOnResultId)
     .eq('user_id', userId)
     .eq('variation_type', 'base')
@@ -263,6 +264,22 @@ const handleStart = async (
     throw createJsonError('GEMINI_API_KEY is not configured', 500, 'GEMINI_ENV_MISSING');
   }
   const analysisModel = Deno.env.get('GEMINI_VIDEO_ANALYSIS_MODEL') || 'gemini-2.5-flash';
+
+  // One video job per try-on at a time: the job id and status live on the
+  // try-on row. A job older than the window is treated as abandoned.
+  const existingMetadata = (row.processing_metadata ?? {}) as Record<string, unknown>;
+  if (isVideoJobInFlight(existingMetadata, Date.now())) {
+    throw createJsonError(
+      'Another video for this look is still being made. Try again when it is ready.',
+      409,
+      'VIDEO_IN_PROGRESS',
+    );
+  }
+  // Each variation keeps its own video; result_video_url is the shared
+  // "latest video" slot. Clear it while the new job runs (clients wait for it
+  // to fill) and put the previous video back if the job fails.
+  const previousResultVideoUrl = normalizeOptionalString(row.result_video_url);
+  const targetVariationId = variation?.id ?? normalizeOptionalString(baseVariationRow?.id);
 
   const allowUnlimited = (Deno.env.get('ALLOW_UNLIMITED_TRYONS') || '').toLowerCase() === 'true';
   let videoReservation = null;
@@ -315,7 +332,9 @@ const handleStart = async (
       video_scene_description: null,
       video_target_gender: null,
       video_generation_prompt: null,
-    }, { processing_status: 'processing', error_message: null }, true);
+      video_previous_result_url: previousResultVideoUrl,
+      video_target_variation_id: targetVariationId,
+    }, { processing_status: 'processing', error_message: null, result_video_url: null }, true);
 
     const imageData = await imageUrlToBase64(imageUrl);
 
@@ -369,7 +388,7 @@ const handleStart = async (
       await patchMetadata(supabaseAdmin, tryOnResultId, userId, {
         video_generation_status: 'failed',
         video_generation_error: msg,
-      }, { processing_status: 'failed', error_message: msg }, true);
+      }, { processing_status: 'failed', error_message: msg, result_video_url: previousResultVideoUrl }, true);
 
       throw createJsonError(
         `Video API error: ${msg}`,
@@ -393,7 +412,7 @@ const handleStart = async (
       await patchMetadata(supabaseAdmin, tryOnResultId, userId, {
         video_generation_status: 'failed',
         video_generation_error: failureMessage,
-      }, { processing_status: 'failed', error_message: failureMessage });
+      }, { processing_status: 'failed', error_message: failureMessage, result_video_url: previousResultVideoUrl });
     } catch {
       console.error('Failed to finalize pre-acceptance video metadata');
     }
@@ -544,7 +563,11 @@ const handleCheck = async (
       video_generation_status: 'failed',
       video_generation_error: interaction.message,
       veo_error_code: interaction.code,
-    }, { processing_status: 'failed', error_message: interaction.message });
+    }, {
+      processing_status: 'failed',
+      error_message: interaction.message,
+      result_video_url: normalizeOptionalString(metadata.video_previous_result_url),
+    });
 
     return jsonResponse({
       success: false,
@@ -587,11 +610,31 @@ const handleCheck = async (
     video_completed_at: new Date().toISOString(),
     veo_source_video_uri: interaction.video.uri,
     result_video_storage_path: filePath,
+    video_previous_result_url: null,
   }, {
     processing_status: 'completed',
     result_video_url: publicUrl,
     error_message: null,
   }, true);
+
+  // The video also belongs to the variation it was made from, so other
+  // variations of this look can get their own videos.
+  const targetVariationId = normalizeOptionalString(metadata.video_target_variation_id)
+    ?? normalizeOptionalString(metadata.video_variation_id);
+  if (targetVariationId) {
+    const { error: variationVideoError } = await supabaseAdmin
+      .from('virtual_tryon_variations')
+      .update({
+        video_url: publicUrl,
+        video_storage_path: filePath,
+        video_preset_id: normalizeOptionalString(metadata.video_preset_id),
+        video_completed_at: new Date().toISOString(),
+      })
+      .eq('id', targetVariationId)
+      .eq('tryon_result_id', tryOnResultId)
+      .eq('user_id', userId);
+    if (variationVideoError) console.error('VARIATION_VIDEO_PERSIST_FAILED');
+  }
 
   await sendExpoPushToUser(supabaseAdmin, userId, {
     title: 'Your style video is ready',

@@ -1,5 +1,7 @@
 import {
   isValidVideoOperationName,
+  isVideoJobInFlight,
+  VIDEO_JOB_STALE_MS,
   signOperationRecoveryToken,
   verifyOperationRecoveryToken,
 } from './operation-recovery';
@@ -47,5 +49,28 @@ describe('operation recovery tokens', () => {
     ['', false],
   ])('validates expected interaction id shape for %p', (operationName, expected) => {
     expect(isValidVideoOperationName(operationName)).toBe(expected);
+  });
+});
+
+describe('isVideoJobInFlight', () => {
+  const now = Date.parse('2026-11-19T03:00:00.000Z');
+  const processing = (minutesAgo: number) => ({
+    video_generation_status: 'processing',
+    video_requested_at: new Date(now - minutesAgo * 60_000).toISOString(),
+  });
+
+  it('blocks a second start while a recent job is processing', () => {
+    expect(isVideoJobInFlight(processing(2), now)).toBe(true);
+  });
+
+  it('treats a job older than the stale window as abandoned', () => {
+    expect(isVideoJobInFlight(processing(VIDEO_JOB_STALE_MS / 60_000 + 1), now)).toBe(false);
+  });
+
+  it('allows a start after completion, failure, or with no request time', () => {
+    expect(isVideoJobInFlight({ ...processing(1), video_generation_status: 'completed' }, now)).toBe(false);
+    expect(isVideoJobInFlight({ ...processing(1), video_generation_status: 'failed' }, now)).toBe(false);
+    expect(isVideoJobInFlight({ video_generation_status: 'processing' }, now)).toBe(false);
+    expect(isVideoJobInFlight({}, now)).toBe(false);
   });
 });

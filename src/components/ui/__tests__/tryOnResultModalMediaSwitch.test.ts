@@ -38,7 +38,9 @@ describe('TryOnResultModal photo/video switch', () => {
   it('keeps swiping working while the video plays', () => {
     // The video renders inside its own slide instead of an overlay on top of the list.
     expect(source).not.toContain('styles.videoOverlay');
-    expect(source).toContain('const playsVideo = showVideo && Boolean(tryOnResult?.result_video_url) && item.isVideoSource;');
+    // Each slide plays its own variation's video.
+    expect(source).toContain('const playsVideo = showVideo && Boolean(item.videoUrl);');
+    expect(source).toContain('source={{ uri: item.videoUrl as string }}');
     expect(source).toContain('extraData={`${showVideo}-${controlsHidden}-${activeItem?.key ?? \'\'}`}');
     // Up/down look swipes stay enabled in video mode.
     expect(source).toContain('.enabled(Boolean(onNavigateLook) && !isZoomed)');

@@ -69,3 +69,27 @@ describe('canvas video presentation', () => {
     }));
   });
 });
+
+describe('per-variation canvas videos', () => {
+  const { getPlayableCanvasVideoUrl: playable } = jest.requireActual('../canvasVideoPresentation') as typeof import('../canvasVideoPresentation');
+  const variations = [
+    { id: 'base-1', variation_type: 'base', image_url: 'https://i/base.png', video_url: 'https://v/base.mp4' },
+    { id: 'scene-1', variation_type: 'scene', image_url: 'https://i/scene.png', video_url: 'https://v/scene.mp4' },
+    { id: 'color-1', variation_type: 'color', image_url: 'https://i/red.png', video_url: null },
+  ];
+  const result = (activeImage: string) => ({
+    result_image_url: activeImage,
+    result_video_url: 'https://v/scene.mp4',
+    processing_metadata: { video_variation_id: 'scene-1' },
+    variations,
+  });
+
+  it('plays the video of the look on screen', () => {
+    expect(playable(result('https://i/base.png'))).toBe('https://v/base.mp4');
+    expect(playable(result('https://i/scene.png'))).toBe('https://v/scene.mp4');
+  });
+
+  it('shows no video for a look that has none yet', () => {
+    expect(playable(result('https://i/red.png'))).toBeNull();
+  });
+});

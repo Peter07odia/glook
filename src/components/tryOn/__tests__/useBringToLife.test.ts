@@ -242,11 +242,51 @@ describe('runBringToLife', () => {
     );
   });
 
-  it('short-circuits on VIDEO_ALREADY_EXISTS without polling', async () => {
+  const answerNewVideoPrompt = (choice: 'Cancel' | 'Make a new video') => {
+    (Alert.alert as jest.Mock).mockImplementationOnce((_title, _message, buttons) => {
+      (buttons as Array<{ text: string; onPress?: () => void }>).find(b => b.text === choice)?.onPress?.();
+    });
+  };
+
+  it('asks before making a new video when this look already has one, and stops on cancel', async () => {
     mockGenerate.mockResolvedValue({ success: false, error: 'VIDEO_ALREADY_EXISTS', message: 'exists' });
-    await runBringToLife({ resultId: 'r1', imageUrl: 'https://i/img.png' });
+    answerNewVideoPrompt('Cancel');
+    const outcome = await runBringToLife({ resultId: 'r1', imageUrl: 'https://i/img.png' });
+    expect(outcome).toBe('cancelled');
+    expect(mockGenerate).toHaveBeenCalledTimes(1);
     expect(mockPoll).not.toHaveBeenCalled();
-    expect(Alert.alert).toHaveBeenCalledWith('Video Already Exists', expect.any(String));
+    expect(Alert.alert).toHaveBeenCalledWith('This look already has a video', expect.stringMatching(/1 video credit/), expect.any(Array), expect.any(Object));
+  });
+
+  it('makes a new video for the same look when the user confirms', async () => {
+    mockGenerate
+      .mockResolvedValueOnce({ success: false, error: 'VIDEO_ALREADY_EXISTS', message: 'exists' })
+      .mockResolvedValueOnce({ success: true, message: 'started' });
+    mockPoll.mockResolvedValue({ result_video_url: 'https://v/new.mp4' });
+    answerNewVideoPrompt('Make a new video');
+    const outcome = await runBringToLife(
+      { resultId: 'r1', imageUrl: 'https://i/scene.png', variationId: 'scene-1' },
+      { showSuccessAlert: false },
+    );
+    expect(outcome).toBe('completed');
+    expect(mockGenerate).toHaveBeenCalledTimes(2);
+    expect(mockGenerate.mock.calls[0][1]).not.toHaveProperty('forceNew');
+    expect(mockGenerate.mock.calls[1][1]).toMatchObject({ variationId: 'scene-1', forceNew: true });
+  });
+
+  it('explains when another variation of the look is still being made', async () => {
+    mockGenerate.mockResolvedValue({ success: false, error: 'VIDEO_IN_PROGRESS', message: 'busy' });
+    const outcome = await runBringToLife({ resultId: 'r1', imageUrl: 'https://i/img.png' });
+    expect(outcome).toBe('cancelled');
+    expect(mockPoll).not.toHaveBeenCalled();
+    expect(Alert.alert).toHaveBeenCalledWith('A video is already on the way', expect.any(String));
+  });
+
+  it('treats the server in-progress message the same way', async () => {
+    const serverMessage = 'Another video for this look is still being made. Try again when it is ready.';
+    mockGenerate.mockResolvedValue({ success: false, error: serverMessage, message: serverMessage });
+    await runBringToLife({ resultId: 'r1', imageUrl: 'https://i/img.png' });
+    expect(Alert.alert).toHaveBeenCalledWith('A video is already on the way', expect.any(String));
   });
 
   it('routes the Pro-gate (402) message to onUpgrade', async () => {

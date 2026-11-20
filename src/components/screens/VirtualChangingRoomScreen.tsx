@@ -3119,6 +3119,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
       {/* Photo Upload Screen */}
       <PhotoUploadScreen
         visible={showPhotoUpload}
+        gender={profileGender}
         onClose={() => setShowPhotoUpload(false)}
         onPhotosUploaded={handlePhotosUploaded}
       />

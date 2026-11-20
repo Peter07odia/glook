@@ -97,7 +97,9 @@ export function NativeTabsNavigator({
               icon={options.nativeIcon}
               selectedIcon={options.nativeSelectedIcon}
               badgeValue={options.tabBarBadge == null ? undefined : String(options.tabBarBadge)}
-              freezeContents={false}
+              // Hidden tabs stop re-rendering (state updates apply when shown again);
+              // cuts background work while the app is open.
+              freezeContents
               overrideScrollViewContentInsetAdjustmentBehavior={false}
               specialEffects={{ repeatedTabSelection: { popToRoot: false, scrollToTop: false } }}
             >

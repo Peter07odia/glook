@@ -28,7 +28,12 @@ import type { IntroSignal } from './src/lib/entryBrand';
 import { LaunchAppState, resolveLaunchState, STORAGE_KEYS } from './src/lib/appLaunchState';
 import { useAppFlowStore } from './src/lib/store/appFlowStore';
 import { RootStackParamList } from './src/types/navigation';
+import { initialStateForTab, loadLastTab, saveLastTab } from './src/lib/lastTab';
+import type { InitialState } from '@react-navigation/native';
 import { widgetAutomationService } from './src/services/widgetAutomationService';
+
+// Hold the native launch screen while boot decides between splash and main.
+void NativeSplashScreen.preventAutoHideAsync().catch(() => {});
 
 Notifications.setNotificationHandler({
   handleNotification: async () => ({
@@ -115,12 +120,61 @@ if (!enableVerboseLogs && !enablePipelineLogs) {
   console.debug = noop;
 }
 
-type AppState = 'splash' | LaunchAppState;
+// Reads the persisted flags that decide where a cold launch goes.
+async function readStoredLaunchState(): Promise<LaunchAppState> {
+  // Add timeout to AsyncStorage operations for production builds
+  const getItemWithTimeout = async (key: string, timeout = 2000) => {
+    const timeoutPromise = new Promise((_, reject) =>
+      setTimeout(() => reject(new Error(`AsyncStorage timeout for ${key}`)), timeout)
+    );
+    return Promise.race([AsyncStorage.getItem(key), timeoutPromise]);
+  };
+
+  // Get app state with shorter timeout and parallel execution
+  const [hasCompletedOnboarding, isAuthenticated, hasSeenValueIntro] = await Promise.allSettled([
+    getItemWithTimeout(STORAGE_KEYS.onboardingComplete),
+    getItemWithTimeout(STORAGE_KEYS.auth),
+    getItemWithTimeout(STORAGE_KEYS.valueIntroSeen),
+  ]);
+
+  const onboardingComplete =
+    hasCompletedOnboarding.status === 'fulfilled' &&
+    hasCompletedOnboarding.value === 'true';
+  const userAuthenticated =
+    isAuthenticated.status === 'fulfilled' &&
+    isAuthenticated.value === 'true';
+  const valueIntroSeen =
+    hasSeenValueIntro.status === 'fulfilled' &&
+    hasSeenValueIntro.value === 'true';
+  const hasStorageError =
+    hasCompletedOnboarding.status === 'rejected' ||
+    isAuthenticated.status === 'rejected' ||
+    hasSeenValueIntro.status === 'rejected';
+
+  console.log('📊 App: Storage state -', {
+    hasCompletedOnboarding: onboardingComplete,
+    isAuthenticated: userAuthenticated,
+    hasSeenValueIntro: valueIntroSeen,
+    hasStorageError,
+  });
+
+  // Resolve what comes AFTER the logo screen
+  return resolveLaunchState({
+    hasCompletedOnboarding: onboardingComplete,
+    isAuthenticated: userAuthenticated,
+    hasSeenValueIntro: valueIntroSeen,
+    hasStorageError,
+  });
+}
+
+// 'boot' = deciding where to go while the native launch screen stays up.
+type AppState = 'boot' | 'splash' | LaunchAppState;
 
 // Logo asset — shown between splash video and intro slides
 
 export default function App() {
-  const [appState, setAppState] = useState<AppState>('splash');
+  const [appState, setAppState] = useState<AppState>('boot');
+  const [restoredNavigationState, setRestoredNavigationState] = useState<InitialState | undefined>();
   const [introSignal, setIntroSignal] = useState<IntroSignal | undefined>();
   const [resolvedPostLogoState, setResolvedPostLogoState] = useState<LaunchAppState>('intro');
   const pendingRoute = useAppFlowStore((state) => state.pendingRoute);
@@ -162,6 +216,45 @@ export default function App() {
     return () => subscription.remove();
   }, []);
 
+  // Signed-in users skip the splash video and reopen on the tab they last used,
+  // so a relaunch after iOS reclaimed the app's memory feels like a resume.
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      let next: AppState = 'splash';
+      try {
+        if ((await readStoredLaunchState()) === 'main') {
+          next = 'main';
+          // A deep link that cold-launched the app decides the screen instead.
+          const [lastTab, initialUrl] = await Promise.all([
+            loadLastTab().catch(() => null),
+            Linking.getInitialURL().catch(() => null),
+          ]);
+          if (lastTab && !initialUrl && !cancelled) {
+            setRestoredNavigationState(initialStateForTab(lastTab));
+          }
+        }
+      } catch (error) {
+        console.warn('Launch state lookup failed; showing splash.', error);
+      }
+      if (!cancelled) setAppState(current => (current === 'boot' ? next : current));
+    })();
+    // Never strand the user on the launch screen if storage or linking stalls.
+    const fallback = setTimeout(() => {
+      setAppState(current => (current === 'boot' ? 'splash' : current));
+    }, 3000);
+    return () => {
+      cancelled = true;
+      clearTimeout(fallback);
+    };
+  }, []);
+
+  // Keep the native launch screen up until boot has picked a destination.
+  useEffect(() => {
+    if (appState === 'boot') return;
+    void NativeSplashScreen.hideAsync().catch(() => {});
+  }, [appState]);
+
   // Skip logo hold — go straight to the resolved next state
   useEffect(() => {
     if (appState !== 'logo') return;
@@ -180,49 +273,7 @@ export default function App() {
         console.error('❌ Missing variables:', envValidation.errors);
       }
 
-      // Add timeout to AsyncStorage operations for production builds
-      const getItemWithTimeout = async (key: string, timeout = 2000) => {
-        const timeoutPromise = new Promise((_, reject) =>
-          setTimeout(() => reject(new Error(`AsyncStorage timeout for ${key}`)), timeout)
-        );
-        return Promise.race([AsyncStorage.getItem(key), timeoutPromise]);
-      };
-
-      // Get app state with shorter timeout and parallel execution
-      const [hasCompletedOnboarding, isAuthenticated, hasSeenValueIntro] = await Promise.allSettled([
-        getItemWithTimeout(STORAGE_KEYS.onboardingComplete),
-        getItemWithTimeout(STORAGE_KEYS.auth),
-        getItemWithTimeout(STORAGE_KEYS.valueIntroSeen),
-      ]);
-
-      const onboardingComplete =
-        hasCompletedOnboarding.status === 'fulfilled' &&
-        hasCompletedOnboarding.value === 'true';
-      const userAuthenticated =
-        isAuthenticated.status === 'fulfilled' &&
-        isAuthenticated.value === 'true';
-      const valueIntroSeen =
-        hasSeenValueIntro.status === 'fulfilled' &&
-        hasSeenValueIntro.value === 'true';
-      const hasStorageError =
-        hasCompletedOnboarding.status === 'rejected' ||
-        isAuthenticated.status === 'rejected' ||
-        hasSeenValueIntro.status === 'rejected';
-
-      console.log('📊 App: Storage state -', {
-        hasCompletedOnboarding: onboardingComplete,
-        isAuthenticated: userAuthenticated,
-        hasSeenValueIntro: valueIntroSeen,
-        hasStorageError,
-      });
-
-      // Resolve what comes AFTER the logo screen
-      const nextState = resolveLaunchState({
-        hasCompletedOnboarding: onboardingComplete,
-        isAuthenticated: userAuthenticated,
-        hasSeenValueIntro: valueIntroSeen,
-        hasStorageError,
-      });
+      const nextState = await readStoredLaunchState();
 
       setIntroSignal(undefined);
       setResolvedPostLogoState(nextState);
@@ -274,6 +325,10 @@ export default function App() {
 
 
   const renderAppContent = () => {
+    if (appState === 'boot') {
+      return null;
+    }
+
     if (appState === 'splash') {
       return <CustomSplashScreen onFinish={handleSplashFinish} />;
     }
@@ -312,6 +367,10 @@ export default function App() {
               <NavigationContainer
                 ref={navigationRef}
                 linking={navigationLinking}
+                initialState={restoredNavigationState}
+                onStateChange={state => {
+                  void saveLastTab(state).catch(() => {});
+                }}
                 onReady={() => {
                   if (pendingPriceWatchId) openPriceWatch(pendingPriceWatchId);
                   if (pendingFashionArticleSlug) openFashionArticle(pendingFashionArticleSlug);
@@ -331,7 +390,7 @@ export default function App() {
     <GestureHandlerRootView style={styles.gestureRoot} onLayout={() => {
       // The React surface is ready; do not leave the native launch image
       // covering the intro or signed-in app after a development reload.
-      void NativeSplashScreen.hideAsync().catch(() => {});
+      if (appState !== 'boot') void NativeSplashScreen.hideAsync().catch(() => {});
     }}>
       <EntryThemeProvider>
         <SafeAreaProvider>

@@ -62,6 +62,7 @@ import FinderSearchFeedback from './FinderSearchFeedback';
 import FinderLoadingState from './FinderLoadingState';
 import TryOnLookSheet from './TryOnLookSheet';
 import { planLookPieces } from './lookTryOn';
+import { CURRENT_DETECTOR_VERSION } from '../../services/hotspotModel';
 import type { TryOnOutfitPieceLink } from '../../types/navigation';
 import { PhotoCropScreen } from '../tryOn/PhotoCropScreen';
 import { useAuth } from '../../contexts/AuthContext';
@@ -594,11 +595,11 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
     }
   };
 
-  const navigateToTryOnWithLook = (pieces: TryOnOutfitPieceLink[]) => {
+  const navigateToTryOnWithLook = (pieces: TryOnOutfitPieceLink[], poseDirective: string | null) => {
     setShowLookSheet(false);
     (navigation as any).navigate('Main', {
       screen: 'TryOn',
-      params: { outfit: { pieces, nonce: Date.now() } },
+      params: { outfit: { pieces, nonce: Date.now(), ...(poseDirective ? { poseDirective } : {}) } },
     });
   };
 
@@ -906,14 +907,14 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
       )}
       
       {/* Modals */}
-      <TryOnLookSheet visible={showLookSheet} hotspots={finder.hotspots} matchFor={finder.matchFor}
+      <TryOnLookSheet visible={showLookSheet} hotspots={finder.hotspots} matchFor={finder.matchFor} poseFor={finder.poseFor}
         onClose={() => setShowLookSheet(false)} onTryOn={navigateToTryOnWithLook} />
       {showFinderCrop && queryImageUri && <PhotoCropScreen visible imageUri={queryImageUri}
         initialSelection={finder.selected?.bbox} title="Select an item" confirmLabel="Find similar" requireCrop
         onCancel={() => setShowFinderCrop(false)}
         onConfirm={(uri, bbox) => {
           setShowFinderCrop(false);
-          if (bbox) finder.select({ label: 'item', description: 'Selected area', bbox, confidence: 1, kind: 'piece', detectionVersion: 4 }, uri);
+          if (bbox) finder.select({ label: 'item', description: 'Selected area', bbox, confidence: 1, kind: 'piece', detectionVersion: CURRENT_DETECTOR_VERSION }, uri);
         }} />}
       <PhotoSearchSheet
         visible={photoSheetVisible}

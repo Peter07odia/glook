@@ -9,15 +9,19 @@ export type DetectedHotspot = {
   detectionVersion: number;
 };
 
-export const DETECTOR_VERSION = 4;
+// v5: every worn item (layers, ties, shoes), up to 10, adds vest/cardigan/tie/scarf/watch.
+export const DETECTOR_VERSION = 5;
 const CONFIDENCE_FLOOR = 0.4;
-const MAX_HOTSPOTS_PER_IMAGE = 5;
+const MAX_HOTSPOTS_PER_IMAGE = 10;
 const ACCESSORY_REFINEMENT_LABELS = new Set([
   'accessory',
   'belt',
   'hat',
   'jewelry',
   'sunglasses',
+  'tie',
+  'scarf',
+  'watch',
 ]);
 
 const LABEL_ALIASES: Record<string, string> = {
@@ -47,6 +51,13 @@ const LABEL_ALIASES: Record<string, string> = {
   sneaker: 'sneakers',
   boot: 'boots',
   sandal: 'sandals',
+  necktie: 'tie',
+  'bow tie': 'tie',
+  bowtie: 'tie',
+  gilet: 'vest',
+  waistcoat: 'vest',
+  cardigans: 'cardigan',
+  wristwatch: 'watch',
 };
 
 export function canonicalizeDetectorLabel(label: string): string {
@@ -163,4 +174,19 @@ export function mergeAccessoryRefinementResults(
       detectionVersion: DETECTOR_VERSION,
     };
   });
+}
+
+const POSE_MAX_CHARS = 300;
+const POSE_FORBIDDEN = /\b(wear(?:s|ing)?|shirt|t-shirt|jacket|coat|cardigan|vest|sweater|dress|skirt|jeans|trousers|pants|shoes|sneakers|boots|hat|cap|sunglasses|tie|bag)\b/i;
+
+/**
+ * A pose instruction for the try-on generator. Rejects anything that names
+ * clothing or identity, which would fight the outfit or identity lock.
+ */
+export function normalizePoseInstruction(raw: unknown): string | null {
+  const pose = (raw && typeof raw === 'object' ? (raw as { pose?: unknown }).pose : null);
+  if (typeof pose !== 'string') return null;
+  const text = pose.replace(/\s+/g, ' ').trim();
+  if (text.length < 20 || POSE_FORBIDDEN.test(text)) return null;
+  return text.length > POSE_MAX_CHARS ? `${text.slice(0, POSE_MAX_CHARS - 1).replace(/\s+\S*$/, '')}.` : text;
 }

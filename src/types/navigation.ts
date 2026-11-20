@@ -38,6 +38,8 @@ export type TryOnOutfitPieceLink = {
 export type TryOnOutfitLink = {
   pieces: TryOnOutfitPieceLink[];
   nonce: number;
+  /** Pose from the source photo (Finder "Try on this look"); replaces the default try-on pose. */
+  poseDirective?: string;
 };
 
 export type RootTabParamList = {

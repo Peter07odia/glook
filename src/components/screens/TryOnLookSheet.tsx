@@ -18,8 +18,9 @@ interface Props {
   visible: boolean;
   hotspots: Hotspot[];
   matchFor: (hotspot: Hotspot) => Promise<PieceMatch>;
+  poseFor: () => Promise<string | null>;
   onClose: () => void;
-  onTryOn: (pieces: TryOnOutfitPieceLink[]) => void;
+  onTryOn: (pieces: TryOnOutfitPieceLink[], poseDirective: string | null) => void;
 }
 
 /**
@@ -27,15 +28,20 @@ interface Props {
  * matched to a store listing, which is what the avatar wears. Pieces without
  * a listing fall back to the piece cropped from the user's photo.
  */
-export default function TryOnLookSheet({ visible, hotspots, matchFor, onClose, onTryOn }: Props) {
+export default function TryOnLookSheet({ visible, hotspots, matchFor, poseFor, onClose, onTryOn }: Props) {
   const insets = useSafeAreaInsets();
   const [pieces, setPieces] = useState<LookPiece[]>([]);
+  // undefined while the photo's pose is being read; null when there isn't a usable one.
+  const [pose, setPose] = useState<string | null | undefined>(undefined);
+  const [matchPose, setMatchPose] = useState(true);
   const run = useRef(0);
 
   useEffect(() => {
     if (!visible) return;
     const current = ++run.current;
     const plan = planLookPieces(hotspots);
+    setPose(undefined);
+    poseFor().then(value => { if (run.current === current) setPose(value); }, () => { if (run.current === current) setPose(null); });
     setPieces(plan.map(entry => ({ ...entry, status: 'searching', included: true, match: null, alternatives: [], cropUrl: null, cropThumbnail: null })));
     const update = (key: string, change: (piece: LookPiece) => LookPiece) => {
       if (run.current === current) setPieces(previous => previous.map(piece => piece.key === key ? change(piece) : piece));
@@ -46,9 +52,10 @@ export default function TryOnLookSheet({ visible, hotspots, matchFor, onClose, o
       }))).catch(() => update(entry.key, piece => ({ ...piece, status: 'failed', included: false })));
     }
     return () => { run.current++; };
-  }, [visible, hotspots, matchFor]);
+  }, [visible, hotspots, matchFor, poseFor]);
 
-  const searching = pieces.some(piece => piece.included && piece.status === 'searching');
+  const searching = pieces.some(piece => piece.included && piece.status === 'searching')
+    || (matchPose && pose === undefined);
   const wearable = pieces.filter(piece => piece.included && isWearable(piece));
   const matched = wearable.filter(piece => piece.match).length;
 
@@ -59,7 +66,7 @@ export default function TryOnLookSheet({ visible, hotspots, matchFor, onClose, o
     const outfit = toOutfitPieces(pieces, Date.now());
     if (!outfit.length) return;
     haptics.tap();
-    onTryOn(outfit);
+    onTryOn(outfit, matchPose && pose ? pose : null);
   };
 
   return (
@@ -83,6 +90,16 @@ export default function TryOnLookSheet({ visible, hotspots, matchFor, onClose, o
         </ScrollView>
 
         <View style={styles.footer}>
+          {pose !== null ? (
+            <View style={styles.poseRow}>
+              <View style={styles.poseText}>
+                <Text style={styles.poseTitle}>Match the pose in the photo</Text>
+                <Text style={styles.muted}>{pose === undefined ? 'Reading the pose…' : 'Your avatar will stand like this look.'}</Text>
+              </View>
+              <Switch value={matchPose} onValueChange={setMatchPose} accessibilityLabel="Match the pose in the photo"
+                trackColor={{ true: colors.primary }} />
+            </View>
+          ) : null}
           <TouchableOpacity testID="try-on-look-cta" onPress={confirm} disabled={searching || wearable.length === 0}
             accessibilityRole="button" accessibilityState={{ disabled: searching || wearable.length === 0 }}
             style={[styles.cta, (searching || wearable.length === 0) && styles.ctaDisabled]}>
@@ -174,6 +191,9 @@ const styles = StyleSheet.create({
   optionImage: { width: '100%', height: '100%', resizeMode: 'cover' },
   optionLabel: { position: 'absolute', bottom: 0, left: 0, right: 0, textAlign: 'center', fontSize: 10, fontWeight: '600',
     color: '#FFFFFF', backgroundColor: 'rgba(17,24,39,.7)', paddingVertical: 1 },
+  poseRow: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 44 },
+  poseText: { flex: 1, gap: 2 },
+  poseTitle: { fontSize: 15, lineHeight: 20, fontWeight: '600', color: '#111827' },
   footer: { paddingHorizontal: 20, paddingTop: 12, gap: 8, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#E5E7EB' },
   cta: { minHeight: 52, borderRadius: 26, backgroundColor: '#111827', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
   ctaDisabled: { backgroundColor: '#9CA3AF' },

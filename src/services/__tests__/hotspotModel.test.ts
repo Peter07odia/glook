@@ -6,7 +6,7 @@ import {
 
 describe('hotspot detection versioning', () => {
   it('invalidates detections created before compact-accessory refinement', () => {
-    expect(CURRENT_DETECTOR_VERSION).toBe(4);
+    expect(CURRENT_DETECTOR_VERSION).toBe(5);
   });
 
   it('requires new detection for legacy cache rows', () => {

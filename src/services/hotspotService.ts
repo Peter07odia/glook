@@ -210,6 +210,20 @@ class HotspotService {
   }
 
   /** Single-image API. Prefer the batched version for feed loads. */
+  /**
+   * The photo's pose as a short instruction for the try-on generator, or null.
+   * Uncached and best-effort: a missing pose only means the default pose is used.
+   */
+  async describePose(imageUrl: string): Promise<string | null> {
+    try {
+      const { data, error } = await supabase.functions.invoke('garment-detection', { body: { mode: 'pose', imageUrl } });
+      if (error || !data?.success) return null;
+      return typeof data.pose === 'string' && data.pose.trim() ? data.pose.trim().slice(0, 300) : null;
+    } catch {
+      return null;
+    }
+  }
+
   async getHotspotsForImage(source: string | HotspotDetectionSource): Promise<Hotspot[]> {
     const imageUrl = typeof source === 'string' ? source : source.imageUrl;
     const map = await this.getHotspotsForImages([source]);

@@ -14,6 +14,7 @@ const hotspots = [spot('shirt', .1), spot('jeans', .4), spot('shoes', .8)];
 const listing = (id: string) => ({ id, title: `Listing ${id}`, brand: 'Brand', url: `https://shop.test/${id}`, image: `https://img.test/${id}.jpg`, price: '$50' });
 
 function deferred<T>() { let resolve!: (v: T) => void; const promise = new Promise<T>(yes => { resolve = yes; }); return { promise, resolve }; }
+const noPose = async () => null;
 const text = (tree: ReturnType<typeof create>) => JSON.stringify(tree.toJSON());
 const cta = (tree: ReturnType<typeof create>) => tree.root.findAll(node => node.props.testID === 'try-on-look-cta' && typeof node.props.onPress === 'function')[0];
 
@@ -22,7 +23,7 @@ it('waits for every included piece, then sends matched products with the photo c
   const matchFor = jest.fn((h: { label: string }) => pending.get(h.label)!.promise);
   const onTryOn = jest.fn();
   let tree!: ReturnType<typeof create>;
-  await act(async () => { tree = create(<TryOnLookSheet visible hotspots={hotspots} matchFor={matchFor} onClose={jest.fn()} onTryOn={onTryOn} />); });
+  await act(async () => { tree = create(<TryOnLookSheet visible hotspots={hotspots} matchFor={matchFor} poseFor={noPose} onClose={jest.fn()} onTryOn={onTryOn} />); });
   expect(matchFor).toHaveBeenCalledTimes(3);
   expect(cta(tree).props.disabled).toBe(true);
 
@@ -50,7 +51,7 @@ it('lets the user switch a piece off or wear another listing', async () => {
   const matchFor = jest.fn(async (h: { label: string }) => ({ results: [listing(`${h.label}-a`), listing(`${h.label}-b`)], thumbnail: 't', uploadedImageUrl: `https://crop/${h.label}` }));
   const onTryOn = jest.fn();
   let tree!: ReturnType<typeof create>;
-  await act(async () => { tree = create(<TryOnLookSheet visible hotspots={hotspots} matchFor={matchFor} onClose={jest.fn()} onTryOn={onTryOn} />); });
+  await act(async () => { tree = create(<TryOnLookSheet visible hotspots={hotspots} matchFor={matchFor} poseFor={noPose} onClose={jest.fn()} onTryOn={onTryOn} />); });
   await act(async () => tree.root.findByProps({ accessibilityLabel: 'Include Shoes' }).props.onValueChange(false));
   await act(async () => tree.root.findByProps({ accessibilityLabel: 'Wear Listing shirt-b' }).props.onPress());
   expect(text(tree)).toContain('Try on 2 pieces');
@@ -66,8 +67,36 @@ it('a piece whose search fails is left out rather than blocking the look', async
   });
   const onTryOn = jest.fn();
   let tree!: ReturnType<typeof create>;
-  await act(async () => { tree = create(<TryOnLookSheet visible hotspots={hotspots} matchFor={matchFor} onClose={jest.fn()} onTryOn={onTryOn} />); });
+  await act(async () => { tree = create(<TryOnLookSheet visible hotspots={hotspots} matchFor={matchFor} poseFor={noPose} onClose={jest.fn()} onTryOn={onTryOn} />); });
   expect(text(tree)).toContain("Couldn't search this piece.");
   expect(text(tree)).toContain('Try on 2 pieces');
+  await act(async () => tree.unmount());
+});
+
+it('sends the photo pose when Match the pose is on, and the default pose when it is off', async () => {
+  const pose = deferred<string | null>();
+  const matchFor = jest.fn(async (h: { label: string }) => ({ results: [listing(h.label)], thumbnail: 't', uploadedImageUrl: `https://crop/${h.label}` }));
+  const onTryOn = jest.fn();
+  let tree!: ReturnType<typeof create>;
+  await act(async () => { tree = create(<TryOnLookSheet visible hotspots={hotspots} matchFor={matchFor} poseFor={() => pose.promise} onClose={jest.fn()} onTryOn={onTryOn} />); });
+  expect(text(tree)).toContain('Reading the pose');
+  expect(cta(tree).props.disabled).toBe(true);
+  await act(async () => pose.resolve('Standing full body, arms open wide, head level.'));
+  expect(cta(tree).props.disabled).toBe(false);
+  await act(async () => cta(tree).props.onPress());
+  expect(onTryOn.mock.calls[0][1]).toBe('Standing full body, arms open wide, head level.');
+
+  await act(async () => tree.root.findByProps({ accessibilityLabel: 'Match the pose in the photo' }).props.onValueChange(false));
+  await act(async () => cta(tree).props.onPress());
+  expect(onTryOn.mock.calls[1][1]).toBeNull();
+  await act(async () => tree.unmount());
+});
+
+it('hides the pose option when the photo has no usable pose', async () => {
+  const matchFor = jest.fn(async (h: { label: string }) => ({ results: [listing(h.label)], thumbnail: 't', uploadedImageUrl: `https://crop/${h.label}` }));
+  let tree!: ReturnType<typeof create>;
+  await act(async () => { tree = create(<TryOnLookSheet visible hotspots={hotspots} matchFor={matchFor} poseFor={noPose} onClose={jest.fn()} onTryOn={jest.fn()} />); });
+  expect(text(tree)).not.toContain('Match the pose');
+  expect(cta(tree).props.disabled).toBe(false);
   await act(async () => tree.unmount());
 });

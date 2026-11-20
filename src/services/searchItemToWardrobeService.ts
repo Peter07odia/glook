@@ -1046,9 +1046,7 @@ class SearchItemToWardrobeService {
 
       // Flat lay conversion deferred until user attempts virtual try-on
 
-      const message = uploadedImageUrl
-        ? 'Item saved to wardrobe with Supabase storage!'
-        : 'Item saved to wardrobe successfully';
+      const message = 'Saved to your wardrobe';
 
       return {
         success: true,

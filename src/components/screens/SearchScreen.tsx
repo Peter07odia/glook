@@ -60,6 +60,9 @@ import { useFinderPhotoSearch } from './useFinderPhotoSearch';
 import { finderSelectionLabel } from './finderSelection';
 import FinderSearchFeedback from './FinderSearchFeedback';
 import FinderLoadingState from './FinderLoadingState';
+import TryOnLookSheet from './TryOnLookSheet';
+import { planLookPieces } from './lookTryOn';
+import type { TryOnOutfitPieceLink } from '../../types/navigation';
 import { PhotoCropScreen } from '../tryOn/PhotoCropScreen';
 import { useAuth } from '../../contexts/AuthContext';
 import { useUserStore } from '../../lib/store/userStore';
@@ -123,6 +126,10 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
   
   const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
   const finder = useFinderPhotoSearch(user?.id ?? null);
+  const [showLookSheet, setShowLookSheet] = useState(false);
+  // A "look" needs at least two pieces the canvas can wear together.
+  const canTryOnLook = useMemo(() => planLookPieces(finder.hotspots).length >= 2, [finder.hotspots]);
+  useEffect(() => { setShowLookSheet(false); }, [finder.imageUri]);
   const queryImageUri = finder.imageUri;
   const finderScroll = useRef<ScrollView>(null);
   const finderScrollOffset = useRef(0);
@@ -587,6 +594,14 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
     }
   };
 
+  const navigateToTryOnWithLook = (pieces: TryOnOutfitPieceLink[]) => {
+    setShowLookSheet(false);
+    (navigation as any).navigate('Main', {
+      screen: 'TryOn',
+      params: { outfit: { pieces, nonce: Date.now() } },
+    });
+  };
+
   const navigateToTryOnWithProduct = (item: SearchResult) => {
     if (!item.image) return;
     haptics.tap();
@@ -774,6 +789,12 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
                 onHotspotPress={hotspot => { haptics.tap(); finder.select(hotspot); }} />
               <View style={styles.finderPhotoTools} accessibilityLiveRegion="polite">
                 {finder.detecting ? <AppText style={styles.finderHint}>Finding the pieces…</AppText> : <View style={{ flex: 1 }} />}
+                {canTryOnLook ? (
+                  <TouchableOpacity onPress={() => { haptics.tap(); setShowLookSheet(true); }} accessibilityRole="button"
+                    accessibilityLabel="Try on this whole look" style={[styles.finderTextAction, styles.finderLookAction]}>
+                    <AppText style={styles.finderLookLabel}>Try on look</AppText>
+                  </TouchableOpacity>
+                ) : null}
                 <TouchableOpacity onPress={() => setShowFinderCrop(true)} accessibilityRole="button" accessibilityLabel="Select or adjust an area of the photo" style={styles.finderTextAction}>
                   <AppText style={styles.finderCropLabel}>{finder.selected ? 'Adjust area' : 'Select area'}</AppText>
                 </TouchableOpacity>
@@ -885,6 +906,8 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
       )}
       
       {/* Modals */}
+      <TryOnLookSheet visible={showLookSheet} hotspots={finder.hotspots} matchFor={finder.matchFor}
+        onClose={() => setShowLookSheet(false)} onTryOn={navigateToTryOnWithLook} />
       {showFinderCrop && queryImageUri && <PhotoCropScreen visible imageUri={queryImageUri}
         initialSelection={finder.selected?.bbox} title="Select an item" confirmLabel="Find similar" requireCrop
         onCancel={() => setShowFinderCrop(false)}
@@ -1125,6 +1148,8 @@ const styles = StyleSheet.create({
   finderHint: { color: 'rgba(255,255,255,.7)', fontSize: 12, flex: 1 },
   finderTextAction: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 4 },
   finderCropLabel: { color: '#FFFFFF', fontSize: 13, fontWeight: '600' },
+  finderLookAction: { marginRight: 12, paddingHorizontal: 14, borderRadius: 22, backgroundColor: '#FFFFFF' },
+  finderLookLabel: { color: '#111827', fontSize: 13, fontWeight: '700' },
   finderMasonryRow: {
     flexDirection: 'row',
     gap: MASONRY_GAP,

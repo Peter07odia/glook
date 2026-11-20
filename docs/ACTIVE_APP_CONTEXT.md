@@ -201,3 +201,11 @@ Database columns or generated types with legacy names such as `n8n_execution_id`
 If a file mentions an out-of-scope provider but is not reachable from `App.tsx`, current navigation, active services, active config, or an active Edge Function invocation, treat it as archive-only context. Do not use it to describe current app behavior.
 
 The proposed next direct-catalog publication and refresh/categorization approach is in `docs/catalog/FOR_YOU_PUBLICATION_PLAN.md`. Its execution section and output/for-you-release-2026-11-15/publication-report.json record the completed release. Recurring refresh remains a proposal.
+
+## Finder: Try on this look
+
+When Finder detects at least two pieces the canvas can wear together, a **Try on look** button appears on the photo. `lookTryOn.ts` maps detector labels to canvas slots (e.g. sweater → tops, blazer → outerwear) and applies the canvas's own conflict rules before anything is sent: one garment per slot, up to three accessories, a dress excludes a top/bottom, and a set is shopped piece by piece when its garments were detected individually. Six pieces at most.
+
+`TryOnLookSheet` runs one Lens search per piece through `useFinderPhotoSearch.matchFor`, which shares the per-selection cache used by item taps, so a piece is never searched twice for the same photo. The top four listings are store-checked; a store-verified listing among them is preferred. The avatar wears the **matched product image**. A piece with no usable listing falls back to its crop from the user's photo, and the user can switch any piece off, pick another listing, or choose the photo crop. A failed search excludes that piece instead of blocking the look. Each row has a Shop link (in-app browser). Confirming sends the pieces through the existing `TryOn` `outfit` route param (as chat's "Try on outfit" does), carrying each listing's URL, brand and price on the staged item.
+
+Cost: each piece is one Lens search (2 SerpAPI credits), so a five-piece look is about ten credits, plus the existing per-item flat-lay/try-on cost. Matches are similar pieces, not guaranteed to be the photo's exact items. Shop links are not yet saved with the try-on result (no "Shop this look" on the finished result). Not yet verified on device.

@@ -87,3 +87,31 @@ it('never applies old product enrichment to a new photo or a different selected 
   await act(async () => checked.resolve([{ id: 'old-enrichment' }]));
   expect(finder.imageUri).toBe('new'); expect(finder.results).toEqual([]);
 });
+it('Try on this look reuses an item search the user already ran, and returns the crop as fallback', async () => {
+  await act(async () => finder.start('photo'));
+  mockSearch.mockResolvedValueOnce([{ id: 'vest', url: 'https://shop/v', image: 'v.jpg' }]);
+  await act(async () => finder.select(top));
+  const calls = mockSearch.mock.calls.length;
+  let match: Awaited<ReturnType<typeof finder.matchFor>> | undefined;
+  await act(async () => { match = await finder.matchFor(top); });
+  expect(mockSearch).toHaveBeenCalledTimes(calls);
+  expect(match?.results[0].id).toBe('vest');
+  expect(match?.uploadedImageUrl).toBe('photo-crop');
+});
+it('a look search started first is reused by a later tap on the same piece', async () => {
+  await act(async () => finder.start('photo'));
+  mockSearch.mockResolvedValueOnce([{ id: 'pants-match' }]);
+  await act(async () => { await finder.matchFor(pants); });
+  const calls = mockSearch.mock.calls.length;
+  await act(async () => finder.select(pants));
+  expect(mockSearch).toHaveBeenCalledTimes(calls);
+  expect(finder.results[0].id).toBe('pants-match');
+});
+it('drops store-rejected listings from a piece\'s matches', async () => {
+  await act(async () => finder.start('photo'));
+  mockSearch.mockResolvedValueOnce([{ id: 'social' }, { id: 'shop' }]);
+  mockEnrich.mockImplementation(async items => items.map((item: any) => item.id === 'social' ? null : item));
+  let match: Awaited<ReturnType<typeof finder.matchFor>> | undefined;
+  await act(async () => { match = await finder.matchFor(top); });
+  expect(match?.results.map(item => item.id)).toEqual(['shop']);
+});

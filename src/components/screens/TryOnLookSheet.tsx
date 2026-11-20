@@ -11,7 +11,7 @@ import { colors } from '../../constants/colors';
 import { haptics } from '../../lib/haptics';
 import type { PieceMatch } from './useFinderPhotoSearch';
 import {
-  chooseLookMatch, isWearable, lookPieceName, planLookPieces, swapLookMatch, toOutfitPieces, type LookPiece,
+  chooseLookMatch, isWearable, lookPieceName, planLookPieces, swapLookMatch, toOutfitPieces, type LookPiece, type LookPiecePlan,
 } from './lookTryOn';
 
 interface Props {
@@ -19,6 +19,8 @@ interface Props {
   hotspots: Hotspot[];
   matchFor: (hotspot: Hotspot) => Promise<PieceMatch>;
   poseFor: () => Promise<string | null>;
+  /** Text shopping search, for pieces a crop can't find (under-layers, small accessories). */
+  textSearch: (query: string) => Promise<SearchResult[]>;
   onClose: () => void;
   onTryOn: (pieces: TryOnOutfitPieceLink[], poseDirective: string | null) => void;
 }
@@ -28,7 +30,7 @@ interface Props {
  * matched to a store listing, which is what the avatar wears. Pieces without
  * a listing fall back to the piece cropped from the user's photo.
  */
-export default function TryOnLookSheet({ visible, hotspots, matchFor, poseFor, onClose, onTryOn }: Props) {
+export default function TryOnLookSheet({ visible, hotspots, matchFor, poseFor, textSearch, onClose, onTryOn }: Props) {
   const insets = useSafeAreaInsets();
   const [pieces, setPieces] = useState<LookPiece[]>([]);
   // undefined while the photo's pose is being read; null when there isn't a usable one.
@@ -46,13 +48,37 @@ export default function TryOnLookSheet({ visible, hotspots, matchFor, poseFor, o
     const update = (key: string, change: (piece: LookPiece) => LookPiece) => {
       if (run.current === current) setPieces(previous => previous.map(piece => piece.key === key ? change(piece) : piece));
     };
+    // Visible pieces: image search on the crop, keeping only listings of the same
+    // kind of item. Under-layers, small accessories, and visible pieces whose
+    // crop found nothing of their kind: the detector's description as a text search.
+    const find = async (entry: LookPiecePlan) => {
+      const label = entry.hotspot.label;
+      let crop: { url: string; thumbnail: string } | null = null;
+      if (entry.searchMode === 'image') {
+        try {
+          const found = await matchFor(entry.hotspot);
+          crop = { url: found.uploadedImageUrl, thumbnail: found.thumbnail };
+          const picked = chooseLookMatch(found.results, label);
+          if (picked.match) return { ...picked, crop };
+        } catch { /* Fall back to the description. */ }
+      }
+      try {
+        const results = await textSearch(entry.hotspot.description?.trim() || lookPieceName(entry));
+        return { ...chooseLookMatch(results, label), crop };
+      } catch (error) {
+        if (crop) return { match: null, alternatives: [], crop };
+        throw error;
+      }
+    };
     for (const entry of plan) {
-      matchFor(entry.hotspot).then(found => update(entry.key, piece => ({
-        ...piece, ...chooseLookMatch(found.results), status: 'ready', cropUrl: found.uploadedImageUrl, cropThumbnail: found.thumbnail,
+      find(entry).then(({ match, alternatives, crop }) => update(entry.key, piece => ({
+        ...piece, match, alternatives, status: 'ready', cropUrl: crop?.url ?? null, cropThumbnail: crop?.thumbnail ?? null,
+        // A covered or tiny piece's crop shows something else, so without a listing it is left out.
+        included: Boolean(match || crop),
       }))).catch(() => update(entry.key, piece => ({ ...piece, status: 'failed', included: false })));
     }
     return () => { run.current++; };
-  }, [visible, hotspots, matchFor, poseFor]);
+  }, [visible, hotspots, matchFor, poseFor, textSearch]);
 
   const searching = pieces.some(piece => piece.included && piece.status === 'searching')
     || (matchPose && pose === undefined);
@@ -139,7 +165,7 @@ function LookPieceRow({ piece, onToggle, onSwap }: { piece: LookPiece; onToggle:
               <TouchableOpacity onPress={shop} accessibilityRole="link" accessibilityLabel={`Shop ${product.title}${source ? ` at ${source}` : ''}`} style={styles.shop}>
                 <Text style={styles.shopText}>Shop</Text>
               </TouchableOpacity>
-            </> : <Text style={styles.muted}>No store match. Using the piece from your photo.</Text>}
+            </> : <Text style={styles.muted}>{piece.cropUrl ? 'No store match. Using the piece from your photo.' : 'No store match found.'}</Text>}
         </View>
         <Switch value={piece.included} onValueChange={onToggle} disabled={piece.status === 'failed'}
           accessibilityLabel={`Include ${name}`} trackColor={{ true: colors.primary }} />

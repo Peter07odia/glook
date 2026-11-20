@@ -15,6 +15,7 @@ const listing = (id: string) => ({ id, title: `Listing ${id}`, brand: 'Brand', u
 
 function deferred<T>() { let resolve!: (v: T) => void; const promise = new Promise<T>(yes => { resolve = yes; }); return { promise, resolve }; }
 const noPose = async () => null;
+const noText = async () => [] as any[];
 const text = (tree: ReturnType<typeof create>) => JSON.stringify(tree.toJSON());
 const cta = (tree: ReturnType<typeof create>) => tree.root.findAll(node => node.props.testID === 'try-on-look-cta' && typeof node.props.onPress === 'function')[0];
 
@@ -23,7 +24,7 @@ it('waits for every included piece, then sends matched products with the photo c
   const matchFor = jest.fn((h: { label: string }) => pending.get(h.label)!.promise);
   const onTryOn = jest.fn();
   let tree!: ReturnType<typeof create>;
-  await act(async () => { tree = create(<TryOnLookSheet visible hotspots={hotspots} matchFor={matchFor} poseFor={noPose} onClose={jest.fn()} onTryOn={onTryOn} />); });
+  await act(async () => { tree = create(<TryOnLookSheet visible hotspots={hotspots} matchFor={matchFor} poseFor={noPose} textSearch={noText} onClose={jest.fn()} onTryOn={onTryOn} />); });
   expect(matchFor).toHaveBeenCalledTimes(3);
   expect(cta(tree).props.disabled).toBe(true);
 
@@ -51,7 +52,7 @@ it('lets the user switch a piece off or wear another listing', async () => {
   const matchFor = jest.fn(async (h: { label: string }) => ({ results: [listing(`${h.label}-a`), listing(`${h.label}-b`)], thumbnail: 't', uploadedImageUrl: `https://crop/${h.label}` }));
   const onTryOn = jest.fn();
   let tree!: ReturnType<typeof create>;
-  await act(async () => { tree = create(<TryOnLookSheet visible hotspots={hotspots} matchFor={matchFor} poseFor={noPose} onClose={jest.fn()} onTryOn={onTryOn} />); });
+  await act(async () => { tree = create(<TryOnLookSheet visible hotspots={hotspots} matchFor={matchFor} poseFor={noPose} textSearch={noText} onClose={jest.fn()} onTryOn={onTryOn} />); });
   await act(async () => tree.root.findByProps({ accessibilityLabel: 'Include Shoes' }).props.onValueChange(false));
   await act(async () => tree.root.findByProps({ accessibilityLabel: 'Wear Listing shirt-b' }).props.onPress());
   expect(text(tree)).toContain('Try on 2 pieces');
@@ -67,8 +68,8 @@ it('a piece whose search fails is left out rather than blocking the look', async
   });
   const onTryOn = jest.fn();
   let tree!: ReturnType<typeof create>;
-  await act(async () => { tree = create(<TryOnLookSheet visible hotspots={hotspots} matchFor={matchFor} poseFor={noPose} onClose={jest.fn()} onTryOn={onTryOn} />); });
-  expect(text(tree)).toContain("Couldn't search this piece.");
+  await act(async () => { tree = create(<TryOnLookSheet visible hotspots={hotspots} matchFor={matchFor} poseFor={noPose} textSearch={noText} onClose={jest.fn()} onTryOn={onTryOn} />); });
+  expect(text(tree)).toContain('No store match found.');
   expect(text(tree)).toContain('Try on 2 pieces');
   await act(async () => tree.unmount());
 });
@@ -78,7 +79,7 @@ it('sends the photo pose when Match the pose is on, and the default pose when it
   const matchFor = jest.fn(async (h: { label: string }) => ({ results: [listing(h.label)], thumbnail: 't', uploadedImageUrl: `https://crop/${h.label}` }));
   const onTryOn = jest.fn();
   let tree!: ReturnType<typeof create>;
-  await act(async () => { tree = create(<TryOnLookSheet visible hotspots={hotspots} matchFor={matchFor} poseFor={() => pose.promise} onClose={jest.fn()} onTryOn={onTryOn} />); });
+  await act(async () => { tree = create(<TryOnLookSheet visible hotspots={hotspots} matchFor={matchFor} poseFor={() => pose.promise} textSearch={noText} onClose={jest.fn()} onTryOn={onTryOn} />); });
   expect(text(tree)).toContain('Reading the pose');
   expect(cta(tree).props.disabled).toBe(true);
   await act(async () => pose.resolve('Standing full body, arms open wide, head level.'));
@@ -95,8 +96,46 @@ it('sends the photo pose when Match the pose is on, and the default pose when it
 it('hides the pose option when the photo has no usable pose', async () => {
   const matchFor = jest.fn(async (h: { label: string }) => ({ results: [listing(h.label)], thumbnail: 't', uploadedImageUrl: `https://crop/${h.label}` }));
   let tree!: ReturnType<typeof create>;
-  await act(async () => { tree = create(<TryOnLookSheet visible hotspots={hotspots} matchFor={matchFor} poseFor={noPose} onClose={jest.fn()} onTryOn={jest.fn()} />); });
+  await act(async () => { tree = create(<TryOnLookSheet visible hotspots={hotspots} matchFor={matchFor} poseFor={noPose} textSearch={noText} onClose={jest.fn()} onTryOn={jest.fn()} />); });
   expect(text(tree)).not.toContain('Match the pose');
   expect(cta(tree).props.disabled).toBe(false);
+  await act(async () => tree.unmount());
+});
+
+it('red vest photo: the covered tee is found by description, and off-category crop results are skipped', async () => {
+  const vestPhoto = [
+    { ...spot('t-shirt', .29), description: 'white crew neck t-shirt', bbox: { x: .33, y: .29, w: .38, h: .22 } },
+    { ...spot('vest', .29), description: 'red utility vest with zipper', bbox: { x: .33, y: .29, w: .4, h: .32 } },
+    { ...spot('trousers', .59), description: 'black wide-leg pleated trousers', bbox: { x: .33, y: .59, w: .45, h: .41 } },
+  ];
+  const matchFor = jest.fn(async (h: { label: string }) => ({
+    results: h.label === 'vest'
+      ? [{ ...listing('shorts'), title: 'Heavyweight Pleated Washed Jersey Longline Shorts' }, { ...listing('gilet'), title: 'Red utility gilet' }]
+      : [{ ...listing('jean'), title: 'Distressed relaxed straight fit jean' }],
+    thumbnail: 't', uploadedImageUrl: `https://crop/${h.label}`,
+  }));
+  const textSearch = jest.fn(async (query: string) => [{ ...listing('tee'), title: 'Heavyweight white crew neck tee', query }]);
+  const onTryOn = jest.fn();
+  let tree!: ReturnType<typeof create>;
+  await act(async () => { tree = create(<TryOnLookSheet visible hotspots={vestPhoto} matchFor={matchFor} poseFor={noPose} textSearch={textSearch} onClose={jest.fn()} onTryOn={onTryOn} />); });
+  expect(matchFor.mock.calls.map(([h]) => h.label).sort()).toEqual(['trousers', 'vest']);
+  expect(textSearch).toHaveBeenCalledWith('white crew neck t-shirt');
+  await act(async () => cta(tree).props.onPress());
+  expect(Object.fromEntries(onTryOn.mock.calls[0][0].map((p: any) => [p.category, p.image]))).toEqual({
+    tops: 'https://img.test/tee.jpg', outerwear: 'https://img.test/gilet.jpg', bottoms: 'https://img.test/jean.jpg',
+  });
+  await act(async () => tree.unmount());
+});
+
+it('leaves out a covered piece that no search could find, instead of wearing its misleading crop', async () => {
+  const vestPhoto = [
+    { ...spot('t-shirt', .29), bbox: { x: .33, y: .29, w: .38, h: .22 } },
+    { ...spot('vest', .29), bbox: { x: .33, y: .29, w: .4, h: .32 } },
+  ];
+  const matchFor = jest.fn(async (h: { label: string }) => ({ results: [{ ...listing(h.label), title: 'Red utility vest' }], thumbnail: 't', uploadedImageUrl: `https://crop/${h.label}` }));
+  let tree!: ReturnType<typeof create>;
+  await act(async () => { tree = create(<TryOnLookSheet visible hotspots={vestPhoto} matchFor={matchFor} poseFor={noPose} textSearch={noText} onClose={jest.fn()} onTryOn={jest.fn()} />); });
+  expect(text(tree)).toContain('No store match found.');
+  expect(text(tree)).toContain('Try on 1 piece');
   await act(async () => tree.unmount());
 });

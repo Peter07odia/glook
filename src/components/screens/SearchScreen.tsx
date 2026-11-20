@@ -595,6 +595,11 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
     }
   };
 
+  // Stable across renders so the look sheet doesn't restart its searches.
+  const personalizationRef = useRef(personalization); personalizationRef.current = personalization;
+  const lookTextSearch = useCallback(async (query: string) =>
+    (await googleCustomSearchService.search(query, 1, 8, { cacheEnabled: true, personalization: personalizationRef.current })).results, []);
+
   const navigateToTryOnWithLook = (pieces: TryOnOutfitPieceLink[], poseDirective: string | null) => {
     setShowLookSheet(false);
     (navigation as any).navigate('Main', {
@@ -907,7 +912,7 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
       )}
       
       {/* Modals */}
-      <TryOnLookSheet visible={showLookSheet} hotspots={finder.hotspots} matchFor={finder.matchFor} poseFor={finder.poseFor}
+      <TryOnLookSheet visible={showLookSheet} hotspots={finder.hotspots} matchFor={finder.matchFor} poseFor={finder.poseFor} textSearch={lookTextSearch}
         onClose={() => setShowLookSheet(false)} onTryOn={navigateToTryOnWithLook} />
       {showFinderCrop && queryImageUri && <PhotoCropScreen visible imageUri={queryImageUri}
         initialSelection={finder.selected?.bbox} title="Select an item" confirmLabel="Find similar" requireCrop

@@ -1,7 +1,7 @@
 import type { Hotspot } from '../../../services/hotspotModel';
 import type { SearchResult } from '../../../services/search';
 import {
-  chooseLookMatch, lookSlotForLabel, planLookPieces, swapLookMatch, toOutfitPieces, MAX_LOOK_ACCESSORIES, type LookPiece,
+  chooseLookMatch, fitsLookPiece, lookSlotForLabel, planLookPieces, swapLookMatch, toOutfitPieces, MAX_LOOK_ACCESSORIES, type LookPiece,
 } from '../lookTryOn';
 
 const spot = (label: string, bbox: Hotspot['bbox'], confidence = .9, kind: Hotspot['kind'] = 'piece'): Hotspot =>
@@ -173,5 +173,60 @@ describe('swapLookMatch', () => {
     expect(photo.match).toBeNull();
     expect(photo.alternatives).toEqual([a, b]);
     expect(swapLookMatch(photo, a)).toMatchObject({ match: a, alternatives: [b] });
+  });
+});
+
+// Real garment-detection v5 output for the two photos reported on 2026-11-19.
+const redVestPhoto: Hotspot[] = [
+  spot('hat', { x: .33, y: .005, w: .32, h: .19 }, .95),
+  spot('t-shirt', { x: .33, y: .29, w: .38, h: .22 }, .95),
+  spot('vest', { x: .33, y: .29, w: .4, h: .32 }, .97),
+  spot('watch', { x: .605, y: .36, w: .07, h: .06 }, .95),
+  spot('jewelry', { x: .45, y: .48, w: .15, h: .1 }, .9),
+  spot('trousers', { x: .33, y: .59, w: .45, h: .41 }, .97),
+  spot('sneakers', { x: .33, y: .89, w: .45, h: .11 }, .96),
+  spot('bag', { x: 0, y: .66, w: .38, h: .34 }, .98),
+];
+const cardiganPhoto: Hotspot[] = [
+  spot('hat', { x: .35, y: .06, w: .29, h: .12 }, .95),
+  spot('sunglasses', { x: .4, y: .22, w: .2, h: .04 }, .95),
+  spot('cardigan', { x: .23, y: .32, w: .54, h: .37 }, .97),
+  spot('shirt', { x: .39, y: .32, w: .21, h: .08 }, .9),
+  spot('tie', { x: .44, y: .36, w: .11, h: .09 }, .95),
+  spot('trousers', { x: .29, y: .62, w: .42, h: .31 }, .96),
+  spot('sneakers', { x: .29, y: .89, w: .42, h: .09 }, .94),
+];
+const modes = (hotspots: Hotspot[]) => Object.fromEntries(planLookPieces(hotspots).map(p => [p.hotspot.label, p.searchMode]));
+
+describe('search mode (real detections)', () => {
+  it('searches the tee under the vest and the small accessories by description, the rest by image', () => {
+    expect(modes(redVestPhoto)).toEqual({
+      hat: 'image', 't-shirt': 'text', vest: 'image', watch: 'text', trousers: 'image', sneakers: 'image', bag: 'image',
+    });
+  });
+  it('searches the shirt under the cardigan and the tie by description', () => {
+    expect(modes(cardiganPhoto)).toEqual({
+      hat: 'image', sunglasses: 'image', cardigan: 'image', shirt: 'text', tie: 'text', trousers: 'image', sneakers: 'image',
+    });
+  });
+});
+
+describe('fitsLookPiece (titles from the reported results)', () => {
+  it('rejects a listing of a different kind of item', () => {
+    expect(fitsLookPiece('GEWASSEN GILET MET STIKSELS - FLES | ZARA', 't-shirt')).toBe(false);
+    expect(fitsLookPiece('Heavyweight Pleated Washed Jersey Longline Shorts', 'vest')).toBe(false);
+    expect(fitsLookPiece('49" Red Aluminum Composite Sheet', 'watch')).toBe(false);
+  });
+  it('keeps the right kind of item, including titles that name no category', () => {
+    expect(fitsLookPiece('GEWASSEN GILET MET STIKSELS - FLES | ZARA', 'vest')).toBe(true);
+    expect(fitsLookPiece('DRIFT SNEAKER - BROWN | The Couture Club', 'sneakers')).toBe(true);
+    expect(fitsLookPiece('Louis Vuitton Silk Tech Monogram Speedy Bandouliere', 'bag')).toBe(true);
+    expect(fitsLookPiece('about:blank | monogram cap brown/ecru', 'hat')).toBe(true);
+    expect(fitsLookPiece('Tommy Jeans Badge Cardigan', 'cardigan')).toBe(true);
+    expect(fitsLookPiece('Gold Round Face Watch', 'watch')).toBe(true);
+  });
+  it('lets chooseLookMatch skip off-category listings', () => {
+    const { match } = chooseLookMatch([product('vest', { title: 'Red utility gilet' }), product('tee', { title: 'Heavyweight white tee' })], 't-shirt');
+    expect(match?.id).toBe('tee');
   });
 });

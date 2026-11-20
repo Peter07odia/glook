@@ -29,10 +29,39 @@ export function lookSlotForLabel(label: string): LookSlot | null {
   return SLOT_BY_LABEL[label.trim().toLowerCase()] ?? null;
 }
 
+/**
+ * How a piece is searched. A clearly visible piece is searched by its crop
+ * (Google Lens). A covered under-layer or a small accessory cannot be cropped
+ * cleanly (the crop shows the garment over it), so it is searched by the
+ * detector's shop-query description instead.
+ */
+export type LookSearchMode = 'image' | 'text';
+
 export interface LookPiecePlan {
   key: string;
   hotspot: Hotspot;
   slot: LookSlot;
+  searchMode: LookSearchMode;
+}
+
+/** Too small to crop reliably; their descriptions ("gold round-face watch") search well. */
+const TEXT_SEARCH_LABELS = new Set(['watch', 'jewelry', 'tie', 'scarf', 'belt']);
+const GARMENT_SLOTS = new Set<LookSlot>(['tops', 'bottoms', 'dress', 'outerwear', 'outfit_set']);
+const area = (h: Hotspot) => h.bbox.w * h.bbox.h;
+function overlapShare(piece: Hotspot, other: Hotspot): number {
+  const a = piece.bbox, b = other.bbox;
+  const w = Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x));
+  const h = Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
+  return area(piece) > 0 ? (w * h) / area(piece) : 0;
+}
+
+/** A garment mostly inside a larger garment's box is the layer underneath it. */
+export function lookSearchMode(hotspot: Hotspot, slot: LookSlot, all: Array<{ hotspot: Hotspot; slot: LookSlot }>): LookSearchMode {
+  if (TEXT_SEARCH_LABELS.has(hotspot.label)) return 'text';
+  if (!GARMENT_SLOTS.has(slot)) return 'image';
+  const covered = all.some(other => other.hotspot !== hotspot && GARMENT_SLOTS.has(other.slot)
+    && area(other.hotspot) > area(hotspot) && overlapShare(hotspot, other.hotspot) >= 0.6);
+  return covered ? 'text' : 'image';
 }
 
 const center = (h: Hotspot) => ({ x: h.bbox.x + h.bbox.w / 2, y: h.bbox.y + h.bbox.h / 2 });
@@ -87,7 +116,8 @@ export function planLookPieces(hotspots: Hotspot[]): LookPiecePlan[] {
     .slice(0, MAX_LOOK_PIECES)
     // Head-to-toe reading order for the review sheet.
     .sort((a, b) => center(a.hotspot).y - center(b.hotspot).y)
-    .map(entry => ({ key: finderSelectionKey(entry.hotspot), hotspot: entry.hotspot, slot: entry.slot }));
+    .map(entry => ({ key: finderSelectionKey(entry.hotspot), hotspot: entry.hotspot, slot: entry.slot,
+      searchMode: lookSearchMode(entry.hotspot, entry.slot, typed) }));
 }
 
 /**
@@ -95,11 +125,58 @@ export function planLookPieces(hotspots: Hotspot[]): LookPiecePlan[] {
  * first usable listing wins, except a store-verified listing among the top
  * four is preferred: it carries a real price and full product photo.
  */
-export function chooseLookMatch(results: Array<SearchResult | null>): { match: SearchResult | null; alternatives: SearchResult[] } {
-  const usable = results.filter((item): item is SearchResult => Boolean(item?.image && item?.url));
+export function chooseLookMatch(results: Array<SearchResult | null>, label?: string): { match: SearchResult | null; alternatives: SearchResult[] } {
+  const usable = results.filter((item): item is SearchResult => Boolean(item?.image && item?.url)
+    && (!label || fitsLookPiece(item!.title, label)));
   const verified = usable.slice(0, 4).find(item => item.finder?.status === 'verified');
   const match = verified ?? usable[0] ?? null;
   return { match, alternatives: usable.filter(item => item !== match).slice(0, 3) };
+}
+
+const CATEGORY_WORDS: Record<string, RegExp> = {
+  tops: /\b(t-?shirts?|tees?|shirts?|tops?|blouses?|polos?|tanks?|henleys?|camis?|longsleeves?)\b/i,
+  knit: /\b(sweaters?|cardigans?|jumpers?|pullovers?|knit|knitwear|crewnecks?)\b/i,
+  vest: /\b(vests?|gilets?|waistcoats?|bodywarmers?)\b/i,
+  outer: /\b(jackets?|coats?|blazers?|parkas?|bombers?|overshirts?|anoraks?|trench|puffers?)\b/i,
+  bottoms: /\b(pants|trousers?|jeans?|shorts|skirts?|chinos?|joggers?|sweatpants|slacks|cargos?)\b/i,
+  dress: /\b(dress|dresses|gowns?|jumpsuits?)\b/i,
+  shoes: /\b(shoes?|sneakers?|trainers?|boots?|loafers?|sandals?|heels|slides?|mules?|clogs?|derbys?|oxfords?)\b/i,
+  bag: /\b(bags?|totes?|duffle|duffel|backpacks?|clutch|purses?|handbags?|crossbody|satchels?|keepall|speedy)\b/i,
+  hat: /\b(hats?|caps?|beanies?|berets?|snapback)\b/i,
+  sunglasses: /\b(sunglasses|glasses|shades|eyewear)\b/i,
+  watch: /\b(watch|watches|chronograph|timepiece)\b/i,
+  jewelry: /\b(bracelets?|rings?|necklaces?|chains?|earrings?|bangles?|jewelry|jewellery|pendants?)\b/i,
+  tie: /\b(ties?|neckties?|bowties?)\b/i,
+  scarf: /\b(scarf|scarves|bandanas?)\b/i,
+  belt: /\b(belts?)\b/i,
+};
+const GROUP_BY_LABEL: Record<string, string> = {
+  't-shirt': 'tops', shirt: 'tops', blouse: 'tops', top: 'tops',
+  sweater: 'knit', cardigan: 'knit', vest: 'vest',
+  blazer: 'outer', jacket: 'outer', coat: 'outer',
+  pants: 'bottoms', jeans: 'bottoms', trousers: 'bottoms', shorts: 'bottoms', skirt: 'bottoms', dress: 'dress',
+  shoes: 'shoes', boots: 'shoes', sneakers: 'shoes', sandals: 'shoes',
+  bag: 'bag', hat: 'hat', sunglasses: 'sunglasses', watch: 'watch', jewelry: 'jewelry', tie: 'tie', scarf: 'scarf', belt: 'belt',
+};
+/** Categories whose words overlap enough that neither should veto the other. */
+const COMPATIBLE: Record<string, string[]> = { tops: ['knit'], knit: ['tops', 'vest'], vest: ['knit', 'outer'], outer: ['vest'] };
+/** Small accessories must name themselves: a red fabric swatch is not a watch. */
+const MUST_NAME_ITSELF = new Set(['watch', 'jewelry', 'tie', 'scarf', 'belt', 'sunglasses']);
+
+/**
+ * Whether a listing is the same kind of item as the detected piece. Image
+ * search on a crop can return the garment next to the piece (a vest for the
+ * tee under it), so a title that names a different category is rejected.
+ * Titles that name no category are kept, except for small accessories.
+ */
+export function fitsLookPiece(title: string, label: string): boolean {
+  const group = GROUP_BY_LABEL[label];
+  if (!group) return true;
+  const text = title || '';
+  if (CATEGORY_WORDS[group].test(text)) return true;
+  if (MUST_NAME_ITSELF.has(group)) return false;
+  const allowed = new Set([group, ...(COMPATIBLE[group] ?? [])]);
+  return !Object.entries(CATEGORY_WORDS).some(([other, words]) => !allowed.has(other) && words.test(text));
 }
 
 export type LookPieceStatus = 'searching' | 'ready' | 'failed';

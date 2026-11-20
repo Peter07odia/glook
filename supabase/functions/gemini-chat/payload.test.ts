@@ -43,12 +43,33 @@ test('buildGeminiPayload passes all five keys through under the Gemini names', (
   });
 });
 
-test('buildGeminiPayload drops tools entries without a functionDeclarations array', () => {
+test('buildGeminiPayload keeps supported tools (functionDeclarations and googleSearch) and drops invalid entries', () => {
   const payload = buildGeminiPayload({
     contents: [userText],
-    tools: [{ googleSearch: {} }, { functionDeclarations: [{ name: 'x' }] }, { functionDeclarations: 'nope' }],
+    tools: [
+      { googleSearch: {} },
+      { functionDeclarations: [{ name: 'x' }] },
+      { functionDeclarations: 'nope' },
+      { codeExecution: {} },
+    ],
   });
-  assertEquals(payload.tools, [{ functionDeclarations: [{ name: 'x' }] }]);
+  assertEquals(payload.tools, [{ googleSearch: {} }, { functionDeclarations: [{ name: 'x' }] }]);
+});
+
+test('buildGeminiPayload supports standalone googleSearch tool', () => {
+  const payload = buildGeminiPayload({
+    contents: [userText],
+    tools: [{ googleSearch: {} }],
+  });
+  assertEquals(payload.tools, [{ googleSearch: {} }]);
+});
+
+test('buildGeminiPayload normalizes google_search to googleSearch', () => {
+  const payload = buildGeminiPayload({
+    contents: [userText],
+    tools: [{ google_search: {} }],
+  });
+  assertEquals(payload.tools, [{ googleSearch: {} }]);
 });
 
 test('buildGeminiPayload omits tools entirely when no entry is valid', () => {

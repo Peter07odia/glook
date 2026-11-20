@@ -43,6 +43,7 @@ Notifications.setNotificationHandler({
 // Navigation 6 allows one path per screen and Profile's is the try-on link.
 const navigationRef = createNavigationContainerRef<RootStackParamList>();
 let pendingPriceWatchId: string | null = null;
+let pendingFashionArticleSlug: string | null = null;
 const handledNotificationIds = new Set<string>();
 
 function openPriceWatch(priceWatchId: string) {
@@ -57,6 +58,18 @@ function openPriceWatch(priceWatchId: string) {
   });
 }
 
+function openFashionArticle(slug: string) {
+  if (!navigationRef.isReady()) {
+    pendingFashionArticleSlug = slug;
+    return;
+  }
+  pendingFashionArticleSlug = null;
+  navigationRef.navigate('Main', {
+    screen: 'Search',
+    params: { fashionArticleSlug: slug, fashionArticleNonce: Date.now() },
+  });
+}
+
 function handleNotificationResponse(response: Notifications.NotificationResponse) {
   const id = response.notification.request.identifier;
   if (handledNotificationIds.has(id)) return;
@@ -64,6 +77,11 @@ function handleNotificationResponse(response: Notifications.NotificationResponse
   const data = response.notification.request.content.data ?? {};
   if (typeof data.priceWatchId === 'string') {
     openPriceWatch(data.priceWatchId);
+    return;
+  }
+  if (typeof data.fashionArticleSlug === 'string' && /^[a-z0-9]+(-[a-z0-9]+)*$/.test(data.fashionArticleSlug)) {
+    openFashionArticle(data.fashionArticleSlug);
+    void Notifications.clearLastNotificationResponseAsync().catch(() => {});
     return;
   }
   const url = data.url;
@@ -134,7 +152,8 @@ export default function App() {
     // A tap that cold-launched the app may arrive before the listener exists.
     void Notifications.getLastNotificationResponseAsync()
       .then((response) => {
-        if (response && typeof response.notification.request.content.data?.priceWatchId === 'string') {
+        const data = response?.notification.request.content.data;
+        if (response && (typeof data?.priceWatchId === 'string' || typeof data?.fashionArticleSlug === 'string')) {
           handleNotificationResponse(response);
         }
       })
@@ -295,6 +314,7 @@ export default function App() {
                 linking={navigationLinking}
                 onReady={() => {
                   if (pendingPriceWatchId) openPriceWatch(pendingPriceWatchId);
+                  if (pendingFashionArticleSlug) openFashionArticle(pendingFashionArticleSlug);
                 }}
               >
                 <RootNavigator />

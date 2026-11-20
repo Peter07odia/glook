@@ -51,6 +51,24 @@ serve(async (req) => {
       return json({ success: false, error: 'contents is required' }, 400);
     }
 
+    const url = new URL(req.url);
+    const purpose = url.searchParams.get('purpose') || 'chat';
+    const enableGrounding = Deno.env.get('CHAT_ENABLE_GROUNDING') !== 'false';
+    const isStructuredOutput = Boolean(
+      body.config && (body.config.responseMimeType === 'application/json' || body.config.responseSchema),
+    );
+
+    // Equip conversational styling chat turns with Google Search grounding by default
+    // so Gem has live fashion intelligence (news, trends, drops, store links).
+    if (
+      purpose === 'chat' &&
+      enableGrounding &&
+      !isStructuredOutput &&
+      (!Array.isArray(body.tools) || body.tools.length === 0)
+    ) {
+      body.tools = [{ googleSearch: {} }];
+    }
+
     const today = new Date().toISOString().slice(0, 10);
     const dailyLimit = parseDailyLimit(Deno.env.get('CHAT_DAILY_MESSAGE_LIMIT'));
     if (meteringKind(body, model) === 'tool_round') {

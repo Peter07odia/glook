@@ -72,6 +72,8 @@ export type RootTabParamList = {
     // colorsoflife://planner?plannerDate=YYYY-MM-DD&from=widget opens the
     // planner on that day (the Daily Fit widget links here when it needs a fix).
     plannerDate?: string;
+    fashionArticleSlug?: string;
+    fashionArticleNonce?: number;
     from?: string;
   } | undefined; // AI Chat Stylist with optional try-on context or product context
   Wardrobe: {

@@ -55,13 +55,28 @@ function sanitizeSystemInstruction(value: unknown): Json | undefined {
   return textOnly ? { parts: value.parts } : undefined;
 }
 
-/** Keeps only function tools: entries whose `functionDeclarations` is an array. */
-function sanitizeTools(value: unknown): Json[] | undefined {
+/**
+ * Keeps supported tools: function tools (entries with `functionDeclarations` array)
+ * and native search grounding (`googleSearch` or `google_search` object).
+ */
+export function sanitizeTools(value: unknown): Json[] | undefined {
   if (!Array.isArray(value)) return undefined;
-  const tools = value.filter(
-    (tool): tool is Json => isObject(tool) && Array.isArray(tool.functionDeclarations),
-  ).map((tool) => ({ functionDeclarations: tool.functionDeclarations }));
+  const tools: Json[] = [];
+  for (const tool of value) {
+    if (!isObject(tool)) continue;
+    if (Array.isArray(tool.functionDeclarations)) {
+      tools.push({ functionDeclarations: tool.functionDeclarations });
+    } else if (isObject(tool.googleSearch) || isObject(tool.google_search)) {
+      tools.push({ googleSearch: {} });
+    }
+  }
   return tools.length > 0 ? tools : undefined;
+}
+
+/** True when the tools array contains at least one function tool declaration. */
+export function hasFunctionTools(tools: unknown): boolean {
+  if (!Array.isArray(tools)) return false;
+  return tools.some((t) => isObject(t) && Array.isArray(t.functionDeclarations) && t.functionDeclarations.length > 0);
 }
 
 /**
@@ -97,6 +112,6 @@ export function isToolContinuation(body: Json): boolean {
  */
 export function meteringKind(body: Json, model: string): 'tool_round' | 'message' {
   if (!CHAT_MODELS.has(model)) return 'message';
-  if (!sanitizeTools(body.tools)) return 'message';
+  if (!hasFunctionTools(body.tools)) return 'message';
   return isToolContinuation(body) ? 'tool_round' : 'message';
 }

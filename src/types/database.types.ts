@@ -14,6 +14,36 @@ export type Database = {
   }
   public: {
     Tables: {
+      fashion_topics: {
+        Row: { slug: string; label: string; sort_order: number };
+        Insert: { slug: string; label: string; sort_order: number };
+        Update: { slug?: string; label?: string; sort_order?: number };
+        Relationships: [];
+      };
+      fashion_articles: {
+        Row: {
+          slug: string; topic_slug: string; title: string; summary: string;
+          body: string[]; sources: Json; styling_note: string | null; published_at: string | null;
+        };
+        Insert: {
+          slug: string; topic_slug: string; title: string; summary: string;
+          body: string[]; sources: Json; styling_note?: string | null; published_at?: string | null;
+        };
+        Update: Partial<Database['public']['Tables']['fashion_articles']['Insert']>;
+        Relationships: [];
+      };
+      fashion_topic_follows: {
+        Row: { user_id: string; topic_slug: string };
+        Insert: { user_id?: string; topic_slug: string };
+        Update: { user_id?: string; topic_slug?: string };
+        Relationships: [];
+      };
+      fashion_roundup_preferences: {
+        Row: { user_id: string; enabled: boolean };
+        Insert: { user_id?: string; enabled?: boolean };
+        Update: { user_id?: string; enabled?: boolean };
+        Relationships: [];
+      };
       addon_purchases: {
         Row: {
           addon_type: string

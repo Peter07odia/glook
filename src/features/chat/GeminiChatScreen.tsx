@@ -38,6 +38,7 @@ import {
   GraduationCap,
   Dumbbell,
   Sun,
+  Newspaper,
   Square
 } from 'lucide-react-native';
 
@@ -134,6 +135,7 @@ import WeeklyPlanCollages from './components/WeeklyPlanCollages';
 import { OutfitCollage } from '../planner/components/OutfitCollage';
 import type { OutfitItem, PlannedOutfit } from '../planner/types';
 import OutfitEditModal from './components/OutfitEditModal';
+import FashionEditorial from './components/FashionEditorial';
 import SaveDateSheet from './components/SaveDateSheet';
 import { ItemChip } from './itemChipParser';
 import PlannerSheet from '../planner/PlannerSheet';
@@ -688,7 +690,20 @@ const GeminiChatScreen: React.FC = () => {
     kind: ExpectedResponseKind;
     stage?: WeeklyStage | null;
   } | null>(null);
-  const [showOccasionPicker, setShowOccasionPicker] = useState(false);
+  const [outfitPicker, setOutfitPicker] = useState<'choice' | 'occasion' | null>(null);
+  const [fashionOpen, setFashionOpen] = useState<{ slug?: string; nonce: number } | null>(null);
+  const handledFashionNonce = useRef<number | undefined>(undefined);
+  const fashionArticleSlug = route.params?.fashionArticleSlug;
+  const fashionArticleNonce = route.params?.fashionArticleNonce;
+
+  useEffect(() => {
+    if (!user?.id || !fashionArticleSlug || fashionArticleNonce === undefined ||
+        fashionArticleNonce === handledFashionNonce.current) return;
+    handledFashionNonce.current = fashionArticleNonce;
+    navigation.setParams?.({ fashionArticleSlug: undefined, fashionArticleNonce: undefined });
+    Keyboard.dismiss();
+    setFashionOpen({ slug: fashionArticleSlug, nonce: fashionArticleNonce });
+  }, [user?.id, fashionArticleSlug, fashionArticleNonce, navigation]);
   const [occasionStep, setOccasionStep] = useState<typeof OCCASIONS[number] | null>(null);
   const streamingMessageIdRef = useRef<string | null>(null);
   // Mirror of the Gem agent hook's running state for UI built before the hook is declared.
@@ -1080,7 +1095,7 @@ const GeminiChatScreen: React.FC = () => {
     setIsLoadingModalVisible(false);
     setSelectedProduct(null);
     setShoppingClarification(null);
-    setShowOccasionPicker(false);
+    setOutfitPicker(null);
     setOccasionStep(null);
     messagesRef.current = [];
     resetIntent();
@@ -3504,7 +3519,7 @@ const GeminiChatScreen: React.FC = () => {
     detailSuffix?: string
   ) => {
     if (isTyping) return;
-    setShowOccasionPicker(false);
+    setOutfitPicker(null);
     Keyboard.dismiss();
 
     const promptText = detailSuffix ? `${occasion.prompt} ${detailSuffix}` : occasion.prompt;
@@ -3570,6 +3585,11 @@ const GeminiChatScreen: React.FC = () => {
     void sendOccasionRequest(occasion, option?.promptSuffix);
   }, [occasionStep, sendOccasionRequest]);
 
+  const openFashionFeed = useCallback(() => {
+    Keyboard.dismiss();
+    setFashionOpen({ nonce: Date.now() });
+  }, []);
+
   const quickActions = useMemo(() => [
     {
       id: 'wardrobe-shopping',
@@ -3592,26 +3612,24 @@ const GeminiChatScreen: React.FC = () => {
       }
     },
     {
-      id: 'weekly-fits',
-      title: 'Plan my week',
-      description: 'Start a chat to map outfits for the week with Gem.',
+      id: 'plan-outfits',
+      title: 'Plan outfits',
+      description: 'Dress for an occasion or plan your week with Gem.',
       image: require('../../../assets/chat-quick-actions/weekly.png'),
-      onPress: startWeeklyPlanChat
+      onPress: () => {
+        Keyboard.dismiss();
+        setOccasionStep(null);
+        setOutfitPicker(previous => previous === 'choice' ? null : 'choice');
+      }
     },
     {
-      id: 'dress-occasion',
-      title: 'Occasion',
-      description: 'Get outfit advice for any event or setting.',
-      image: require('../../../assets/chat-quick-actions/occasion.png'),
-      onPress: () => {
-        setShowOccasionPicker(prev => {
-          if (prev) setOccasionStep(null);
-          return !prev;
-        });
-        setTimeout(() => emptyStateScrollRef.current?.scrollToEnd({ animated: true }), 80);
-      }
+      id: 'fashion-editorial',
+      title: 'Fashion news & trends',
+      description: 'Read fashion stories and follow topics you like.',
+      image: require('../../../assets/chat-quick-actions/fashion-news.png'),
+      onPress: openFashionFeed
     }
-  ], [navigation, startWeeklyPlanChat, stylingJourney.start]);
+  ], [navigation, openFashionFeed, stylingJourney.start]);
 
   const renderMessage = useCallback(({ item }: { item: ChatMessage }) => {
     if (item.stylingJourney?.ownerUserId && item.stylingJourney.ownerUserId !== user?.id) return null;
@@ -4368,6 +4386,16 @@ const GeminiChatScreen: React.FC = () => {
             <Text style={styles.headerTitle}>{chatHeading}</Text>
           </View>
           <View style={styles.headerActions}>
+            {messages.length > 0 && (
+              <TouchableOpacity
+                style={styles.headerButton}
+                onPress={openFashionFeed}
+                accessibilityRole="button"
+                accessibilityLabel="Fashion news & trends"
+              >
+                <Newspaper size={20} color={colors.text.primary} />
+              </TouchableOpacity>
+            )}
             <TouchableOpacity
               style={styles.headerButton}
               onPress={() => {
@@ -4404,15 +4432,43 @@ const GeminiChatScreen: React.FC = () => {
               {quickActions.map(({ id, title, description, image, onPress }) => (
                 <TouchableOpacity key={id} style={styles.quickActionCard} onPress={onPress} activeOpacity={0.9} accessibilityRole="button" accessibilityLabel={title} accessibilityHint={description}>
                   <View style={styles.quickActionImageFrame}>
-                    <Image source={image} style={styles.quickActionImage} resizeMode="contain" accessibilityIgnoresInvertColors />
+                    <Image
+                      source={image}
+                      style={[styles.quickActionImage, id === 'fashion-editorial' && styles.fashionShortcutImage]}
+                      resizeMode="contain"
+                      accessibilityIgnoresInvertColors
+                    />
                   </View>
-                  <Text style={styles.quickActionTitle} numberOfLines={1}>{title}</Text>
+                  <Text style={styles.quickActionTitle} numberOfLines={2}>{title}</Text>
                 </TouchableOpacity>
               ))}
             </View>
 
-            {showOccasionPicker && (
-              <View style={styles.occasionPickerContainer}>
+            {outfitPicker === 'choice' && (
+              <View style={styles.occasionPickerContainer} onLayout={() => emptyStateScrollRef.current?.scrollToEnd({ animated: true })}>
+                <Text accessibilityRole="header" style={styles.occasionPickerTitle}>Do you want to dress for an occasion or plan your week?</Text>
+                <View style={styles.occasionGrid}>
+                  <TouchableOpacity style={styles.outfitChoice} accessibilityRole="button" onPress={() => setOutfitPicker('occasion')}>
+                    <Text style={styles.outfitChoiceText}>Dress for an occasion</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity style={styles.outfitChoice} accessibilityRole="button" onPress={() => {
+                    setOutfitPicker(null);
+                    void startWeeklyPlanChat();
+                  }}>
+                    <Text style={styles.outfitChoiceText}>Plan my week</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+            )}
+
+            {outfitPicker === 'occasion' && (
+              <View style={styles.occasionPickerContainer} onLayout={() => emptyStateScrollRef.current?.scrollToEnd({ animated: true })}>
+                <TouchableOpacity style={styles.outfitPickerBack} accessibilityRole="button" onPress={() => {
+                  if (occasionStep) setOccasionStep(null);
+                  else setOutfitPicker('choice');
+                }}>
+                  <Text style={styles.outfitChoiceText}>{occasionStep ? 'Back to occasions' : 'Back to Plan outfits'}</Text>
+                </TouchableOpacity>
                 {occasionStep ? (
                   <>
                     <Text style={styles.occasionPickerTitle}>{OCCASION_DETAIL_QUESTIONS[occasionStep.id].question}</Text>
@@ -4650,6 +4706,19 @@ const GeminiChatScreen: React.FC = () => {
           />
         );
       })()}
+      {fashionOpen && user?.id && (
+        <FashionEditorial
+          key={`${user.id}:${fashionOpen.nonce}`}
+          userId={user.id}
+          initialArticleSlug={fashionOpen.slug}
+          canStyle={!isTyping && !stylingJourney.active && !stylingJourney.busy}
+          onClose={() => setFashionOpen(null)}
+          onStyle={note => {
+            setFashionOpen(null);
+            sendAgentMessage(`Build me an outfit from my wardrobe inspired by ${note}.`);
+          }}
+        />
+      )}
     </SafeAreaView>
   );
 };
@@ -4762,12 +4831,35 @@ const styles = StyleSheet.create({
     width: undefined,
     height: undefined
   },
+  fashionShortcutImage: {
+    transform: [{ scale: 1.14 }]
+  },
   quickActionTitle: {
     marginTop: 10,
     fontSize: 14,
     fontWeight: '600',
     color: colors.text.primary,
     textAlign: 'center'
+  },
+  outfitChoice: {
+    minHeight: 44,
+    paddingHorizontal: 13,
+    paddingVertical: 10,
+    justifyContent: 'center',
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: 'rgba(17, 24, 39, 0.15)',
+    backgroundColor: 'rgba(17, 24, 39, 0.04)'
+  },
+  outfitChoiceText: {
+    color: colors.text.primary,
+    fontSize: 14,
+    fontWeight: '600'
+  },
+  outfitPickerBack: {
+    minHeight: 44,
+    alignSelf: 'flex-start',
+    justifyContent: 'center'
   },
   occasionPickerContainer: {
     marginTop: 8,

@@ -4,19 +4,27 @@ import {
   mergeAccessoryRefinementResults,
   mergeSetValidationResults,
   normalizeDetectedHotspots,
+  normalizePoseInstruction,
 } from './detectionModel';
 
 const bbox = { x: 0.1, y: 0.2, w: 0.3, h: 0.4 };
 
 describe('garment detection model normalization', () => {
-  it('uses detector version 4 and canonicalizes shop-only aliases', () => {
-    expect(DETECTOR_VERSION).toBe(4);
+  it('keeps every worn item up to ten, including layers, ties and shoes', () => {
+    const labels = ['hat', 'sunglasses', 'cardigan', 'shirt', 'necktie', 'trousers', 'sneakers', 'watch', 'bag', 'belt', 'scarf'];
+    const result = normalizeDetectedHotspots(labels.map((label) => ({ label, description: label, bbox, confidence: 0.9, kind: 'piece' as const })));
+    expect(result.map((hotspot) => hotspot.label)).toEqual(['hat', 'sunglasses', 'cardigan', 'shirt', 'tie', 'trousers', 'sneakers', 'watch', 'bag', 'belt']);
+  });
+
+
+  it('uses detector version 5 and canonicalizes shop-only aliases', () => {
+    expect(DETECTOR_VERSION).toBe(5);
     expect(normalizeDetectedHotspots([
       { label: 'loafers', description: 'loafers', bbox, confidence: 0.9, kind: 'piece' },
       { label: 'purse', description: 'purse', bbox, confidence: 0.9, kind: 'piece' },
     ])).toMatchObject([
-      { label: 'shoes', detectionVersion: 4 },
-      { label: 'bag', detectionVersion: 4 },
+      { label: 'shoes', detectionVersion: 5 },
+      { label: 'bag', detectionVersion: 5 },
     ]);
   });
 
@@ -50,5 +58,26 @@ describe('garment detection model normalization', () => {
       { label: 'sunglasses', bbox: refinedBox, confidence: 0.96 },
       { label: 'jacket', bbox },
     ]);
+  });
+});
+
+describe('normalizePoseInstruction', () => {
+  it('keeps a pose-only instruction', () => {
+    const pose = 'Standing full body, weight on the left leg, head tilted down toward the right hand, left arm relaxed at the side.';
+    expect(normalizePoseInstruction({ pose })).toBe(pose);
+  });
+
+  it('rejects missing, tiny, or clothing-describing output', () => {
+    expect(normalizePoseInstruction({ pose: null })).toBeNull();
+    expect(normalizePoseInstruction({ pose: 'Standing.' })).toBeNull();
+    expect(normalizePoseInstruction({ pose: 'Standing with hands in the pockets of his jacket, looking down.' })).toBeNull();
+    expect(normalizePoseInstruction('not json')).toBeNull();
+  });
+
+  it('caps the instruction at the try-on limit on a word boundary', () => {
+    const long = `Standing full body ${'with arms open wide '.repeat(30)}`;
+    const result = normalizePoseInstruction({ pose: long })!;
+    expect(result.length).toBeLessThanOrEqual(300);
+    expect(result.endsWith('.')).toBe(true);
   });
 });

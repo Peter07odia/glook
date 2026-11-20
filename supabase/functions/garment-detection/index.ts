@@ -23,6 +23,7 @@ import {
   getAccessoryRefinementCandidates,
   mergeAccessoryRefinementResults,
   normalizeDetectedHotspots,
+  normalizePoseInstruction,
   type DetectedHotspot,
 } from './detectionModel.ts';
 
@@ -136,13 +137,13 @@ async function urlToBase64(url: string, signal: AbortSignal): Promise<{ data: st
   return { data: btoa(binary), mimeType };
 }
 
-const DETECTION_PROMPT = `You are a fashion garment detector. Look at this outfit photo and return a JSON object listing every distinct garment a shopper might want to try on or buy.
+const DETECTION_PROMPT = `You are a fashion garment detector. Look at this outfit photo and return a JSON object listing EVERY item the person is wearing or carrying, so a shopper can recreate the complete look.
 
 Return ONLY this JSON shape, no prose:
 {
   "hotspots": [
     {
-      "label": "set" | "blazer" | "shirt" | "blouse" | "top" | "t-shirt" | "sweater" | "jacket" | "coat" | "pants" | "jeans" | "trousers" | "shorts" | "skirt" | "dress" | "shoes" | "boots" | "sneakers" | "sandals" | "bag" | "hat" | "belt" | "sunglasses" | "jewelry" | "accessory",
+      "label": "set" | "blazer" | "shirt" | "blouse" | "top" | "t-shirt" | "sweater" | "cardigan" | "vest" | "jacket" | "coat" | "pants" | "jeans" | "trousers" | "shorts" | "skirt" | "dress" | "shoes" | "boots" | "sneakers" | "sandals" | "bag" | "hat" | "belt" | "sunglasses" | "tie" | "scarf" | "watch" | "jewelry" | "accessory",
       "kind": "piece" | "set",
       "members": ["top", "skirt"],
       "description": "<short shop-similar query, e.g. 'beige linen blazer with peak lapels'>",
@@ -153,16 +154,30 @@ Return ONLY this JSON shape, no prose:
 }
 
 Rules:
+- Be complete. Include every worn layer separately, even when partly covered: a shirt or t-shirt visible only at the collar, cuffs or hem under a cardigan, vest, sweater or jacket is its own item.
+- Always include footwear when any part of it is visible, and neckwear such as ties and scarves.
+- Include carried bags, and accessories such as hats, sunglasses, belts and watches, when clearly visible.
+- Use "vest" for sleeveless outer layers (puffer, utility, workwear, tailored waistcoats) and "cardigan" for button or open-front knits.
 - bbox coordinates are normalized to the image (0,0 = top-left; x+w and y+h must be ≤ 1).
-- Every bbox must tightly enclose only the visible pixels of that item. Do not use a person's face, head, neck, torso, or an entire outfit as an item's box.
+- Every bbox must tightly enclose only the visible pixels of that item. Do not use a person's face, head, neck, torso, or an entire outfit as an item's box. For a partly covered under-layer, enclose only its visible parts.
 - For sunglasses, enclose only the lenses and frame at eye level. Exclude hair, forehead, cheeks, nose, mouth, ears, and neck.
 - For scarves, ties, necklaces, and other neck accessories, enclose only the visible accessory material. Exclude the neck, shirt, collar, jacket, and face.
 - Emit kind "set" with label "set" only for an explicitly coordinated multi-piece set sold or worn together (for example a matching knit top and skirt). Put member garment labels in "members" and use one union bbox around all set pieces.
 - An ordinary styled outfit of separate garments is not a set. Emit each piece separately.
 - When a coordinated set is emitted, do not emit its overlapping member pieces separately.
-- Return at most 5 garments, picking the most visually prominent.
-- Skip body parts, faces, and background props.
+- Return at most 10 items. If there are more, keep garments and footwear before small accessories.
+- Skip body parts, faces, and background props that are not worn or carried.
 - If no garments are visible, return { "hotspots": [] }.`;
+
+/** Text pose for the try-on generator (its poseDirective accepts up to 300 characters). */
+const POSE_PROMPT = `Describe the body pose of the main person in this photo as one instruction for posing a fashion model the same way.
+
+Return ONLY this JSON shape, no prose: { "pose": "<instruction>" } or { "pose": null } if no person is visible.
+
+The instruction must:
+- be under 260 characters;
+- cover stance and weight, leg position, both arms and hands, torso angle, head direction and gaze, and framing (full body, three-quarter, etc.);
+- describe only the pose. Never mention clothing, colors, accessories, identity, face, hair, skin, body shape, or the background.`;
 
 function buildAccessoryRefinementPrompt(candidates: Hotspot[]): string {
   const requested = candidates.map(({ label, description, bbox }) => ({
@@ -257,6 +272,37 @@ async function requestGeminiHotspots(
   if (!Array.isArray(parsed.hotspots)) throw new Error('Gemini detection omitted hotspots');
 
   return normalizeDetectedHotspots(Array.isArray(parsed.hotspots) ? parsed.hotspots : []);
+}
+
+/** One uncached Gemini call: the photo's pose as text, or null. */
+async function describePose(apiKey: string, imageUrl: string, signal: AbortSignal): Promise<string | null> {
+  const { data, mimeType } = await urlToBase64(imageUrl, signal);
+  const payload = {
+    contents: [{ role: 'user', parts: [{ text: POSE_PROMPT }, { inlineData: { mimeType, data } }] }],
+    generationConfig: {
+      responseModalities: ['TEXT'],
+      responseMimeType: 'application/json',
+      temperature: 0,
+      ...(/^gemini-2\.5-flash(?:-|$)/.test(DETECTION_MODEL) ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
+    },
+  };
+  const json = await withTimeout('Gemini pose', 12000, async (geminiSignal) => {
+    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${DETECTION_MODEL}:generateContent`, {
+      method: 'POST',
+      headers: { 'x-goog-api-key': apiKey, 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal: geminiSignal,
+    });
+    const body = await res.json();
+    if (!res.ok) throw new Error(body.error?.message || `Gemini pose error: ${res.status}`);
+    return body;
+  }, signal);
+  const text = json.candidates?.[0]?.content?.parts?.find((p: { text?: string }) => typeof p.text === 'string')?.text ?? '';
+  try {
+    return normalizePoseInstruction(JSON.parse(text));
+  } catch {
+    return null;
+  }
 }
 
 async function callGeminiDetection(
@@ -439,6 +485,25 @@ serve(async (req) => {
     }
 
     const body: unknown = await req.json();
+
+    // Finder "Try on this look": the photo's pose as text for the try-on generator.
+    if (body && typeof body === 'object' && (body as { mode?: unknown }).mode === 'pose') {
+      const imageUrl = (body as { imageUrl?: unknown }).imageUrl;
+      if (typeof imageUrl !== 'string' || !isAllowedImageUrl(imageUrl)) {
+        return new Response(
+          JSON.stringify({ success: false, error: 'A Finder photo URL is required' }),
+          { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 400 },
+        );
+      }
+      const pose = await describePose(geminiApiKey, imageUrl, new AbortController().signal).catch((error) => {
+        console.warn('⚠️ Pose description failed:', error);
+        return null;
+      });
+      return new Response(JSON.stringify({ success: true, pose }), {
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+
     const urls = extractGarmentDetectionImageUrls(body);
     if (!urls.length) {
       return new Response(

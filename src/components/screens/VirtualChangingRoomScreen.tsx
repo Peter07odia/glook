@@ -832,6 +832,8 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
   // Owned pieces use the canvas's own wardrobe record (flat lay, category), so
   // this waits for the first wardrobe load; other pieces use the sent image.
   const consumedOutfitNonceRef = useRef<number | null>(null);
+  // Pose read from a Finder look photo; used instead of the default pose until reset or another outfit arrives.
+  const lookPoseDirectiveRef = useRef<string | null>(null);
   useEffect(() => {
     const outfit = tryOnRoute.params?.outfit;
     if (!outfit?.pieces?.length) return;
@@ -839,6 +841,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
     const needsWardrobe = outfit.pieces.some(piece => piece.wardrobeItemId);
     if (needsWardrobe && !wardrobeLoaded) return;
     consumedOutfitNonceRef.current = outfit.nonce;
+    lookPoseDirectiveRef.current = outfit.poseDirective?.trim() || null;
 
     const byId = new Map((wardrobeItems as any[]).map(item => [item.id, item]));
     const items = outfit.pieces.map(piece => {
@@ -1711,6 +1714,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
 
     // Clear pending item
     setPendingItem(null);
+    lookPoseDirectiveRef.current = null;
 
     // Clear canvas results
     setCanvasTryOnResult(null);
@@ -2662,7 +2666,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
           strict: isUserAvatar,
           minConfidence: 0.85
         },
-        poseDirective: defaultTryOnPoseDirective,
+        poseDirective: lookPoseDirectiveRef.current || defaultTryOnPoseDirective,
         debugMetadata: requestMetadata,
         clothingItems: selectedItems.map(item => ({
           id: item.itemId,

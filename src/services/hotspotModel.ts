@@ -8,7 +8,7 @@ export type HotspotDetectionSource = {
   };
 };
 
-export const CURRENT_DETECTOR_VERSION = 4;
+export const CURRENT_DETECTOR_VERSION = 5;
 
 export interface Hotspot {
   label: string;
@@ -42,6 +42,10 @@ const LABEL_ALIASES: Record<string, string> = {
   tees: 't-shirt',
   tshirt: 't-shirt',
   tshirts: 't-shirt',
+  necktie: 'tie',
+  gilet: 'vest',
+  waistcoat: 'vest',
+  wristwatch: 'watch',
 };
 
 function canonicalizeHotspotLabel(label: string): string {

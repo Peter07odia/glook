@@ -31,7 +31,7 @@ describe('hotspotService garment detection requests', () => {
     mockInvoke.mockImplementation((_slug, { body }) => new Promise((resolve) => {
       resolvers.push(() => resolve({ data: {
         success: true,
-        results: body.imageUrls.map((imageUrl: string) => ({ imageUrl, hotspots: [], detectorVersion: 4 })),
+        results: body.imageUrls.map((imageUrl: string) => ({ imageUrl, hotspots: [], detectorVersion: 5 })),
       }, error: null }));
     }));
     const { hotspotService } = require('../hotspotService');
@@ -55,7 +55,7 @@ describe('hotspotService garment detection requests', () => {
     let finish: () => void;
     const imageUrl = 'https://serpapi.com/images/shared.jpg';
     mockInvoke.mockImplementation(() => new Promise((resolve) => {
-      finish = () => resolve({ data: { success: true, results: [{ imageUrl, hotspots: [], detectorVersion: 4 }] }, error: null });
+      finish = () => resolve({ data: { success: true, results: [{ imageUrl, hotspots: [], detectorVersion: 5 }] }, error: null });
     }));
     const { hotspotService } = require('../hotspotService');
     const first = hotspotService.getHotspotsForImage(imageUrl);
@@ -69,13 +69,13 @@ describe('hotspotService garment detection requests', () => {
   it('retries transient failures on a later view instead of caching them as empty for seven days', async () => {
     const imageUrl = 'https://serpapi.com/images/retry.jpg';
     mockInvoke.mockResolvedValueOnce({ data: { success: true, results: [
-      { imageUrl, hotspots: [], detectorVersion: 4, retryable: true },
+      { imageUrl, hotspots: [], detectorVersion: 5, retryable: true },
     ] }, error: null });
     const { hotspotService } = require('../hotspotService');
     await expect(hotspotService.getHotspotsForImage(imageUrl)).resolves.toEqual([]);
     expect(AsyncStorage.setItem).not.toHaveBeenCalled();
     mockInvoke.mockResolvedValueOnce({ data: { success: true, results: [
-      { imageUrl, hotspots: [], detectorVersion: 4 },
+      { imageUrl, hotspots: [], detectorVersion: 5 },
     ] }, error: null });
     await hotspotService.getHotspotsForImage(imageUrl);
     await hotspotService.getHotspotsForImage(imageUrl);
@@ -95,7 +95,7 @@ describe('hotspotService garment detection requests', () => {
 
   it('rechecks legacy local cache entries that may contain old detection failures', async () => {
     (AsyncStorage.getItem as jest.Mock).mockResolvedValueOnce(JSON.stringify({
-      ts: Date.now(), detectorVersion: 4, hotspots: [],
+      ts: Date.now(), detectorVersion: 5, hotspots: [],
     }));
     const { hotspotService } = require('../hotspotService');
     await hotspotService.getHotspotsForImage('https://serpapi.com/images/legacy-cache.jpg');

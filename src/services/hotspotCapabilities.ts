@@ -12,6 +12,8 @@ const TRY_ON_SUPPORTED_LABELS = new Set([
   't-shirt',
   'blouse',
   'sweater',
+  'cardigan',
+  'vest',
   'blazer',
   'jacket',
   'coat',
@@ -35,6 +37,9 @@ const SHOP_ONLY_LABELS = new Set([
   'belt',
   'sunglasses',
   'jewelry',
+  'tie',
+  'scarf',
+  'watch',
 ]);
 
 const FOOTWEAR_LABELS = new Set(['shoes', 'boots', 'sneakers', 'sandals']);

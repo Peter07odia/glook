@@ -16,6 +16,8 @@ describe('lookSlotForLabel', () => {
     expect(lookSlotForLabel('jeans')).toBe('bottoms');
     expect(lookSlotForLabel('sneakers')).toBe('shoes');
     expect(lookSlotForLabel('sunglasses')).toBe('accessories');
+    expect(lookSlotForLabel('tie')).toBe('accessories');
+    expect(lookSlotForLabel('cardigan')).toBe('tops');
     expect(lookSlotForLabel('set')).toBe('outfit_set');
   });
   it('ignores manual selections, which have no garment type', () => {
@@ -35,7 +37,7 @@ describe('planLookPieces', () => {
 
   it('keeps the more confident of two pieces competing for one slot', () => {
     const plan = planLookPieces([
-      spot('sweater', { x: .2, y: .2, w: .5, h: .3 }, .7),
+      spot('top', { x: .2, y: .2, w: .5, h: .3 }, .7),
       spot('shirt', { x: .25, y: .22, w: .4, h: .25 }, .95),
     ]);
     expect(plan).toHaveLength(1);
@@ -66,6 +68,37 @@ describe('planLookPieces', () => {
       spot('shoes', { x: .3, y: .85, w: .3, h: .1 }, .8),
     ]);
     expect(plan.map(piece => piece.slot)).toEqual(['outfit_set', 'shoes']);
+  });
+
+  it('wears a shirt under a cardigan, with the cardigan as the outer layer', () => {
+    const plan = planLookPieces([
+      spot('hat', { x: .4, y: .05, w: .2, h: .08 }),
+      spot('sunglasses', { x: .42, y: .12, w: .16, h: .04 }),
+      spot('cardigan', { x: .2, y: .2, w: .6, h: .35 }, .95),
+      spot('shirt', { x: .42, y: .2, w: .16, h: .1 }, .7),
+      spot('tie', { x: .47, y: .22, w: .05, h: .12 }, .8),
+      spot('trousers', { x: .3, y: .55, w: .4, h: .35 }),
+      spot('sneakers', { x: .3, y: .9, w: .4, h: .08 }),
+    ]);
+    expect(Object.fromEntries(plan.map(piece => [piece.hotspot.label, piece.slot]))).toEqual({
+      hat: 'accessories', sunglasses: 'accessories', cardigan: 'outerwear', shirt: 'tops',
+      tie: 'accessories', trousers: 'bottoms', sneakers: 'shoes',
+    });
+  });
+
+  it('keeps a vest over a tee as two layers, but a lone vest is the top', () => {
+    expect(planLookPieces([spot('vest', { x: .2, y: .2, w: .5, h: .3 }), spot('t-shirt', { x: .2, y: .18, w: .55, h: .2 }, .7)])
+      .map(piece => piece.slot).sort()).toEqual(['outerwear', 'tops']);
+    expect(planLookPieces([spot('vest', { x: .2, y: .2, w: .5, h: .3 })]).map(piece => piece.slot)).toEqual(['tops']);
+  });
+
+  it('keeps one top when a jacket already takes the outer layer', () => {
+    const plan = planLookPieces([
+      spot('jacket', { x: .1, y: .2, w: .8, h: .4 }, .95),
+      spot('sweater', { x: .3, y: .25, w: .4, h: .3 }, .9),
+      spot('shirt', { x: .4, y: .22, w: .2, h: .1 }, .6),
+    ]);
+    expect(plan.map(piece => piece.hotspot.label).sort()).toEqual(['jacket', 'sweater']);
   });
 
   it('caps accessories at the canvas limit', () => {

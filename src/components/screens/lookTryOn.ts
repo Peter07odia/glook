@@ -8,18 +8,21 @@ export type LookSlot = 'outfit_set' | 'tops' | 'bottoms' | 'dress' | 'outerwear'
 
 export const MAX_LOOK_ACCESSORIES = 3;
 /** Each piece costs a Lens search, so a look is capped. */
-export const MAX_LOOK_PIECES = 6;
+export const MAX_LOOK_PIECES = 8;
 
 const SLOT_BY_LABEL: Record<string, LookSlot> = {
   set: 'outfit_set',
   blazer: 'outerwear', jacket: 'outerwear', coat: 'outerwear',
-  shirt: 'tops', blouse: 'tops', top: 'tops', 't-shirt': 'tops', sweater: 'tops',
+  shirt: 'tops', blouse: 'tops', top: 'tops', 't-shirt': 'tops', sweater: 'tops', cardigan: 'tops', vest: 'tops',
   pants: 'bottoms', jeans: 'bottoms', trousers: 'bottoms', shorts: 'bottoms', skirt: 'bottoms',
   dress: 'dress',
   shoes: 'shoes', boots: 'shoes', sneakers: 'shoes', sandals: 'shoes',
   bag: 'accessories', hat: 'accessories', belt: 'accessories', sunglasses: 'accessories',
-  jewelry: 'accessories', accessory: 'accessories',
+  jewelry: 'accessories', accessory: 'accessories', tie: 'accessories', scarf: 'accessories', watch: 'accessories',
 };
+
+/** Knit and sleeveless layers worn over a shirt. Alone they are the top; over one, they are the outer layer. */
+const MID_LAYER_LABELS = new Set(['sweater', 'cardigan', 'vest']);
 
 /** Detector labels are finer than canvas slots (e.g. "sweater" has no canvas slot of its own). */
 export function lookSlotForLabel(label: string): LookSlot | null {
@@ -48,6 +51,13 @@ export function planLookPieces(hotspots: Hotspot[]): LookPiecePlan[] {
     .map(hotspot => ({ hotspot, slot: lookSlotForLabel(hotspot.label) }))
     .filter((entry): entry is { hotspot: Hotspot; slot: LookSlot } => entry.slot !== null)
     .sort((a, b) => b.hotspot.confidence - a.hotspot.confidence);
+
+  // Shirt under a cardigan/vest/sweater: the canvas has one top slot, so the
+  // layer over it is worn as outerwear when no jacket or coat takes that slot.
+  const tops = typed.filter(entry => entry.slot === 'tops');
+  const base = tops.find(entry => !MID_LAYER_LABELS.has(entry.hotspot.label));
+  const layer = tops.find(entry => MID_LAYER_LABELS.has(entry.hotspot.label));
+  if (base && layer && !typed.some(entry => entry.slot === 'outerwear')) layer.slot = 'outerwear';
 
   const pieces = typed.filter(entry => entry.slot !== 'outfit_set');
   // A set whose region already has individually detected pieces is better

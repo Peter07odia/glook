@@ -30,6 +30,8 @@ export type TryOnOutfitPieceLink = {
   name: string;
   category?: string;
   image: string;
+  /** Retailer listing the piece was matched to (Finder "Try on this look"). */
+  shop?: { url: string; brand?: string; price?: string };
 };
 
 /** A whole outfit for the canvas; `nonce` makes repeated sends re-fire. */

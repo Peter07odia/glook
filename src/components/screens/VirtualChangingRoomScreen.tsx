@@ -850,6 +850,8 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
         category: piece.category,
         image: piece.image,
         source: 'web',
+        // Store listing from Finder's "Try on this look".
+        ...(piece.shop ? { url: piece.shop.url, brand: piece.shop.brand, price: piece.shop.price } : {}),
       };
     });
     stageOutfitItems(items);

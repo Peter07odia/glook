@@ -30,6 +30,18 @@ describe('Supabase request cancellation and retries', () => {
     else signal.addEventListener('abort', abort, { once: true });
   });
 
+  it.each([false, null])('attempts the Google token exchange when NetInfo reports %s', async isConnected => {
+    require('@react-native-community/netinfo').fetch.mockResolvedValue({ isConnected });
+    const response = { ok: true, status: 200 } as Response;
+    global.fetch = jest.fn().mockResolvedValue(response);
+    const url = 'https://example.supabase.co/auth/v1/token?grant_type=id_token';
+    const options = { method: 'POST', body: JSON.stringify({ provider: 'google', id_token: 'test-id-token' }) };
+
+    await expect(request(url, options)).resolves.toBe(response);
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+    expect(global.fetch).toHaveBeenCalledWith(url, expect.objectContaining(options));
+  });
+
   it('uses a fresh uncancelled signal after a timed-out first attempt', async () => {
     const response = { ok: true, status: 200 } as Response;
     global.fetch = jest.fn().mockImplementationOnce(failWhenAborted).mockResolvedValueOnce(response);

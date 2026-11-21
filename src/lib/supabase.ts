@@ -1,16 +1,10 @@
 import 'react-native-url-polyfill/auto';
 import { createClient } from '@supabase/supabase-js';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import NetInfo from '@react-native-community/netinfo';
 import { Platform } from 'react-native';
 import { Database } from '../types/database.types';
 import { NetworkDebugger } from './networkDebug';
 import { debugLog, verboseLogsEnabled } from './debugLogging';
-
-// Network state management
-let isNetworkConnected = true;
-let lastNetworkCheck = 0;
-const NETWORK_CHECK_INTERVAL = 5000; // 5 seconds
 
 // Request debouncing
 const requestCache = new Map();
@@ -50,16 +44,6 @@ const getHeaderValue = (headers: Record<string, string>, headerName: string): st
   const existingKey = Object.keys(headers).find((key) => key.toLowerCase() === normalizedName);
   return existingKey ? headers[existingKey] : undefined;
 };
-
-// Monitor network state
-NetInfo.addEventListener(state => {
-  isNetworkConnected = state.isConnected ?? false;
-  if (!isNetworkConnected) {
-    debugLog('Network disconnected');
-  } else {
-    debugLog('Network connected');
-  }
-});
 
 // Supabase configuration - Use production Supabase
 const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL!;
@@ -104,30 +88,8 @@ export const supabase = createClient<Database>(supabaseUrl, supabaseAnonKey, {
       // through the flow below so the apikey header (and any Authorization JWT) get
       // injected. A previous "temporary" early-return here used plain fetch and
       // dropped those headers, causing 42501 "permission denied" from RLS.
-      // Enhanced network check for iOS simulator
-      const now = Date.now();
-      if (now - lastNetworkCheck > NETWORK_CHECK_INTERVAL) {
-        try {
-          const netState = await NetInfo.fetch();
-          isNetworkConnected = netState.isConnected ?? false;
-          lastNetworkCheck = now;
-          
-          if (__DEV__) {
-            debugLog(`📱 Network check: ${isNetworkConnected ? '✅' : '❌'} Connected (${netState.type})`);
-          }
-        } catch (e) {
-          // If NetInfo fails, assume connected
-          isNetworkConnected = true;
-          if (__DEV__) {
-            debugLog('⚠️ NetInfo check failed, assuming connected');
-          }
-        }
-      }
-
-      if (!isNetworkConnected) {
-        throw new Error('No network connection available');
-      }
-
+      // Interface reachability can be stale or unknown on foregrounding.
+      // Use the request itself to determine whether Supabase is reachable.
       const isEdgeFunctionRequest = url.includes('/functions/v1/');
       const isTryOnEdgeFunctionRequest = url.includes('/functions/v1/gemini-virtual-tryon');
       const isVeoEdgeFunctionRequest = url.includes('/functions/v1/veo-video-generation');

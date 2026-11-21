@@ -95,6 +95,11 @@ async function restoreIndex() {
  } catch { /* A missing or damaged disk cache falls back to the network. */ }
 }
 export const catalogBrowseService = {
+ /** Start loading the catalog at app launch so Discover opens with items already in memory.
+  * Shares the same in-flight request a screen would make, so nothing is downloaded twice. */
+ prefetch(): void {
+  void catalogBrowseService.loadCompleteIndex().catch(() => undefined);
+ },
  async loadIndex(force = false, onReady?: (items: SearchResult[]) => void): Promise<SearchResult[]> {
   if(onReady)readyListeners.add(onReady);
   if(memory?.items.length)onReady?.(memory.items);

@@ -1,0 +1,167 @@
+{
+  "task": "Glook avatar Photo Upload: one guided full-body photo with gendered do/don't examples",
+  "repo": {
+    "path": "~/colorsoflife-phase4",
+    "branch": "feat/release-build",
+    "note": "TestFlight builds are made from feat/release-build. Do not stash, checkout or merge in ~/colorsoflife."
+  },
+  "context": {
+    "why": "Since 2026-11-11 the server makes avatars from ONE full-body photo only (gemini-virtual-tryon, buildBodyOnlyAvatarPrompt in supabase/functions/gemini-virtual-tryon/avatar-analysis.ts). Face selfie, side view and back view are uploaded but ignored. Resemblance depends almost entirely on the quality of that one photo.",
+    "known_model_behaviours": [
+      "A raised chin in the source photo is copied into the avatar, so ask for a level chin.",
+      "Baggy clothing hides body shape; the prompt tries to subtract clothing bulk but has to guess.",
+      "Sunglasses or hidden eyes hurt identity resemblance the most."
+    ],
+    "existing_quality_gate": "The server already grades the photo pass/warn/fail with reupload_reason; src/components/tryOn/avatarAnalysisState.ts blocks a 'fail' up to 2 times. Keep this as is."
+  },
+
+  "part_1_images": {
+    "goal": "12 example photos: for each of women and men, 1 good photo plus 5 don't photos. Each don't is an EDIT of that gender's good photo, so it shows the same person and only the mistake changes.",
+    "output_dir": "assets/photo-guide/",
+    "format": {
+      "aspect_ratio": "2:3 portrait",
+      "min_size": "1024x1536",
+      "file_type": "JPEG, quality 85, sRGB",
+      "max_file_size_kb": 600,
+      "rules": "Photorealistic, natural smartphone look, no text, no logos, no watermarks, no borders. The app draws the ✓/✗ badges and labels; do not bake them into the images."
+    },
+    "recommended_models": "gpt-image-2.6-sunburst (or gpt-image-2) at high quality for generation; the same model's image-edit endpoint for the don'ts, with the good photo as the input image.",
+    "people": {
+      "women": "Woman in her late 20s, shoulder-length dark curly hair, fitted plain white t-shirt, fitted mid-blue straight-leg jeans, white sneakers.",
+      "men": "Man in his early 30s, short haircut, neatly trimmed beard, fitted plain white t-shirt, fitted dark straight-leg jeans, white sneakers."
+    },
+    "good_prompt_template": "Vertical 2:3 photorealistic smartphone photo, taken by a friend standing about 3 metres away with the phone held at chest height, straight on. {PERSON} stands facing the camera. Full body visible from the top of the head to the feet, with a little space above the head and below the feet. Feet hip-width apart, arms relaxed and slightly away from the body, chin level, relaxed natural expression, eyes clearly visible, no sunglasses, no hat. Soft even daylight from a window in front lights the face. Plain light warm-grey wall and simple light floor behind, nothing else in the frame. Sharp focus, natural colours, no filter, no text.",
+    "images": [
+      {
+        "file": "women-good.jpg",
+        "status": "DONE (already in assets/photo-guide/women-good.jpg, 1360x2048). Do not regenerate."
+      },
+      {
+        "file": "men-good.jpg",
+        "status": "TODO",
+        "method": "generate",
+        "prompt": "good_prompt_template with {PERSON} = people.men"
+      },
+      {
+        "file": "{g}-dont-mirror.jpg",
+        "for": ["women", "men"],
+        "method": "edit from {g}-good.jpg",
+        "label": "No mirror selfies",
+        "prompt": "Same person, same outfit. Change it to a mirror selfie in a bathroom: the person holds a phone in front of their face, which partly hides the face, and the camera angle tilts down from above so the legs look shorter. Keep everything else realistic."
+      },
+      {
+        "file": "{g}-dont-face-hidden.jpg",
+        "for": ["women", "men"],
+        "method": "edit from {g}-good.jpg",
+        "label": "Face hidden",
+        "prompt": "Same person, same pose, same outfit and background. Add dark sunglasses and a baseball cap pulled low, and raise the chin noticeably so they look slightly down their nose at the camera. Keep everything else identical."
+      },
+      {
+        "file": "{g}-dont-baggy.jpg",
+        "for": ["women", "men"],
+        "method": "edit from {g}-good.jpg",
+        "label": "Baggy clothes",
+        "prompt": "Same person, same pose and background. Replace the outfit with an oversized puffer jacket zipped up and very wide baggy trousers, so the body shape is completely hidden. Keep the face, framing and lighting identical."
+      },
+      {
+        "file": "{g}-dont-dark.jpg",
+        "for": ["women", "men"],
+        "method": "edit from {g}-good.jpg",
+        "label": "Dark or busy background",
+        "prompt": "Same person, same pose and outfit. Move them into a cluttered bedroom with clothes and furniture behind them, standing in front of a bright window so they are backlit and the face is in shadow and hard to see. Keep the framing identical."
+      },
+      {
+        "file": "{g}-dont-cropped.jpg",
+        "for": ["women", "men"],
+        "method": "NO AI. Crop {g}-good.jpg: keep from about 8% below the top of the head down to mid-thigh, then resize back to 2:3 at the same width.",
+        "label": "Cropped"
+      }
+    ],
+    "acceptance": [
+      "Every don't is clearly the same person as its good photo.",
+      "Each don't shows exactly one mistake; the good photos show none of them.",
+      "All 12 files exist in assets/photo-guide/ with the names above, 2:3 portrait, each under 600 KB."
+    ]
+  },
+
+  "part_2_app": {
+    "files": {
+      "edit": [
+        "src/components/tryOn/PhotoUploadScreen.tsx",
+        "src/components/screens/VirtualChangingRoomScreen.tsx (only to pass profileGender into PhotoUploadScreen; it already loads profile gender into state around line 433-446)",
+        "src/components/tryOn/__tests__/PhotoUploadScreen.test.tsx"
+      ],
+      "add": [
+        "src/components/tryOn/photoGuide.ts (example image map, tips copy, resolution check helper)"
+      ],
+      "do_not_touch": [
+        "supabase/ (no server change is needed)",
+        "src/components/tryOn/avatarAnalysisState.ts behaviour"
+      ]
+    },
+    "changes": [
+      {
+        "id": "single-slot",
+        "what": "Replace the 4-tile grid with ONE large 'Full-body photo' slot. Remove the Face Selfie, Side View and Back View slots and their example requires (assets/face-view.jpg, side-view.png, back-view.png can stay on disk; just stop importing them).",
+        "keep": "onPhotosUploaded keeps its existing signature; call it with { front: uri } only. The crop step (cropDraft / PhotoCropScreen) stays as it is."
+      },
+      {
+        "id": "gendered-examples",
+        "what": "New optional prop `gender?: 'female' | 'male' | string | null`. 'female' shows the women-* images, 'male' shows the men-* images. For anything else, show the women's and men's good photos side by side in the hero, and use the women-* set for the don'ts.",
+        "where": "The empty slot shows {g}-good.jpg faded behind the + button, as the grid tiles do today."
+      },
+      {
+        "id": "do-dont-guide",
+        "what": "Under the slot, add a 'How to get the best avatar' section: the good photo with a green ✓ badge, then a horizontal scroll of the 5 don't photos, each with a red ✗ badge and a short label (use each image's `label`).",
+        "tips_copy": [
+          "Head to feet in the photo",
+          "Ask a friend, or use a timer with the phone at chest height",
+          "Face the camera, chin level, eyes visible",
+          "Fitted clothes so your shape shows",
+          "Daylight on your face, plain wall behind",
+          "No filters or Portrait mode"
+        ],
+        "accessibility": "Every example image gets an accessibilityLabel such as 'Good example: full body, facing camera' or 'Avoid: mirror selfie'."
+      },
+      {
+        "id": "full-quality",
+        "what": "In launchCameraAsync and launchImageLibraryAsync, change quality: 0.8 to quality: 1."
+      },
+      {
+        "id": "resolution-check",
+        "what": "After a photo is picked (before the crop step), read result.assets[0].width/height. If the short side is under 1000 px, show an Alert ('This photo is too small for a sharp avatar. Pick a higher-quality photo.') and do not continue. If the image is landscape (width > height), show a gentle Alert ('A tall, head-to-feet photo works best') with options 'Use anyway' and 'Choose another'.",
+        "helper": "Put the size rules in photoGuide.ts as a pure function `checkPhotoSize(width, height): 'ok' | 'too-small' | 'landscape'` so it can be unit-tested."
+      },
+      {
+        "id": "copy",
+        "what": "Keep 'Photos are deleted after processing'. Button stays 'Create Avatar' and is enabled once the single photo is set."
+      }
+    ],
+    "tests": [
+      "photoGuide.checkPhotoSize: 900x1600 -> too-small, 1200x1800 -> ok, 2000x1200 -> landscape.",
+      "PhotoUploadScreen renders exactly one photo slot and no 'Face Selfie' / 'Side View' / 'Back View' text.",
+      "gender='male' renders the men-good example; gender='female' renders women-good.",
+      "Picking an image calls onPhotosUploaded with only { front } after crop (update the existing test to match).",
+      "Run: npx tsc --noEmit and npx jest src/components/tryOn (pass explicit paths; do not override testPathIgnorePatterns)."
+    ],
+    "acceptance": [
+      "One upload slot; the do/don't guide is visible without opening anything.",
+      "Correct gender set shown for male and female profiles.",
+      "Camera and library photos are passed at full quality; too-small photos are rejected before upload.",
+      "Typecheck and the tryOn tests pass."
+    ]
+  },
+
+  "commit": {
+    "message": "feat(avatar): one guided full-body photo with do/don't examples",
+    "include": [
+      "assets/photo-guide/*",
+      "src/components/tryOn/PhotoUploadScreen.tsx",
+      "src/components/tryOn/photoGuide.ts",
+      "src/components/tryOn/__tests__/*",
+      "src/components/screens/VirtualChangingRoomScreen.tsx"
+    ],
+    "exclude": ["supabase/.temp/*", "scripts/__pycache__/"],
+    "build": "Do not start an EAS build; the owner batches TestFlight builds."
+  }
+}

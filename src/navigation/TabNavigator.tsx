@@ -28,10 +28,6 @@ import DiscoverScreen from '../components/screens/DiscoverScreen';
 const Tab = createBottomTabNavigator<RootTabParamList>();
 const NativeTab = createNativeTabsNavigator<RootTabParamList>();
 const wardrobeTabIcon = require('../../assets/wardrobe-tab-icon.png');
-const nativeWardrobeIcon = {
-  // A simple outline with matching @2x/@3x pixels stays legible under the lens.
-  templateSource: Image.resolveAssetSource(require('../../assets/icons/wardrobe-tab.png')),
-};
 
 // Animated Try On Icon Component
 const AnimatedTryOnIcon = ({ color, size, focused }: { color: string; size: number; focused: boolean }) => {
@@ -147,7 +143,7 @@ function NativeMainTabs() {
       <NativeTab.Screen name="TryOn" component={VirtualChangingRoomScreen}
         options={{ tabBarLabel: 'Try On', nativeIcon: { sfSymbolName: 'tshirt' } }} />
       <NativeTab.Screen name="Wardrobe" component={WardrobeScreen}
-        options={{ tabBarLabel: 'Wardrobe', nativeIcon: nativeWardrobeIcon }} />
+        options={{ tabBarLabel: 'Wardrobe', nativeIcon: { sfSymbolName: 'rectangle.split.2x1' } }} />
       <NativeTab.Screen name="Profile" component={ProfileScreen}
         options={{ tabBarLabel: 'Profile', nativeIcon: { sfSymbolName: 'person' },
           tabBarBadge: showProfileBadge && profileBadgeCount > 0 ? profileBadgeCount : undefined }} />

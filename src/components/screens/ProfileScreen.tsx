@@ -39,6 +39,7 @@ import { colors } from '../../constants/colors';
 import { haptics } from '../../lib/haptics';
 import { ImagePlaceholder } from '../ui/ImagePlaceholder';
 import { useAuth } from '../../contexts/AuthContext';
+import { signOutConfirmMessage } from '../../lib/accountIdentity';
 import { useTryOnContext } from '../../contexts/TryOnContext';
 import { useUserStore } from '../../lib/store/userStore';
 import { virtualTryOnService, TryOnResult } from '../../services/virtualTryOnService';
@@ -1087,7 +1088,7 @@ export default function ProfileScreen() {
   const handleSignOut = async () => {
     Alert.alert(
       'Sign Out',
-      'Are you sure you want to sign out?',
+      signOutConfirmMessage(authUser),
       [
         { text: 'Cancel', style: 'cancel' as const },
         {

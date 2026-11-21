@@ -31,7 +31,9 @@ import {
   CheckCircle,
   Circle,
   RotateCcw,
+  Mail,
 } from 'lucide-react-native';
+import { describeAccount } from '../../lib/accountIdentity';
 import * as ImagePicker from 'expo-image-picker';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
@@ -143,6 +145,37 @@ interface SectionProps {
   children: React.ReactNode;
   isLast?: boolean;
 }
+
+// Read-only "Signed in as" row so people know which account holds their data
+// before they sign out.
+const SignedInAccountRow: React.FC<{ user?: any }> = ({ user }) => {
+  const { emailLabel, methodLabel } = describeAccount(user);
+  if (!emailLabel) return null;
+  return (
+    <View
+      style={styles.settingItem}
+      accessible
+      accessibilityLabel={`Signed in as ${emailLabel}${methodLabel ? `, with ${methodLabel}` : ''}`}
+      testID="settings-signed-in-account"
+    >
+      <View style={styles.settingItemContent}>
+        <View style={styles.settingItemLeft}>
+          <View style={styles.iconContainer}>
+            <Mail size={20} color={colors.text.secondary} />
+          </View>
+          <View style={styles.accountIdentityText}>
+            <AppText variant="small" style={styles.accountIdentityLabel}>
+              {methodLabel ? `Signed in with ${methodLabel}` : 'Signed in as'}
+            </AppText>
+            <AppText style={styles.accountIdentityEmail} numberOfLines={1}>
+              {emailLabel}
+            </AppText>
+          </View>
+        </View>
+      </View>
+    </View>
+  );
+};
 
 const Section: React.FC<SectionProps> = ({ title, children, isLast = false }) => (
   <View style={[styles.section, isLast && styles.lastSection]}>
@@ -1341,6 +1374,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <ScrollView style={styles.contentView} showsVerticalScrollIndicator={false}>
               {/* Account Section */}
               <Section title="Account">
+                {isAuthenticated && <SignedInAccountRow user={user} />}
                 <SettingItem
                   icon={<User size={20} color={colors.text.secondary} />}
                   title="Edit profile"
@@ -1865,6 +1899,18 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '400',
     flex: 1,
+  },
+  accountIdentityText: {
+    flex: 1,
+  },
+  accountIdentityLabel: {
+    color: colors.text.secondary,
+    marginBottom: 2,
+  },
+  accountIdentityEmail: {
+    fontSize: 16,
+    fontWeight: '500',
+    color: colors.text.primary,
   },
   chevronContainer: {
     marginLeft: 8,

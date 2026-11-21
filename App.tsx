@@ -29,6 +29,7 @@ import { LaunchAppState, resolveLaunchState, STORAGE_KEYS } from './src/lib/appL
 import { useAppFlowStore } from './src/lib/store/appFlowStore';
 import { RootStackParamList } from './src/types/navigation';
 import { initialStateForTab, loadLastTab, saveLastTab } from './src/lib/lastTab';
+import { catalogBrowseService } from './src/services/catalogBrowseService';
 import type { InitialState } from '@react-navigation/native';
 import { widgetAutomationService } from './src/services/widgetAutomationService';
 
@@ -220,6 +221,9 @@ export default function App() {
   // so a relaunch after iOS reclaimed the app's memory feels like a resume.
   useEffect(() => {
     let cancelled = false;
+    // Start the Discover catalog now (public data, disk cache first) so the feed
+    // has items ready by the time the launch screen or splash finishes.
+    catalogBrowseService.prefetch();
     (async () => {
       let next: AppState = 'splash';
       try {

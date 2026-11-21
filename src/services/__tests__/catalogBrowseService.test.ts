@@ -20,6 +20,23 @@ describe('catalog index and full gallery hydration',()=>{
   expect(await s.getFullProduct(item)).toEqual(full);expect(await s.getFullProduct(item)).toEqual(full);
   expect(mockJson).toHaveBeenCalledTimes(2);
  });
+ it('a launch prefetch hands the screen its items immediately and shares the one download',async()=>{
+  mockJson.mockImplementation(async()=>({version:1,items:[item]}));
+  const {catalogBrowseService:s}=require('../catalogBrowseService');
+  s.prefetch();await flush();
+  const onReady=jest.fn();
+  const pending=s.loadIndex(false,onReady);
+  expect(onReady).toHaveBeenCalledWith([item]);
+  expect(await pending).toEqual([item]);
+  expect(mockJson).toHaveBeenCalledTimes(1);
+ });
+ it('a failed launch prefetch stays silent and the screen can still load',async()=>{
+  mockManifest.mockRejectedValueOnce(new Error('offline'));
+  mockJson.mockImplementation(async()=>({version:1,items:[item]}));
+  const {catalogBrowseService:s}=require('../catalogBrowseService');
+  s.prefetch();await flush();
+  expect(await s.loadIndex()).toEqual([item]);
+ });
  it('retries a failed detail page rather than saving a permanently rejected promise',async()=>{
   mockJson.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({version:1,items:[item]});
   const {catalogBrowseService:s}=require('../catalogBrowseService');

@@ -60,12 +60,12 @@ export default function JourneyCard({ state, text, active, busy, onAnswer, onAct
       {s.plan && !s.optionsLoading && s.kind === 'shopping' && s.step === 'review' ? (
         <>
           {!hasOptions ? <Text style={styles.note}>Suggested additions—skip anything you already have.</Text> : null}
-          {budget ? <Text style={styles.note}>{s.answers.budgetMode === 'A total for this trip' ? `${s.answers.currency} ${s.answers.amount} total · Choose one piece per addition. Item prices only; shipping and taxes are extra.` : `Up to ${budget.currency} ${budget.ceiling.toFixed(2)} per piece.`}</Text> : <Text style={styles.note}>All price levels are eligible. Each shop’s actual currency is shown.</Text>}
+          {budget ? <Text style={styles.note}>{s.answers.budgetMode === 'A total for this trip' ? `${s.answers.currency} ${s.answers.amount} total · Choose one piece per addition. Item prices only; shipping and taxes are extra.` : `Up to ${budget.currency} ${budget.ceiling.toFixed(2)} per piece.`} Shops in other currencies are compared approximately; each shop shows its own price.</Text> : <Text style={styles.note}>All price levels are eligible. Each shop’s actual currency is shown.</Text>}
           {priorities.map(p => <View key={p.id} style={styles.card}>
             <View style={styles.headingRow}><Text style={styles.title}>{p.title}</Text>{canReview ? <TouchableOpacity onPress={() => onAction(`dismiss:${p.id}`)} accessibilityRole="button" accessibilityLabel={`Skip ${p.title}`} style={styles.skip}><Text style={styles.muted}>Skip</Text></TouchableOpacity> : null}</View>
             <Text style={styles.body}>{p.reason}</Text>
             {p.products?.length ? products(p.products) : null}
-            {p.searchStatus === 'empty' ? <Text style={styles.note}>No suitable catalog match with these preferences. Try another style or skip this addition; a higher budget may not help.</Text> : null}
+            {p.searchStatus === 'empty' ? <Text style={styles.note}>No good match with these preferences yet. Tell me what to change—another style or colour—or skip this addition.</Text> : null}
           </View>)}
           {active ? <View style={styles.buttons}>{!hasOptions || s.error ? button(s.optionsRequested ? 'Retry options' : 'Show options', () => onAction('shop'), true, !canReview || !priorities.length) : null}{button('Change budget', () => onAction('budget'))}{button('Change preferences', () => onAction('edit'))}{button('Finish shopping', () => onAction('finish'))}</View> : null}
           {active && budget ? button('Explore all price levels', () => onAction('all-prices')) : null}

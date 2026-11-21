@@ -1,5 +1,5 @@
 import React from 'react';
-import { useStylingJourney } from '../useStylingJourney';
+import { shopSummary, useStylingJourney } from '../useStylingJourney';
 import { blueprintFromJourney, createJourney } from '../model';
 import type { ChatMessage } from '../../types';
 const { create, act } = require('react-test-renderer');
@@ -71,13 +71,29 @@ describe('styling journey conversations', () => {
     await doAction('not-me:minimalist'); await say('It feels too plain'); await doAction('save');
     expect(mockSave).toHaveBeenCalledWith('user-a', expect.objectContaining({ preferredStyles: [], feedback: [expect.objectContaining({ verdict: 'not_me', reason: 'It feels too plain' })] }));
   });
+  it('refines the plan the shopper saw instead of starting over', async () => {
+    await act(async () => { await controller.start('shopping'); });
+    await say('Shoes for the weekend, any price'); // answers where and budget, so straight to suggestions
+    await say('I like these, but why are they all black?');
+    const sent = mockPropose.mock.calls[mockPropose.mock.calls.length - 1][0];
+    expect(sent.refinements).toEqual(['I like these, but why are they all black?']);
+    expect(sent.refineFrom).toEqual([expect.objectContaining({ title: 'Loafers', query: 'black loafers', category: 'footwear' })]);
+    expect(sent.answers.goal).toBe('Shoes for the weekend, any price');
+    expect(messages.map(m => m.text)).toContain('Let me adjust those picks.');
+  });
+  it('names the additions that came back empty instead of calling them real options', () => {
+    expect(shopSummary([{ title: 'Red Top', searchStatus: 'loaded' }, { title: 'Pink Dress', searchStatus: 'empty' }, { title: 'Heeled Sandals', searchStatus: 'empty' }])).toBe('Here are real options for Red Top. I couldn’t find a good match for Pink Dress and Heeled Sandals in your budget—tell me what to change, like another colour or style, or explore all price levels.');
+    expect(shopSummary([{ title: 'A', searchStatus: 'loaded' }])).toContain('real options for each addition');
+    expect(shopSummary([{ title: 'A', searchStatus: 'empty' }])).toMatch(/^I couldn’t find good matches for A/);
+  });
   it('does not leave the previous proposal active after a failed refinement', async () => {
     await act(async () => { await controller.start('shopping'); });
-    for (const answer of ['Shoes', 'Work', 'Relaxed', 'Explore all price levels']) await say(answer);
+    await say('Shoes for the weekend, any price'); // answers where and budget, so straight to suggestions
     mockPropose.mockRejectedValue(new Error('offline'));
     await say('Actually, I only want white sneakers');
     expect(final().stylingJourney?.plan).toBeUndefined();
-    expect(final().stylingJourney?.answers.goal).toContain('white sneakers');
+    expect(final().stylingJourney?.refinements).toEqual(['Actually, I only want white sneakers']);
+    expect(final().stylingJourney?.answers.goal).toBe('Shoes for the weekend, any price');
   });
   it('retains choices and offers retry if a profile write fails', async () => {
     mockSave.mockRejectedValue(new Error('offline'));

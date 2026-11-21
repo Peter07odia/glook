@@ -14,6 +14,16 @@ export interface JourneyDeps {
   persistMessage: (message: ChatMessage) => Promise<unknown>;
   loadWardrobe: () => Promise<SavedWardrobeItem[]>;
 }
+const listNames = (names: string[]) => names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+/** Say exactly which additions found products, so an empty group is never presented as "real options". */
+export function shopSummary(priorities: Array<{ title: string; searchStatus?: string }>): string {
+  if (!priorities.length) return 'You’ve set every addition aside. Refine your answers to explore another direction.';
+  const found = priorities.filter(p => p.searchStatus === 'loaded').map(p => p.title);
+  const missing = priorities.filter(p => p.searchStatus !== 'loaded').map(p => p.title);
+  if (!missing.length) return 'Here are real options for each addition. Tap a piece for its photos, Shop or Try On.';
+  if (!found.length) return `I couldn’t find good matches for ${listNames(missing)} in your budget. Tell me what to change—another colour, a different style—or explore all price levels.`;
+  return `Here are real options for ${listNames(found)}. I couldn’t find a good match for ${listNames(missing)} in your budget—tell me what to change, like another colour or style, or explore all price levels.`;
+}
 export function useStylingJourney(deps: JourneyDeps) {
   const depsRef = useRef(deps); depsRef.current = deps;
   const [busy, setBusy] = useState(false);
@@ -66,10 +76,10 @@ export function useStylingJourney(deps: JourneyDeps) {
       if (current()) await emit({ ...pending, optionsLoading: false, error: 'Your changes are saved, but product options couldn’t load. Tap Retry options.' }, 'I couldn’t refresh the products. Your shopping brief is still here.');
     }
   }, [emit]);
-  const prepare = useCallback(async (s: StylingJourney, current: () => boolean) => {
+  const prepare = useCallback(async (s: StylingJourney, current: () => boolean, pendingText?: string) => {
     const pending = { ...s, optionsLoading: false, skippedAdditions: s.skippedAdditions ?? s.plan?.priorities.filter(p => s.dismissedPriorityIds?.includes(p.id)).map(p => ({ title: p.title, query: p.query, category: p.category })), plan: undefined };
     try {
-      await emit(pending, s.kind === 'shopping' ? 'I’m checking how a few additions could work with your saved wardrobe.' : 'I’m putting together a few directions for you to explore.');
+      await emit(pending, pendingText ?? (s.kind === 'shopping' ? 'I’m checking how a few additions could work with your saved wardrobe.' : 'I’m putting together a few directions for you to explore.'));
       if (!current()) return;
       const wardrobe = await depsRef.current.loadWardrobe();
       if (!current()) return;
@@ -106,21 +116,25 @@ export function useStylingJourney(deps: JourneyDeps) {
     if (/^(stop|cancel|exit|leave|never ?mind)[.!]?$/i.test(text.trim())) { await emit({ ...s, step: 'done', saved: false }, 'We can pick this up another time.'); return; }
     if (s.error && !s.plan && s.step === 'goal') return;
     if (s.step === 'review') {
+      // What the shopper was looking at, so the next plan adjusts it instead of starting over.
+      const refineFrom = s.plan?.priorities.length ? s.plan.priorities.map(p => ({ title: p.title, query: p.query, category: p.category, shown: (p.products ?? []).map(x => `${x.title}${x.catalog?.currentColor ? ` (${x.catalog.currentColor})` : ''}`).slice(0, 4) })) : s.refineFrom;
+      // Shopping reactions also join the comfort notes, which filter products (e.g. "no heels").
+      const withRefinement = (j: StylingJourney): StylingJourney => ({ ...j, refinements: [...(j.refinements ?? []), text.trim().slice(0, 600)].slice(-5), refineFrom, error: undefined, ...(j.kind === 'shopping' ? { answers: { ...j.answers, comfort: `${j.answers.comfort ?? ''}\n${text}`.slice(-1600) } } : {}) });
       const budget = refineShoppingBudget(s, text);
       if (budget) {
         if (budget.error) { await emit(budget, budget.error); return; }
         const next = { ...budget, optionsRequested: true };
-        if (/\b(?:and|also|but)\b/i.test(text)) {
-          await prepare({ ...next, answers: { ...next.answers, goal: `${next.answers.goal ?? ''}\nRefinement: ${text}`.slice(-1600), comfort: `${next.answers.comfort ?? ''}\n${text}`.slice(-1600) } }, current);
-          return;
-        }
+        // A budget change plus another request ("$200 total and no heels") also adjusts the plan.
+        if (/\b(?:and|also|but)\b/i.test(text)) { await prepare(withRefinement(next), current, 'Let me adjust those picks.'); return; }
         const acknowledgement = next.answers.budgetMode === 'Explore all price levels' ? 'Your budget limit is removed.' : `Your ${next.answers.budgetMode === 'A total for this trip' ? 'total budget' : 'per-piece limit'} is now ${next.answers.currency} ${next.answers.amount}.`;
         if (next.plan) await loadOptions(next, current, acknowledgement);
         else await prepare(next, current);
         return;
       }
-      const revised = { ...s, optionsRequested: s.optionsRequested || s.plan?.priorities.some(p => p.searchStatus), answers: { ...s.answers, goal: `${s.answers.goal ?? ''}\nRefinement: ${text}`.slice(-1600), ...(s.kind === 'shopping' ? { comfort: `${s.answers.comfort ?? ''}\n${text}`.slice(-1600) } : {}) }, error: undefined };
-      await prepare(revised, current); return;
+      // A free-text reaction adjusts the plan the shopper is looking at (never a hidden search):
+      // the next plan sees what was shown, answers any question, and keeps what they liked.
+      const revised = withRefinement({ ...s, optionsRequested: s.optionsRequested || s.plan?.priorities.some(p => p.searchStatus) });
+      await prepare(revised, current, s.kind === 'shopping' ? 'Let me adjust those picks.' : undefined); return;
     }
     if (s.step === 'feedback' && s.feedbackStyleId && s.feedbackVerdict) {
       const feedback = { id: `${Date.now()}-${s.feedbackStyleId}`, styleId: s.feedbackStyleId, verdict: s.feedbackVerdict, reason: text.trim().slice(0, 800), itemIds: s.plan?.directions.find(d => d.styleId === s.feedbackStyleId)?.outfit?.items.map(i => i.id) ?? s.plan?.directions.find(d => d.styleId === s.feedbackStyleId)?.products.map(p => p.id) ?? [], at: new Date().toISOString() };

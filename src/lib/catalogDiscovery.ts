@@ -94,12 +94,14 @@ export function canonicalProduct(p: Partial<SearchResult>): string {
  canonicalKeys.set(p, key);
  return key;
 }
-export function dedupeMarkets(items: CatalogItem[]): CatalogItem[] {
+/** One listing per product. US wins by default; `preferCountry` keeps a specific market's listing (e.g. CA for a CAD budget). */
+export function dedupeMarkets(items: CatalogItem[], preferCountry?: string): CatalogItem[] {
  const map = new Map<string,CatalogItem>();
- for (const p of items) { const key=canonicalProduct(p); const existing=map.get(key); if(!existing || (existing.catalog?.country==='CA' && p.catalog?.country==='US'))map.set(key,p); }
+ const preferred = preferCountry || 'US';
+ for (const p of items) { const key=canonicalProduct(p); const existing=map.get(key); if(!existing || (existing.catalog?.country!==preferred && p.catalog?.country===preferred))map.set(key,p); }
  return [...map.values()];
 }
-export function filterCatalog(items: CatalogItem[], category: string, f: CatalogFilters): CatalogItem[] {
+export function filterCatalog(items: CatalogItem[], category: string, f: CatalogFilters, preferCountry?: string): CatalogItem[] {
  const bracket=PRICE_BRACKETS[f.priceBracket] || PRICE_BRACKETS.all;
  return dedupeMarkets(items.filter(p => matchesCategory(p,category)
   && (f.department==='all' || p.catalog?.department===f.department)
@@ -107,7 +109,7 @@ export function filterCatalog(items: CatalogItem[], category: string, f: Catalog
   && (!f.colors.length || productColors(p).some(c=>f.colors.includes(c)))
   && (!f.styles.length || productStyles(p).some(c=>f.styles.includes(c)))
   && (!f.shoeTypes?.length || f.shoeTypes.includes(productSubtype(p)))
-  && Number(p.price)>=bracket.min && Number(p.price)<bracket.max));
+  && Number(p.price)>=bracket.min && Number(p.price)<bracket.max), preferCountry);
 }
 export function catalogFacets(items: CatalogItem[], category: string, f: CatalogFilters) {
  const scope=items.filter(p=>matchesCategory(p,category) && (f.department==='all'||p.catalog?.department===f.department));

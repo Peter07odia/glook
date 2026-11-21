@@ -57,6 +57,10 @@ export interface StylingJourney {
   previousBlueprint?: SignatureStyle;
   saved?: boolean;
   dismissedPriorityIds?: string[];
+  /** Free-text reactions to a shopping plan, newest last (kept out of `answers.goal`). */
+  refinements?: string[];
+  /** What the shopper was looking at when they refined, so the next plan adjusts it instead of starting over. */
+  refineFrom?: RefineSnapshot[];
   /** The shopper typed their own request: ask only what it leaves out. */
   typedBrief?: boolean;
   /** Retain the shopper's intent to see products across edits, retries and reopening. */
@@ -66,6 +70,7 @@ export interface StylingJourney {
   skippedAdditions?: Array<Pick<JourneyPriority, 'title' | 'query' | 'category'>>;
   error?: string;
 }
+export interface RefineSnapshot { title: string; query: string; category: WardrobeCategory; shown: string[] }
 
 type BriefAnswers = Partial<Record<JourneyStep, string>>;
 const OCCASION = /\b(trip|travel\w*|vacation|holiday|getaway|honeymoon|beach|resort|cruise|wedding|party|parties|festival|concert|gala|prom|graduation|birthday|date|dinner|brunch|night out|club\w*|work|office|interview|meeting|conference|business|school|campus|class|gym|workout|hik\w*|ski\w*|camping|church|funeral|shower|everyday|daily|weekends?|casual|lounging|summer|winter|spring|fall|autumn|rainy|snow\w*)\b/i;

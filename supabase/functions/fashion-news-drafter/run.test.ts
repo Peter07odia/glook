@@ -1,0 +1,131 @@
+// Runs under both `deno test` and jest (no runtime-specific imports).
+import { runDrafter, type DrafterDeps } from './run.ts';
+import type { DraftRow } from './draft.ts';
+import { assertEquals, test } from '../gemini-chat/testRuntime.ts';
+
+const NOW = new Date('2026-11-22T12:00:00Z');
+const rss = (...links: string[]) => `<rss><channel>${links.map(link =>
+  `<item><title>Story ${link}</title><link>${link}</link><description>About ${link}</description>` +
+  '<pubDate>Sat, 21 Nov 2026 10:00:00 GMT</pubDate></item>').join('')}</channel></rss>`;
+
+const story = (title: string) => ({
+  title, summary: 'One line.', body: ['First.', 'Second.'], styling_note: 'a look', slug: title.toLowerCase().replace(/\s+/g, '-'),
+});
+
+function fakeDeps(overrides: Partial<DrafterDeps> = {}) {
+  const calls: string[] = [];
+  const inserted: DraftRow[] = [];
+  const marked: string[] = [];
+  const unmarked: string[] = [];
+  const notified: number[] = [];
+  const deps: DrafterDeps = {
+    now: () => NOW,
+    deleteExpiredDrafts: async before => { calls.push(`expire:${before}`); },
+    loadFeeds: async () => { calls.push('feeds'); return [
+      { url: 'https://feed.one/rss', publisher: 'One' },
+      { url: 'https://feed.two/rss', publisher: 'Two' },
+    ]; },
+    fetchText: async url => url === 'https://feed.one/rss' ? rss('https://one.com/a', 'https://one.com/b') : rss('https://two.com/c'),
+    loadSeen: async () => new Set(),
+    markSeen: async urls => { marked.push(...urls); },
+    unmarkSeen: async urls => { unmarked.push(...urls); },
+    pick: async () => ({ picks: [{ index: 0, topic: 'designer-drops' }, { index: 1, topic: 'street-style' }] }),
+    write: async item => story(`Fresh ${item.link.slice(-1)}`),
+    slugTaken: async () => false,
+    insertDraft: async row => { inserted.push(row); },
+    notifyEditors: async count => { notified.push(count); },
+    ...overrides,
+  };
+  return { deps, calls, inserted, marked, unmarked, notified };
+}
+
+test('deletes drafts older than 5 days before reading feeds', async () => {
+  const { deps, calls } = fakeDeps();
+  await runDrafter(deps);
+  assertEquals(calls.slice(0, 2), ['expire:2026-11-17T12:00:00.000Z', 'feeds']);
+});
+
+test('drafts picks, marks every candidate seen and notifies with the count', async () => {
+  const { deps, inserted, marked, notified } = fakeDeps();
+  const result = await runDrafter(deps);
+  assertEquals(result, { considered: 3, drafted: 2 });
+  assertEquals(inserted.map(row => row.slug), ['fresh-a', 'fresh-b']);
+  assertEquals(marked.sort(), ['https://one.com/a', 'https://one.com/b', 'https://two.com/c']);
+  assertEquals(notified, [2]);
+});
+
+test('skips a failing feed and still drafts from the others', async () => {
+  const { deps, inserted } = fakeDeps({
+    fetchText: async url => {
+      if (url === 'https://feed.one/rss') throw new Error('403');
+      return rss('https://two.com/c');
+    },
+    pick: async () => ({ picks: [{ index: 0, topic: 'street-style' }] }),
+  });
+  const result = await runDrafter(deps);
+  assertEquals(result, { considered: 1, drafted: 1 });
+  assertEquals(inserted[0].sources[0].url, 'https://two.com/c');
+});
+
+test('pick failure marks nothing seen and rejects', async () => {
+  const { deps, marked, notified } = fakeDeps({ pick: async () => { throw new Error('Gemini HTTP 500'); } });
+  let error = '';
+  await runDrafter(deps).catch(caught => { error = String(caught); });
+  assertEquals(error.includes('Gemini HTTP 500'), true);
+  assertEquals(marked, []);
+  assertEquals(notified, []);
+});
+
+test('write failure unmarks only that link and keeps going', async () => {
+  const { deps, inserted, unmarked, notified } = fakeDeps({
+    write: async item => {
+      if (item.link === 'https://one.com/a') throw new Error('timeout');
+      return story('Fresh b');
+    },
+  });
+  const result = await runDrafter(deps);
+  assertEquals(result.drafted, 1);
+  assertEquals(inserted.map(row => row.slug), ['fresh-b']);
+  assertEquals(unmarked, ['https://one.com/a']);
+  assertEquals(notified, [1]);
+});
+
+test('an invalid story is unmarked and not inserted', async () => {
+  const { deps, inserted, unmarked } = fakeDeps({
+    pick: async () => ({ picks: [{ index: 0, topic: 'street-style' }] }),
+    write: async () => ({ title: '', body: [] }),
+  });
+  await runDrafter(deps);
+  assertEquals(inserted, []);
+  assertEquals(unmarked.length, 1);
+});
+
+test('invalid pick JSON drafts nothing and does not notify', async () => {
+  const { deps, inserted, notified } = fakeDeps({ pick: async () => ({ picks: [{ index: 99, topic: 'nope' }] }) });
+  const result = await runDrafter(deps);
+  assertEquals(result, { considered: 3, drafted: 0 });
+  assertEquals(inserted, []);
+  assertEquals(notified, []);
+});
+
+test('no candidates skips the model entirely', async () => {
+  let picked = false;
+  const { deps } = fakeDeps({ loadSeen: async urls => new Set(urls), pick: async () => { picked = true; return {}; } });
+  assertEquals(await runDrafter(deps), { considered: 0, drafted: 0 });
+  assertEquals(picked, false);
+});
+
+test('slug collision gets a -2 suffix', async () => {
+  const { deps, inserted } = fakeDeps({
+    pick: async () => ({ picks: [{ index: 0, topic: 'street-style' }] }),
+    slugTaken: async slug => slug === 'fresh-a',
+  });
+  await runDrafter(deps);
+  assertEquals(inserted[0].slug, 'fresh-a-2');
+});
+
+test('the same story written twice in one run gets distinct slugs', async () => {
+  const { deps, inserted } = fakeDeps({ write: async () => story('Same headline') });
+  await runDrafter(deps);
+  assertEquals(inserted.map(row => row.slug), ['same-headline', 'same-headline-2']);
+});

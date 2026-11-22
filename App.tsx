@@ -32,6 +32,7 @@ import { initialStateForTab, loadLastTab, saveLastTab } from './src/lib/lastTab'
 import { catalogBrowseService } from './src/services/catalogBrowseService';
 import type { InitialState } from '@react-navigation/native';
 import { widgetAutomationService } from './src/services/widgetAutomationService';
+import { fashionNavigationParams, fashionNotificationTarget, type FashionTarget } from './src/features/chat/fashionNotificationTarget';
 
 // Hold the native launch screen while boot decides between splash and main.
 void NativeSplashScreen.preventAutoHideAsync().catch(() => {});
@@ -49,7 +50,7 @@ Notifications.setNotificationHandler({
 // Navigation 6 allows one path per screen and Profile's is the try-on link.
 const navigationRef = createNavigationContainerRef<RootStackParamList>();
 let pendingPriceWatchId: string | null = null;
-let pendingFashionArticleSlug: string | null = null;
+let pendingFashionTarget: FashionTarget | null = null;
 const handledNotificationIds = new Set<string>();
 
 function openPriceWatch(priceWatchId: string) {
@@ -64,15 +65,15 @@ function openPriceWatch(priceWatchId: string) {
   });
 }
 
-function openFashionArticle(slug: string) {
+function openFashion(target: FashionTarget) {
   if (!navigationRef.isReady()) {
-    pendingFashionArticleSlug = slug;
+    pendingFashionTarget = target;
     return;
   }
-  pendingFashionArticleSlug = null;
+  pendingFashionTarget = null;
   navigationRef.navigate('Main', {
     screen: 'Search',
-    params: { fashionArticleSlug: slug, fashionArticleNonce: Date.now() },
+    params: fashionNavigationParams(target, Date.now()),
   });
 }
 
@@ -85,8 +86,9 @@ function handleNotificationResponse(response: Notifications.NotificationResponse
     openPriceWatch(data.priceWatchId);
     return;
   }
-  if (typeof data.fashionArticleSlug === 'string' && /^[a-z0-9]+(-[a-z0-9]+)*$/.test(data.fashionArticleSlug)) {
-    openFashionArticle(data.fashionArticleSlug);
+  const fashionTarget = fashionNotificationTarget(data);
+  if (fashionTarget) {
+    openFashion(fashionTarget);
     void Notifications.clearLastNotificationResponseAsync().catch(() => {});
     return;
   }
@@ -208,7 +210,7 @@ export default function App() {
     void Notifications.getLastNotificationResponseAsync()
       .then((response) => {
         const data = response?.notification.request.content.data;
-        if (response && (typeof data?.priceWatchId === 'string' || typeof data?.fashionArticleSlug === 'string')) {
+        if (response && (typeof data?.priceWatchId === 'string' || fashionNotificationTarget(data))) {
           handleNotificationResponse(response);
         }
       })
@@ -377,7 +379,7 @@ export default function App() {
                 }}
                 onReady={() => {
                   if (pendingPriceWatchId) openPriceWatch(pendingPriceWatchId);
-                  if (pendingFashionArticleSlug) openFashionArticle(pendingFashionArticleSlug);
+                  if (pendingFashionTarget) openFashion(pendingFashionTarget);
                 }}
               >
                 <RootNavigator />

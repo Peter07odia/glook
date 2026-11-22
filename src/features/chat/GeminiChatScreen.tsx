@@ -691,19 +691,22 @@ const GeminiChatScreen: React.FC = () => {
     stage?: WeeklyStage | null;
   } | null>(null);
   const [outfitPicker, setOutfitPicker] = useState<'choice' | 'occasion' | null>(null);
-  const [fashionOpen, setFashionOpen] = useState<{ slug?: string; nonce: number } | null>(null);
+  const [fashionOpen, setFashionOpen] = useState<{ slug?: string; drafts?: boolean; nonce: number } | null>(null);
   const handledFashionNonce = useRef<number | undefined>(undefined);
   const fashionArticleSlug = route.params?.fashionArticleSlug;
   const fashionArticleNonce = route.params?.fashionArticleNonce;
+  const fashionDrafts = route.params?.fashionDrafts === true;
 
   useEffect(() => {
-    if (!user?.id || !fashionArticleSlug || fashionArticleNonce === undefined ||
+    if (!user?.id || (!fashionArticleSlug && !fashionDrafts) || fashionArticleNonce === undefined ||
         fashionArticleNonce === handledFashionNonce.current) return;
     handledFashionNonce.current = fashionArticleNonce;
-    navigation.setParams?.({ fashionArticleSlug: undefined, fashionArticleNonce: undefined });
+    navigation.setParams?.({ fashionArticleSlug: undefined, fashionArticleNonce: undefined, fashionDrafts: undefined });
     Keyboard.dismiss();
-    setFashionOpen({ slug: fashionArticleSlug, nonce: fashionArticleNonce });
-  }, [user?.id, fashionArticleSlug, fashionArticleNonce, navigation]);
+    setFashionOpen(fashionArticleSlug
+      ? { slug: fashionArticleSlug, nonce: fashionArticleNonce }
+      : { drafts: true, nonce: fashionArticleNonce });
+  }, [user?.id, fashionArticleSlug, fashionDrafts, fashionArticleNonce, navigation]);
   const [occasionStep, setOccasionStep] = useState<typeof OCCASIONS[number] | null>(null);
   const streamingMessageIdRef = useRef<string | null>(null);
   // Mirror of the Gem agent hook's running state for UI built before the hook is declared.
@@ -4711,6 +4714,7 @@ const GeminiChatScreen: React.FC = () => {
           key={`${user.id}:${fashionOpen.nonce}`}
           userId={user.id}
           initialArticleSlug={fashionOpen.slug}
+          initialTab={fashionOpen.drafts ? 'drafts' : undefined}
           canStyle={!isTyping && !stylingJourney.active && !stylingJourney.busy}
           onClose={() => setFashionOpen(null)}
           onStyle={note => {

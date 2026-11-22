@@ -74,6 +74,8 @@ export type RootTabParamList = {
     plannerDate?: string;
     fashionArticleSlug?: string;
     fashionArticleNonce?: number;
+    // Editor "stories ready" push: open Fashion News on the Drafts tab.
+    fashionDrafts?: boolean;
     from?: string;
   } | undefined; // AI Chat Stylist with optional try-on context or product context
   Wardrobe: {

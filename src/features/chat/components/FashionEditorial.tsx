@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import { openBrowserAsync } from 'expo-web-browser';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
@@ -9,6 +9,7 @@ import { supabase } from '../../../lib/supabase';
 import { pushNotificationService } from '../../../services/pushNotificationService';
 import type { Database } from '../../../types/database.types';
 import FashionArticleChat from './FashionArticleChat';
+import { fashionDraftsService } from '../fashionDrafts';
 
 type Tables = Database['public']['Tables'];
 type Article = Tables['fashion_articles']['Row'];
@@ -67,17 +68,23 @@ function StoryPhoto({ photo, variant }: { photo: Photo; variant: 'lead' | 'row' 
   );
 }
 
+type Tab = 'latest' | 'following' | 'drafts';
+
 type Props = {
   userId: string;
   initialArticleSlug?: string;
+  /** Opens a specific tab, e.g. 'drafts' from the editor "stories ready" notification. */
+  initialTab?: Tab;
   canStyle: boolean;
   onClose: () => void;
   onStyle: (note: string) => void;
 };
 
-export default function FashionEditorial({ userId, initialArticleSlug, canStyle, onClose, onStyle }: Props) {
+export default function FashionEditorial({ userId, initialArticleSlug, initialTab, canStyle, onClose, onStyle }: Props) {
   const { fonts } = useEntryTheme();
-  const [tab, setTab] = useState<'latest' | 'following'>(initialArticleSlug ? 'following' : 'latest');
+  const [tab, setTab] = useState<Tab>(initialTab ?? (initialArticleSlug ? 'following' : 'latest'));
+  const [isEditor, setIsEditor] = useState(false);
+  const [drafts, setDrafts] = useState<Article[]>([]);
   const [topics, setTopics] = useState<Topic[]>([]);
   const [articles, setArticles] = useState<Article[]>([]);
   const [featuredFromPush, setFeaturedFromPush] = useState<Article | null>(null);
@@ -96,7 +103,8 @@ export default function FashionEditorial({ userId, initialArticleSlug, canStyle,
     async function read() {
       const [topicRows, articleRows, followRows, preference, pushedArticle] = await Promise.all([
         supabase.from('fashion_topics').select('*').order('sort_order'),
-        supabase.from('fashion_articles').select('*').order('published_at', { ascending: false }).order('slug').limit(60),
+        supabase.from('fashion_articles').select('*').not('published_at', 'is', null)
+          .order('published_at', { ascending: false }).order('slug').limit(60),
         supabase.from('fashion_topic_follows').select('topic_slug').eq('user_id', userId),
         supabase.from('fashion_roundup_preferences').select('enabled').eq('user_id', userId).maybeSingle(),
         initialArticleSlug
@@ -109,15 +117,45 @@ export default function FashionEditorial({ userId, initialArticleSlug, canStyle,
         return;
       }
       setTopics(topicRows.data);
-      setArticles(articleRows.data);
+      setArticles(articleRows.data.filter(article => article.published_at));
       setFollowing(followRows.data.map(row => row.topic_slug));
       setRoundup(preference.data?.enabled === true);
       setFeaturedFromPush(pushedArticle?.data ?? null);
       setLoad('ready');
     }
+    // Editor review is optional: any failure here simply leaves the Drafts tab hidden.
+    async function readDrafts() {
+      if (!(await fashionDraftsService.isEditor())) return;
+      const rows = await fashionDraftsService.listDrafts();
+      if (!current) return;
+      setDrafts(rows);
+      setIsEditor(true);
+    }
     void read().catch(() => { if (current) setLoad('error'); });
+    void readDrafts().catch(() => {});
     return () => { current = false; };
   }, [initialArticleSlug, reload, userId]);
+
+  const reviewDraft = async (slug: string, action: 'publish' | 'discard') => {
+    if (saving) return;
+    setSaving(true);
+    setNotice(null);
+    try {
+      await fashionDraftsService[action](slug);
+      setDrafts(previous => previous.filter(draft => draft.slug !== slug));
+      setSelected(undefined);
+      if (action === 'publish') setReload(value => value + 1);
+    } catch {
+      setNotice(action === 'publish' ? 'Couldn’t publish this story. Try again.' : 'Couldn’t discard this story. Try again.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const confirmDiscard = (slug: string) => Alert.alert('Discard this story?', 'It will be deleted and won’t be published.', [
+    { text: 'Cancel', style: 'cancel' },
+    { text: 'Discard', style: 'destructive', onPress: () => void reviewDraft(slug, 'discard') },
+  ]);
 
   const changeFollow = async (slug: string) => {
     if (saving) return;
@@ -162,14 +200,24 @@ export default function FashionEditorial({ userId, initialArticleSlug, canStyle,
   };
 
   const active = articles.find(article => article.slug === selected)
-    ?? (featuredFromPush?.slug === selected ? featuredFromPush : null);
-  const stories = tab === 'latest' ? articles : articles.filter(article => following.includes(article.topic_slug));
+    ?? drafts.find(article => article.slug === selected)
+    ?? (featuredFromPush && featuredFromPush.slug === selected && featuredFromPush.published_at ? featuredFromPush : null);
+  const isDraft = Boolean(active && !active.published_at);
+  const stories = tab === 'drafts' ? drafts
+    : tab === 'latest' ? articles : articles.filter(article => following.includes(article.topic_slug));
   const topicLabel = (slug: string) => topics.find(topic => topic.slug === slug)?.label ?? 'Fashion';
   const dateLabel = (date: string | null) => date
     ? new Date(date).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
     : '';
 
-  const dateForStory = (article: Article) => `${topicLabel(article.topic_slug)} · ${dateLabel(article.published_at)}`;
+  const draftedLabel = (date: string) => {
+    const days = Math.max(0, Math.floor((Date.now() - new Date(date).getTime()) / 86_400_000));
+    return days === 0 ? 'Drafted today' : `Drafted ${days} day${days === 1 ? '' : 's'} ago`;
+  };
+  const dateForStory = (article: Article) => `${topicLabel(article.topic_slug)} · ${
+    article.published_at ? dateLabel(article.published_at) : draftedLabel(article.created_at)}`;
+  const tabs: Tab[] = isEditor ? ['latest', 'following', 'drafts'] : ['latest', 'following'];
+  const tabLabel = (value: Tab) => value === 'latest' ? 'Latest' : value === 'following' ? 'Following' : `Drafts (${drafts.length})`;
   const sources = active ? getSources(active) : [];
   const activePhoto = sources.find(source => source.photo)?.photo;
   const readSource = (source: Source) => {
@@ -199,13 +247,13 @@ export default function FashionEditorial({ userId, initialArticleSlug, canStyle,
 
           {!selected && load === 'ready' && (
             <View accessibilityRole="tablist" style={styles.tabs}>
-              {(['latest', 'following'] as const).map(value => (
+              {tabs.map(value => (
                 <Pressable key={value} style={[styles.tab, tab === value && styles.currentTab]} onPress={() => {
                   setNotice(null);
                   setTab(value);
-                }} accessibilityRole="tab" accessibilityLabel={value === 'latest' ? 'Latest' : 'Following'}
+                }} accessibilityRole="tab" accessibilityLabel={tabLabel(value)}
                   accessibilityState={{ selected: tab === value }}>
-                  <Text style={[styles.controlLabel, tab === value && styles.activeLabel]}>{value === 'latest' ? 'Latest' : 'Following'}</Text>
+                  <Text style={[styles.controlLabel, tab === value && styles.activeLabel]}>{tabLabel(value)}</Text>
                 </Pressable>
               ))}
             </View>
@@ -231,11 +279,24 @@ export default function FashionEditorial({ userId, initialArticleSlug, canStyle,
                   <Text style={styles.kicker}>{dateForStory(active)}</Text>
                   <Text accessibilityRole="header" style={[styles.articleTitle, { fontFamily: fonts.displayStrong }]}>{active.title}</Text>
                   <Text style={styles.summary}>{active.summary}</Text>
-                  <Pressable style={styles.ask} accessibilityRole="button" accessibilityLabel="Ask Gem about this story"
-                    onPress={() => { setNotice(null); setChatOpen(true); }}>
-                    <MessageCircle color={accent} size={17} />
-                    <Text style={styles.askText}>Ask Gem</Text>
-                  </Pressable>
+                  {isDraft ? (
+                    <View style={styles.reviewRow}>
+                      <Pressable style={[styles.primary, styles.reviewButton, saving && styles.disabled]} disabled={saving}
+                        accessibilityRole="button" accessibilityLabel="Publish story" onPress={() => void reviewDraft(active.slug, 'publish')}>
+                        <Text style={styles.primaryText}>Publish</Text>
+                      </Pressable>
+                      <Pressable style={[styles.ask, styles.reviewButton, saving && styles.disabled]} disabled={saving}
+                        accessibilityRole="button" accessibilityLabel="Discard story" onPress={() => confirmDiscard(active.slug)}>
+                        <Text style={styles.askText}>Discard</Text>
+                      </Pressable>
+                    </View>
+                  ) : (
+                    <Pressable style={styles.ask} accessibilityRole="button" accessibilityLabel="Ask Gem about this story"
+                      onPress={() => { setNotice(null); setChatOpen(true); }}>
+                      <MessageCircle color={accent} size={17} />
+                      <Text style={styles.askText}>Ask Gem</Text>
+                    </Pressable>
+                  )}
                   {activePhoto && <StoryPhoto key={activePhoto.url} photo={activePhoto} variant="article" />}
                   {active.body.map((paragraph, index) => <Text key={index} style={styles.copy}>{paragraph}</Text>)}
                   {sources.length > 0 && (
@@ -315,7 +376,8 @@ export default function FashionEditorial({ userId, initialArticleSlug, canStyle,
                       </Pressable>
                     );
                   })}
-                  {!stories.length && <Text style={styles.copy}>{tab === 'following' ? 'New stories from your topics will appear here.' : 'New stories will appear here.'}</Text>}
+                  {!stories.length && <Text style={styles.copy}>{tab === 'drafts' ? 'No drafts to review. New ones arrive Monday and Thursday mornings.'
+                    : tab === 'following' ? 'New stories from your topics will appear here.' : 'New stories will appear here.'}</Text>}
                 </>
               )}
               {notice && <Text accessibilityRole="alert" style={styles.notice}>{notice}</Text>}
@@ -365,6 +427,8 @@ const styles = StyleSheet.create({
   primary: { backgroundColor: accent, minHeight: 48, justifyContent: 'center', alignItems: 'center', padding: 12, marginVertical: 5 },
   primaryText: { color: '#FFFFFF', fontWeight: '700', fontSize: 15, textAlign: 'center' },
   disabled: { opacity: 0.6 },
+  reviewRow: { flexDirection: 'row', gap: 10, alignItems: 'center' },
+  reviewButton: { flex: 1, alignSelf: 'stretch', justifyContent: 'center', marginVertical: 0 },
   topics: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   topic: { flexDirection: 'row', alignItems: 'center', gap: 6, borderWidth: 1, borderColor: rule, paddingHorizontal: 11, paddingVertical: 8, minHeight: 44 },
   followed: { backgroundColor: '#E7EBE2', borderColor: accent },

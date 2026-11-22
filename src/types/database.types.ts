@@ -24,10 +24,12 @@ export type Database = {
         Row: {
           slug: string; topic_slug: string; title: string; summary: string;
           body: string[]; sources: Json; styling_note: string | null; published_at: string | null;
+          created_at: string; origin: string | null;
         };
         Insert: {
           slug: string; topic_slug: string; title: string; summary: string;
           body: string[]; sources: Json; styling_note?: string | null; published_at?: string | null;
+          created_at?: string; origin?: string | null;
         };
         Update: Partial<Database['public']['Tables']['fashion_articles']['Insert']>;
         Relationships: [];
@@ -2611,6 +2613,13 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      is_fashion_editor: { Args: Record<PropertyKey, never>; Returns: boolean }
+      list_fashion_drafts: {
+        Args: Record<PropertyKey, never>
+        Returns: Database['public']['Tables']['fashion_articles']['Row'][]
+      }
+      publish_fashion_article: { Args: { p_slug: string }; Returns: undefined }
+      discard_fashion_article: { Args: { p_slug: string }; Returns: undefined }
       append_chat_session_message: {
         Args: { p_message: Json; p_session_id: string }
         Returns: undefined

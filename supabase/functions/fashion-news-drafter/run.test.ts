@@ -174,3 +174,14 @@ test('the same story written twice in one run gets distinct slugs', async () => 
   await runDrafter(deps);
   assertEquals(inserted.map(row => row.slug), ['same-headline', 'same-headline-2']);
 });
+
+test('drafts at most 2 stories from the same publication', async () => {
+  const { deps, inserted } = fakeDeps({
+    loadFeeds: async () => [{ url: 'https://feed.one/rss', publisher: 'One' }],
+    fetchText: async () => rss('https://one.com/a', 'https://one.com/b', 'https://one.com/c'),
+    pick: async () => ({ picks: [0, 1, 2].map(index => ({ index, topic: 'street-style' })) }),
+    write: async item => story(`Fresh ${item.link.slice(-1)}`),
+  });
+  await runDrafter(deps);
+  assertEquals(inserted.length, 2);
+});

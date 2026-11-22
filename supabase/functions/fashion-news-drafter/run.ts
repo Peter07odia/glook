@@ -3,6 +3,7 @@ import { buildDraft, parsePicks, withSuffix, type DraftRow, type Topic } from '.
 import { parseFeed, type FeedItem } from './rss.ts';
 
 const DRAFT_TTL_MS = 5 * 24 * 60 * 60_000;
+const MAX_PER_PUBLICATION = 2;
 
 export type DrafterDeps = {
   now: () => Date;
@@ -41,7 +42,13 @@ export async function runDrafter(deps: DrafterDeps): Promise<{ considered: numbe
   if (typeof rawPicks !== 'object' || rawPicks === null || !Array.isArray((rawPicks as { picks?: unknown }).picks)) {
     throw new Error('Invalid pick response');
   }
-  const picks = parsePicks(rawPicks, candidates.length);
+  const perPublication = new Map<string, number>();
+  const picks = parsePicks(rawPicks, candidates.length).filter(({ index }) => {
+    const publisher = candidates[index].publisher;
+    const count = perPublication.get(publisher) ?? 0;
+    perPublication.set(publisher, count + 1);
+    return count < MAX_PER_PUBLICATION;
+  });
   const pickedIndexes = new Set(picks.map(pick => pick.index));
   // Unpicked items are done with. Picked items are marked only once their draft is saved, so a
   // write that fails or a run that is cut off retries them next time.

@@ -699,7 +699,9 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
   );
 
   return (
-    <SafeAreaView style={[styles.container, isPhotoSearch && styles.containerDark]}>
+    <SafeAreaView style={[styles.container, isPhotoSearch && styles.containerDark]}
+      // Finder: let the white results sheet run under the home indicator instead of a dark strip.
+      edges={isPhotoSearch ? ['top', 'left', 'right'] : undefined}>
       {isPhotoSearch && <StatusBar barStyle="light-content" />}
       {/* Header — photo mode mirrors Google Lens: centered title, no search bar */}
       {isPhotoSearch ? (
@@ -794,14 +796,14 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
                 onNaturalSizeResolved={handleFinderNaturalSize} style={{ width: finderSize.width }}
                 onHotspotPress={hotspot => { haptics.tap(); finder.select(hotspot); }} />
               <View style={styles.finderPhotoTools} accessibilityLiveRegion="polite">
-                {finder.detecting ? <AppText style={styles.finderHint}>Finding the pieces…</AppText> : <View style={{ flex: 1 }} />}
+                {finder.detecting ? <AppText style={styles.finderHint}>Finding the pieces…</AppText> : null}
                 {canTryOnLook ? (
                   <TouchableOpacity onPress={() => { haptics.tap(); setShowLookSheet(true); }} accessibilityRole="button"
                     accessibilityLabel="Try on this whole look" style={[styles.finderTextAction, styles.finderLookAction]}>
                     <AppText style={styles.finderLookLabel}>Try on look</AppText>
                   </TouchableOpacity>
                 ) : null}
-                <TouchableOpacity onPress={() => setShowFinderCrop(true)} accessibilityRole="button" accessibilityLabel="Select or adjust an area of the photo" style={styles.finderTextAction}>
+                <TouchableOpacity onPress={() => setShowFinderCrop(true)} accessibilityRole="button" accessibilityLabel="Select or adjust an area of the photo" style={[styles.finderTextAction, styles.finderCropAction]}>
                   <AppText style={styles.finderCropLabel}>{finder.selected ? 'Adjust area' : 'Select area'}</AppText>
                 </TouchableOpacity>
               </View>
@@ -1150,12 +1152,14 @@ const styles = StyleSheet.create({
     marginBottom: 10,
     backgroundColor: 'rgba(17,24,39,0.18)',
   },
-  finderPhotoTools: { width: '100%', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, minHeight: 44, gap: 8 },
-  finderHint: { color: 'rgba(255,255,255,.7)', fontSize: 12, flex: 1 },
+  // Centered pair under the photo: solid primary + quiet outline secondary, same height.
+  finderPhotoTools: { width: '100%', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16, marginTop: 14, marginBottom: 18, minHeight: 44, gap: 10 },
+  finderHint: { color: 'rgba(255,255,255,.7)', fontSize: 12, textAlign: 'center' },
   finderTextAction: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 4 },
-  finderCropLabel: { color: '#FFFFFF', fontSize: 13, fontWeight: '600' },
-  finderLookAction: { marginRight: 12, paddingHorizontal: 14, borderRadius: 22, backgroundColor: '#FFFFFF' },
-  finderLookLabel: { color: '#111827', fontSize: 13, fontWeight: '700' },
+  finderCropAction: { height: 40, minHeight: 40, paddingHorizontal: 18, borderRadius: 20, borderWidth: StyleSheet.hairlineWidth * 2, borderColor: 'rgba(255,255,255,0.35)' },
+  finderCropLabel: { color: '#FFFFFF', fontSize: 13, fontWeight: '600', letterSpacing: 0.2 },
+  finderLookAction: { height: 40, minHeight: 40, paddingHorizontal: 18, borderRadius: 20, backgroundColor: '#FFFFFF' },
+  finderLookLabel: { color: '#111827', fontSize: 13, fontWeight: '600', letterSpacing: 0.2 },
   finderMasonryRow: {
     flexDirection: 'row',
     gap: MASONRY_GAP,

@@ -164,7 +164,8 @@ const initialOutfitState = {
   shoes: null,
   accessories: []
 };
-const SET_SUPPLEMENTAL_CATEGORIES = ['shoes', 'accessories'];
+// Worn with a set without replacing it (the server layers outerwear over a set).
+const SET_SUPPLEMENTAL_CATEGORIES = ['shoes', 'accessories', 'outerwear'];
 
 const ACCESSORY_CATEGORY_ALIASES = [
   'accessory',
@@ -1033,6 +1034,7 @@ export default function VirtualChangingRoomScreen({ userHasAvatar = false }: Vir
       return {
         ...initialOutfitState,
         outfit_set: item,
+        outerwear: baseOutfit?.outerwear ?? null,
         shoes: baseOutfit?.shoes ?? null,
         accessories: Array.isArray(baseOutfit?.accessories) ? baseOutfit.accessories : [],
       };

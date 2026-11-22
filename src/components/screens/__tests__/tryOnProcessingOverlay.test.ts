@@ -37,14 +37,15 @@ describe('VirtualChangingRoomScreen try-on processing overlay', () => {
     expect(screenSource).toContain('<TryOnLoadingExperience');
   });
 
-  it('keeps coordinated sets when staging supplemental shoes', () => {
+  it('keeps coordinated sets when staging supplemental shoes or a coat over them', () => {
     const screenSource = getScreenSource();
     const applyItemBody = screenSource.slice(
       screenSource.indexOf('const applyItemToOutfit ='),
       screenSource.indexOf('  const removeCategoryFromOutfit =')
     );
 
-    expect(screenSource).toContain("const SET_SUPPLEMENTAL_CATEGORIES = ['shoes', 'accessories'];");
+    expect(screenSource).toContain("const SET_SUPPLEMENTAL_CATEGORIES = ['shoes', 'accessories', 'outerwear'];");
+    expect(applyItemBody).toContain('outerwear: baseOutfit?.outerwear ?? null');
     expect(applyItemBody).toContain('SET_SUPPLEMENTAL_CATEGORIES.includes(normalizedCategory)');
     expect(applyItemBody).toContain('shoes: baseOutfit?.shoes ?? null');
     expect(applyItemBody).not.toContain('\n    next.outfit_set = null;\n    if (normalizedCategory ===');

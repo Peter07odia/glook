@@ -47,6 +47,8 @@ export interface LookPiecePlan {
 /** Too small to crop reliably; their descriptions ("gold round-face watch") search well. */
 const TEXT_SEARCH_LABELS = new Set(['watch', 'jewelry', 'tie', 'scarf', 'belt']);
 const GARMENT_SLOTS = new Set<LookSlot>(['tops', 'bottoms', 'dress', 'outerwear', 'outfit_set']);
+/** Worn together with a set rather than replacing it (canvas SET_SUPPLEMENTAL_CATEGORIES). */
+const SET_COMPANION_SLOTS = new Set<LookSlot>(['outerwear', 'shoes', 'accessories']);
 const area = (h: Hotspot) => h.bbox.w * h.bbox.h;
 function overlapShare(piece: Hotspot, other: Hotspot): number {
   const a = piece.bbox, b = other.bbox;
@@ -73,7 +75,8 @@ const inside = (h: Hotspot, container: Hotspot) => {
 /**
  * Turns Finder detections into the pieces a canvas can wear together.
  * Mirrors the canvas's own slot rules so nothing staged is silently replaced:
- * a dress excludes a top and bottom, a set excludes the main garments.
+ * a dress excludes a top and bottom, a set excludes a top, bottom and dress
+ * (a coat or jacket is worn over it).
  */
 export function planLookPieces(hotspots: Hotspot[]): LookPiecePlan[] {
   const typed = hotspots
@@ -91,8 +94,9 @@ export function planLookPieces(hotspots: Hotspot[]): LookPiecePlan[] {
   const pieces = typed.filter(entry => entry.slot !== 'outfit_set');
   // A set whose region already has individually detected pieces is better
   // shopped piece by piece; a set with nothing inside it stays whole.
+  // Outerwear is worn over a set, so a coat around it does not count as a piece inside it.
   const sets = typed.filter(entry => entry.slot === 'outfit_set'
-    && !pieces.some(piece => piece.slot !== 'shoes' && piece.slot !== 'accessories' && inside(piece.hotspot, entry.hotspot)));
+    && !pieces.some(piece => !SET_COMPANION_SLOTS.has(piece.slot) && inside(piece.hotspot, entry.hotspot)));
 
   const chosen: Array<{ hotspot: Hotspot; slot: LookSlot }> = [];
   let accessories = 0;
@@ -105,8 +109,8 @@ export function planLookPieces(hotspots: Hotspot[]): LookPiecePlan[] {
     }
     const taken = new Set(chosen.map(item => item.slot));
     if (taken.has(entry.slot)) continue;
-    if (taken.has('outfit_set') && ['tops', 'bottoms', 'dress', 'outerwear'].includes(entry.slot)) continue;
-    if (entry.slot === 'outfit_set' && ['tops', 'bottoms', 'dress', 'outerwear'].some(slot => taken.has(slot as LookSlot))) continue;
+    if (taken.has('outfit_set') && ['tops', 'bottoms', 'dress'].includes(entry.slot)) continue;
+    if (entry.slot === 'outfit_set' && ['tops', 'bottoms', 'dress'].some(slot => taken.has(slot as LookSlot))) continue;
     if (taken.has('dress') && (entry.slot === 'tops' || entry.slot === 'bottoms')) continue;
     if (entry.slot === 'dress' && (taken.has('tops') || taken.has('bottoms'))) continue;
     chosen.push(entry);

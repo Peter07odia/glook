@@ -507,13 +507,14 @@ class VirtualTryOnService {
     if (categorized.outfit_set.length > 0) {
       const nonSupplementalItems = items.filter((item) => {
         const categoryType = item.categoryType || this.inferCategoryType(item.category);
-        return !['outfit_set', 'shoes', 'accessories'].includes(categoryType);
+        // A coat or jacket is layered over a set (server LAYER_ORDER: outfit_set -> outerwear).
+        return !['outfit_set', 'outerwear', 'shoes', 'accessories'].includes(categoryType);
       });
 
       if (categorized.outfit_set.length > 1 || nonSupplementalItems.length > 0) {
         return {
           valid: false,
-          message: 'A coordinated set can only be combined with shoes or accessories'
+          message: 'A coordinated set can only be combined with a coat or jacket, shoes or accessories'
         };
       }
     }

@@ -18,6 +18,7 @@ test('parseFeed parses RSS items', () => {
     description: 'Short one',
     publishedAt: '2026-11-16T10:00:00.000Z',
     publisher: 'Vogue',
+    image: null,
   });
   assertEquals(items[1].title, 'Second & story');
 });
@@ -46,6 +47,7 @@ test('parseFeed parses Atom entries', () => {
     description: 'Sum',
     publishedAt: '2026-11-18T12:00:00.000Z',
     publisher: 'Hypebeast',
+    image: null,
   }]);
 });
 
@@ -68,4 +70,33 @@ test('parseFeed sets publishedAt null for unparseable dates', () => {
 test('parseFeed returns [] for HTML or garbage', () => {
   assertEquals(parseFeed('<html><body>403 Forbidden</body></html>', 'X'), []);
   assertEquals(parseFeed('', 'X'), []);
+});
+
+const one = (inner: string) => `<rss><channel><item><title>T</title><link>https://x.com/t</link>${inner}</item></channel></rss>`;
+
+test('parseFeed reads the photo from media:content', () => {
+  assertEquals(parseFeed(one('<media:content url="https://cdn.x.com/a.jpg?w=1&amp;h=2" medium="image"/>'), 'X')[0].image,
+    'https://cdn.x.com/a.jpg?w=1&h=2');
+});
+
+test('parseFeed falls back to media:thumbnail when media:content is empty', () => {
+  assertEquals(parseFeed(one('<media:content/><media:thumbnail url="https://cdn.x.com/t.jpg" width="10"/>'), 'X')[0].image,
+    'https://cdn.x.com/t.jpg');
+});
+
+test('parseFeed reads an image enclosure', () => {
+  assertEquals(parseFeed(one('<enclosure url="https://cdn.x.com/e.jpg" type="image/jpeg"/>'), 'X')[0].image, 'https://cdn.x.com/e.jpg');
+});
+
+test('parseFeed ignores a non-image enclosure', () => {
+  assertEquals(parseFeed(one('<enclosure url="https://cdn.x.com/a.mp3" type="audio/mpeg"/>'), 'X')[0].image, null);
+});
+
+test('parseFeed reads the first img in the article body', () => {
+  const xml = one('<content:encoded><![CDATA[<p>Hi</p><img width="620" src="https://img.x.com/1.jpg"/><img src="https://img.x.com/2.jpg"/>]]></content:encoded>');
+  assertEquals(parseFeed(xml, 'X')[0].image, 'https://img.x.com/1.jpg');
+});
+
+test('parseFeed rejects non-https images', () => {
+  assertEquals(parseFeed(one('<media:content url="http://cdn.x.com/a.jpg"/>'), 'X')[0].image, null);
 });

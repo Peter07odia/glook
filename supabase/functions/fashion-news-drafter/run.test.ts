@@ -32,6 +32,7 @@ function fakeDeps(overrides: Partial<DrafterDeps> = {}) {
     slugTaken: async () => false,
     insertDraft: async row => { inserted.push(row); },
     notifyEditors: async count => { notified.push(count); },
+    findImage: async () => null,
     ...overrides,
   };
   return { deps, calls, inserted, marked, notified };
@@ -184,4 +185,26 @@ test('drafts at most 2 stories from the same publication', async () => {
   });
   await runDrafter(deps);
   assertEquals(inserted.length, 2);
+});
+
+test('looks up a page photo only for picks whose feed had none', async () => {
+  const looked: string[] = [];
+  const { deps, inserted } = fakeDeps({
+    fetchText: async url => url === 'https://feed.one/rss'
+      ? rss('https://one.com/a', 'https://one.com/b').replace('<link>https://one.com/a</link>',
+        '<link>https://one.com/a</link><media:content url="https://cdn.one.com/a.jpg"/>')
+      : rss('https://two.com/c'),
+    findImage: async link => { looked.push(link); return 'https://cdn.one.com/page.jpg'; },
+  });
+  await runDrafter(deps);
+  const photos = Object.fromEntries(inserted.map(row => [row.sources[0].url, (row.sources[0] as { image?: { url: string } }).image?.url]));
+  assertEquals(looked, ['https://one.com/b']);
+  assertEquals(photos, { 'https://one.com/a': 'https://cdn.one.com/a.jpg', 'https://one.com/b': 'https://cdn.one.com/page.jpg' });
+});
+
+test('a failed photo lookup still drafts the story without a photo', async () => {
+  const { deps, inserted } = fakeDeps({ findImage: async () => { throw new Error('timeout'); } });
+  await runDrafter(deps);
+  assertEquals(inserted.length, 2);
+  assertEquals('image' in inserted[0].sources[0], false);
 });

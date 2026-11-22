@@ -2,7 +2,7 @@
 // editors to publish or discard in the app. Auth: x-fashion-drafter-secret header (deploy with
 // verify_jwt off; there is no user session in a cron call).
 import { createClient } from 'npm:@supabase/supabase-js@2';
-import { deleteExpiredAutoDrafts, sendEditorPush } from './deps.ts';
+import { deleteExpiredAutoDrafts, ogImage, sendEditorPush } from './deps.ts';
 import { pickStories, writeStory } from './gemini.ts';
 import { runDrafter } from './run.ts';
 
@@ -65,6 +65,14 @@ Deno.serve(async request => {
         return Boolean(data);
       },
       insertDraft: async row => check(await db.from('fashion_articles').insert(row)),
+      findImage: async link => {
+        const response = await fetch(link, {
+          headers: { 'user-agent': 'Mozilla/5.0 (compatible; GlookNews/1.0)', accept: 'text/html' },
+          signal: AbortSignal.timeout(8_000),
+        });
+        if (!response.ok) return null;
+        return ogImage(await response.text());
+      },
       notifyEditors: async count => {
         const { data: editors, error } = await db.from('fashion_editors').select('user_id');
         if (error || !editors?.length) return;

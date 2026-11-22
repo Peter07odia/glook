@@ -1,5 +1,5 @@
 // Runs under both `deno test` and jest (no runtime-specific imports).
-import { deleteExpiredAutoDrafts, sendEditorPush } from './deps.ts';
+import { deleteExpiredAutoDrafts, ogImage, sendEditorPush } from './deps.ts';
 import { assertEquals, test } from '../gemini-chat/testRuntime.ts';
 
 test('expiry deletes only automatic drafts older than the cutoff', async () => {
@@ -48,4 +48,24 @@ test('sendEditorPush uses singular copy for one story', async () => {
 test('sendEditorPush reports an HTTP failure', async () => {
   const fetchFn = async () => ({ ok: false, status: 503, json: async () => ({}) });
   assertEquals(await sendEditorPush(fetchFn, ['t'], 2), ['HTTP 503']);
+});
+
+test('ogImage reads og:image in either attribute order and decodes entities', () => {
+  assertEquals(ogImage('<head><meta property="og:image" content="https://wwd.com/a.jpg?w=1&amp;h=2"></head>'), 'https://wwd.com/a.jpg?w=1&h=2');
+  assertEquals(ogImage(`<meta content='https://hs.com/b.jpg' property='og:image' />`), 'https://hs.com/b.jpg');
+});
+
+test('ogImage falls back to twitter:image and rejects non-https', () => {
+  assertEquals(ogImage('<meta name="twitter:image" content="https://x.com/t.jpg">'), 'https://x.com/t.jpg');
+  assertEquals(ogImage('<meta property="og:image" content="http://x.com/a.jpg">'), null);
+  assertEquals(ogImage('<html></html>'), null);
+});
+
+test('ogImage decodes numeric entities in the photo link', () => {
+  assertEquals(ogImage('<meta property="og:image" content="https://wwd.com/a.png?w=1000&#038;h=563" />'), 'https://wwd.com/a.png?w=1000&h=563');
+});
+
+test('ogImage finds a photo deep inside a large head', () => {
+  const html = `<html><head>${'<script>x</script>'.repeat(30_000)}<meta property="og:image" content="https://wwd.com/deep.jpg"></head><body></body></html>`;
+  assertEquals(ogImage(html), 'https://wwd.com/deep.jpg');
 });

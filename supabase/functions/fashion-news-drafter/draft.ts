@@ -11,7 +11,7 @@ export type DraftRow = {
   title: string;
   summary: string;
   body: string[];
-  sources: { label: string; publisher: string; url: string }[];
+  sources: { label: string; publisher: string; url: string; image?: { url: string; alt: string; credit: string } }[];
   styling_note: string | null;
   origin: 'auto';
   published_at: null;
@@ -76,7 +76,12 @@ export function buildDraft(raw: unknown, item: FeedItem, topic: Topic): DraftRow
     title,
     summary,
     body: body as string[],
-    sources: [{ label: 'Read the full story', publisher: item.publisher, url: cleanUrl(item.link) }],
+    sources: [{
+      label: 'Read the full story',
+      publisher: item.publisher,
+      url: cleanUrl(item.link),
+      ...(item.image ? { image: { url: item.image, alt: title, credit: item.publisher } } : {}),
+    }],
     styling_note: text(raw.styling_note, 200),
     origin: 'auto',
     published_at: null,

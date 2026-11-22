@@ -17,6 +17,8 @@ export type DrafterDeps = {
   slugTaken: (slug: string) => Promise<boolean>;
   insertDraft: (row: DraftRow) => Promise<void>;
   notifyEditors: (count: number) => Promise<void>;
+  /** Photo the article page shares (og:image), for items whose feed had none. */
+  findImage: (link: string) => Promise<string | null>;
 };
 
 export async function runDrafter(deps: DrafterDeps): Promise<{ considered: number; drafted: number }> {
@@ -56,12 +58,17 @@ export async function runDrafter(deps: DrafterDeps): Promise<{ considered: numbe
   if (unpicked.length) await deps.markSeen(unpicked);
 
   // Writes run in parallel to stay well inside the edge function time limit.
-  const written = await Promise.allSettled(picks.map(({ index, topic }) => deps.write(candidates[index], topic)));
+  const [written, photos] = await Promise.all([
+    Promise.allSettled(picks.map(({ index, topic }) => deps.write(candidates[index], topic))),
+    Promise.allSettled(picks.map(({ index }) =>
+      candidates[index].image ? Promise.resolve(candidates[index].image) : deps.findImage(candidates[index].link))),
+  ]);
 
   const usedSlugs = new Set<string>();
   let drafted = 0;
   for (const [position, { index, topic }] of picks.entries()) {
-    const item = candidates[index];
+    const photo = photos[position];
+    const item = { ...candidates[index], image: photo.status === 'fulfilled' ? photo.value : null };
     try {
       const outcome = written[position];
       if (outcome.status === 'rejected') throw outcome.reason;

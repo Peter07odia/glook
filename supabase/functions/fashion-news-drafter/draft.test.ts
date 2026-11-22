@@ -94,3 +94,13 @@ test('buildDraft stores the cleaned source link without tracking params', () => 
   const tracked = { ...item, link: 'https://hypebeast.com/2026/11/fear-of-god-ten?utm_source=rss' };
   assertEquals(buildDraft(story, tracked, 'designer-drops')?.sources[0].url, 'https://hypebeast.com/2026/11/fear-of-god-ten');
 });
+
+test('buildDraft attaches the publisher photo with credit', () => {
+  const withPhoto = { ...item, image: 'https://image-cdn.hypb.st/fog.jpg' };
+  assertEquals(buildDraft(story, withPhoto, 'designer-drops')?.sources[0], {
+    label: 'Read the full story',
+    publisher: 'Hypebeast',
+    url: 'https://hypebeast.com/2026/11/fear-of-god-ten',
+    image: { url: 'https://image-cdn.hypb.st/fog.jpg', alt: 'Fear of God opens its tenth chapter', credit: 'Hypebeast' },
+  });
+});

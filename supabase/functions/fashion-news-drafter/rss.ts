@@ -7,6 +7,8 @@ export type FeedItem = {
   description: string;
   publishedAt: string | null;
   publisher: string;
+  /** Publisher photo for the story (https only), when the feed provides one. */
+  image?: string | null;
 };
 
 const NAMED_ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
@@ -36,6 +38,28 @@ function toIso(value: string): string | null {
   return Number.isNaN(time) ? null : new Date(time).toISOString();
 }
 
+const attr = (tag: string, name: string): string => {
+  const match = new RegExp(`\\b${name}=["']([^"']+)["']`, 'i').exec(tag);
+  return match ? decodeEntities(match[1]).trim() : '';
+};
+const httpsOnly = (url: string): string | null => url.startsWith('https://') ? url : null;
+
+/** First usable photo: media:content, media:thumbnail, image enclosure, then the first <img> in the body. */
+function feedImage(block: string, body: string): string | null {
+  const tags = (name: string) => [...block.matchAll(new RegExp(`<${name}\\b[^>]*>`, 'gi'))].map(match => match[0]);
+  for (const tag of [...tags('media:content'), ...tags('media:thumbnail')]) {
+    const url = httpsOnly(attr(tag, 'url'));
+    if (url) return url;
+  }
+  for (const tag of tags('enclosure')) {
+    const type = attr(tag, 'type');
+    const url = attr(tag, 'url');
+    if ((type.startsWith('image/') || (!type && /\.(jpe?g|png|webp)(\?|$)/i.test(url))) && httpsOnly(url)) return url;
+  }
+  const img = /<img\b[^>]*\bsrc=["']([^"']+)["']/i.exec(body);
+  return img ? httpsOnly(decodeEntities(img[1]).trim()) : null;
+}
+
 function atomLink(block: string): string {
   const links = [...block.matchAll(/<link\b([^>]*)\/?>/gi)].map(match => match[1]);
   const preferred = links.find(attrs => !/rel=/i.test(attrs) || /rel=["']alternate["']/i.test(attrs));
@@ -52,23 +76,27 @@ export function parseFeed(xml: string, publisher: string): FeedItem[] {
   for (const block of rssBlocks) {
     const description = tagText(block, 'description');
     const content = tagText(block, 'content:encoded');
+    const body = content.length > description.length ? content : description;
     items.push({
       title: tagText(block, 'title'),
       link: tagText(block, 'link'),
-      description: content.length > description.length ? content : description,
+      description: body,
       publishedAt: toIso(tagText(block, 'pubDate') || tagText(block, 'dc:date')),
       publisher,
+      image: feedImage(block, body),
     });
   }
   for (const block of atomBlocks) {
     const summary = tagText(block, 'summary');
     const content = tagText(block, 'content');
+    const body = content.length > summary.length ? content : summary;
     items.push({
       title: tagText(block, 'title'),
       link: atomLink(block),
-      description: content.length > summary.length ? content : summary,
+      description: body,
       publishedAt: toIso(tagText(block, 'published') || tagText(block, 'updated')),
       publisher,
+      image: feedImage(block, body),
     });
   }
   return items.filter(item => item.title && item.link.startsWith('https://'));

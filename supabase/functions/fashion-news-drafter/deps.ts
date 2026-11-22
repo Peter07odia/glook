@@ -31,3 +31,25 @@ export async function sendEditorPush(fetchFn: FetchLike, tokens: string[], count
     .filter(ticket => ticket.status !== 'ok')
     .map(ticket => ticket.details?.error ?? ticket.message ?? 'unknown');
 }
+
+const decodeAttr = (value: string) => value
+  .replace(/&#x([0-9a-f]+);/gi, (_, hex: string) => String.fromCodePoint(parseInt(hex, 16)))
+  .replace(/&#(\d+);/g, (_, dec: string) => String.fromCodePoint(parseInt(dec, 10)))
+  .replace(/&amp;/g, '&');
+
+/** The page's share photo (og:image, else twitter:image), https only. Reads only the <head>. */
+export function ogImage(html: string): string | null {
+  const headEnd = html.search(/<\/head>/i);
+  const head = html.slice(0, headEnd >= 0 ? headEnd : 1_500_000);
+  for (const key of ['og:image', 'og:image:url', 'twitter:image']) {
+    for (const tag of head.match(/<meta\b[^>]*>/gi) ?? []) {
+      const name = /\b(?:property|name)=["']([^"']+)["']/i.exec(tag)?.[1];
+      if (name?.toLowerCase() !== key) continue;
+      const raw = /\bcontent=["']([^"']+)["']/i.exec(tag)?.[1];
+      const content = raw ? decodeAttr(raw).trim() : undefined;
+      if (content?.startsWith('https://')) return content;
+      if (content) return null;
+    }
+  }
+  return null;
+}

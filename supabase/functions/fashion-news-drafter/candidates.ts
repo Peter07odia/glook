@@ -5,18 +5,29 @@ const MAX_CANDIDATES = 60;
 const MAX_WRITER_INPUT = 1500;
 const TRACKING_PARAM = /^(utm_.*|fbclid|gclid|mbid|mc_cid|mc_eid)$/i;
 
-/** Canonical form of an article link, used for seen-tracking and dedupe. */
-export function normalizeUrl(url: string): string {
+/** The link without tracking params or fragment; safe to store and open. */
+export function cleanUrl(url: string): string {
   try {
     const parsed = new URL(url);
     parsed.hash = '';
     for (const key of [...parsed.searchParams.keys()]) {
       if (TRACKING_PARAM.test(key)) parsed.searchParams.delete(key);
     }
-    parsed.pathname = parsed.pathname.replace(/\/+$/, '') || '/';
-    const query = parsed.searchParams.toString();
-    const path = parsed.pathname === '/' ? '' : parsed.pathname;
-    return `${parsed.protocol}//${parsed.host.toLowerCase()}${path}${query ? `?${query}` : ''}`;
+    return parsed.toString();
+  } catch {
+    return url.trim();
+  }
+}
+
+/** Canonical key for an article link, used for seen-tracking and dedupe (not for display). */
+export function normalizeUrl(url: string): string {
+  try {
+    const parsed = new URL(cleanUrl(url));
+    const host = parsed.host.toLowerCase().replace(/^www\./, '');
+    const path = parsed.pathname.replace(/\/+$/, '');
+    // Sorted by hand: some URL polyfills (React Native, used under jest) make sort() a no-op.
+    const query = parsed.search.replace(/^\?/, '').split('&').filter(Boolean).sort().join('&');
+    return `${parsed.protocol}//${host}${path}${query ? `?${query}` : ''}`;
   } catch {
     return url.trim();
   }

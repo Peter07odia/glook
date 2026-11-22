@@ -89,3 +89,8 @@ test('slugify makes a valid slug', () => {
 test('withSuffix appends a number', () => {
   assertEquals(withSuffix('fear-of-god', 2), 'fear-of-god-2');
 });
+
+test('buildDraft stores the cleaned source link without tracking params', () => {
+  const tracked = { ...item, link: 'https://hypebeast.com/2026/11/fear-of-god-ten?utm_source=rss' };
+  assertEquals(buildDraft(story, tracked, 'designer-drops')?.sources[0].url, 'https://hypebeast.com/2026/11/fear-of-god-ten');
+});

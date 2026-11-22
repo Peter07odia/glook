@@ -214,4 +214,25 @@ describe('FashionEditorial', () => {
     expect(control('tab', 'Drafts (0)')).toBeDefined();
     alert.mockRestore();
   });
+
+  it('falls back to Latest when a non-editor opens the drafts link', async () => {
+    await act(async () => {
+      tree = create(<FashionEditorial userId="reader" initialTab="drafts" canStyle onClose={jest.fn()} onStyle={jest.fn()} />);
+    });
+    expect(control('tab', 'Latest').props.accessibilityState.selected).toBe(true);
+    expect(texts()).not.toContain('No drafts to review. New ones arrive Monday and Thursday mornings.');
+  });
+
+  it('removes a draft that expired mid-review and says so', async () => {
+    jest.mocked(fashionDraftsService.isEditor).mockResolvedValue(true);
+    jest.mocked(fashionDraftsService.listDrafts).mockResolvedValue([draft('a', 'Draft A')] as never);
+    jest.mocked(fashionDraftsService.publish).mockRejectedValue(new Error('Draft not found'));
+    await act(async () => {
+      tree = create(<FashionEditorial userId="editor" initialTab="drafts" canStyle onClose={jest.fn()} onStyle={jest.fn()} />);
+    });
+    act(() => control('button', 'Draft A').props.onPress());
+    await act(async () => control('button', 'Publish story').props.onPress());
+    expect(texts()).toContain('This draft is no longer available.');
+    expect(control('tab', 'Drafts (0)')).toBeDefined();
+  });
 });

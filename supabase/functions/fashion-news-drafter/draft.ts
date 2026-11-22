@@ -1,3 +1,4 @@
+import { cleanUrl } from './candidates.ts';
 import type { FeedItem } from './rss.ts';
 
 export const TOPICS = ['seasonal-trends', 'designer-drops', 'street-style'] as const;
@@ -75,7 +76,7 @@ export function buildDraft(raw: unknown, item: FeedItem, topic: Topic): DraftRow
     title,
     summary,
     body: body as string[],
-    sources: [{ label: 'Read the full story', publisher: item.publisher, url: item.link }],
+    sources: [{ label: 'Read the full story', publisher: item.publisher, url: cleanUrl(item.link) }],
     styling_note: text(raw.styling_note, 200),
     origin: 'auto',
     published_at: null,

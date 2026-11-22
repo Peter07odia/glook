@@ -10,7 +10,7 @@ const item = (link: string, publishedAt: string | null, title = 'T'): FeedItem =
 test('normalizeUrl drops tracking params, hash, trailing slash and host case', () => {
   assertEquals(
     normalizeUrl('https://WWW.Vogue.com/a/?utm_source=rss&id=7&fbclid=x&mbid=y#top'),
-    'https://www.vogue.com/a?id=7',
+    'https://vogue.com/a?id=7',
   );
 });
 
@@ -27,7 +27,7 @@ test('selectCandidates drops items older than 4 days and undated items', () => {
 test('selectCandidates drops seen links including utm variants', () => {
   const picked = selectCandidates(
     [item('https://www.vogue.com/a/?utm_source=rss#top', '2026-11-21T12:00:00.000Z')],
-    new Set(['https://www.vogue.com/a']),
+    new Set([normalizeUrl('https://www.vogue.com/a')]),
     now,
   );
   assertEquals(picked, []);
@@ -56,4 +56,8 @@ test('writerInput strips tags and trims to 1500 characters', () => {
   assertEquals(text.startsWith('Headline\n\nHello world word'), true);
   assertEquals(text.length <= 1500, true);
   assertEquals(text.includes('<'), false);
+});
+
+test('normalizeUrl folds www and sorts query params', () => {
+  assertEquals(normalizeUrl('https://www.vogue.com/a?b=2&a=1'), normalizeUrl('https://vogue.com/a?a=1&b=2'));
 });

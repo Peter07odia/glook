@@ -83,7 +83,8 @@ type Props = {
 export default function FashionEditorial({ userId, initialArticleSlug, initialTab, canStyle, onClose, onStyle }: Props) {
   const { fonts } = useEntryTheme();
   const [tab, setTab] = useState<Tab>(initialTab ?? (initialArticleSlug ? 'following' : 'latest'));
-  const [isEditor, setIsEditor] = useState(false);
+  const [editorCheck, setEditorCheck] = useState<'checking' | 'yes' | 'no'>('checking');
+  const isEditor = editorCheck === 'yes';
   const [drafts, setDrafts] = useState<Article[]>([]);
   const [topics, setTopics] = useState<Topic[]>([]);
   const [articles, setArticles] = useState<Article[]>([]);
@@ -125,14 +126,18 @@ export default function FashionEditorial({ userId, initialArticleSlug, initialTa
     }
     // Editor review is optional: any failure here simply leaves the Drafts tab hidden.
     async function readDrafts() {
-      if (!(await fashionDraftsService.isEditor())) return;
+      if (!(await fashionDraftsService.isEditor())) throw new Error('Not an editor');
       const rows = await fashionDraftsService.listDrafts();
       if (!current) return;
       setDrafts(rows);
-      setIsEditor(true);
+      setEditorCheck('yes');
     }
     void read().catch(() => { if (current) setLoad('error'); });
-    void readDrafts().catch(() => {});
+    void readDrafts().catch(() => {
+      if (!current) return;
+      setEditorCheck('no');
+      setTab(previous => previous === 'drafts' ? 'latest' : previous);
+    });
     return () => { current = false; };
   }, [initialArticleSlug, reload, userId]);
 
@@ -145,8 +150,14 @@ export default function FashionEditorial({ userId, initialArticleSlug, initialTa
       setDrafts(previous => previous.filter(draft => draft.slug !== slug));
       setSelected(undefined);
       if (action === 'publish') setReload(value => value + 1);
-    } catch {
-      setNotice(action === 'publish' ? 'Couldn’t publish this story. Try again.' : 'Couldn’t discard this story. Try again.');
+    } catch (error) {
+      if (error instanceof Error && /draft not found/i.test(error.message)) {
+        setDrafts(previous => previous.filter(draft => draft.slug !== slug));
+        setSelected(undefined);
+        setNotice('This draft is no longer available.');
+      } else {
+        setNotice(action === 'publish' ? 'Couldn’t publish this story. Try again.' : 'Couldn’t discard this story. Try again.');
+      }
     } finally {
       setSaving(false);
     }
@@ -263,6 +274,9 @@ export default function FashionEditorial({ userId, initialArticleSlug, initialTa
             <FashionArticleChat key={active.slug} articleSlug={active.slug} title={active.title} />
           ) : (
             <ScrollView key={selected ?? tab} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+              {load === 'ready' && !selected && tab === 'drafts' && editorCheck === 'checking' && (
+                <ActivityIndicator color={accent} accessibilityLabel="Loading drafts" />
+              )}
               {load === 'loading' && <ActivityIndicator color={accent} accessibilityLabel="Loading fashion stories" />}
               {load === 'error' && (
                 <View style={styles.section}>
@@ -324,7 +338,7 @@ export default function FashionEditorial({ userId, initialArticleSlug, initialTa
                 </View>
               )}
 
-              {load === 'ready' && !selected && (
+              {load === 'ready' && !selected && !(tab === 'drafts' && editorCheck === 'checking') && (
                 <>
                   {tab === 'following' && (
                     <View style={styles.section}>

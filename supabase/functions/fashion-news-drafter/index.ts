@@ -2,11 +2,10 @@
 // editors to publish or discard in the app. Auth: x-fashion-drafter-secret header (deploy with
 // verify_jwt off; there is no user session in a cron call).
 import { createClient } from 'npm:@supabase/supabase-js@2';
-import { deleteExpiredAutoDrafts } from './deps.ts';
+import { deleteExpiredAutoDrafts, sendEditorPush } from './deps.ts';
 import { pickStories, writeStory } from './gemini.ts';
 import { runDrafter } from './run.ts';
 
-const EXPO_SEND = 'https://exp.host/--/api/v2/push/send';
 const CHUNK = 50;
 
 const chunks = <T>(values: T[]) =>
@@ -72,16 +71,12 @@ Deno.serve(async request => {
         const { data: devices } = await db.from('user_push_tokens').select('expo_push_token')
           .in('user_id', editors.map(editor => editor.user_id)).eq('enabled', true);
         if (!devices?.length) return;
-        const body = count === 1 ? '1 new fashion story ready to review' : `${count} new fashion stories ready to review`;
-        const response = await fetch(EXPO_SEND, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-          signal: AbortSignal.timeout(12_000),
-          body: JSON.stringify(devices.map(device => ({
-            to: device.expo_push_token, title: 'New fashion stories', body, data: { fashionDrafts: true },
-          }))),
-        });
-        if (!response.ok) console.warn('Editor push failed:', response.status);
+        const errors = await sendEditorPush(
+          (url, init) => fetch(url, { ...init, signal: AbortSignal.timeout(12_000) }),
+          devices.map(device => device.expo_push_token),
+          count,
+        );
+        if (errors.length) console.warn('Editor push errors:', errors.join(', '));
       },
     });
     return Response.json(result);

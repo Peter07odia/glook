@@ -13,3 +13,21 @@ export async function deleteExpiredAutoDrafts(db: { from: (table: string) => unk
   const { error } = await query.delete().is('published_at', null).eq('origin', 'auto').lt('created_at', before);
   if (error) throw new Error(error.message);
 }
+
+type FetchLike = (url: string, init: { method: string; headers: Record<string, string>; body: string; signal?: AbortSignal }) =>
+  Promise<{ ok: boolean; status: number; json: () => Promise<unknown> }>;
+
+/** Sends the "stories ready" push to editor devices. Returns delivery errors (empty when all accepted). */
+export async function sendEditorPush(fetchFn: FetchLike, tokens: string[], count: number): Promise<string[]> {
+  const body = count === 1 ? '1 new fashion story ready to review' : `${count} new fashion stories ready to review`;
+  const response = await fetchFn('https://exp.host/--/api/v2/push/send', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify(tokens.map(to => ({ to, title: 'New fashion stories', body, data: { fashionDrafts: true } }))),
+  });
+  if (!response.ok) return [`HTTP ${response.status}`];
+  const result = await response.json() as { data?: { status?: string; details?: { error?: string }; message?: string }[] };
+  return (result.data ?? [])
+    .filter(ticket => ticket.status !== 'ok')
+    .map(ticket => ticket.details?.error ?? ticket.message ?? 'unknown');
+}

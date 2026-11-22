@@ -2,6 +2,7 @@
 // editors to publish or discard in the app. Auth: x-fashion-drafter-secret header (deploy with
 // verify_jwt off; there is no user session in a cron call).
 import { createClient } from 'npm:@supabase/supabase-js@2';
+import { deleteExpiredAutoDrafts } from './deps.ts';
 import { pickStories, writeStory } from './gemini.ts';
 import { runDrafter } from './run.ts';
 
@@ -28,8 +29,7 @@ Deno.serve(async request => {
   try {
     const result = await runDrafter({
       now: () => new Date(),
-      deleteExpiredDrafts: async before => check(
-        await db.from('fashion_articles').delete().is('published_at', null).lt('created_at', before)),
+      deleteExpiredDrafts: before => deleteExpiredAutoDrafts(db, before),
       loadFeeds: async () => {
         const { data, error } = await db.from('fashion_news_feeds').select('url, publisher').eq('enabled', true);
         if (error) throw new Error(error.message);
@@ -58,7 +58,6 @@ Deno.serve(async request => {
             .upsert(part.map(url => ({ url })), { onConflict: 'url', ignoreDuplicates: true }));
         }
       },
-      unmarkSeen: async urls => check(await db.from('fashion_news_seen_items').delete().in('url', urls)),
       pick: candidates => pickStories(apiKey, candidates),
       write: (item, topic) => writeStory(apiKey, item, topic),
       slugTaken: async slug => {

@@ -10,9 +10,10 @@ describe('fashionNotificationTarget', () => {
     expect(fashionNotificationTarget({ fashionArticleSlug: 42 })).toBeNull();
   });
 
-  it('opens the drafts tab only for fashionDrafts === true', () => {
+  it('opens the drafts tab for fashionDrafts true or "true" (platforms may stringify push data)', () => {
     expect(fashionNotificationTarget({ fashionDrafts: true })).toEqual({ drafts: true });
-    expect(fashionNotificationTarget({ fashionDrafts: 'true' })).toBeNull();
+    expect(fashionNotificationTarget({ fashionDrafts: 'true' })).toEqual({ drafts: true });
+    expect(fashionNotificationTarget({ fashionDrafts: 'false' })).toBeNull();
   });
 
   it('ignores unrelated notifications', () => {

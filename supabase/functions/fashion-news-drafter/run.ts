@@ -11,7 +11,6 @@ export type DrafterDeps = {
   fetchText: (url: string) => Promise<string>;
   loadSeen: (urls: string[]) => Promise<Set<string>>;
   markSeen: (urls: string[]) => Promise<void>;
-  unmarkSeen: (urls: string[]) => Promise<void>;
   pick: (candidates: FeedItem[]) => Promise<unknown>;
   write: (item: FeedItem, topic: Topic) => Promise<unknown>;
   slugTaken: (slug: string) => Promise<boolean>;
@@ -37,28 +36,47 @@ export async function runDrafter(deps: DrafterDeps): Promise<{ considered: numbe
   const candidates = selectCandidates(items, seen, now);
   if (!candidates.length) return { considered: 0, drafted: 0 };
 
-  // A failed pick throws before anything is marked, so the same items are retried next run.
-  const picks = parsePicks(await deps.pick(candidates), candidates.length);
-  await deps.markSeen(candidates.map(item => normalizeUrl(item.link)));
+  // A failed or malformed pick throws before anything is marked, so the items are retried next run.
+  const rawPicks = await deps.pick(candidates);
+  if (typeof rawPicks !== 'object' || rawPicks === null || !Array.isArray((rawPicks as { picks?: unknown }).picks)) {
+    throw new Error('Invalid pick response');
+  }
+  const picks = parsePicks(rawPicks, candidates.length);
+  const pickedIndexes = new Set(picks.map(pick => pick.index));
+  // Unpicked items are done with. Picked items are marked only once their draft is saved, so a
+  // write that fails or a run that is cut off retries them next time.
+  const unpicked = candidates.filter((_, index) => !pickedIndexes.has(index)).map(item => normalizeUrl(item.link));
+  if (unpicked.length) await deps.markSeen(unpicked);
+
+  // Writes run in parallel to stay well inside the edge function time limit.
+  const written = await Promise.allSettled(picks.map(({ index, topic }) => deps.write(candidates[index], topic)));
 
   const usedSlugs = new Set<string>();
   let drafted = 0;
-  for (const { index, topic } of picks) {
+  for (const [position, { index, topic }] of picks.entries()) {
     const item = candidates[index];
     try {
-      const row = buildDraft(await deps.write(item, topic), item, topic);
+      const outcome = written[position];
+      if (outcome.status === 'rejected') throw outcome.reason;
+      const row = buildDraft(outcome.value, item, topic);
       if (!row) throw new Error('Story failed validation');
       row.slug = await uniqueSlug(row.slug, usedSlugs, deps.slugTaken);
       await deps.insertDraft(row);
       usedSlugs.add(row.slug);
       drafted += 1;
+      await deps.markSeen([normalizeUrl(item.link)]);
     } catch (error) {
       console.warn('Draft skipped:', error instanceof Error ? error.message : 'unknown');
-      await deps.unmarkSeen([normalizeUrl(item.link)]);
     }
   }
 
-  if (drafted > 0) await deps.notifyEditors(drafted);
+  if (drafted > 0) {
+    try {
+      await deps.notifyEditors(drafted);
+    } catch (error) {
+      console.warn('Editor notification failed:', error instanceof Error ? error.message : 'unknown');
+    }
+  }
   return { considered: candidates.length, drafted };
 }
 

@@ -16,7 +16,6 @@ function fakeDeps(overrides: Partial<DrafterDeps> = {}) {
   const calls: string[] = [];
   const inserted: DraftRow[] = [];
   const marked: string[] = [];
-  const unmarked: string[] = [];
   const notified: number[] = [];
   const deps: DrafterDeps = {
     now: () => NOW,
@@ -28,7 +27,6 @@ function fakeDeps(overrides: Partial<DrafterDeps> = {}) {
     fetchText: async url => url === 'https://feed.one/rss' ? rss('https://one.com/a', 'https://one.com/b') : rss('https://two.com/c'),
     loadSeen: async () => new Set(),
     markSeen: async urls => { marked.push(...urls); },
-    unmarkSeen: async urls => { unmarked.push(...urls); },
     pick: async () => ({ picks: [{ index: 0, topic: 'designer-drops' }, { index: 1, topic: 'street-style' }] }),
     write: async item => story(`Fresh ${item.link.slice(-1)}`),
     slugTaken: async () => false,
@@ -36,7 +34,7 @@ function fakeDeps(overrides: Partial<DrafterDeps> = {}) {
     notifyEditors: async count => { notified.push(count); },
     ...overrides,
   };
-  return { deps, calls, inserted, marked, unmarked, notified };
+  return { deps, calls, inserted, marked, notified };
 }
 
 test('deletes drafts older than 5 days before reading feeds', async () => {
@@ -76,8 +74,8 @@ test('pick failure marks nothing seen and rejects', async () => {
   assertEquals(notified, []);
 });
 
-test('write failure unmarks only that link and keeps going', async () => {
-  const { deps, inserted, unmarked, notified } = fakeDeps({
+test('a failed write leaves only that link unmarked and keeps going', async () => {
+  const { deps, inserted, marked, notified } = fakeDeps({
     write: async item => {
       if (item.link === 'https://one.com/a') throw new Error('timeout');
       return story('Fresh b');
@@ -86,18 +84,65 @@ test('write failure unmarks only that link and keeps going', async () => {
   const result = await runDrafter(deps);
   assertEquals(result.drafted, 1);
   assertEquals(inserted.map(row => row.slug), ['fresh-b']);
-  assertEquals(unmarked, ['https://one.com/a']);
+  assertEquals(marked.includes('https://one.com/a'), false);
+  assertEquals(marked.sort(), ['https://one.com/b', 'https://two.com/c']);
   assertEquals(notified, [1]);
 });
 
-test('an invalid story is unmarked and not inserted', async () => {
-  const { deps, inserted, unmarked } = fakeDeps({
+test('an invalid story is not inserted and its link stays unmarked', async () => {
+  const { deps, inserted, marked } = fakeDeps({
     pick: async () => ({ picks: [{ index: 0, topic: 'street-style' }] }),
     write: async () => ({ title: '', body: [] }),
   });
   await runDrafter(deps);
   assertEquals(inserted, []);
-  assertEquals(unmarked.length, 1);
+  assertEquals(marked.includes('https://one.com/a'), false);
+});
+
+test('picked links are marked only after their draft is inserted', async () => {
+  const order: string[] = [];
+  const { deps } = fakeDeps({
+    pick: async () => ({ picks: [{ index: 0, topic: 'street-style' }] }),
+    insertDraft: async row => { order.push(`insert:${row.sources[0].url}`); },
+    markSeen: async urls => { order.push(`mark:${urls.join(',')}`); },
+  });
+  await runDrafter(deps);
+  assertEquals(order, ['mark:https://one.com/b,https://two.com/c', 'insert:https://one.com/a', 'mark:https://one.com/a']);
+});
+
+test('writes run in parallel', async () => {
+  let running = 0;
+  let peak = 0;
+  const { deps } = fakeDeps({
+    write: async item => {
+      running += 1; peak = Math.max(peak, running);
+      await new Promise(resolve => setTimeout(resolve, 5));
+      running -= 1;
+      return story(`Fresh ${item.link.slice(-1)}`);
+    },
+  });
+  await runDrafter(deps);
+  assertEquals(peak, 2);
+});
+
+test('a malformed pick response fails the run and marks nothing', async () => {
+  const { deps, marked } = fakeDeps({ pick: async () => ({ picks: 'x' }) });
+  let failed = false;
+  await runDrafter(deps).catch(() => { failed = true; });
+  assertEquals(failed, true);
+  assertEquals(marked, []);
+});
+
+test('an empty pick list marks every candidate seen without drafting', async () => {
+  const { deps, marked, inserted } = fakeDeps({ pick: async () => ({ picks: [] }) });
+  assertEquals(await runDrafter(deps), { considered: 3, drafted: 0 });
+  assertEquals(marked.length, 3);
+  assertEquals(inserted, []);
+});
+
+test('a failed editor notification does not fail the run', async () => {
+  const { deps } = fakeDeps({ notifyEditors: async () => { throw new Error('Expo timeout'); } });
+  assertEquals(await runDrafter(deps), { considered: 3, drafted: 2 });
 });
 
 test('invalid pick JSON drafts nothing and does not notify', async () => {

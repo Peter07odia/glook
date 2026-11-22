@@ -8,7 +8,7 @@ export function fashionNotificationTarget(data: Record<string, unknown> | undefi
   if (typeof data.fashionArticleSlug === 'string' && SLUG.test(data.fashionArticleSlug)) {
     return { slug: data.fashionArticleSlug };
   }
-  if (data.fashionDrafts === true) return { drafts: true };
+  if (data.fashionDrafts === true || data.fashionDrafts === 'true') return { drafts: true };
   return null;
 }
 

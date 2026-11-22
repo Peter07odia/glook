@@ -147,24 +147,30 @@ Return ONLY this JSON shape, no prose:
       "kind": "piece" | "set",
       "members": ["top", "skirt"],
       "description": "<short shop-similar query, e.g. 'beige linen blazer with peak lapels'>",
-      "bbox": { "x": <0..1>, "y": <0..1>, "w": <0..1>, "h": <0..1> },
+      "box_2d": [ymin, xmin, ymax, xmax],
+      "point": [y, x],
       "confidence": <0..1>
     }
   ]
 }
+
+Coordinates:
+- "box_2d" and "point" are integers on a 0-1000 grid over the image (0,0 = top-left; 1000,1000 = bottom-right). Order is y before x.
+- "point" must sit on the item's own visible fabric or material, in its largest clearly visible area — never on skin, background, or another garment layered on top of or underneath it. For an open coat or jacket, put it on a lapel, sleeve or panel of the coat itself.
 
 Rules:
 - Be complete. Include every worn layer separately, even when partly covered: a shirt or t-shirt visible only at the collar, cuffs or hem under a cardigan, vest, sweater or jacket is its own item.
 - Always include footwear when any part of it is visible, and neckwear such as ties and scarves.
 - Include carried bags, and accessories such as hats, sunglasses, belts and watches, when clearly visible.
 - Use "vest" for sleeveless outer layers (puffer, utility, workwear, tailored waistcoats) and "cardigan" for button or open-front knits.
-- bbox coordinates are normalized to the image (0,0 = top-left; x+w and y+h must be ≤ 1).
-- Every bbox must tightly enclose only the visible pixels of that item. Do not use a person's face, head, neck, torso, or an entire outfit as an item's box. For a partly covered under-layer, enclose only its visible parts.
+- Every box_2d must tightly enclose only the visible pixels of that item. Do not use a person's face, head, neck, torso, or an entire outfit as an item's box. For a partly covered under-layer, enclose only its visible parts.
 - For sunglasses, enclose only the lenses and frame at eye level. Exclude hair, forehead, cheeks, nose, mouth, ears, and neck.
 - For scarves, ties, necklaces, and other neck accessories, enclose only the visible accessory material. Exclude the neck, shirt, collar, jacket, and face.
-- Emit kind "set" with label "set" only for an explicitly coordinated multi-piece set sold or worn together (for example a matching knit top and skirt). Put member garment labels in "members" and use one union bbox around all set pieces.
+- Emit kind "set" with label "set" only for an explicitly coordinated multi-piece set sold or worn together (for example a matching knit top and skirt). Put member garment labels in "members" and use one union box_2d around all set pieces.
 - An ordinary styled outfit of separate garments is not a set. Emit each piece separately.
 - When a coordinated set is emitted, do not emit its overlapping member pieces separately.
+- Never return a box that covers the whole photo; if an item is that large, box only the item's own visible extent.
+- Socks and tights are "accessory" items; list them after garments and footwear.
 - Return at most 10 items. If there are more, keep garments and footwear before small accessories.
 - Skip body parts, faces, and background props that are not worn or carried.
 - If no garments are visible, return { "hotspots": [] }.`;
@@ -183,7 +189,7 @@ function buildAccessoryRefinementPrompt(candidates: Hotspot[]): string {
   const requested = candidates.map(({ label, description, bbox }) => ({
     label,
     description,
-    previous_bbox: bbox,
+    previous_box_2d: [bbox.y, bbox.x, bbox.y + bbox.h, bbox.x + bbox.w].map((n) => Math.round(n * 1000)),
   }));
 
   return `You are refining small fashion-accessory locations in an outfit photo.
@@ -198,11 +204,14 @@ Return ONLY this JSON shape, no prose:
       "label": "<exact candidate label>",
       "kind": "piece",
       "description": "<exact candidate description>",
-      "bbox": { "x": <0..1>, "y": <0..1>, "w": <0..1>, "h": <0..1> },
+      "box_2d": [ymin, xmin, ymax, xmax],
+      "point": [y, x],
       "confidence": <0..1>
     }
   ]
 }
+
+box_2d and point are integers on a 0-1000 grid over the image, y before x. The point sits on the item itself.
 
 For each candidate, visually locate that item again and redraw a tight bounding box around only the item itself. Ignore the previous box when it conflicts with the visible pixels.
 - Sunglasses: include only lenses and frame at eye level; exclude all other face and head pixels.

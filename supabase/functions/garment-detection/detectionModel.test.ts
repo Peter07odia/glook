@@ -17,15 +17,41 @@ describe('garment detection model normalization', () => {
   });
 
 
-  it('uses detector version 5 and canonicalizes shop-only aliases', () => {
-    expect(DETECTOR_VERSION).toBe(5);
+  it('uses detector version 6 and canonicalizes shop-only aliases', () => {
+    expect(DETECTOR_VERSION).toBe(6);
     expect(normalizeDetectedHotspots([
       { label: 'loafers', description: 'loafers', bbox, confidence: 0.9, kind: 'piece' },
       { label: 'purse', description: 'purse', bbox, confidence: 0.9, kind: 'piece' },
     ])).toMatchObject([
-      { label: 'shoes', detectionVersion: 5 },
-      { label: 'bag', detectionVersion: 5 },
+      { label: 'shoes', detectionVersion: 6 },
+      { label: 'bag', detectionVersion: 6 },
     ]);
+  });
+
+  it('reads Gemini-native box_2d and point (y before x, 0-1000 grid)', () => {
+    const [coat] = normalizeDetectedHotspots([
+      { label: 'coat', description: 'black longline coat', box_2d: [120, 300, 880, 760], point: [400, 680], confidence: 0.95 },
+    ]);
+    expect(coat.bbox.x).toBeCloseTo(0.3);
+    expect(coat.bbox.y).toBeCloseTo(0.12);
+    expect(coat.bbox.w).toBeCloseTo(0.46);
+    expect(coat.bbox.h).toBeCloseTo(0.76);
+    expect(coat.anchor).toEqual({ x: 0.68, y: 0.4 });
+  });
+
+  it('drops a full-frame box unless the model pointed at the item', () => {
+    const result = normalizeDetectedHotspots([
+      { label: 'coat', description: 'coat', box_2d: [0, 0, 1000, 1000], confidence: 0.95 },
+      { label: 'jacket', description: 'jacket', box_2d: [0, 0, 1000, 1000], point: [300, 400], confidence: 0.95 },
+    ]);
+    expect(result.map((hotspot) => hotspot.label)).toEqual(['jacket']);
+  });
+
+  it('ignores a point that falls outside the item box', () => {
+    const [shoe] = normalizeDetectedHotspots([
+      { label: 'sneakers', description: 'white sneakers', box_2d: [800, 500, 950, 700], point: [100, 100], confidence: 0.9 },
+    ]);
+    expect(shoe.anchor).toBeUndefined();
   });
 
   it('replaces an unconfirmed candidate set with validated pieces', () => {

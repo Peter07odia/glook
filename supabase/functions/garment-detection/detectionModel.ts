@@ -1,7 +1,10 @@
 export type Bbox = { x: number; y: number; w: number; h: number };
+export type Point = { x: number; y: number };
 export type DetectedHotspot = {
   label: string;
   bbox: Bbox;
+  /** A point on the item's own visible material (0..1), where the dot belongs. */
+  anchor?: Point;
   description: string;
   confidence: number;
   kind: 'piece' | 'set';
@@ -10,7 +13,10 @@ export type DetectedHotspot = {
 };
 
 // v5: every worn item (layers, ties, shoes), up to 10, adds vest/cardigan/tie/scarf/watch.
-export const DETECTOR_VERSION = 5;
+// v6: Gemini-native box_2d [ymin,xmin,ymax,xmax] 0-1000 + an on-item point; drops full-frame boxes.
+export const DETECTOR_VERSION = 6;
+/** A box covering (almost) the whole photo locates nothing. */
+const MAX_BOX_AREA = 0.9;
 const CONFIDENCE_FLOOR = 0.4;
 const MAX_HOTSPOTS_PER_IMAGE = 10;
 const ACCESSORY_REFINEMENT_LABELS = new Set([
@@ -75,13 +81,49 @@ export function overlapRatio(piece: Bbox, container: Bbox): number {
   return pieceArea > 0 ? intersection / pieceArea : 0;
 }
 
-type RawHotspot = Partial<Omit<DetectedHotspot, 'detectionVersion'>> & {
+type RawHotspot = Partial<Omit<DetectedHotspot, 'detectionVersion' | 'anchor'>> & {
   label?: unknown;
   bbox?: Partial<Bbox>;
+  /** Gemini's native box: [ymin, xmin, ymax, xmax] on a 0-1000 grid. */
+  box_2d?: unknown;
+  /** Gemini's native point: [y, x] on a 0-1000 grid. */
+  point?: unknown;
+  anchor?: unknown;
 };
+
+const isGrid = (value: unknown): value is number[] =>
+  Array.isArray(value) && value.every((n) => typeof n === 'number' && Number.isFinite(n));
+
+/** box_2d [ymin, xmin, ymax, xmax] (0-1000) → normalized {x, y, w, h}. */
+export function boxFromGrid(box: unknown): Bbox | undefined {
+  if (!isGrid(box) || box.length !== 4) return undefined;
+  const [y0, x0, y1, x1] = box.map((n) => Math.max(0, Math.min(1000, n)) / 1000);
+  if (x1 <= x0 || y1 <= y0) return undefined;
+  return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+}
+
+/** point [y, x] (0-1000) → normalized {x, y}. */
+export function pointFromGrid(point: unknown): Point | undefined {
+  if (!isGrid(point) || point.length !== 2) return undefined;
+  const [y, x] = point.map((n) => Math.max(0, Math.min(1000, n)) / 1000);
+  return { x, y };
+}
+
+const inside = (p: Point, b: Bbox) =>
+  p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h;
 
 export function normalizeDetectedHotspots(rawHotspots: RawHotspot[]): DetectedHotspot[] {
   const normalized = rawHotspots
+    // Prefer Gemini's native grid output; legacy {x,y,w,h} still accepted.
+    .map((raw) => {
+      const gridBox = boxFromGrid(raw?.box_2d);
+      const bbox = gridBox ?? raw?.bbox;
+      const point = pointFromGrid(raw?.point)
+        ?? (raw?.anchor && typeof raw.anchor === 'object' ? raw.anchor as Point : undefined);
+      return { ...raw, bbox, anchor: point } as RawHotspot & { anchor?: Point };
+    })
+    // A near full-frame box locates nothing unless the model also pointed at the item.
+    .filter((raw) => !raw.bbox || raw.anchor || (raw.bbox.w ?? 0) * (raw.bbox.h ?? 0) < MAX_BOX_AREA)
     .filter((raw): raw is RawHotspot & { label: string; bbox: Bbox } => (
       typeof raw?.label === 'string' &&
       Boolean(raw.bbox) &&
@@ -113,6 +155,9 @@ export function normalizeDetectedHotspots(rawHotspots: RawHotspot[]): DetectedHo
           w: Math.max(0, Math.min(1, raw.bbox.w)),
           h: Math.max(0, Math.min(1, raw.bbox.h)),
         },
+        // Keep the point only when it lies on the item's own box.
+        ...((raw as { anchor?: Point }).anchor && inside((raw as { anchor: Point }).anchor, raw.bbox)
+          ? { anchor: (raw as { anchor: Point }).anchor } : {}),
         confidence: raw.confidence ?? 1,
         kind,
         members: kind === 'set' && Array.isArray(raw.members)
@@ -170,6 +215,7 @@ export function mergeAccessoryRefinementResults(
     return {
       ...hotspot,
       bbox: refined.bbox,
+      anchor: refined.anchor,
       confidence: refined.confidence,
       detectionVersion: DETECTOR_VERSION,
     };

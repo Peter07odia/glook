@@ -11,6 +11,10 @@ describe('hotspot focus mask geometry', () => {
       expect(point.y).toBeGreaterThanOrEqual(b.y * 500); expect(point.y).toBeLessThanOrEqual((b.y + b.h) * 500);
     });
   });
+  it('puts the dot on the detector point, not the box centre', () => {
+    const coat = { bbox: { x: .2, y: .1, w: .6, h: .8 }, anchor: { x: .7, y: .35 } };
+    expect(layoutHotspotDots([coat], { x: 10, y: 0, w: 300, h: 500 })).toEqual([{ x: 220, y: 175 }]);
+  });
   it('prefers a specific garment over a containing outfit set and ignores outside taps', () => {
     const set = { bbox: { x: .1, y: .1, w: .8, h: .8 } };
     const garment = { bbox: { x: .2, y: .2, w: .2, h: .2 } };

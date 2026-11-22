@@ -283,16 +283,22 @@ export default function BrandSelection({
           Optional — drag around and tap any you love.
         </Text>
       )}
-      <Animated.View
+      {/* The whole button is the tap target (not just the label text), so a
+          tap anywhere on it saves first time. */}
+      <TouchableOpacity
         style={[
           styles.primaryButton,
           !canContinue && styles.primaryButtonDisabled,
         ]}
+        onPress={() => onBrandsSelect(selectedBrands)}
+        disabled={!canContinue}
+        activeOpacity={0.85}
+        accessibilityRole="button"
+        accessibilityLabel={submitLabel}
+        accessibilityState={{ disabled: !canContinue }}
+        testID="brand-selection-submit"
       >
         <Text
-          accessibilityRole="button"
-          onPress={() => canContinue && onBrandsSelect(selectedBrands)}
-          suppressHighlighting
           style={[
             styles.primaryButtonText,
             !canContinue && styles.primaryButtonTextDisabled,
@@ -300,7 +306,7 @@ export default function BrandSelection({
         >
           {submitLabel}
         </Text>
-      </Animated.View>
+      </TouchableOpacity>
     </View>
   );
 

@@ -91,7 +91,8 @@ describe('garment detection request handling', () => {
     const payload = JSON.parse((global.fetch as jest.Mock).mock.calls.find(
       ([url]) => String(url).includes('generativelanguage.googleapis.com'),
     )![1].body);
-    expect(payload.generationConfig.thinkingConfig).toEqual({ thinkingBudget: 0 });
+    expect(String((global.fetch as jest.Mock).mock.calls.find(([url]) => String(url).includes('generativelanguage'))![0])).toContain('gemini-3.5-flash');
+    expect(payload.generationConfig.thinkingConfig).toEqual({ thinkingLevel: 'minimal' });
     expect(jest.getTimerCount()).toBe(0);
   });
 

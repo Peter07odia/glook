@@ -54,8 +54,18 @@ function getCorsHeaders(origin: string | null): Record<string, string> {
 
 type Hotspot = DetectedHotspot;
 
+// gemini-3.5-flash locates garments far better than 2.5 (measured 2026-11-22 on a
+// layered coat outfit: on-item points for coat, set, both shoes and socks) at
+// ~4s with minimal thinking.
 const DETECTION_MODEL =
-  Deno.env.get('GEMINI_DETECTION_MODEL')?.trim() || 'gemini-2.5-flash';
+  Deno.env.get('GEMINI_DETECTION_MODEL')?.trim() || 'gemini-3.5-flash';
+
+/** Keep detection fast: no thinking on 2.5 Flash, minimal on Gemini 3+. */
+function detectionThinkingConfig(model: string): Record<string, unknown> {
+  if (/^gemini-2\.5-flash(?:-|$)/.test(model)) return { thinkingConfig: { thinkingBudget: 0 } };
+  if (/^gemini-[3-9]/.test(model)) return { thinkingConfig: { thinkingLevel: 'minimal' } };
+  return {};
+}
 
 /** SHA-256 of a string → hex. Used as the primary key for the cache table. */
 async function sha256Hex(input: string): Promise<string> {
@@ -244,10 +254,8 @@ async function requestGeminiHotspots(
       responseModalities: ['TEXT'],
       responseMimeType: 'application/json',
       temperature: 0,
-      // Flash 2.5 defaults to dynamic thinking. This bounded visual extraction
-      // needs the JSON result directly, rather than a long reasoning pass.
-      ...(/^gemini-2\.5-flash(?:-|$)/.test(DETECTION_MODEL)
-        ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
+      // Bounded visual extraction: get the JSON directly, not a long reasoning pass.
+      ...detectionThinkingConfig(DETECTION_MODEL),
     },
   };
 
@@ -292,7 +300,7 @@ async function describePose(apiKey: string, imageUrl: string, signal: AbortSigna
       responseModalities: ['TEXT'],
       responseMimeType: 'application/json',
       temperature: 0,
-      ...(/^gemini-2\.5-flash(?:-|$)/.test(DETECTION_MODEL) ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
+      ...detectionThinkingConfig(DETECTION_MODEL),
     },
   };
   const json = await withTimeout('Gemini pose', 12000, async (geminiSignal) => {

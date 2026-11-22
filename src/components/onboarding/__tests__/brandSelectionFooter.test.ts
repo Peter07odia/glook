@@ -24,6 +24,11 @@ describe('BrandSelection footer + data loading', () => {
     expect(source).toContain('accessibilityLabel={`Remove ${name}`}');
   });
 
+  it('makes the whole submit button tappable, not just its label', () => {
+    expect(source).toContain('testID="brand-selection-submit"');
+    expect(source).not.toContain('onPress={() => canContinue && onBrandsSelect');
+  });
+
   it('starts expanded only when initial selections exist', () => {
     expect(source).toContain(
       'useState<boolean>((initialSelectedBrands ?? []).length > 0)'

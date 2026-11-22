@@ -171,6 +171,7 @@ Coordinates:
 Rules:
 - Be complete. Include every worn layer separately, even when partly covered: a shirt or t-shirt visible only at the collar, cuffs or hem under a cardigan, vest, sweater or jacket is its own item.
 - Always include footwear when any part of it is visible, and neckwear such as ties and scarves.
+- A pair is ONE item: both shoes, both socks, both gloves or both earrings get a single entry whose box_2d encloses the pair. Never list the left and right separately.
 - Include carried bags, and accessories such as hats, sunglasses, belts and watches, when clearly visible.
 - Use "vest" for sleeveless outer layers (puffer, utility, workwear, tailored waistcoats) and "cardigan" for button or open-front knits.
 - Every box_2d must tightly enclose only the visible pixels of that item. Do not use a person's face, head, neck, torso, or an entire outfit as an item's box. For a partly covered under-layer, enclose only its visible parts.

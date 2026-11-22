@@ -70,6 +70,15 @@ describe('planLookPieces', () => {
     expect(plan.map(piece => piece.slot)).toEqual(['outfit_set', 'shoes']);
   });
 
+  it('wears a set under an open coat instead of dropping it', () => {
+    const plan = planLookPieces([
+      spot('coat', { x: .2, y: .2, w: .5, h: .7 }, .95),
+      { ...spot('set', { x: .33, y: .3, w: .25, h: .58 }, .92, 'set'), members: ['top', 'pants'] },
+      spot('sneakers', { x: .3, y: .78, w: .3, h: .22 }, .9),
+    ]);
+    expect(plan.map(piece => piece.slot).sort()).toEqual(['outerwear', 'outfit_set', 'shoes']);
+  });
+
   it('wears a shirt under a cardigan, with the cardigan as the outer layer', () => {
     const plan = planLookPieces([
       spot('hat', { x: .4, y: .05, w: .2, h: .08 }),

@@ -14,7 +14,8 @@ export type DetectedHotspot = {
 
 // v5: every worn item (layers, ties, shoes), up to 10, adds vest/cardigan/tie/scarf/watch.
 // v6: Gemini-native box_2d [ymin,xmin,ymax,xmax] 0-1000 + an on-item point; drops full-frame boxes.
-export const DETECTOR_VERSION = 6;
+// v7: a pair (shoes, socks, gloves, earrings) is one hotspot.
+export const DETECTOR_VERSION = 7;
 /** A box covering (almost) the whole photo locates nothing. */
 const MAX_BOX_AREA = 0.9;
 const CONFIDENCE_FLOOR = 0.4;
@@ -169,8 +170,9 @@ export function normalizeDetectedHotspots(rawHotspots: RawHotspot[]): DetectedHo
       };
     });
 
-  const sets = normalized.filter((hotspot) => hotspot.kind === 'set');
-  return normalized.filter((hotspot) => (
+  const merged = mergePairedItems(normalized);
+  const sets = merged.filter((hotspot) => hotspot.kind === 'set');
+  return merged.filter((hotspot) => (
     hotspot.kind === 'set' ||
     !sets.some((set) => {
       const overlapsSet = overlapRatio(hotspot.bbox, set.bbox) >= 0.5;
@@ -178,6 +180,41 @@ export function normalizeDetectedHotspots(rawHotspots: RawHotspot[]): DetectedHo
       return overlapsSet && (memberLabels.length === 0 || memberLabels.includes(hotspot.label));
     })
   ));
+}
+
+const FOOTWEAR_LABELS = new Set(['shoes', 'boots', 'sneakers', 'sandals']);
+const PAIRED_ACCESSORY = /\b(socks?|tights|gloves?|earrings?|mittens?)\b/i;
+
+/** Which pair an item belongs to, or null when it is not worn in pairs. */
+function pairKey(hotspot: DetectedHotspot): string | null {
+  if (hotspot.kind !== 'piece') return null;
+  if (FOOTWEAR_LABELS.has(hotspot.label)) return 'footwear';
+  const word = hotspot.description.match(PAIRED_ACCESSORY)?.[1]?.toLowerCase().replace(/s$/, '');
+  return word ? `pair:${word}` : null;
+}
+
+/**
+ * The left and right of a pair (shoes, socks, gloves, earrings) become one
+ * hotspot whose box spans both. The first entry keeps its label, description
+ * and on-item point; the result stays where the first entry was in the list.
+ */
+export function mergePairedItems(hotspots: DetectedHotspot[]): DetectedHotspot[] {
+  const firstByKey = new Map<string, number>();
+  const out: DetectedHotspot[] = [];
+  for (const hotspot of hotspots) {
+    const key = pairKey(hotspot);
+    const at = key ? firstByKey.get(key) : undefined;
+    if (key && at === undefined) firstByKey.set(key, out.length);
+    if (at === undefined) { out.push(hotspot); continue; }
+    const a = out[at].bbox, b = hotspot.bbox;
+    const x = Math.min(a.x, b.x), y = Math.min(a.y, b.y);
+    out[at] = {
+      ...out[at],
+      bbox: { x, y, w: Math.max(a.x + a.w, b.x + b.w) - x, h: Math.max(a.y + a.h, b.y + b.h) - y },
+      confidence: Math.max(out[at].confidence, hotspot.confidence),
+    };
+  }
+  return out;
 }
 
 export function mergeSetValidationResults(

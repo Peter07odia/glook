@@ -17,14 +17,14 @@ describe('garment detection model normalization', () => {
   });
 
 
-  it('uses detector version 6 and canonicalizes shop-only aliases', () => {
-    expect(DETECTOR_VERSION).toBe(6);
+  it('uses detector version 7 and canonicalizes shop-only aliases', () => {
+    expect(DETECTOR_VERSION).toBe(7);
     expect(normalizeDetectedHotspots([
       { label: 'loafers', description: 'loafers', bbox, confidence: 0.9, kind: 'piece' },
       { label: 'purse', description: 'purse', bbox, confidence: 0.9, kind: 'piece' },
     ])).toMatchObject([
-      { label: 'shoes', detectionVersion: 6 },
-      { label: 'bag', detectionVersion: 6 },
+      { label: 'shoes', detectionVersion: 7 },
+      { label: 'bag', detectionVersion: 7 },
     ]);
   });
 
@@ -52,6 +52,33 @@ describe('garment detection model normalization', () => {
       { label: 'sneakers', description: 'white sneakers', box_2d: [800, 500, 950, 700], point: [100, 100], confidence: 0.9 },
     ]);
     expect(shoe.anchor).toBeUndefined();
+  });
+
+  it('merges the left and right of a pair into one hotspot', () => {
+    const result = normalizeDetectedHotspots([
+      { label: 'coat', description: 'black longline coat', box_2d: [150, 300, 820, 870], point: [400, 320], confidence: 0.95 },
+      { label: 'sneakers', description: 'white chunky sneakers', box_2d: [780, 520, 930, 600], point: [850, 560], confidence: 0.9 },
+      { label: 'sneakers', description: 'white sneaker', box_2d: [870, 300, 1000, 420], point: [940, 360], confidence: 0.92 },
+      { label: 'accessory', description: 'white crew socks', box_2d: [740, 520, 800, 580], confidence: 0.88 },
+      { label: 'accessory', description: 'white sock with logo', box_2d: [850, 330, 920, 400], confidence: 0.86 },
+      { label: 'hat', description: 'brown cap', box_2d: [10, 400, 120, 560], confidence: 0.95 },
+    ]);
+    expect(result.map((hotspot) => hotspot.label)).toEqual(['coat', 'sneakers', 'accessory', 'hat']);
+    const sneakers = result[1];
+    expect(sneakers.bbox.x).toBeCloseTo(0.3);
+    expect(sneakers.bbox.y).toBeCloseTo(0.78);
+    expect(sneakers.bbox.w).toBeCloseTo(0.3);
+    expect(sneakers.bbox.h).toBeCloseTo(0.22);
+    expect(sneakers.anchor).toEqual({ x: 0.56, y: 0.85 });
+    expect(sneakers.confidence).toBe(0.92);
+  });
+
+  it('does not merge different accessories', () => {
+    const result = normalizeDetectedHotspots([
+      { label: 'accessory', description: 'white socks', box_2d: [740, 520, 800, 580], confidence: 0.88 },
+      { label: 'accessory', description: 'silver earrings', box_2d: [100, 450, 130, 470], confidence: 0.8 },
+    ]);
+    expect(result).toHaveLength(2);
   });
 
   it('replaces an unconfirmed candidate set with validated pieces', () => {

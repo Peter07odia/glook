@@ -26,6 +26,14 @@ describe('virtualTryOnService outfit validation', () => {
     ])).toEqual({ valid: true });
   });
 
+  it('allows a coat layered over a coordinated set', () => {
+    expect(validateOutfitCombination([
+      item('outfit_set', 'outfit_set', 'Brown top and leggings set'),
+      item('outerwear', 'outerwear', 'Black longline coat'),
+      item('shoes', 'shoes', 'White sneakers'),
+    ])).toEqual({ valid: true });
+  });
+
   it('still blocks coordinated sets with conflicting garments', () => {
     expect(validateOutfitCombination([
       item('outfit_set', 'outfit_set', 'Matching skirt set'),

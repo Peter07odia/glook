@@ -51,24 +51,6 @@ serve(async (req) => {
       return json({ success: false, error: 'contents is required' }, 400);
     }
 
-    const url = new URL(req.url);
-    const purpose = url.searchParams.get('purpose') || 'chat';
-    const enableGrounding = Deno.env.get('CHAT_ENABLE_GROUNDING') !== 'false';
-    const isStructuredOutput = Boolean(
-      body.config && (body.config.responseMimeType === 'application/json' || body.config.responseSchema),
-    );
-
-    // Equip conversational styling chat turns with Google Search grounding by default
-    // so Gem has live fashion intelligence (news, trends, drops, store links).
-    if (
-      purpose === 'chat' &&
-      enableGrounding &&
-      !isStructuredOutput &&
-      (!Array.isArray(body.tools) || body.tools.length === 0)
-    ) {
-      body.tools = [{ googleSearch: {} }];
-    }
-
     const today = new Date().toISOString().slice(0, 10);
     const dailyLimit = parseDailyLimit(Deno.env.get('CHAT_DAILY_MESSAGE_LIMIT'));
     if (meteringKind(body, model) === 'tool_round') {
@@ -111,9 +93,9 @@ serve(async (req) => {
     const geminiPayload = JSON.stringify(buildGeminiPayload(body));
 
     if (body.stream === true) {
-      const upstream = await fetch(`${geminiBase}:streamGenerateContent?alt=sse&key=${geminiApiKey}`, {
+      const upstream = await fetch(`${geminiBase}:streamGenerateContent?alt=sse`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': geminiApiKey },
         body: geminiPayload,
       });
       if (!upstream.ok || !upstream.body) {
@@ -131,9 +113,9 @@ serve(async (req) => {
       });
     }
 
-    const geminiResponse = await fetch(`${geminiBase}:generateContent?key=${geminiApiKey}`, {
+    const geminiResponse = await fetch(`${geminiBase}:generateContent`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': geminiApiKey },
       body: geminiPayload,
     });
 

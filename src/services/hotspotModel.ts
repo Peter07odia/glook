@@ -14,6 +14,8 @@ export interface Hotspot {
   label: string;
   description: string;
   bbox: HotspotBbox;
+  /** Detector v6+: a point (0..1) on the item's own material — where its dot belongs. */
+  anchor?: { x: number; y: number };
   confidence: number;
   kind: HotspotKind;
   detectionVersion: number;

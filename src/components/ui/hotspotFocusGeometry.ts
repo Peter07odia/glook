@@ -7,11 +7,14 @@ export function hotspotAtPoint<T extends { bbox: FocusRect }>(hotspots: T[], x: 
 }
 
 /** Spread nearby markers inside their own item boxes so nested layers stay tappable. */
-export function layoutHotspotDots<T extends { bbox: FocusRect }>(hotspots: T[], image: FocusRect): Array<{ x: number; y: number }> {
+export function layoutHotspotDots<T extends { bbox: FocusRect; anchor?: { x: number; y: number } }>(hotspots: T[], image: FocusRect): Array<{ x: number; y: number }> {
   const placed: Array<{ x: number; y: number }> = [];
-  return hotspots.map(({ bbox: b }) => {
-    const candidates = [[.5, .5], [.2, .5], [.8, .5], [.5, .2], [.5, .8], [.2, .2], [.8, .8]]
-      .map(([x, y]) => ({ x: image.x + (b.x + b.w * x) * image.w, y: image.y + (b.y + b.h * y) * image.h }));
+  return hotspots.map(({ bbox: b, anchor }) => {
+    // The detector's on-item point comes first; box positions are the fallback
+    // (a box centre can land on a different garment, e.g. leggings under an open coat).
+    const onItem = anchor ? [{ x: image.x + anchor.x * image.w, y: image.y + anchor.y * image.h }] : [];
+    const candidates = [...onItem, ...[[.5, .5], [.2, .5], [.8, .5], [.5, .2], [.5, .8], [.2, .2], [.8, .8]]
+      .map(([x, y]) => ({ x: image.x + (b.x + b.w * x) * image.w, y: image.y + (b.y + b.h * y) * image.h }))];
     const distance = (point: { x: number; y: number }) => Math.min(Infinity,
       ...placed.map(other => Math.hypot(other.x - point.x, other.y - point.y)));
     const point = candidates.find(candidate => distance(candidate) >= 44)

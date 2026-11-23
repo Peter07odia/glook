@@ -14,6 +14,7 @@ import {
   type FashionSearchSurface,
   type UnifiedSearchItem,
 } from './searchModel.ts'
+import { copyHasDataImages, type ImageCopyDeps } from './hasDataImages.ts'
 
 const ALLOWED_ORIGINS = [
   'https://colorsoflife.app',
@@ -134,6 +135,38 @@ async function fetchJsonWithTimeout(
     return null
   } finally {
     clearTimeout(timeout)
+  }
+}
+
+const SEARCH_IMAGE_BUCKET = 'search-images'
+const IMAGE_DOWNLOAD_TIMEOUT_MS = 8000
+
+/** Server-side download and public re-upload for HasData's key-protected thumbnails. */
+function hasDataImageDeps(serviceClient: Pick<ReturnType<typeof createClient>, 'storage'>, apiKey: string): ImageCopyDeps {
+  return {
+    async download(url) {
+      const controller = new AbortController()
+      const timeout = setTimeout(() => controller.abort(), IMAGE_DOWNLOAD_TIMEOUT_MS)
+      try {
+        const res = await fetch(url, { headers: { 'x-api-key': apiKey }, signal: controller.signal })
+        if (!res.ok) return null
+        return { bytes: new Uint8Array(await res.arrayBuffer()), contentType: res.headers.get('content-type') || '' }
+      } catch {
+        return null
+      } finally {
+        clearTimeout(timeout)
+      }
+    },
+    async upload(path, bytes, contentType) {
+      const { error } = await serviceClient.storage
+        .from(SEARCH_IMAGE_BUCKET)
+        .upload(path, bytes, { contentType, upsert: true, cacheControl: '31536000' })
+      if (error) {
+        console.warn('search image upload failed:', error.message)
+        return null
+      }
+      return serviceClient.storage.from(SEARCH_IMAGE_BUCKET).getPublicUrl(path).data.publicUrl
+    },
   }
 }
 
@@ -499,6 +532,25 @@ Deno.serve(async (req: Request) => {
       } catch (err) {
         providerError = err instanceof Error ? err.message : String(err)
         console.error('SerpAPI fallback failed:', providerError)
+      }
+    }
+
+    // HasData thumbnails need the API key, so copy them to public storage
+    // before anything is cached or sent to the app.
+    if (providerResult?.provider === 'hasdata' && providerResult.results.length) {
+      const apiKey = Deno.env.get('HASDATA_API_KEY')
+      if (serviceClient && apiKey) {
+        const started = Date.now()
+        const copy = await copyHasDataImages(providerResult.results, hasDataImageDeps(serviceClient, apiKey))
+        providerResult = {
+          ...providerResult,
+          results: copy.items,
+          sources: { ...providerResult.sources, images_copied: copy.copied, images_dropped: copy.dropped },
+        }
+        console.log(`HasData images: ${copy.copied} copied, ${copy.dropped} dropped in ${Date.now() - started}ms`)
+      } else {
+        console.error('HasData images cannot be copied without the service role and HASDATA_API_KEY')
+        providerResult = { ...providerResult, results: [] }
       }
     }
 

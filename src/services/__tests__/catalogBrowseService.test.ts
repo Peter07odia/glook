@@ -47,7 +47,7 @@ describe('catalog index and full gallery hydration',()=>{
   const pending=s.loadIndex(false,onReady);
   expect(onReady).toHaveBeenCalledWith([item]);
   expect(await pending).toEqual([item]);
-  expect(mockJson).toHaveBeenCalledTimes(1);
+  expect(catalogCalls()).toHaveLength(1);
  });
  it('a failed launch prefetch stays silent and the screen can still load',async()=>{
   mockManifest.mockRejectedValueOnce(new Error('offline'));

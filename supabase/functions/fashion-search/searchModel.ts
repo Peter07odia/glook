@@ -1,5 +1,5 @@
 export type FashionSearchProvider = 'hasdata' | 'serpapi';
-export type FashionSearchSurface = 'search' | 'trending' | 'discover' | 'similar' | 'planner-match';
+export type FashionSearchSurface = 'search' | 'trending' | 'discover' | 'similar' | 'planner-match' | 'guided-shopping';
 export type FashionSearchEndpoint = 'images' | 'shopping';
 
 export interface UnifiedSearchItem {
@@ -163,7 +163,7 @@ export function normalizeHasDataImmersiveProduct(data: Record<string, unknown>, 
     .slice(0, options.limit);
 }
 
-export function resolveSearchEndpoint(_surface: FashionSearchSurface): FashionSearchEndpoint {
+export function resolveSearchEndpoint(_surface: FashionSearchSurface): 'shopping' {
   return 'shopping';
 }
 

@@ -4,8 +4,10 @@ import { blueprintFromJourney, createJourney } from '../model';
 import type { ChatMessage } from '../../types';
 const { create, act } = require('react-test-renderer');
 const mockGet = jest.fn(), mockSave = jest.fn(), mockPropose = jest.fn(), mockCatalog = jest.fn(), mockPick = jest.fn();
+const mockOnline = jest.fn();
 jest.mock('../../../../services/signatureStyleService', () => ({ signatureStyleService: { get: (...args: unknown[]) => mockGet(...args), save: (...args: unknown[]) => mockSave(...args) } }));
 jest.mock('../../../../services/catalogBrowseService', () => ({ catalogBrowseService: { loadIndex: () => mockCatalog() } }));
+jest.mock('../guidedShoppingSearch', () => ({ searchShoppingPriority: (...args: unknown[]) => mockOnline(...args) }));
 jest.mock('../journeyService', () => ({ proposeJourney: (...args: unknown[]) => mockPropose(...args), allocateShoppingBudgets: () => undefined, pickCatalogOptions: (...args: unknown[]) => mockPick(...args) }));
 let controller: ReturnType<typeof useStylingJourney>;
 let messages: ChatMessage[] = [];
@@ -25,6 +27,7 @@ const say = (text: string) => act(async () => { await controller.reply(text); })
 beforeEach(async () => {
   jest.clearAllMocks(); messages = []; mockPick.mockReturnValue([]);
   mockGet.mockResolvedValue(null); mockSave.mockResolvedValue({}); mockCatalog.mockResolvedValue([]);
+  mockOnline.mockResolvedValue([]);
   mockPropose.mockImplementation(async (s: any) => ({ intro: 'Choose your direction', priorities: s.kind === 'shopping' ? [{ id: 'p', title: 'Loafers', reason: 'An option to confirm', query: 'black loafers', category: 'footwear', wardrobeIds: [] }] : [], directions: s.kind === 'signature' ? [{ id: 'd', styleId: 'minimalist', title: 'Clean lines', reason: 'Simple colors', products: [] }] : [] }));
   await act(async () => { root = create(React.createElement(Harness)); });
 });
@@ -37,8 +40,10 @@ describe('styling journey conversations', () => {
     await say('Explore all price levels');
     expect(mockPropose).toHaveBeenCalledWith(expect.objectContaining({ answers: expect.objectContaining({ goal: 'Shop for work' }) }), [], 'male');
     expect(mockCatalog).not.toHaveBeenCalled();
+    expect(mockOnline).not.toHaveBeenCalled();
     await doAction('shop');
     expect(mockCatalog).toHaveBeenCalledTimes(1);
+    expect(mockOnline).toHaveBeenCalledTimes(1);
     expect(final().stylingJourney?.plan?.priorities[0].searchStatus).toBe('empty');
     expect(persist).toHaveBeenCalled();
   });
@@ -144,12 +149,13 @@ describe('shopping refinements', () => {
     expect(final().stylingJourney!.plan!.priorities[0].query).toBe(plan!.priorities[0].query);
     expect(mockPropose).not.toHaveBeenCalled();
     expect(mockCatalog).toHaveBeenCalledTimes(1);
-    expect(mockPick).toHaveBeenCalledWith([], expect.anything(), expect.objectContaining({ answers: expect.objectContaining({ amount: '400', currency: 'CAD' }) }), 'male', 1);
+    expect(mockPick).toHaveBeenCalledWith([], expect.anything(), expect.objectContaining({ answers: expect.objectContaining({ amount: '400', currency: 'CAD' }) }), 'male', 1, 6, []);
     expect(final().text).toContain('total budget is now CAD 400');
   });
   it('retains the new budget on a failed refresh and retries without another AI proposal', async () => {
     await startBali();
     mockCatalog.mockRejectedValueOnce(new Error('offline'));
+    mockOnline.mockRejectedValueOnce(new Error('offline'));
     await say('Increase my budget to 400');
     expect(final().stylingJourney!.answers.amount).toBe('400');
     expect(final().stylingJourney!.plan!.priorities[0].products).toBeUndefined();
@@ -157,6 +163,14 @@ describe('shopping refinements', () => {
     await doAction('shop');
     expect(final().stylingJourney!.error).toBeUndefined();
     expect(final().stylingJourney!.answers.amount).toBe('400');
+  });
+  it('keeps catalog matches and offers retry when online search fails', async () => {
+    mockOnline.mockRejectedValueOnce(new Error('online search unavailable'));
+    mockPick.mockReturnValueOnce([{ id: 'catalog-loafers' }]);
+    await startBali();
+    expect(mockOnline).toHaveBeenCalledWith(expect.objectContaining({ query: 'black loafers' }), 'male', 'ca', expect.anything());
+    expect(final().stylingJourney?.plan?.priorities[0]).toMatchObject({ searchStatus: 'loaded', products: [{ id: 'catalog-loafers' }] });
+    expect(final().stylingJourney?.error).toContain('Retry options');
   });
   it('edits only the budget and preserves it on reopening', async () => {
     await startBali();

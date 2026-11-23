@@ -3,8 +3,9 @@ import type { ChatMessage } from '../types';
 import type { SavedWardrobeItem } from '../../../services/searchItemToWardrobeService';
 import { signatureStyleService } from '../../../services/signatureStyleService';
 import { catalogBrowseService } from '../../../services/catalogBrowseService';
-import { answerJourney, blueprintFromJourney, createJourney, journeyQuestion, normalizeShoppingIntake, refineShoppingBudget, JOURNEY_TITLES, type JourneyKind, type StylingJourney } from './model';
+import { answerJourney, blueprintFromJourney, createJourney, defaultShoppingCurrency, journeyQuestion, normalizeShoppingIntake, refineShoppingBudget, JOURNEY_TITLES, type JourneyKind, type StylingJourney } from './model';
 import { allocateShoppingBudgets, pickCatalogOptions, proposeJourney } from './journeyService';
+import { searchShoppingPriority } from './guidedShoppingSearch';
 
 export interface JourneyDeps {
   userId?: string;
@@ -56,24 +57,42 @@ export function useStylingJourney(deps: JourneyDeps) {
     const pending: StylingJourney = { ...s, optionsRequested: true, optionsLoading: true, error: undefined, plan: { ...s.plan, priorities: s.plan.priorities.map(p => ({ ...p, products: undefined, searchStatus: undefined, budgetCeiling: undefined })) } };
     await emit(pending, `${acknowledgement ? `${acknowledgement} ` : ''}I’m finding matching pieces.`);
     if (!current()) return;
+    const activePriorities = s.plan.priorities.filter(p => !s.dismissedPriorityIds?.includes(p.id));
+    const { gender } = depsRef.current;
+    const market = (s.answers.currency ?? defaultShoppingCurrency()) === 'CAD' ? 'ca' : 'us';
+    const controller = new AbortController();
+    const deadline = setTimeout(() => controller.abort(), 30000);
     try {
-      const index = await catalogBrowseService.loadIndex();
+      const [catalog, ...searches] = await Promise.allSettled([
+        catalogBrowseService.loadIndex(),
+        ...activePriorities.map(p => searchShoppingPriority(p, gender, market, controller.signal)),
+      ]);
       if (!current()) return;
-      const count = pending.plan!.priorities.filter(p => !s.dismissedPriorityIds?.includes(p.id)).length;
-      const allocations = allocateShoppingBudgets(index, pending.plan!.priorities.filter(p => !s.dismissedPriorityIds?.includes(p.id)), pending, depsRef.current.gender);
+      const index = catalog.status === 'fulfilled' ? catalog.value : [];
+      const online = new Map(activePriorities.flatMap((p, i) => {
+        const result = searches[i];
+        return result?.status === 'fulfilled' ? [[p.id, result.value] as const] : [];
+      }));
+      if (catalog.status === 'rejected' && activePriorities.length && !online.size) throw catalog.reason;
+      const count = activePriorities.length;
+      const allocations = allocateShoppingBudgets(index, activePriorities, pending, gender, online);
       const priorities = pending.plan!.priorities.map(p => {
         if (s.dismissedPriorityIds?.includes(p.id)) return p;
         const budgetCeiling = allocations?.[p.id];
         const scoped = budgetCeiling === undefined ? pending : { ...pending, answers: { ...pending.answers, budgetMode: 'A limit per piece', amount: String(budgetCeiling) } };
-        const products = budgetCeiling === 0 ? [] : pickCatalogOptions(index, p, scoped, depsRef.current.gender, count);
+        const products = budgetCeiling === 0 ? [] : pickCatalogOptions(index, p, scoped, gender, count, 6, online.get(p.id));
         return { ...p, products, budgetCeiling, searchStatus: products.length ? 'loaded' as const : 'empty' as const };
       });
       const visible = priorities.filter(p => !s.dismissedPriorityIds?.includes(p.id));
       const matched = visible.filter(p => p.products?.length).length;
-      const summary = !visible.length ? 'You’ve skipped every addition. Tell me what you’d like to look for instead.' : matched === 0 ? 'I couldn’t find suitable catalog options with these preferences. You can change the brief or skip an addition.' : `Options found for ${matched} of ${visible.length} additions. Tap a piece to view details, Shop or Try On.`;
-      await emit({ ...pending, optionsLoading: false, plan: { ...pending.plan!, priorities } }, `${acknowledgement ? `${acknowledgement} ` : ''}${summary}`);
+      const summary = !visible.length ? 'You’ve skipped every addition. Tell me what you’d like to look for instead.' : matched === 0 ? 'I couldn’t find suitable options with these preferences. You can change the brief or skip an addition.' : `Options found for ${matched} of ${visible.length} additions. Tap a piece to view its details.`;
+      const error = count && online.size < count ? 'Some online results couldn’t load. Tap Retry options to search again.'
+        : count && catalog.status === 'rejected' ? 'The Glook catalog couldn’t load. Tap Retry options to search again.' : undefined;
+      await emit({ ...pending, optionsLoading: false, error, plan: { ...pending.plan!, priorities } }, `${acknowledgement ? `${acknowledgement} ` : ''}${summary}`);
     } catch {
       if (current()) await emit({ ...pending, optionsLoading: false, error: 'Your changes are saved, but product options couldn’t load. Tap Retry options.' }, 'I couldn’t refresh the products. Your shopping brief is still here.');
+    } finally {
+      clearTimeout(deadline);
     }
   }, [emit]);
   const prepare = useCallback(async (s: StylingJourney, current: () => boolean, pendingText?: string) => {
@@ -117,7 +136,7 @@ export function useStylingJourney(deps: JourneyDeps) {
     if (s.error && !s.plan && s.step === 'goal') return;
     if (s.step === 'review') {
       // What the shopper was looking at, so the next plan adjusts it instead of starting over.
-      const refineFrom = s.plan?.priorities.length ? s.plan.priorities.map(p => ({ title: p.title, query: p.query, category: p.category, shown: (p.products ?? []).map(x => `${x.title}${x.catalog?.currentColor ? ` (${x.catalog.currentColor})` : ''}`).slice(0, 4) })) : s.refineFrom;
+      const refineFrom = s.plan?.priorities.length ? s.plan.priorities.map(p => ({ title: p.title, query: p.query, category: p.category, shown: (p.products ?? []).map(x => `${x.title}${x.catalog?.currentColor ? ` (${x.catalog.currentColor})` : ''}`) })) : s.refineFrom;
       // Shopping reactions also join the comfort notes, which filter products (e.g. "no heels").
       const withRefinement = (j: StylingJourney): StylingJourney => ({ ...j, refinements: [...(j.refinements ?? []), text.trim().slice(0, 600)].slice(-5), refineFrom, error: undefined, ...(j.kind === 'shopping' ? { answers: { ...j.answers, comfort: `${j.answers.comfort ?? ''}\n${text}`.slice(-1600) } } : {}) });
       const budget = refineShoppingBudget(s, text);

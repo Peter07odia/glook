@@ -105,6 +105,20 @@ describe('fashion search result mapping', () => {
     });
   });
 
+  it('passes a guided shopping fetch failure back to the fallback without logging a red-screen error', async () => {
+    jest.mocked(supabase.functions.invoke).mockResolvedValueOnce({
+      data: null, error: new Error('Failed to send a request to the Edge Function'),
+    });
+    const logError = jest.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      await expect(serpAPISearchService.search('tailored trousers', 1, 24, { surface: 'guided-shopping' }))
+        .rejects.toThrow('Failed to send a request to the Edge Function');
+      expect(logError).not.toHaveBeenCalled();
+    } finally {
+      logError.mockRestore();
+    }
+  });
+
   it('forwards planner match context and a real server cache refresh', async () => {
     (supabase.functions.invoke as jest.Mock).mockResolvedValue({
       data: { success: true, results: [] },

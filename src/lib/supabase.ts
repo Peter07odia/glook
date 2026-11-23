@@ -94,20 +94,22 @@ export const supabase = createClient<Database>(supabaseUrl, supabaseAnonKey, {
       const isTryOnEdgeFunctionRequest = url.includes('/functions/v1/gemini-virtual-tryon');
       const isVeoEdgeFunctionRequest = url.includes('/functions/v1/veo-video-generation');
       const isDetectionRequest = url.includes('/functions/v1/garment-detection');
+      const callerSignal = options.signal;
+      // Guided shopping supplies its own deadline and shows a retry alongside catalog matches.
+      const isCancellableFashionSearch = url.endsWith('/functions/v1/fashion-search') && Boolean(callerSignal);
 
       // Try-on & Veo start can legitimately take longer (image fetch + base64 encoding on server).
       const timeoutDuration = (isTryOnEdgeFunctionRequest)
         ? (isIOSSimulator ? 120000 : 90000)
         : isVeoEdgeFunctionRequest
           ? (isIOSSimulator ? 60000 : 45000)
-          : isDetectionRequest ? 45000 : (isIOSSimulator ? 30000 : 15000);
-      const callerSignal = options.signal;
+          : isDetectionRequest ? 45000 : isCancellableFashionSearch ? 31000 : (isIOSSimulator ? 30000 : 15000);
 
       // Retry logic for iOS Simulator.
       // AI work may continue on the server after a client disconnects. Do not
       // auto-retry it and start duplicate generation/detection work.
       let retryCount = 0;
-      const maxRetries = (isTryOnEdgeFunctionRequest || isVeoEdgeFunctionRequest || isDetectionRequest)
+      const maxRetries = (isTryOnEdgeFunctionRequest || isVeoEdgeFunctionRequest || isDetectionRequest || isCancellableFashionSearch)
         ? 0 : (isIOSSimulator ? 3 : 0);
       
       while (retryCount <= maxRetries) {
@@ -198,7 +200,7 @@ export const supabase = createClient<Database>(supabaseUrl, supabaseAnonKey, {
           cleanUpAttempt();
           retryCount++;
           // A caller cancelling/navigation away must never trigger a retry.
-          if (callerSignal?.aborted) throw error;
+          if (callerSignal?.aborted || isCancellableFashionSearch) throw error;
           
           if (retryCount <= maxRetries) {
             debugLog(`⚠️ Retry ${retryCount}/${maxRetries} for:`, url.replace(supabaseAnonKey, '***'));

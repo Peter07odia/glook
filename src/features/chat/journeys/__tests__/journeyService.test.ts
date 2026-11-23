@@ -23,6 +23,24 @@ describe('real catalog options and grounded plans', () => {
     const sneaker = { ...product('sneaker', 40), title: 'Black leather Samba sneaker', catalog: { ...product('sneaker', 40).catalog!, footwearType: 'sneaker' } };
     expect(pickCatalogOptions([sneaker, product('loafer', 100)], priority, s, 'male', 1).map(p => p.id)).toEqual(['loafer']);
   });
+  it('keeps tailored trousers from both sources and excludes hot pants and casual pants', () => {
+    const p = { ...priority, title: 'Classic Tailored Trousers', query: 'classic tailored trousers', category: 'bottoms' as const };
+    const trousers = (id: string, title: string, price: number) => ({
+      ...product(id, price, 'USD', { kind: 'clothing', category: 'trousers' }), title,
+    });
+    const tailored = trousers('curated', 'Classic Tailored Trousers', 75);
+    const shared = { ...tailored, id: 'duplicate', catalog: undefined };
+    const live = { ...trousers('live', 'Pleated Dress Pants', 59), catalog: undefined };
+    const hotPants = trousers('shorts', 'Basic Structured Contour Rib Hot Pants', 6);
+    const mesh = { ...trousers('mesh', 'Bow Printed Mesh Mini Hot Pants', 10), catalog: undefined };
+    const casual = trousers('casual', 'Beach Pull-On Pants', 18);
+    const index = [hotPants, casual, tailored];
+    expect(pickCatalogOptions(index, p, createJourney('shopping'), 'male', 1, 6, [shared, live, mesh]).map(item => item.id))
+      .toEqual(['curated', 'live']);
+    const budget = { ...createJourney('shopping'), answers: { budgetMode: 'A limit per piece', amount: '60', currency: 'USD' } };
+    expect(pickCatalogOptions(index, p, budget, 'male', 1, 6, [shared, live, mesh]).map(item => item.id))
+      .toEqual(['live']);
+  });
   it('splits a total budget and leaves no-match groups empty instead of filling with unrelated items', () => {
     const s = { ...createJourney('shopping'), answers: { budgetMode: 'A total for this trip', amount: '90', currency: 'USD' } };
     expect(pickCatalogOptions([product('a', 31)], priority, s, 'male', 3)).toEqual([]);

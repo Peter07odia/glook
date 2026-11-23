@@ -19,6 +19,8 @@ export interface UnifiedSearchItem {
   productId?: string;
   immersiveProductPageToken?: string;
   detailLookupUrl?: string;
+  /** Which provider issued this result; lookup tokens only work with their own provider. */
+  provider?: FashionSearchProvider;
 }
 
 interface NormalizeOptions {

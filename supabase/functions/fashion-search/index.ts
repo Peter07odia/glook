@@ -14,6 +14,8 @@ import {
   type FashionSearchSurface,
   type UnifiedSearchItem,
 } from './searchModel.ts'
+import { copyHasDataImages, type ImageCopyDeps } from './hasDataImages.ts'
+import { parseHasDataKeys } from '../_shared/hasDataKeys.ts'
 
 const ALLOWED_ORIGINS = [
   'https://colorsoflife.app',
@@ -71,7 +73,11 @@ interface ProviderSearchResult {
   results: UnifiedSearchItem[]
   sources: Record<string, number>
   debug?: Record<string, unknown>
+  /** Which HasData key ran the search; its pictures download only with that key. Never sent to the app. */
+  hasDataKey?: string
 }
+
+const hasDataKeys = () => parseHasDataKeys(Deno.env.get('HASDATA_API_KEYS'), Deno.env.get('HASDATA_API_KEY'))
 
 function resolveProvider(): FashionSearchProvider {
   const configured = (Deno.env.get('FASHION_SEARCH_PROVIDER') || Deno.env.get('SEARCH_PROVIDER') || 'serpapi')
@@ -137,6 +143,38 @@ async function fetchJsonWithTimeout(
   }
 }
 
+const SEARCH_IMAGE_BUCKET = 'search-images'
+const IMAGE_DOWNLOAD_TIMEOUT_MS = 8000
+
+/** Server-side download and public re-upload for HasData's key-protected thumbnails. */
+function hasDataImageDeps(serviceClient: Pick<ReturnType<typeof createClient>, 'storage'>, apiKey: string): ImageCopyDeps {
+  return {
+    async download(url) {
+      const controller = new AbortController()
+      const timeout = setTimeout(() => controller.abort(), IMAGE_DOWNLOAD_TIMEOUT_MS)
+      try {
+        const res = await fetch(url, { headers: { 'x-api-key': apiKey }, signal: controller.signal })
+        if (!res.ok) return null
+        return { bytes: new Uint8Array(await res.arrayBuffer()), contentType: res.headers.get('content-type') || '' }
+      } catch {
+        return null
+      } finally {
+        clearTimeout(timeout)
+      }
+    },
+    async upload(path, bytes, contentType) {
+      const { error } = await serviceClient.storage
+        .from(SEARCH_IMAGE_BUCKET)
+        .upload(path, bytes, { contentType, upsert: true, cacheControl: '31536000' })
+      if (error) {
+        console.warn('search image upload failed:', error.message)
+        return null
+      }
+      return serviceClient.storage.from(SEARCH_IMAGE_BUCKET).getPublicUrl(path).data.publicUrl
+    },
+  }
+}
+
 function buildHasDataUrl(endpoint: 'shopping', query: string, market: string): string {
   const url = new URL(`https://api.hasdata.com/scrape/google/${endpoint}`)
   url.searchParams.set('q', query)
@@ -154,23 +192,29 @@ async function searchHasData(
   surface: FashionSearchSurface,
   market: string,
 ): Promise<ProviderSearchResult> {
-  const apiKey = Deno.env.get('HASDATA_API_KEY')
-  if (!apiKey) throw new Error('HASDATA_API_KEY not configured')
+  const keys = hasDataKeys()
+  if (keys.length === 0) throw new Error('HASDATA_API_KEYS not configured')
 
   const endpoint = resolveSearchEndpoint(surface)
-  const data = await fetchJsonWithTimeout(
-    buildHasDataUrl(endpoint, query, market),
-    { headers: { 'x-api-key': apiKey, 'Content-Type': 'application/json' } },
-  )
-  if (!data) throw new Error(`HasData ${endpoint} request failed`)
-
-  const results = normalizeHasDataShopping(data, { query, limit: num })
-
-  return {
-    provider: 'hasdata',
-    results: deduplicateResults(results),
-    sources: { [`hasdata_${endpoint}`]: results.length },
+  // An account that is out of credits or busy fails; the next account takes over.
+  for (const [index, apiKey] of keys.entries()) {
+    const data = await fetchJsonWithTimeout(
+      buildHasDataUrl(endpoint, query, market),
+      { headers: { 'x-api-key': apiKey, 'Content-Type': 'application/json' } },
+    )
+    if (!data) {
+      if (index < keys.length - 1) console.warn(`HasData key ${index + 1} failed; trying key ${index + 2}`)
+      continue
+    }
+    const results = normalizeHasDataShopping(data, { query, limit: num })
+    return {
+      provider: 'hasdata',
+      results: deduplicateResults(results),
+      sources: { [`hasdata_${endpoint}`]: results.length, hasdata_key_index: index + 1 },
+      hasDataKey: apiKey,
+    }
   }
+  throw new Error(`HasData ${endpoint} request failed for all ${keys.length} keys`)
 }
 
 async function searchSerpAPI(
@@ -502,7 +546,28 @@ Deno.serve(async (req: Request) => {
       }
     }
 
+    // HasData thumbnails need the API key, so copy them to public storage
+    // before anything is cached or sent to the app.
+    if (providerResult?.provider === 'hasdata' && providerResult.results.length) {
+      const apiKey = providerResult.hasDataKey
+      if (serviceClient && apiKey) {
+        const started = Date.now()
+        const copy = await copyHasDataImages(providerResult.results, hasDataImageDeps(serviceClient, apiKey))
+        providerResult = {
+          ...providerResult,
+          results: copy.items,
+          sources: { ...providerResult.sources, images_copied: copy.copied, images_dropped: copy.dropped },
+        }
+        console.log(`HasData images: ${copy.copied} copied, ${copy.dropped} dropped in ${Date.now() - started}ms`)
+      } else {
+        console.error('HasData images cannot be copied without the service role and the key that ran the search')
+        providerResult = { ...providerResult, results: [] }
+      }
+    }
+
     if (providerResult?.results.length) {
+      const issuedBy = providerResult.provider
+      providerResult = { ...providerResult, results: providerResult.results.map((item) => ({ ...item, provider: issuedBy })) }
       await writeCache(serviceClient, {
         cacheKey,
         surface,

@@ -2,6 +2,7 @@
 // Delegates all searches to SerpAPI via the fashion-search Supabase Edge Function
 // (Google Shopping + Amazon results with real prices, ratings, and direct product links)
 
+import type { ColorOption, ProductOffer } from '../../../supabase/functions/_shared/shoppingProductDetails';
 import { serpAPISearchService } from './SerpAPISearchService';
 import {
   augmentSearchQuery,
@@ -19,6 +20,12 @@ import type { HotspotDetectionSource } from '../hotspotModel';
 // ===== INTERFACES =====
 export interface ProductEnrichment {
   images: string[];
+  /** Stores selling this product, from the Google Shopping product lookup. */
+  offers?: ProductOffer[];
+  /** Other colours of a web product, each opened with its own lookup. */
+  colorOptions?: ColorOption[];
+  /** The colour this view shows, when the shopper picked one. */
+  selectedColor?: string;
   variants?: Array<{ id?: string; name: string; price?: string; image?: string; attributes: Record<string, string>; availability?: string }>;
   features?: string[];
   specifications?: Record<string, string>;

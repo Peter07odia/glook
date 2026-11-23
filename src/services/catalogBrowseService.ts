@@ -81,6 +81,30 @@ async function saveChunked(file: string, raw: unknown[]): Promise<void> {
 const validFile = (file: unknown): file is string => typeof file === 'string' && /^new-arrivals\/\d{14,20}\/browse\.json$/.test(file);
 const products = (items: unknown[]): SearchResult[] => items.filter((p:any)=>['US','CA'].includes(p?.catalog?.country)&&isValidCatalogProduct(p,p.catalog.country,'all')).map(p=>sourceBrand(p as SearchResult));
 const notifyReady = (items: SearchResult[]) => { for (const listener of readyListeners) listener(items); };
+// Web products people opened, promoted nightly (web-catalog-nightly). A
+// separate small file, so scraper releases and their disk cache stay as-is
+// and a missing or damaged file simply leaves the catalog unchanged.
+export const WEB_PICKS_FILE = 'web-picks/index.json';
+const WEB_PICKS_TTL_MS = 6 * 60 * 60 * 1000;
+let webPicks: { at: number; items: SearchResult[] } | null = null;
+export async function loadWebPicks(): Promise<SearchResult[]> {
+ if(webPicks && Date.now()-webPicks.at<WEB_PICKS_TTL_MS)return webPicks.items;
+ try {
+  const data=await getCatalogJson(WEB_PICKS_FILE);
+  if(data?.version!==1||!Array.isArray(data.items)||data.items.length>5000)throw new Error('Invalid web picks');
+  const items=products(data.items.filter((p:any)=>typeof p?.id==='string'&&p.id.startsWith('apify_web_')));
+  webPicks={at:Date.now(),items};
+  return items;
+ } catch { return webPicks?.items ?? []; }
+}
+export async function withWebPicks(items: SearchResult[]): Promise<SearchResult[]> {
+ const web=await loadWebPicks();
+ if(!web.length)return items;
+ const ids=new Set(items.map(item=>item.id));
+ return [...items,...web.filter(item=>!ids.has(item.id))];
+}
+/** Test hook: forget the in-memory web picks. */
+export const resetWebPicks = () => { webPicks = null; };
 async function restoreIndex() {
  if(memory)return;
  if(await restoreChunked())return;
@@ -147,7 +171,7 @@ export const catalogBrowseService = {
    // Save in the background, in small pieces, after the new catalog is live.
    void saveChunked(file,data.items);
    return items;
-  })().finally(()=>{flight=null;});
+  })().then(withWebPicks).finally(()=>{flight=null;});
   return flight;
  },
  async getFullProduct(item: SearchResult): Promise<SearchResult> {

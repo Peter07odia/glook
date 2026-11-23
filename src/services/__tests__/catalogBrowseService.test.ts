@@ -5,6 +5,8 @@ jest.mock('expo-file-system/legacy',()=>({cacheDirectory:'file:///cache/',
  writeAsStringAsync:(...args:any[])=>{mockFiles.set(args[0],args[1]);return mockWrite(...args);},
  readAsStringAsync:(...args:any[])=>mockRead(...args),
  makeDirectoryAsync:async()=>{},readDirectoryAsync:async()=>[],deleteAsync:async()=>{}}));
+// The nightly web-picks file is a separate download; these tests count the scraper catalog's files.
+const catalogCalls=()=>mockJson.mock.calls.filter(call=>call[0]!=='web-picks/index.json');
 const flush=async()=>{for(let i=0;i<40;i++)await new Promise(done=>setTimeout(done,0));};
 const snapshot='20261115142957181',file=`new-arrivals/${snapshot}/browse.json`,detail=`new-arrivals/${snapshot}/US-all/1.json`;
 const item={id:'apify_1',title:'Hoodie',image:'https://img/front',catalog:{adult:true,country:'US',detailPage:detail},enrichedData:{images:['https://img/front']}};
@@ -16,9 +18,9 @@ describe('catalog index and full gallery hydration',()=>{
   mockJson.mockImplementation(async path=>path===file?{version:1,items:[item]}:{version:1,items:[full]});
   const {catalogBrowseService:s}=require('../catalogBrowseService');
   expect(await s.loadIndex()).toEqual([item]);expect(await s.loadIndex()).toEqual([item]);
-  expect(mockJson).toHaveBeenCalledTimes(1);
+  expect(catalogCalls()).toHaveLength(1);
   expect(await s.getFullProduct(item)).toEqual(full);expect(await s.getFullProduct(item)).toEqual(full);
-  expect(mockJson).toHaveBeenCalledTimes(2);
+  expect(catalogCalls()).toHaveLength(2);
  });
  it('a launch prefetch hands the screen its items immediately and shares the one download',async()=>{
   mockJson.mockImplementation(async()=>({version:1,items:[item]}));
@@ -28,7 +30,7 @@ describe('catalog index and full gallery hydration',()=>{
   const pending=s.loadIndex(false,onReady);
   expect(onReady).toHaveBeenCalledWith([item]);
   expect(await pending).toEqual([item]);
-  expect(mockJson).toHaveBeenCalledTimes(1);
+  expect(catalogCalls()).toHaveLength(1);
  });
  it('a failed launch prefetch stays silent and the screen can still load',async()=>{
   mockManifest.mockRejectedValueOnce(new Error('offline'));
@@ -45,23 +47,23 @@ describe('catalog index and full gallery hydration',()=>{
  it('rejects an index pointer outside the published snapshot',async()=>{
   mockManifest.mockResolvedValue({snapshot,browseIndex:{file:'new-arrivals/other/browse.json'}});
   const {catalogBrowseService:s}=require('../catalogBrowseService');
-  await expect(s.loadIndex()).rejects.toThrow('being prepared');expect(mockJson).not.toHaveBeenCalled();
+  await expect(s.loadIndex()).rejects.toThrow('being prepared');expect(catalogCalls()).toHaveLength(0);
  });
  it('assembles bounded index parts while keeping their exact snapshot references',async()=>{
   const part1=`new-arrivals/${snapshot}/browse-1.json`,part2=`new-arrivals/${snapshot}/browse-2.json`,second={...item,id:'apify_2'};
   mockJson.mockImplementation(async(path:string)=>path===file?{version:1,count:2,parts:[part1,part2]}:{version:1,items:[path===part1?item:second]});
   const {catalogBrowseService:s}=require('../catalogBrowseService');
-  await expect(s.loadIndex()).resolves.toEqual([item,second]);expect(mockJson).toHaveBeenCalledTimes(3);
+  await expect(s.loadIndex()).resolves.toEqual([item,second]);expect(catalogCalls()).toHaveLength(3);
  });
  it('rejects a part outside the snapshot before making its request',async()=>{
   mockJson.mockResolvedValue({version:1,count:1,parts:['https://other.example/data.json']});
   const {catalogBrowseService:s}=require('../catalogBrowseService');
-  await expect(s.loadIndex()).rejects.toThrow('Invalid collection index');expect(mockJson).toHaveBeenCalledTimes(1);
+  await expect(s.loadIndex()).rejects.toThrow('Invalid collection index');expect(catalogCalls()).toHaveLength(1);
  });
  it('reuses the matching immutable on-disk index without redownloading it',async()=>{
   mockJson.mockRejectedValue(new Error('offline'));mockRead.mockResolvedValue(JSON.stringify({file,data:{version:1,items:[item]}}));
   const {catalogBrowseService:s}=require('../catalogBrowseService');
-  await expect(s.loadIndex()).resolves.toEqual([item]);expect(mockJson).not.toHaveBeenCalled();
+  await expect(s.loadIndex()).resolves.toEqual([item]);expect(catalogCalls()).toHaveLength(0);
  });
  it('forces one fresh manifest check after an ordinary in-flight load and coalesces overlapping pulls',async()=>{
   let release!: (value:unknown)=>void;
@@ -84,7 +86,7 @@ describe('catalog index and full gallery hydration',()=>{
   const {catalogBrowseService:s}=require('../catalogBrowseService');
   await s.loadIndex();await s.loadIndex(true);
   expect(mockManifest.mock.calls).toEqual([[false],[true]]);
-  expect(mockJson).toHaveBeenCalledTimes(1);
+  expect(catalogCalls()).toHaveLength(1);
  });
  it('shows a previous validated disk snapshot before a slow manifest request finishes',async()=>{
   const olderFile='new-arrivals/20261114000000000/browse.json';
@@ -96,7 +98,7 @@ describe('catalog index and full gallery hydration',()=>{
   const pending=s.loadIndex(false,ready);
   await flush();
   expect(ready).toHaveBeenCalledWith([item]);
-  expect(mockJson).not.toHaveBeenCalled();
+  expect(catalogCalls()).toHaveLength(0);
   resolve({snapshot,browseIndex:{file}});
   await expect(pending).resolves.toHaveLength(2);
  });
@@ -138,7 +140,7 @@ describe('catalog index and full gallery hydration',()=>{
   mockJson.mockRejectedValue(new Error('offline'));
   const {catalogBrowseService:s}=require('../catalogBrowseService');
   await expect(s.loadIndex()).resolves.toHaveLength(1200);
-  expect(mockJson).not.toHaveBeenCalled();
+  expect(catalogCalls()).toHaveLength(0);
  });
 
  it('ignores a piece-saved catalog whose pieces do not add up',async()=>{
@@ -166,12 +168,12 @@ describe('catalog index and full gallery hydration',()=>{
 
  it('opens the corrected gallery when a card still carries the old Zara snapshot path',async()=>{
   mockManifest.mockResolvedValue({snapshot:fixedSnapshot,browseIndex:{file:fixedFile}});
-  mockJson.mockResolvedValueOnce({version:1,items:[fixedShirt]}).mockResolvedValueOnce({
-   version:1,items:[{...fixedShirt,catalog:{...fixedShirt.catalog,detailPage:undefined}}],
-  });
+  mockJson.mockImplementation(async path=>path===fixedFile?{version:1,items:[fixedShirt]}
+   :path===fixedShirt.catalog.detailPage?{version:1,items:[{...fixedShirt,catalog:{...fixedShirt.catalog,detailPage:undefined}}]}
+   :{version:1,items:[]});
   const {catalogBrowseService:s}=require('../catalogBrowseService');
   await expect(s.getFullProduct(staleShirt)).resolves.toEqual(fixedShirt);
-  expect(mockJson.mock.calls.map(([path])=>path)).toEqual([fixedFile,fixedShirt.catalog.detailPage]);
+  expect(catalogCalls().map(([path])=>path)).toEqual([fixedFile,fixedShirt.catalog.detailPage]);
  });
 
  it('keeps only the selected hero when the corrected Zara listing cannot load',async()=>{
@@ -179,7 +181,7 @@ describe('catalog index and full gallery hydration',()=>{
   const {catalogBrowseService:s}=require('../catalogBrowseService');
   const fallback=await s.getFullProduct(staleShirt);
   expect(fallback.enrichedData.images).toEqual([staleShirt.image]);
-  expect(mockJson).not.toHaveBeenCalled();
+  expect(catalogCalls()).toHaveLength(0);
  });
 
  it('waits for an in-flight catalog check before opening a stale Zara card',async()=>{
@@ -189,7 +191,7 @@ describe('catalog index and full gallery hydration',()=>{
   const {catalogBrowseService:s}=require('../catalogBrowseService');
   const refreshing=s.loadIndex();
   const opened=s.getFullProduct(staleShirt);
-  expect(mockJson).not.toHaveBeenCalled();
+  expect(catalogCalls()).toHaveLength(0);
   resolve({snapshot:fixedSnapshot,browseIndex:{file:fixedFile}});
   await refreshing;
   await expect(opened).resolves.toEqual(fixedShirt);
@@ -197,4 +199,15 @@ describe('catalog index and full gallery hydration',()=>{
   expect(mockJson).not.toHaveBeenCalledWith(staleDetail);
  });
 
+ it('adds the nightly web picks to the catalog, and ignores a missing or invalid file',async()=>{
+  const web={id:'apify_web_1775877576444125703',title:'Air Force 1',image:'https://img/af1',catalog:{adult:true,country:'US'},enrichedData:{images:['https://img/af1','https://img/af1b']}};
+  const notWeb={...web,id:'apify_sneaky'};
+  mockJson.mockImplementation(async path=>path==='web-picks/index.json'?{version:1,items:[web,notWeb,item]}:{version:1,items:[item]});
+  const {catalogBrowseService:s}=require('../catalogBrowseService');
+  expect(await s.loadIndex()).toEqual([item,web]);
+  jest.resetModules();
+  mockJson.mockImplementation(async path=>{if(path==='web-picks/index.json')throw new Error('404');return {version:1,items:[item]};});
+  const {catalogBrowseService:fresh}=require('../catalogBrowseService');
+  expect(await fresh.loadIndex()).toEqual([item]);
+ });
 });

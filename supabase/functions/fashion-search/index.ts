@@ -555,6 +555,8 @@ Deno.serve(async (req: Request) => {
     }
 
     if (providerResult?.results.length) {
+      const issuedBy = providerResult.provider
+      providerResult = { ...providerResult, results: providerResult.results.map((item) => ({ ...item, provider: issuedBy })) }
       await writeCache(serviceClient, {
         cacheKey,
         surface,

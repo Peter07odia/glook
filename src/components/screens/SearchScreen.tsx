@@ -36,6 +36,7 @@ import { catalogBrowseService } from '../../services/catalogBrowseService';
 import { formatProductPrice } from '../ui/productPresentation';
 import { mergeSearchSources } from '../../lib/catalogSearch';
 import { useCatalogTextSearch } from './useCatalogTextSearch';
+import { applyShoppingDetails, canLookUpShoppingDetails, shoppingProductDetailsService } from '../../services/shoppingProductDetailsService';
 import {
   buildSearchLandingChips,
   uniqueRecentSearches,
@@ -443,6 +444,18 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
     }
     setSelectedProduct(toPreviewProduct(item));
     setShowProductModal(true);
+    // Web cards carry one photo and a Google link; look up the stores selling
+    // it so Shop opens a real retailer page. The preview opens first and fills in.
+    if (canLookUpShoppingDetails(item)) {
+      void shoppingProductDetailsService.fetch(item).then(outcome => {
+        if (outcome.status === 'limit') showToast('Store links are paused for today. Try again tomorrow.', 'info');
+        if (outcome.status !== 'ok') return;
+        const enriched = applyShoppingDetails(item, outcome.details);
+        setSelectedProduct((current: any) => current?.id === item.id ? toPreviewProduct(enriched) : current);
+        // Keep the card enriched so a second open, a like or a wardrobe save uses the store link.
+        setSearchResults(prev => prev.map(result => result.id === item.id ? enriched : result));
+      });
+    }
     // Catalog cards carry one photo; load the full gallery like Discover does.
     if (item.catalog?.detailPage) {
       void catalogBrowseService.getFullProduct(item)

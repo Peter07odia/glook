@@ -1,7 +1,7 @@
 import { supabase } from '../lib/supabase';
 import type { SearchResult } from './search/GoogleSearchService';
 // Pure shared model; no Deno APIs or server secrets enter the mobile bundle.
-import { bestOffer, type ShoppingProductDetails } from '../../supabase/functions/_shared/shoppingProductDetails';
+import { bestOffer, type ColorOption, type ShoppingProductDetails } from '../../supabase/functions/_shared/shoppingProductDetails';
 
 export type ShoppingDetailsOutcome =
   | { status: 'ok'; details: ShoppingProductDetails }
@@ -20,17 +20,38 @@ export function canLookUpShoppingDetails(item: Pick<SearchResult, 'provider' | '
  * the gallery gains the product photos, and the offers ride along for the
  * store list. The card's own photo stays first so the preview does not jump.
  */
-export function applyShoppingDetails(item: SearchResult, details: ShoppingProductDetails): SearchResult {
+export function applyShoppingDetails(item: SearchResult, details: ShoppingProductDetails, options: { colorView?: boolean } = {}): SearchResult {
   const best = bestOffer(details.offers);
-  const images = [...new Set([item.image, ...details.photos].filter((url): url is string => Boolean(url)))];
+  // A picked colour shows its own photos; the card's photo is the old colour.
+  const images = [...new Set([options.colorView ? undefined : item.image, ...details.photos].filter((url): url is string => Boolean(url)))];
+  const colorOptions = details.colors ?? item.enrichedData?.colorOptions;
   return {
     ...item,
     ...(best ? { url: best.link, price: best.total || best.price, merchant: best.store, siteName: best.store } : {}),
     brand: details.brand || item.brand,
     description: details.description || item.description,
     enriched: true,
-    enrichedData: { ...item.enrichedData, images, offers: details.offers },
+    ...(options.colorView && images[0] ? { image: images[0] } : {}),
+    enrichedData: { ...item.enrichedData, images, offers: details.offers, ...(colorOptions ? { colorOptions } : {}) },
   };
+}
+
+/**
+ * Open another colour of a web product: look it up (cached per colour) and
+ * return the product as that colour, or the lookup's status when it failed.
+ */
+export async function openColorOption(product: SearchResult, option: ColorOption): Promise<SearchResult | Exclude<ShoppingDetailsOutcome['status'], 'ok'>> {
+  const baseId = product.id.split('~color~')[0];
+  const variant: SearchResult = {
+    ...product, id: `${baseId}~color~${option.name}`, provider: 'hasdata', source: 'google_shopping',
+    immersiveProductPageToken: option.token,
+  };
+  const outcome = await shoppingProductDetailsService.fetch(variant);
+  if (outcome.status !== 'ok') return outcome.status;
+  const enriched = applyShoppingDetails(variant, outcome.details, { colorView: true });
+  // Keep the full colour list even if this colour's own lookup lists fewer.
+  const colorOptions = product.enrichedData?.colorOptions ?? enriched.enrichedData?.colorOptions;
+  return { ...enriched, enrichedData: { ...enriched.enrichedData!, colorOptions, selectedColor: option.name } };
 }
 
 async function request(token: string): Promise<ShoppingDetailsOutcome> {

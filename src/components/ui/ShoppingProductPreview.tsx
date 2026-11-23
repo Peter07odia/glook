@@ -14,6 +14,7 @@ import SimilarCatalogProducts from './SimilarCatalogProducts';
 import type { SearchResult } from '../../services/search/GoogleSearchService';
 import ProductPhotoGallery from './ProductPhotoGallery';
 import ProductOffersList from './ProductOffersList';
+import WebColorOptions from './WebColorOptions';
 import EdgeSwipeBack from '../navigation/EdgeSwipeBack';
 import { structureProductDetails } from './productDetailsStructure';
 import { formatProductPrice, getProductDisplayTitle, getProductBrand, getProductImages, getProductShopAction, hasProductDetails, type PresentedProduct } from './productPresentation';
@@ -134,6 +135,7 @@ export default function ShoppingProductPreview({ visible, product, onClose, onTr
           <Text style={styles.indexLabel} accessibilityLabel="Product photos"
             accessibilityValue={{ min: 1, max: images.length, now: index + 1 }}>{index + 1} / {images.length}</Text>
         </View> : null}
+        {onSelectVariant && product.enrichedData?.colorOptions?.length ? <WebColorOptions product={product as SearchResult} onSelect={onSelectVariant} /> : null}
         <View style={styles.info}>
           {!hideBuyNowButton && product.enrichedData?.offers?.length ? <ProductOffersList offers={product.enrichedData.offers} /> : null}
           {details ? <View style={styles.details}>

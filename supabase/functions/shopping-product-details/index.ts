@@ -2,7 +2,7 @@
 // product links, more photos and the description. One HasData immersive-product
 // lookup per product, cached for every user; paid lookups are capped per user.
 import { createClient } from 'npm:@supabase/supabase-js@2.49.8'
-import { normalizeImmersiveProduct, tokenProductId, type ShoppingProductDetails } from '../_shared/shoppingProductDetails.ts'
+import { normalizeImmersiveProduct, tokenCacheKey, type ShoppingProductDetails } from '../_shared/shoppingProductDetails.ts'
 import { parseHasDataKeys, shouldTryNextKey } from '../_shared/hasDataKeys.ts'
 
 const headers = {
@@ -74,8 +74,9 @@ Deno.serve(async (req) => {
   }
   const token = typeof body.token === 'string' ? body.token : ''
   // The cache key comes from inside the token, never from the client.
-  const productId = tokenProductId(token, atob)
-  if (!productId) return reply({ error: 'Send the product’s lookup token.' }, 400)
+  const cacheKey = tokenCacheKey(token, atob)
+  if (!cacheKey) return reply({ error: 'Send the product’s lookup token.' }, 400)
+  const productId = cacheKey.split('~')[0]
 
   const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
   const keys = parseHasDataKeys(Deno.env.get('HASDATA_API_KEYS'), Deno.env.get('HASDATA_API_KEY'))
@@ -86,7 +87,7 @@ Deno.serve(async (req) => {
   const db = createClient(supabaseUrl, serviceKey, { auth: { persistSession: false, autoRefreshToken: false } })
 
   const cached = await db.from('shopping_product_details')
-    .select('details').eq('product_id', productId).gt('expires_at', new Date().toISOString()).maybeSingle()
+    .select('details').eq('product_id', cacheKey).gt('expires_at', new Date().toISOString()).maybeSingle()
   if (cached.error) console.warn('shopping_product_details read failed:', cached.error.message)
   if (cached.data?.details) return reply({ status: 'ok', details: cached.data.details as ShoppingProductDetails, cacheHit: true })
 
@@ -103,7 +104,7 @@ Deno.serve(async (req) => {
   if (!details) return reply({ status: 'unavailable' })
 
   const write = await db.from('shopping_product_details').upsert({
-    product_id: productId,
+    product_id: cacheKey,
     provider: 'hasdata',
     details,
     expires_at: new Date(Date.now() + CACHE_TTL_MS).toISOString(),

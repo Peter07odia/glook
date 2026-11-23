@@ -19,6 +19,13 @@ export interface ProductOffer {
   details: string[];
 }
 
+/** Another colour of the same product; looking it up costs one more lookup. */
+export interface ColorOption {
+  name: string;
+  token: string;
+  selected?: boolean;
+}
+
 export interface ShoppingProductDetails {
   productId: string;
   title: string;
@@ -29,9 +36,11 @@ export interface ShoppingProductDetails {
   reviews: number | null;
   priceRange: string;
   offers: ProductOffer[];
+  colors?: ColorOption[];
 }
 
 const MAX_PHOTOS = 12;
+const MAX_COLORS = 40;
 const MAX_OFFERS = 12;
 
 type Json = Record<string, unknown>;
@@ -96,6 +105,15 @@ export function normalizeImmersiveProduct(data: unknown, productId: string): Sho
       return true;
     })
     .slice(0, MAX_OFFERS);
+  const colorGroup = (Array.isArray(product.variants) ? product.variants : [])
+    .find(group => isRecord(group) && /^colou?r$/i.test(str(group.title)));
+  const colors = (isRecord(colorGroup) && Array.isArray(colorGroup.items) ? colorGroup.items : [])
+    .filter(isRecord)
+    .map(item => ({ name: str(item.name), token: str(item.immersiveProductPageToken), selected: item.selected === true, available: item.available !== false }))
+    // "Any Color" is Google's unfiltered view, not a colour someone can pick.
+    .filter(item => item.name && item.available && !/^any colou?r$/i.test(item.name) && item.token.length >= 20 && item.token.length <= 8000)
+    .map(({ name, token, selected }): ColorOption => (selected ? { name, token, selected } : { name, token }))
+    .slice(0, MAX_COLORS);
   const about = product.aboutTheProduct;
   const description = isRecord(about) ? str(about.description) : str(about);
   if (!offers.length && !photos.length) return null;
@@ -109,6 +127,7 @@ export function normalizeImmersiveProduct(data: unknown, productId: string): Sho
     reviews: num(product.reviews),
     priceRange: str(product.priceRange),
     offers,
+    ...(colors.length > 1 ? { colors } : {}),
   };
 }
 
@@ -129,6 +148,15 @@ export function bestOffer(offers: ProductOffer[]): ProductOffer | null {
  * tampered request cannot file one product's details under another's id.
  */
 export function tokenProductId(token: string, decode: (base64: string) => string): string | null {
+  return tokenCacheKey(token, decode)?.split('~')[0] ?? null;
+}
+
+/**
+ * Cache key for the product view a token opens. Colour tokens share their
+ * parent's productid and differ only in the `pvf` filter, so the filter is
+ * part of the key; otherwise every colour would return the first one cached.
+ */
+export function tokenCacheKey(token: string, decode: (base64: string) => string): string | null {
   if (typeof token !== 'string' || token.length < 20 || token.length > 8000) return null;
   const parts = token.split('.');
   const payload = parts.length === 3 ? parts[1] : parts.length === 1 ? parts[0] : '';
@@ -137,7 +165,9 @@ export function tokenProductId(token: string, decode: (base64: string) => string
     const base64 = payload.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(payload.length / 4) * 4, '=');
     const json = JSON.parse(decode(base64));
     const id = isRecord(json) ? String(json.productid ?? '') : '';
-    return isValidProductId(id) ? id : null;
+    if (!isValidProductId(id)) return null;
+    const filter = isRecord(json) && typeof json.pvf === 'string' ? json.pvf.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 160) : '';
+    return filter ? `${id}~${filter}` : id;
   } catch {
     return null;
   }

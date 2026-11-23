@@ -1,4 +1,4 @@
-import { bestOffer, isRetailerLink, isValidProductId, normalizeImmersiveProduct, tokenProductId } from './shoppingProductDetails';
+import { bestOffer, isRetailerLink, isValidProductId, normalizeImmersiveProduct, tokenCacheKey, tokenProductId } from './shoppingProductDetails';
 
 const decode = (b64: string) => Buffer.from(b64, 'base64').toString('utf8');
 const b64url = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -71,5 +71,32 @@ describe('shopping product details', () => {
     expect(tokenProductId(b64url({ q: 'no id here at all' }), decode)).toBeNull();
     expect(tokenProductId('not*base64*at*all*padding', decode)).toBeNull();
     expect(tokenProductId('short', decode)).toBeNull();
+  });
+
+  it('lists the colours someone can pick, without Google\'s "Any Color" view', () => {
+    const tok = (n: number) => `colour-token-${n}-xxxxxxxxxxxxxxxx`;
+    const withColours = { productResults: { ...response.productResults, variants: [
+      { title: 'Color', items: [
+        { name: 'Any Color', available: true, immersiveProductPageToken: tok(0) },
+        { name: 'Black/Black', available: true, selected: true, immersiveProductPageToken: tok(1) },
+        { name: 'College Grey', available: true, immersiveProductPageToken: tok(2) },
+        { name: 'Sold out', available: false, immersiveProductPageToken: tok(3) },
+        { name: 'No token', available: true },
+      ] },
+      { title: 'Size', items: [{ name: '7', available: true, immersiveProductPageToken: tok(4) }] },
+    ] } };
+    expect(normalizeImmersiveProduct(withColours, '1')!.colors).toEqual([
+      { name: 'Black/Black', token: tok(1), selected: true },
+      { name: 'College Grey', token: tok(2) },
+    ]);
+    expect(normalizeImmersiveProduct(response, '1')!.colors).toBeUndefined();
+  });
+
+  it('keys each colour separately, since colours share one product id', () => {
+    const base = { productid: '1775877576444125703', q: 'af1' };
+    expect(tokenCacheKey(b64url(base), decode)).toBe('1775877576444125703');
+    expect(tokenCacheKey(b64url({ ...base, pvf: 'EhQiBWNvbG9yKgtibGFjay9ibGFjaw' }), decode)).toBe('1775877576444125703~EhQiBWNvbG9yKgtibGFjay9ibGFjaw');
+    expect(tokenCacheKey(b64url({ ...base, pvf: 'a+b/c=' }), decode)).toBe('1775877576444125703~abc');
+    expect(tokenProductId(b64url({ ...base, pvf: 'xyz' }), decode)).toBe('1775877576444125703');
   });
 });

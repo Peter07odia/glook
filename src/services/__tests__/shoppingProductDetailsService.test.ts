@@ -1,7 +1,7 @@
 const mockInvoke = jest.fn();
 jest.mock('../../lib/supabase', () => ({ supabase: { functions: { invoke: (...args: unknown[]) => mockInvoke(...args) } } }));
 
-import { applyShoppingDetails, canLookUpShoppingDetails, shoppingProductDetailsService } from '../shoppingProductDetailsService';
+import { applyShoppingDetails, canLookUpShoppingDetails, openColorOption, shoppingProductDetailsService } from '../shoppingProductDetailsService';
 import type { SearchResult } from '../search/GoogleSearchService';
 import type { ShoppingProductDetails } from '../../../supabase/functions/_shared/shoppingProductDetails';
 
@@ -71,5 +71,19 @@ describe('shopping product details on a web card', () => {
   it('skips SerpAPI cards without calling the server', async () => {
     expect(await shoppingProductDetailsService.fetch(card({ provider: 'serpapi' }))).toEqual({ status: 'skipped' });
     expect(mockInvoke).not.toHaveBeenCalled();
+  });
+
+  it('opens another colour with its own photos and keeps the full colour list', async () => {
+    const colorOptions = [{ name: 'Black/Black', token: 'tok-black-aaaaaaaaaaaaaaaa' }, { name: 'College Grey', token: 'tok-grey-aaaaaaaaaaaaaaaaa' }];
+    const parent = applyShoppingDetails(card(), { ...details, colors: colorOptions });
+    expect(parent.enrichedData?.colorOptions).toEqual(colorOptions);
+    mockInvoke.mockResolvedValueOnce({ data: { status: 'ok', details: { ...details, photos: ['https://img/grey-1.jpg', 'https://img/grey-2.jpg'] } }, error: null });
+    const grey = await openColorOption(parent, colorOptions[1]);
+    expect(mockInvoke).toHaveBeenCalledWith('shopping-product-details', { body: { token: 'tok-grey-aaaaaaaaaaaaaaaaa' } });
+    if (typeof grey === 'string') throw new Error(grey);
+    expect(grey).toMatchObject({ id: 'web-1~color~College Grey', image: 'https://img/grey-1.jpg', url: 'https://www.nike.com/t/af1' });
+    expect(grey.enrichedData).toMatchObject({ images: ['https://img/grey-1.jpg', 'https://img/grey-2.jpg'], colorOptions, selectedColor: 'College Grey' });
+    mockInvoke.mockResolvedValueOnce({ data: { status: 'expired' }, error: null });
+    expect(await openColorOption(grey, { name: 'Black/Black', token: 'tok-black-bbbbbbbbbbbbbbb' })).toBe('expired');
   });
 });

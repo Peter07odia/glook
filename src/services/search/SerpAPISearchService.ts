@@ -16,6 +16,11 @@ import { getFashionSearchResultId } from './searchResultIdentity';
 
 const CACHE_PREFIX = 'serpapi_search_v7_';
 const CACHE_TTL = 60 * 60 * 1000; // 1 hour
+type SerpSearchOptions = Omit<SearchOptions, 'surface'> & {
+  surface?: SearchOptions['surface'] | 'guided-shopping';
+  market?: 'ca' | 'us';
+  signal?: AbortSignal;
+};
 
 export function mapFashionSearchResults(
   items: Array<Record<string, unknown>>,
@@ -70,14 +75,16 @@ export class SerpAPISearchService {
     query: string,
     startIndex: number = 1,
     limit: number = 20,
-    options?: SearchOptions
+    options?: SerpSearchOptions
   ): Promise<SearchResponse> {
     const cacheEnabled = options?.cacheEnabled !== false;
     const surface = options?.surface ?? 'search';
+    const market = options?.market;
+    const cacheScope = market ? `${surface}_${market}` : surface;
 
     // Check cache (keyed by surface so discover and search results don't collide)
     if (cacheEnabled) {
-      const cached = await this.getCachedResults(query, startIndex, limit, surface);
+      const cached = await this.getCachedResults(query, startIndex, limit, cacheScope);
       if (cached) {
         console.log('✅ SerpAPI: Returning cached results');
         return cached;
@@ -87,10 +94,12 @@ export class SerpAPISearchService {
     console.log(`🔍 SerpAPI search: "${query}" (limit=${limit}, surface=${surface})`);
 
     const { data, error } = await supabase.functions.invoke('fashion-search', {
+      ...(options?.signal ? { signal: options.signal } : {}),
       body: {
         query,
         num: limit,
         surface,
+        ...(market ? { market } : {}),
         cacheMode: options?.cacheMode ?? (cacheEnabled ? 'default' : 'refresh'),
         matchContext: options?.matchContext,
         discoverPool: options?.discoverPool,
@@ -98,12 +107,12 @@ export class SerpAPISearchService {
     });
 
     if (error) {
-      console.error('❌ SerpAPI edge function error:', error);
+      if (surface !== 'guided-shopping') console.error('❌ SerpAPI edge function error:', error);
       throw new Error(`SerpAPI search failed: ${error.message}`);
     }
 
     if (!data?.success) {
-      console.error('❌ SerpAPI response error:', data?.error);
+      if (surface !== 'guided-shopping') console.error('❌ SerpAPI response error:', data?.error);
       throw new Error(data?.error || 'SerpAPI search failed');
     }
 
@@ -123,7 +132,7 @@ export class SerpAPISearchService {
 
     // Cache results
     if (cacheEnabled && results.length > 0) {
-      await this.cacheResults(query, startIndex, limit, surface, response);
+      await this.cacheResults(query, startIndex, limit, cacheScope, response);
     }
 
     return response;

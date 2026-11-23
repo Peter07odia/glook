@@ -1,4 +1,4 @@
-import { createClient } from 'npm:@supabase/supabase-js@2.49.8'
+import { createClient, type SupabaseClient } from 'npm:@supabase/supabase-js@2.49.8'
 import {
   buildFashionSearchCacheKey,
   buildDiscoverPoolKey,
@@ -147,7 +147,7 @@ const SEARCH_IMAGE_BUCKET = 'search-images'
 const IMAGE_DOWNLOAD_TIMEOUT_MS = 8000
 
 /** Server-side download and public re-upload for HasData's key-protected thumbnails. */
-function hasDataImageDeps(serviceClient: Pick<ReturnType<typeof createClient>, 'storage'>, apiKey: string): ImageCopyDeps {
+function hasDataImageDeps(serviceClient: Pick<SupabaseClient, 'storage'>, apiKey: string): ImageCopyDeps {
   return {
     async download(url) {
       const controller = new AbortController()
@@ -230,7 +230,12 @@ async function searchSerpAPI(
   )
   if (apiKeys.length === 0) throw new Error('SERP_API_KEY not configured')
 
+  const guided = surface === 'guided-shopping'
+  // Leave time for Supabase auth and caching within the app's 30-second deadline.
+  const deadline = performance.now() + 24000
   for (const [index, apiKey] of apiKeys.entries()) {
+    const remaining = deadline - performance.now()
+    if (guided && remaining <= 0) break
     const googleUrl = new URL('https://serpapi.com/search.json')
     googleUrl.searchParams.set('engine', 'google_shopping')
     googleUrl.searchParams.set('q', query)
@@ -239,8 +244,8 @@ async function searchSerpAPI(
     googleUrl.searchParams.set('hl', 'en')
     googleUrl.searchParams.set('num', String(num))
 
-    const requests = [fetchJsonWithTimeout(googleUrl.toString())]
-    if (shouldIncludeAmazon()) {
+    const requests = [fetchJsonWithTimeout(googleUrl.toString(), {}, guided ? Math.min(12000, remaining) : 12000)]
+    if (!guided && shouldIncludeAmazon()) {
       const amazonUrl = new URL('https://serpapi.com/search.json')
       amazonUrl.searchParams.set('engine', 'amazon')
       amazonUrl.searchParams.set('k', query)
@@ -249,9 +254,13 @@ async function searchSerpAPI(
     }
 
     const [googleRes, amazonRes] = await Promise.all(requests)
-    if (!googleRes && index < apiKeys.length - 1) {
+    const googleFailed = !googleRes || (guided && Boolean(googleRes.error))
+    if (googleFailed && index < apiKeys.length - 1) {
       console.warn('SerpAPI key failed; retrying with fallback key')
       continue
+    }
+    if (guided && googleFailed) {
+      throw new Error('SerpApi Google Shopping is temporarily unavailable')
     }
 
     const googleResults = googleRes ? normalizeSerpGoogleShopping(googleRes, { query, limit: num }) : []
@@ -283,7 +292,7 @@ function interleaveResults(a: UnifiedSearchItem[], b: UnifiedSearchItem[]): Unif
 }
 
 async function readExactCache(
-  serviceClient: ReturnType<typeof createClient> | null,
+  serviceClient: SupabaseClient | null,
   cacheKey: string,
   surface: FashionSearchSurface,
   requestedCount: number,
@@ -307,7 +316,7 @@ async function readExactCache(
 }
 
 async function readBestFallbackCache(
-  serviceClient: ReturnType<typeof createClient> | null,
+  serviceClient: SupabaseClient | null,
   surface: FashionSearchSurface,
   market: string,
   query: string,
@@ -359,7 +368,7 @@ async function readBestFallbackCache(
 }
 
 async function writeCache(
-  serviceClient: ReturnType<typeof createClient> | null,
+  serviceClient: SupabaseClient | null,
   params: {
     cacheKey: string
     surface: FashionSearchSurface
@@ -398,7 +407,7 @@ async function writeCache(
 }
 
 async function writeDiscoverPool(
-  serviceClient: ReturnType<typeof createClient> | null,
+  serviceClient: SupabaseClient | null,
   params: {
     pool: NonNullable<SearchRequest['discoverPool']>
     provider: FashionSearchProvider
@@ -498,7 +507,7 @@ Deno.serve(async (req: Request) => {
       )
     }
 
-    const provider = resolveProvider()
+    const provider = surface === 'guided-shopping' ? 'serpapi' : resolveProvider()
     const cacheKey = buildFashionSearchCacheKey({ provider, surface, market, query, limit: num })
     const cached = refreshCache ? null : await readExactCache(serviceClient, cacheKey, surface, num)
     if (cached?.length) {
@@ -603,7 +612,13 @@ Deno.serve(async (req: Request) => {
       )
     }
 
-    const fallback = await readBestFallbackCache(serviceClient, surface, market, query, num)
+    if (surface === 'guided-shopping' && providerResult && !providerError) {
+      return new Response(
+        JSON.stringify({ success: true, results: [], totalResults: 0, query, surface, provider }),
+        { headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+      )
+    }
+    const fallback = surface === 'guided-shopping' ? null : await readBestFallbackCache(serviceClient, surface, market, query, num)
     if (fallback?.length) {
       return new Response(
         JSON.stringify({

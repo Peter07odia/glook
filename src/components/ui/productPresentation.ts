@@ -56,7 +56,10 @@ export function getProductShopAction(url?: string): { url: string; label: string
     if (['pinterest.com', 'pin.it', 'instagram.com', 'facebook.com', 'tiktok.com']
       .some(domain => host === domain || host.endsWith(`.${domain}`))) return null;
     if (/^(www\.)?google\.[a-z.]+$/.test(host) || host === 'shopping.google.com') {
-      return parsed.pathname.startsWith('/shopping/product/')
+      const immersiveListing = parsed.pathname === '/search'
+        && parsed.searchParams.get('ibp') === 'oshop'
+        && /(?:^|,)(?:catalogid|productid|gpcid):\d+(?:,|$)/i.test(parsed.searchParams.get('prds') ?? '');
+      return parsed.pathname.startsWith('/shopping/product/') || immersiveListing
         ? { url: url.trim(), label: 'View listing' }
         : null;
     }

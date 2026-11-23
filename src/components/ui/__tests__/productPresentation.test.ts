@@ -41,10 +41,13 @@ describe('source product presentation', () => {
   it('does not turn unsafe URLs, private provider lookups or inspiration pages into shopping links', () => {
     for (const url of ['javascript:alert(1)', 'https://name:secret@shop.com/item',
       'https://api.hasdata.com/scrape/google/immersive-product?token=abc',
-      'https://pinterest.com/pin/123', 'https://www.google.com/search?q=dress', 'not a URL']) {
+      'https://pinterest.com/pin/123', 'https://www.google.com/search?q=dress',
+      'https://www.google.com/search?ibp=oshop&q=dress', 'not a URL']) {
       expect(getProductShopAction(url)).toBeNull();
     }
     expect(getProductShopAction('https://www.google.com/shopping/product/123')?.label).toBe('View listing');
+    const listing = 'https://www.google.com/search?ibp=oshop&q=dress&prds=catalogid%3A123%2CheadlineOfferDocid%3A456';
+    expect(getProductShopAction(listing)).toEqual({ url: listing, label: 'View listing' });
   });
   it('only offers details when source information exists beyond the title', () => {
     expect(hasProductDetails({ id: '1', title: 'Dress', description: 'Dress' })).toBe(false);

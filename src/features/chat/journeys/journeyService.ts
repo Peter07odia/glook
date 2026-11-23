@@ -3,7 +3,7 @@ import type { SavedWardrobeItem } from '../../../services/searchItemToWardrobeSe
 import type { WardrobeCategory } from '../../planner/types';
 import { GeminiService } from '../../../services/ai/base/GeminiService';
 import { catalogBrowseService } from '../../../services/catalogBrowseService';
-import { filterCatalog, EMPTY_CATALOG_FILTERS, productColors } from '../../../lib/catalogDiscovery';
+import { canonicalProduct, filterCatalog, EMPTY_CATALOG_FILTERS, productColors } from '../../../lib/catalogDiscovery';
 import { STYLE_ONTOLOGY } from '../../style/styleOntology';
 import { toEngineItems } from '../../stylist/engine/engineItem';
 import { buildOutfitTool } from '../agent/tools/buildOutfit';
@@ -72,7 +72,7 @@ const categoryMatches = (p: SearchResult, wanted: WardrobeCategory) => {
   const cat = p.catalog?.category ?? '';
   return wanted === 'outfit_set' ? ['sets', 'jumpsuits'].includes(cat) : wanted === 'bottoms' ? ['trousers', 'jeans', 'skirts'].includes(cat) : wanted === 'tops' ? ['tops', 'shirts', 'hoodies'].includes(cat) : wanted === 'outerwear' ? ['outerwear', 'jackets', 'coats'].includes(cat) : cat === wanted;
 };
-const stem = (word: string) => ({ pants: 'trouser', trousers: 'trouser', chinos: 'trouser', tees: 'shirt', tshirt: 'shirt', trainers: 'sneaker', gown: 'dress', gowns: 'dress', dress: 'dress', dresses: 'dress', heeled: 'heel', stilettos: 'heel' }[word] ?? word.replace(/s$/, ''));
+const stem = (word: string) => ({ pants: 'trouser', trousers: 'trouser', chino: 'trouser', chinos: 'trouser', slacks: 'trouser', tees: 'shirt', tshirt: 'shirt', trainers: 'sneaker', gown: 'dress', gowns: 'dress', dress: 'dress', dresses: 'dress', heeled: 'heel', stilettos: 'heel' }[word] ?? word.replace(/s$/, ''));
 const STOP = new Set(['a', 'an', 'the', 'or', 'for', 'with', 'and', 'in', 'of', 'to', 'versatile', 'comfortable', 'classic', 'everyday', 'style', 'pair', 'women', 'men', 'womens', 'mens']);
 const PRODUCT_NOUNS = new Set(['loafer', 'sneaker', 'boot', 'sandal', 'pump', 'heel', 'flat', 'wedge', 'slipper', 'shirt', 'top', 'blouse', 'hoodie', 'sweater', 'jumper', 'cardigan', 'jean', 'trouser', 'short', 'skirt', 'blazer', 'jacket', 'coat', 'vest', 'dress', 'jumpsuit', 'romper', 'set', 'bag', 'belt', 'hat', 'cap', 'sunglasse']);
 const COLOR_WORDS = ['black', 'white', 'grey', 'gray', 'brown', 'blue', 'green', 'red', 'pink', 'purple', 'yellow', 'orange', 'beige', 'navy'];
@@ -85,26 +85,38 @@ export function convertPrice(amount: number, from: string | undefined, to: strin
   return a && b ? amount * a / b : null;
 }
 const SPORT = /\b(sports?|gym|workout|training|yoga|running|athletic|activewear|leggings?)\b/i;
-export function pickCatalogOptions(index: SearchResult[], p: JourneyPriority, s: StylingJourney, gender: 'male' | 'female' | null, priorityCount: number, limit = 4): SearchResult[] {
+const SHORTS = /\b(?:shorts|hot[-\s]*pants|short[-\s]+pants|bermudas)\b/i;
+const TAILORED_BOTTOMS = /\b(?:tailor(?:ed|ing)|pleated?|suit(?:ing)?|dress[- ](?:pants|trousers)|formal|flat[- ]front|pressed[- ]crease)\b/i;
+export function pickCatalogOptions(index: SearchResult[], p: JourneyPriority, s: StylingJourney, gender: 'male' | 'female' | null, priorityCount: number, limit = 4, online: SearchResult[] = []): SearchResult[] {
   const department = gender === 'female' ? 'women' : gender === 'male' ? 'men' : 'all';
   const category = p.category === 'footwear' ? 'shoes' : p.category === 'accessories' ? 'accessories' : 'for you';
   const budget = journeyBudget(s, priorityCount);
   const pool = filterCatalog(index, category, { ...EMPTY_CATALOG_FILTERS, department }, budget ? COUNTRY_FOR[budget.currency] : undefined);
-  const tokens = [...new Set(p.query.toLowerCase().replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter(t => t.length > 1 && !STOP.has(t)).map(stem))];
+  const tokens = [...new Set(p.query.toLowerCase().replace(SHORTS, 'shorts').replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter(t => t.length > 1 && !STOP.has(t)).map(stem))];
   const nouns = tokens.filter(t => PRODUCT_NOUNS.has(t));
   const colors = tokens.filter(t => COLOR_WORDS.includes(t));
   const sportBrief = SPORT.test(`${s.answers.goal ?? ''} ${s.answers.lifestyle ?? ''} ${p.query} ${(s.refinements ?? []).join(' ')}`);
   // A budget compares prices approximately across currencies; an unknown currency is never a blocker.
-  const priceIn = (item: SearchResult) => { const n = Number(item.price); if (!Number.isFinite(n)) return null; return budget ? convertPrice(n, item.currency, budget.currency) ?? n : n; };
-  const ranked = pool.filter(item => categoryMatches(item, p.category) && matchesComfort(item.title, p.category, s.answers.comfort ?? '') && (!budget || (priceIn(item) ?? Infinity) <= budget.ceiling))
+  const targetsShorts = p.category === 'bottoms' && SHORTS.test(p.query);
+  const targetsTrousers = p.category === 'bottoms' && nouns.includes('trouser') && !targetsShorts;
+  const tailored = (targetsTrousers || targetsShorts) && /\btailored\b/i.test(p.query);
+  const displayCurrency = budget?.currency ?? s.answers.currency ?? 'USD';
+  const comparablePrice = (item: SearchResult) => {
+    const price = Number(item.price);
+    return Number.isFinite(price) ? convertPrice(price, item.currency, displayCurrency) ?? price : Infinity;
+  };
+  const ranked = [...pool.filter(item => categoryMatches(item, p.category)), ...online]
+    .filter(item => matchesComfort(item.title, p.category, s.answers.comfort ?? ''))
     .map(item => {
-      const name = `${item.title} ${item.catalog?.currentColor ?? ''}`.toLowerCase().split(/[^a-z0-9]+/).map(stem);
+      const name = `${item.title} ${item.catalog?.currentColor ?? ''}`.toLowerCase().replace(SHORTS, 'shorts').split(/[^a-z0-9]+/).map(stem);
       const families = productColors(item).map(c => c.toLowerCase());
       const description = `${item.description ?? ''} ${(item.catalog?.styleTags ?? []).join(' ')}`.toLowerCase();
       const hits = tokens.filter(t => name.includes(t) || description.includes(t));
       // Colours in a query are alternatives ("red or pink"), matched on the title or the colour family.
       const colorOK = !colors.length || colors.some(t => name.includes(t) || families.includes(t) || (t === 'gray' && families.includes('grey')));
-      const typeOK = !nouns.length || nouns.some(t => name.includes(t) || item.catalog?.footwearType === t);
+      const typeOK = targetsShorts ? SHORTS.test(item.title)
+        : targetsTrousers ? name.includes('trouser') && !SHORTS.test(item.title)
+        : !nouns.length || nouns.some(t => name.includes(t) || item.catalog?.footwearType === t);
       const buttonDownOK = !/button[- ]down|oxford/i.test(p.query) || /button[- ](?:down|up|through)|oxford|dress shirt/i.test(item.title);
       const offBrief = !sportBrief && (SPORT.test(item.title) || (item.catalog?.styleTags ?? []).some(t => /sport/i.test(t)));
       const source = `${item.title} ${item.description ?? ''}`.toLowerCase();
@@ -113,14 +125,30 @@ export function pickCatalogOptions(index: SearchResult[], p: JourneyPriority, s:
       const weightOK = !/\blightweight\b/i.test(p.query) || /\blight[- ]?weight\b/i.test(source);
       const walking = p.category === 'footwear' && /\b(walking|exploring|comfortable|comfort)\b/i.test(`${p.query} ${p.reason}`) && !/\b(wedges?|heels?|pumps?|stilettos?)\b/i.test(p.query);
       const walkingOK = !walking || !/\b(wedges?|heels?|pumps?|stilettos?)\b/i.test(`${item.title} ${item.catalog?.footwearType ?? ''}`);
-      return { item, score: hits.length, colorOK, typeOK: typeOK && buttonDownOK && lengthOK && weightOK && walkingOK, offBrief, price: priceIn(item) ?? Infinity };
-    }).filter(x => x.colorOK && x.typeOK && x.score >= 1)
+      const tailoringOK = !tailored || TAILORED_BOTTOMS.test(`${source} ${(item.catalog?.styleTags ?? []).join(' ')}`);
+      const color = item.catalog?.currentColor?.toLowerCase() ?? families[0] ?? COLOR_WORDS.find(word => name.includes(word)) ?? '';
+      return { item, score: hits.length, color, colorOK, typeOK: typeOK && tailoringOK && buttonDownOK && lengthOK && weightOK && walkingOK, offBrief, price: comparablePrice(item) };
+    }).filter(x => x.colorOK && x.typeOK && x.score >= 1 && (!budget || x.price <= budget.ceiling))
     .sort((a, b) => Number(a.offBrief) - Number(b.offBrief) || b.score - a.score || a.price - b.price);
-  if (colors.length) return ranked.slice(0, limit).map(x => x.item);
+  const products = new Set<string>(), urls = new Set<string>();
+  const unique = ranked.filter(({ item }) => {
+    const product = canonicalProduct(item);
+    if (products.has(product) || (item.url && urls.has(item.url))) return false;
+    products.add(product);
+    if (item.url) urls.add(item.url);
+    return true;
+  });
+  if (colors.length) return unique.slice(0, limit).map(x => x.item);
   // No colour asked for: show a mix instead of the cheapest colourway repeated.
   const picked: typeof ranked = [], seen = new Set<string>();
-  for (const x of ranked) { if (picked.length >= limit) break; const c = (x.item.catalog?.currentColor ?? productColors(x.item)[0] ?? '').toLowerCase(); if (!seen.has(c)) { seen.add(c); picked.push(x); } }
-  for (const x of ranked) { if (picked.length >= limit) break; if (!picked.includes(x)) picked.push(x); }
+  for (const x of unique) {
+    if (picked.length >= limit) break;
+    if (!seen.has(x.color)) {
+      seen.add(x.color);
+      picked.push(x);
+    }
+  }
+  for (const x of unique) { if (picked.length >= limit) break; if (!picked.includes(x)) picked.push(x); }
   return picked.map(x => x.item);
 }
 
@@ -128,14 +156,14 @@ export function pickCatalogOptions(index: SearchResult[], p: JourneyPriority, s:
  * Any combination of one displayed option per group stays within the item budget.
  * Prices in other currencies are converted approximately, exactly as pickCatalogOptions compares them.
  */
-export function allocateShoppingBudgets(index: SearchResult[], priorities: JourneyPriority[], s: StylingJourney, gender: 'male' | 'female' | null): Record<string, number> | undefined {
+export function allocateShoppingBudgets(index: SearchResult[], priorities: JourneyPriority[], s: StylingJourney, gender: 'male' | 'female' | null, online?: ReadonlyMap<string, SearchResult[]>): Record<string, number> | undefined {
   if (s.answers.budgetMode !== 'A total for this trip') return undefined;
   const budget = journeyBudget(s);
   if (!budget || !priorities.length) return undefined;
   const totalCents = Math.floor(budget.ceiling * 100 + 1e-6);
   const unrestricted = { ...s, answers: { ...s.answers, budgetMode: 'Explore all price levels' } };
   const minimums = priorities.map(p => {
-    const prices = pickCatalogOptions(index, p, unrestricted, gender, priorities.length, Infinity)
+    const prices = pickCatalogOptions(index, p, unrestricted, gender, priorities.length, Infinity, online?.get(p.id))
       .filter(item => item.price != null && String(item.price).trim() !== '')
       .map(item => { const n = Number(item.price); return Number.isFinite(n) ? convertPrice(n, item.currency, budget.currency) ?? n : NaN; })
       .filter(price => Number.isFinite(price) && price >= 0);

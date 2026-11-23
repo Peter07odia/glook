@@ -33,6 +33,9 @@ import ProductPreviewModal from '../ui/ProductPreviewModal';
 import PhotoSearchSheet, { type PhotoSearchSource } from '../ui/PhotoSearchSheet';
 import PulsingCameraButton from '../ui/PulsingCameraButton';
 import { catalogBrowseService } from '../../services/catalogBrowseService';
+import { formatProductPrice } from '../ui/productPresentation';
+import { mergeSearchSources } from '../../lib/catalogSearch';
+import { useCatalogTextSearch } from './useCatalogTextSearch';
 import {
   buildSearchLandingChips,
   uniqueRecentSearches,
@@ -97,6 +100,15 @@ const SEARCH_HEADER_HEIGHT = 64;
 // full ceiling rather than a small page.
 const SEARCH_RESULT_LIMIT = 60;
 
+// Catalog prices are bare numbers ("115.00"). Match the web cards' "$152.00"
+// for US dollars; other currencies keep their code (CA$, £, €).
+function catalogCardPrice(item: SearchResult): string | undefined {
+  const currency = (item.catalog?.currency || item.currency || '').toUpperCase();
+  const amount = String(item.price ?? '').trim().replace(/^\$\s*/, '');
+  if (!amount) return undefined;
+  return currency === 'USD' ? `$${amount}` : formatProductPrice(amount, currency);
+}
+
 // Glook Finder (photo search) layout, mirroring Google Lens: the query
 // photo sits full-bleed on a dark backdrop under a centered title bar (no
 // search bar), and results live in a white rounded-top sheet that slides
@@ -126,6 +138,8 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
   const personalization = buildPersonalizationProfile(onboardingProfile);
   
   const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
+  // Text searches query the scraped catalog and SerpAPI together; results show as one list.
+  const catalogSearch = useCatalogTextSearch(personalization.queryGenderToken);
   const finder = useFinderPhotoSearch(user?.id ?? null);
   const [showLookSheet, setShowLookSheet] = useState(false);
   // A "look" needs at least two pieces the canvas can wear together.
@@ -251,6 +265,7 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
     if (!query.trim()) {
       setSearchResults([]);
       setHasSearched(false);
+      catalogSearch.reset();
       return;
     }
 
@@ -263,6 +278,7 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
     setHasSearched(true);
     setSearchResults([]);
     resetPhotoSearch();
+    void catalogSearch.run(query);
 
     try {
       console.log(`🔍 Starting Google Custom Search for: "${query}"`);
@@ -325,6 +341,7 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
   const searchByImage = (imageUri: string) => {
     setHasSearched(true);
     setSearchResults([]);
+    catalogSearch.reset();
     setSearchQuery('');
     setHasMoreResults(false);
     setNextStartIndex(undefined);
@@ -355,6 +372,7 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
   const clearImageSearch = () => {
     resetPhotoSearch();
     setSearchResults([]);
+    catalogSearch.reset();
     setHasSearched(false);
     setHasMoreResults(false);
     setNextStartIndex(undefined);
@@ -423,7 +441,18 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
         return;
       } finally { if (request === finderOpenRequest.current) setOpeningFinderId(null); }
     }
-    // Map FashionSearchResult to ProductPreviewModal format
+    setSelectedProduct(toPreviewProduct(item));
+    setShowProductModal(true);
+    // Catalog cards carry one photo; load the full gallery like Discover does.
+    if (item.catalog?.detailPage) {
+      void catalogBrowseService.getFullProduct(item)
+        .then(full => setSelectedProduct((current: any) => current?.id === item.id ? toPreviewProduct({ ...full, id: item.id }) : current))
+        .catch(() => showToast('Additional photos could not load. Please try again.', 'warning'));
+    }
+  };
+
+  // Map FashionSearchResult to ProductPreviewModal format
+  const toPreviewProduct = (item: SearchResult) => {
     const mappedProduct = {
       id: item.id,
       title: item.title,
@@ -443,8 +472,7 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
       url: item.url,
       source: item.source || 'web',
     };
-    setSelectedProduct(withProductPhotos(mappedProduct));
-    setShowProductModal(true);
+    return withProductPhotos(mappedProduct);
   };
 
   const handleItemSave = async (candidate: SearchResult) => {
@@ -632,7 +660,7 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
         id={item.id}
         title={item.title}
         brand={item.brand}
-        price={item.price}
+        price={item.catalog ? catalogCardPrice(item) : item.price}
         image={item.image}
         source="web"
         isLiked={savedItemIds.has(item.id)}
@@ -670,9 +698,13 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
   };
 
   // ... [Rest of the UI rendering logic]
-  const displayedResults = isTrending
+  const catalogResults = catalogSearch.results;
+  const displayedResults = useMemo(() => isTrending
     ? getVisibleTrendingResults(searchResults, trendingVisibleCount)
-    : searchResults;
+    : mergeSearchSources(catalogResults, searchResults),
+  [isTrending, searchResults, trendingVisibleCount, catalogResults]);
+  // Wait for both sources so cards don't reshuffle when the second one lands.
+  const resultsLoading = isSearching || catalogSearch.searching;
   const canShowMoreTrending = isTrending && trendingVisibleCount < searchResults.length;
 
   // Photo-search (Glook Finder) mode: staggered image-only masonry instead
@@ -840,13 +872,13 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
             </View>
           </ScrollView>
         </View>
-      ) : (isSearching || isTrendingLoading) ? (
+      ) : (isTrending ? isTrendingLoading : resultsLoading) ? (
         <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 40 }}>
           <LoadingStateBlock message={isTrending ? 'Loading trending items...' : 'Finding the best items for you...'}>
             <ProductGridSkeleton />
           </LoadingStateBlock>
         </ScrollView>
-      ) : hasSearched && searchResults.length === 0 ? (
+      ) : hasSearched && displayedResults.length === 0 ? (
         isTrending ? (
           <View style={styles.searchLoadingContainer}>
             <AppText style={styles.searchLoadingText}>
@@ -856,7 +888,7 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
         ) : (
           <NoResultsEmptyState query={searchQuery} onRetry={() => handleSearch(searchQuery)} />
         )
-      ) : hasSearched && searchResults.length > 0 ? (
+      ) : hasSearched && displayedResults.length > 0 ? (
         <FlatList
           data={displayedResults}
           renderItem={renderResultItem}
@@ -891,7 +923,7 @@ export default function SearchScreen({ onClose }: SearchScreenProps = {}) {
                   <AppText style={styles.loadingMoreText}>Loading more...</AppText>
                 </View>
               )}
-              {!isTrending && !hasMoreResults && searchResults.length > 8 && (
+              {!isTrending && !hasMoreResults && displayedResults.length > 8 && (
                 <AppText style={styles.endOfResultsText}>
                   That's all the results we found!
                 </AppText>

@@ -3,6 +3,7 @@
 // lookup per product, cached for every user; paid lookups are capped per user.
 import { createClient } from 'npm:@supabase/supabase-js@2.49.8'
 import { normalizeImmersiveProduct, tokenProductId, type ShoppingProductDetails } from '../_shared/shoppingProductDetails.ts'
+import { parseHasDataKeys, shouldTryNextKey } from '../_shared/hasDataKeys.ts'
 
 const headers = {
   'Access-Control-Allow-Origin': '*',
@@ -18,26 +19,37 @@ type Status = 'ok' | 'expired' | 'unavailable' | 'limit'
 const reply = (body: { status: Status; details?: ShoppingProductDetails; cacheHit?: boolean } | { error: string }, status = 200) =>
   new Response(JSON.stringify(body), { status, headers })
 
-async function lookup(token: string, apiKey: string): Promise<{ status: 'ok'; data: unknown } | { status: 'expired' | 'unavailable' }> {
+async function lookupWithKey(token: string, apiKey: string): Promise<{ status: number; data?: unknown }> {
   const url = new URL('https://api.hasdata.com/scrape/google/immersive-product')
   url.searchParams.set('pageToken', token)
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), LOOKUP_TIMEOUT_MS)
   try {
     const res = await fetch(url, { headers: { 'x-api-key': apiKey }, signal: controller.signal })
-    // HasData answers 422 for a token it no longer accepts; it is not charged.
-    if (res.status === 422) return { status: 'expired' }
-    if (!res.ok) {
-      console.error('HasData immersive lookup failed:', res.status)
-      return { status: 'unavailable' }
-    }
-    return { status: 'ok', data: await res.json() }
+    return res.ok ? { status: res.status, data: await res.json() } : { status: res.status }
   } catch (err) {
     console.error('HasData immersive lookup error:', err instanceof Error ? err.message : String(err))
-    return { status: 'unavailable' }
+    return { status: 0 }
   } finally {
     clearTimeout(timer)
   }
+}
+
+/**
+ * Try each HasData account in turn. A 422 means the token was refused; it is
+ * free, and a token may belong to the account that ran the search, so the
+ * other accounts get a try before the card is reported as expired.
+ */
+async function lookup(token: string, keys: string[]): Promise<{ status: 'ok'; data: unknown } | { status: 'expired' | 'unavailable' }> {
+  let refused = false
+  for (const [index, apiKey] of keys.entries()) {
+    const res = await lookupWithKey(token, apiKey)
+    if (res.data !== undefined) return { status: 'ok', data: res.data }
+    if (res.status === 422) { refused = true; continue }
+    console.error(`HasData immersive lookup failed with key ${index + 1}:`, res.status)
+    if (!shouldTryNextKey(res.status)) break
+  }
+  return { status: refused ? 'expired' : 'unavailable' }
 }
 
 Deno.serve(async (req) => {
@@ -66,9 +78,9 @@ Deno.serve(async (req) => {
   if (!productId) return reply({ error: 'Send the product’s lookup token.' }, 400)
 
   const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
-  const apiKey = Deno.env.get('HASDATA_API_KEY') ?? ''
-  if (!serviceKey || !apiKey) {
-    console.error('shopping-product-details is missing SUPABASE_SERVICE_ROLE_KEY or HASDATA_API_KEY')
+  const keys = parseHasDataKeys(Deno.env.get('HASDATA_API_KEYS'), Deno.env.get('HASDATA_API_KEY'))
+  if (!serviceKey || keys.length === 0) {
+    console.error('shopping-product-details is missing SUPABASE_SERVICE_ROLE_KEY or HASDATA_API_KEYS')
     return reply({ status: 'unavailable' })
   }
   const db = createClient(supabaseUrl, serviceKey, { auth: { persistSession: false, autoRefreshToken: false } })
@@ -85,7 +97,7 @@ Deno.serve(async (req) => {
   }
   if (claim.data !== true) return reply({ status: 'limit' })
 
-  const result = await lookup(token, apiKey)
+  const result = await lookup(token, keys)
   if (result.status !== 'ok') return reply({ status: result.status })
   const details = normalizeImmersiveProduct(result.data, productId)
   if (!details) return reply({ status: 'unavailable' })

@@ -15,6 +15,7 @@ import {
   type UnifiedSearchItem,
 } from './searchModel.ts'
 import { copyHasDataImages, type ImageCopyDeps } from './hasDataImages.ts'
+import { parseHasDataKeys } from '../_shared/hasDataKeys.ts'
 
 const ALLOWED_ORIGINS = [
   'https://colorsoflife.app',
@@ -72,7 +73,11 @@ interface ProviderSearchResult {
   results: UnifiedSearchItem[]
   sources: Record<string, number>
   debug?: Record<string, unknown>
+  /** Which HasData key ran the search; its pictures download only with that key. Never sent to the app. */
+  hasDataKey?: string
 }
+
+const hasDataKeys = () => parseHasDataKeys(Deno.env.get('HASDATA_API_KEYS'), Deno.env.get('HASDATA_API_KEY'))
 
 function resolveProvider(): FashionSearchProvider {
   const configured = (Deno.env.get('FASHION_SEARCH_PROVIDER') || Deno.env.get('SEARCH_PROVIDER') || 'serpapi')
@@ -187,23 +192,29 @@ async function searchHasData(
   surface: FashionSearchSurface,
   market: string,
 ): Promise<ProviderSearchResult> {
-  const apiKey = Deno.env.get('HASDATA_API_KEY')
-  if (!apiKey) throw new Error('HASDATA_API_KEY not configured')
+  const keys = hasDataKeys()
+  if (keys.length === 0) throw new Error('HASDATA_API_KEYS not configured')
 
   const endpoint = resolveSearchEndpoint(surface)
-  const data = await fetchJsonWithTimeout(
-    buildHasDataUrl(endpoint, query, market),
-    { headers: { 'x-api-key': apiKey, 'Content-Type': 'application/json' } },
-  )
-  if (!data) throw new Error(`HasData ${endpoint} request failed`)
-
-  const results = normalizeHasDataShopping(data, { query, limit: num })
-
-  return {
-    provider: 'hasdata',
-    results: deduplicateResults(results),
-    sources: { [`hasdata_${endpoint}`]: results.length },
+  // An account that is out of credits or busy fails; the next account takes over.
+  for (const [index, apiKey] of keys.entries()) {
+    const data = await fetchJsonWithTimeout(
+      buildHasDataUrl(endpoint, query, market),
+      { headers: { 'x-api-key': apiKey, 'Content-Type': 'application/json' } },
+    )
+    if (!data) {
+      if (index < keys.length - 1) console.warn(`HasData key ${index + 1} failed; trying key ${index + 2}`)
+      continue
+    }
+    const results = normalizeHasDataShopping(data, { query, limit: num })
+    return {
+      provider: 'hasdata',
+      results: deduplicateResults(results),
+      sources: { [`hasdata_${endpoint}`]: results.length, hasdata_key_index: index + 1 },
+      hasDataKey: apiKey,
+    }
   }
+  throw new Error(`HasData ${endpoint} request failed for all ${keys.length} keys`)
 }
 
 async function searchSerpAPI(
@@ -538,7 +549,7 @@ Deno.serve(async (req: Request) => {
     // HasData thumbnails need the API key, so copy them to public storage
     // before anything is cached or sent to the app.
     if (providerResult?.provider === 'hasdata' && providerResult.results.length) {
-      const apiKey = Deno.env.get('HASDATA_API_KEY')
+      const apiKey = providerResult.hasDataKey
       if (serviceClient && apiKey) {
         const started = Date.now()
         const copy = await copyHasDataImages(providerResult.results, hasDataImageDeps(serviceClient, apiKey))
@@ -549,7 +560,7 @@ Deno.serve(async (req: Request) => {
         }
         console.log(`HasData images: ${copy.copied} copied, ${copy.dropped} dropped in ${Date.now() - started}ms`)
       } else {
-        console.error('HasData images cannot be copied without the service role and HASDATA_API_KEY')
+        console.error('HasData images cannot be copied without the service role and the key that ran the search')
         providerResult = { ...providerResult, results: [] }
       }
     }

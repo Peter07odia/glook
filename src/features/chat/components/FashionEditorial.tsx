@@ -4,7 +4,6 @@ import { Image } from 'expo-image';
 import { openBrowserAsync } from 'expo-web-browser';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { ArrowLeft, ArrowUpRight, Bell, Check, ChevronRight, MessageCircle, Plus, X } from 'lucide-react-native';
-import { useEntryTheme } from '../../../contexts/EntryThemeContext';
 import { supabase } from '../../../lib/supabase';
 import { pushNotificationService } from '../../../services/pushNotificationService';
 import type { Database } from '../../../types/database.types';
@@ -76,7 +75,6 @@ type Props = {
 };
 
 export default function FashionEditorial({ userId, initialArticleSlug, canStyle, onClose, onStyle }: Props) {
-  const { fonts } = useEntryTheme();
   const [tab, setTab] = useState<'latest' | 'following'>(initialArticleSlug ? 'following' : 'latest');
   const [topics, setTopics] = useState<Topic[]>([]);
   const [articles, setArticles] = useState<Article[]>([]);
@@ -191,7 +189,7 @@ export default function FashionEditorial({ userId, initialArticleSlug, canStyle,
                 <ArrowLeft color={ink} size={22} />
               </Pressable>
             ) : <View style={styles.iconButton} />}
-            <Text accessibilityRole="header" style={[styles.masthead, { fontFamily: fonts.bodyStrong }]}>{chatOpen ? 'Ask Gem' : 'Fashion news & trends'}</Text>
+            <Text accessibilityRole="header" style={styles.masthead}>{chatOpen ? 'Ask Gem' : 'Fashion news & trends'}</Text>
             <Pressable style={styles.iconButton} accessibilityRole="button" accessibilityLabel="Close fashion news" onPress={onClose}>
               <X color={ink} size={21} />
             </Pressable>
@@ -229,7 +227,7 @@ export default function FashionEditorial({ userId, initialArticleSlug, canStyle,
               {load === 'ready' && active && (
                 <View style={styles.section}>
                   <Text style={styles.kicker}>{dateForStory(active)}</Text>
-                  <Text accessibilityRole="header" style={[styles.articleTitle, { fontFamily: fonts.displayStrong }]}>{active.title}</Text>
+                  <Text accessibilityRole="header" style={styles.articleTitle}>{active.title}</Text>
                   <Text style={styles.summary}>{active.summary}</Text>
                   <Pressable style={styles.ask} accessibilityRole="button" accessibilityLabel="Ask Gem about this story"
                     onPress={() => { setNotice(null); setChatOpen(true); }}>
@@ -308,7 +306,7 @@ export default function FashionEditorial({ userId, initialArticleSlug, canStyle,
                         {photo && <StoryPhoto key={photo.url} photo={photo} variant={lead ? 'lead' : 'row'} />}
                         <View style={styles.storyCopy}>
                           <Text style={styles.kicker}>{dateForStory(article)}</Text>
-                          <Text style={[lead ? styles.leadTitle : styles.rowTitle, { fontFamily: fonts.displayStrong }]}>{article.title}</Text>
+                          <Text style={lead ? styles.leadTitle : styles.rowTitle}>{article.title}</Text>
                           {lead && <Text style={styles.summary}>{article.summary}</Text>}
                         </View>
                         {!lead && <ChevronRight size={16} color={muted} />}
@@ -331,7 +329,7 @@ const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: paper },
   toolbar: { flexDirection: 'row', alignItems: 'center', minHeight: 49, paddingHorizontal: 9 },
   iconButton: { width: 45, minHeight: 46, alignItems: 'center', justifyContent: 'center' },
-  masthead: { color: ink, fontSize: 22, textAlign: 'center', flex: 1, letterSpacing: -0.7 },
+  masthead: { color: ink, fontSize: 22, fontWeight: '600', textAlign: 'center', flex: 1, letterSpacing: -0.5 },
   tabs: { flexDirection: 'row', borderBottomWidth: StyleSheet.hairlineWidth, borderColor: rule, gap: 24, marginHorizontal: 19 },
   tab: { minHeight: 44, justifyContent: 'center', borderBottomWidth: 2, borderColor: 'transparent', paddingHorizontal: 3 },
   currentTab: { borderColor: accent },
@@ -347,9 +345,9 @@ const styles = StyleSheet.create({
   row: { width: 86, height: 82, flexShrink: 0 },
   article: { width: '100%', aspectRatio: 1.34, marginVertical: 3 },
   credit: { alignSelf: 'flex-end', color: '#FFFFFF', backgroundColor: '#262821E6', fontSize: 10, paddingHorizontal: 6, paddingVertical: 3, textAlign: 'right' },
-  leadTitle: { color: ink, fontSize: 34, lineHeight: 34 },
-  rowTitle: { color: ink, fontSize: 23, lineHeight: 24 },
-  articleTitle: { color: ink, fontSize: 42, lineHeight: 42 },
+  leadTitle: { color: ink, fontSize: 34, lineHeight: 38, fontWeight: '700', letterSpacing: -0.8 },
+  rowTitle: { color: ink, fontSize: 20, lineHeight: 25, fontWeight: '600', letterSpacing: -0.3 },
+  articleTitle: { color: ink, fontSize: 36, lineHeight: 41, fontWeight: '700', letterSpacing: -0.9 },
   section: { gap: 13, paddingBottom: 8 },
   kicker: { color: accent, fontSize: 12, fontWeight: '700' },
   summary: { color: muted, fontSize: 15, lineHeight: 22 },
